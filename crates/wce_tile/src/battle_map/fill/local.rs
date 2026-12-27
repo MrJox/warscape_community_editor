@@ -7,9 +7,9 @@ use super::{MapImages, ROTATIONS, Rng, SCANS, SET_BIT, TileDatabase, TileMapFill
 use crate::battle_map::tile_list::TileList;
 
 /// The layer bits of a placement: a shared geometry, and a tile `also_place_tile_set` added (made again from the tile under it).
-const LAYERS: u16 = 0x700;
-const GEOMETRY: u16 = 0x100;
-const ALSO_PLACED: u16 = 0x300;
+pub(in crate::battle_map) const LAYERS: u16 = 0x700;
+pub(in crate::battle_map) const GEOMETRY: u16 = 0x100;
+pub(in crate::battle_map) const ALSO_PLACED: u16 = 0x300;
 
 /// How often a hole with cells no tile fits is filled again, a ring wider each time.
 const WIDER: usize = 2;
@@ -271,8 +271,9 @@ impl TileMapFill<'_> {
 
 /// Repairs a map's placements after its images changed: `list` with only the placements at the changes replaced (see the module's
 /// notes). `changed`: cells known to have another colour than when the list was made (their linked neighbours are chosen again even
-/// where the tile on them still fits). The placements the images no longer allow are found without it.
-pub fn repair<'a>(db: &'a TileDatabase, images: &MapImages, list: &TileList, changed: &[usize]) -> TileMapFill<'a> {
+/// where the tile on them still fits). The placements the images no longer allow are found without it; `shipped`: only at those cells (a
+/// game's list stands as it is: one of `main_attila_map`'s shared geometries reaches onto a swamp, which its set does not allow).
+pub fn repair<'a>(db: &'a TileDatabase, images: &MapImages, list: &TileList, changed: &[usize], shipped: bool) -> TileMapFill<'a> {
     let base = TileMapFill::new(db, images);
     let all = base.kept(list);
     let explicit = images.explicit_tiles.map(|t| base.explicit_lines(t)).unwrap_or_default();
@@ -291,7 +292,10 @@ pub fn repair<'a>(db: &'a TileDatabase, images: &MapImages, list: &TileList, cha
 
     let linked = base.linked();
     let hit = |k: &Kept, cells: &[bool]| base.covered(k.tile, k.x, k.y, k.rotation).any(|c| cells[c]);
-    let mut gone: Vec<bool> = all.iter().map(|k| (!base.allowed(k) && !is_explicit(k)) || (!k.geometry && hit(k, &taken))).collect();
+    let mut painted = vec![!shipped; base.ids.len()];
+    changed.iter().for_each(|&c| painted[c] = true);
+    let refused = |k: &Kept| hit(k, &painted) && !base.allowed(k) && !is_explicit(k);
+    let mut gone: Vec<bool> = all.iter().map(|k| refused(k) || (!k.geometry && hit(k, &taken))).collect();
     let cells_of = |gone: &[bool]| -> Vec<usize> {
         all.iter().zip(gone).filter(|(_, g)| **g).flat_map(|(k, _)| base.covered(k.tile, k.x, k.y, k.rotation)).collect()
     };

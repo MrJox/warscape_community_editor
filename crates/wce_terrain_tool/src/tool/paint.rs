@@ -367,7 +367,7 @@ impl TerrainTool {
         }
 
         let d = e.docs.find_as::<MapDocument>(self.shown).ok_or("no map shown")?;
-        if d.kit_fill.is_none() {
+        if d.kit_fill.is_none() || d.model().is_none_or(|m| m.built) {
             return Err("only a kit map (made of a tile map image) has BOB's fill".to_owned());
         }
 

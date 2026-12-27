@@ -18,7 +18,7 @@ use wce_tile::battle_map::context::{LfField, MapPlacement, PlacedMap};
 use wce_tile::battle_map::fill::MapImages;
 use wce_tile::battle_map::tile_db::TileDatabase;
 use wce_tile::battle_map::tile_list::TileList;
-use wce_tile::battle_map::{fill_list, repair_list};
+use wce_tile::battle_map::{fill_list, repair_list, repair_shipped};
 use wce_tile_editor::tile_document::context::{CHUNK, ChunkKey, Frame, cache};
 
 /// A fill done.
@@ -45,8 +45,11 @@ pub struct FillInputs {
     explicit: Option<String>,
     lf: Option<LfField>,
 
-    /// A built map's battle field: the placements are its, no fill.
+    /// A built map's battle field edited by the placement: the placements are its, no fill.
     list: Option<TileList>,
+
+    /// A built map painted by the cell (`built::painted`): its placements are the game's, only the painted cells' change.
+    shipped: bool,
 
     /// A kit map's own placements, when its folder keeps some (`attila::PLACEMENTS`).
     kept: Option<TileList>,
@@ -62,7 +65,7 @@ impl FillInputs {
             })
         };
 
-        if let Some(list) = m.tile_list.as_ref().filter(|_| m.built) {
+        if let Some(list) = m.tile_list.as_ref().filter(|_| m.built && !wce_terrain_io::built::painted(m)) {
             let l = list.get();
             return Some(Self {
                 w: l.battle_size[0],
@@ -72,6 +75,7 @@ impl FillInputs {
                 explicit: None,
                 lf: lf_of(m),
                 list: Some(l.clone()),
+                shipped: false,
                 kept: None,
             });
         }
@@ -88,6 +92,7 @@ impl FillInputs {
             explicit,
             lf: lf_of(m),
             list: None,
+            shipped: m.built,
             kept: wce_terrain_io::attila::kept_placements(m),
         })
     }
@@ -111,6 +116,11 @@ impl FillInputs {
     fn shown(&self, db: &TileDatabase, name: &str, list: TileList, local: bool) -> (PlacedMap, KitFill) {
         let map = PlacedMap::from_tile_list(name, &list, db, self.lf.clone());
         (map, KitFill { list: Arc::new(list), tiles: self.tiles.clone(), key: self.images_key(), local })
+    }
+
+    /// The game's own placements of a [`Self::shipped`] map as it opens: the fill the document keeps.
+    pub fn shipped_fill(&self, list: &TileList) -> KitFill {
+        KitFill { list: Arc::new(list.clone()), tiles: self.tiles.clone(), key: self.images_key(), local: true }
     }
 
     /// The map's fill as it opens: its own placements when its folder keeps some, else BOB's, from the cache when the same inputs were
@@ -392,12 +402,15 @@ fn placements(i: &Inputs) -> (PlacedMap, Vec<String>, Option<KitFill>) {
         m.find(key)
     });
     let (list, messages) = match &known {
+        // (A shipped map's ranges are made when it is written.)
+        Some(f) if i.fill.shipped => ((*f.list).clone(), vec![]),
         // Repaired all the same: its LF ranges are of the LF then.
         Some(f) => repair_list(&i.db, &i.fill.images(), i.fill.lf.as_ref(), &f.list, &[]),
         None => {
             let same_size = shown.tiles.len() == i.fill.tiles.len();
             let changed: Vec<usize> = (0..i.fill.tiles.len()).filter(|&c| same_size && shown.tiles[c] != i.fill.tiles[c]).collect();
-            repair_list(&i.db, &i.fill.images(), i.fill.lf.as_ref(), &shown.list, &changed)
+            let repair = if i.fill.shipped { repair_shipped } else { repair_list };
+            repair(&i.db, &i.fill.images(), i.fill.lf.as_ref(), &shown.list, &changed)
         }
     };
     let (map, fill) = i.fill.shown(&i.db, &i.name, list, known.is_none_or(|f| f.local));

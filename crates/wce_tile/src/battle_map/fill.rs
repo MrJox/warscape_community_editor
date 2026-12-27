@@ -125,7 +125,8 @@ pub struct TileMapFill<'a> {
     /// Per tile and rotation, where `test_final_tile_position` checks its first cell: the offset of its first unmasked subtile and the
     /// largest offsets of the subtiles before it and it (any of them off the map fails the rotation first).
     firsts: Vec<[Option<First>; 4]>,
-    links: Vec<Vec<bool>>,
+    /// Per cell, a flag per tile set and a last one (`add_tile_to_link_map`), a cell after the other.
+    links: Vec<bool>,
 
     /// Lines BOB would print ("Failed to find tile for point x x y").
     pub messages: Vec<String>,
@@ -144,8 +145,34 @@ struct First {
     reach_y: i32,
 }
 
-fn colour_eq(c: [f32; 3], p: [u8; 3]) -> bool {
-    c[0] == f32::from(p[0]) && c[1] == f32::from(p[1]) && c[2] == f32::from(p[2])
+/// The samples of an LF field under a placement and two cells around it (x0, y0, x1, y1; end exclusive): `origin` and `size` (its tile's
+/// larger side) in cells of a `map` of that many, the field `field` samples.
+///
+/// In single precision, the start truncated (__ftol), as BOB computes it: on the campaign map (1437 rows, 4 field pixels per cell) a start
+/// of 92 comes out as 91.99999 and takes one more row; the 64-cell maps are exact either way.
+pub(super) fn lf_window(origin: [u16; 2], size: i32, map: [u32; 2], field: [u32; 2]) -> [usize; 4] {
+    let axis = |k: usize| {
+        let (m, f) = (map[k] as f32, field[k] as f32);
+        let a = ((i32::from(origin[k]) - 2) as f32 / m).clamp(0.0, 1.0) * f;
+        let b = ((f32::from(origin[k]) + size as f32 + 2.0) / m).clamp(0.0, 1.0) * f;
+        (a as usize, b.ceil() as usize)
+    };
+    let ((x0, x1), (y0, y1)) = (axis(0), axis(1));
+    [x0, y0, x1, y1]
+}
+
+/// The lowest and highest height of a window of a field `fw` samples wide.
+pub(super) fn lf_range(at: &impl Fn(usize) -> Option<f32>, w: [usize; 4], fw: u32) -> [f32; 2] {
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for y in w[1]..w[3] {
+        for x in w[0]..w[2] {
+            let v = at(y * fw as usize + x).unwrap_or(0.0);
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+
+    [lo, hi]
 }
 
 impl<'a> TileMapFill<'a> {
@@ -165,7 +192,7 @@ impl<'a> TileMapFill<'a> {
             placed: vec![],
             keys: vec![],
             firsts: vec![],
-            links: vec![vec![false; db.sets.len() + 1]; n],
+            links: vec![false; (db.sets.len() + 1) * n],
             messages: vec![],
         };
 
@@ -177,7 +204,7 @@ impl<'a> TileMapFill<'a> {
             f.ids[i] = match last {
                 Some((lp, id)) if lp == p => id,
                 _ => {
-                    let id = f.tile_id(p);
+                    let id = db.id_of_colour(p);
                     last = Some((p, id));
                     id
                 }
@@ -185,7 +212,7 @@ impl<'a> TileMapFill<'a> {
 
             if let Some(c) = m.climate_map {
                 let p = c.get(i).copied().unwrap_or([0; 3]);
-                f.climates[i] = db.climates.iter().position(|k| colour_eq(k.colour, p)).map_or(0, |k| k as u32);
+                f.climates[i] = db.climates.iter().position(|k| super::tile_db::colour_eq(k.colour, p)).map_or(0, |k| k as u32);
             }
         }
 
@@ -251,28 +278,6 @@ impl<'a> TileMapFill<'a> {
             let k = self.keys[c];
             !(k == t as u32 || (!exact && k == set_key && k != KEY_NONE))
         })
-    }
-
-    fn tile_id(&self, p: [u8; 3]) -> u32 {
-        if p == [0; 3] {
-            return 0;
-        }
-
-        if let Some(s) = self.db.sets.iter().find(|s| colour_eq(s.colour, p)) {
-            return s.id;
-        }
-
-        for t in &self.db.tiles {
-            if colour_eq(t.colour, p) {
-                return t.id;
-            }
-
-            if let Some(v) = t.variations.iter().position(|v| colour_eq(v.colour, p)) {
-                return t.variation_id(v);
-            }
-        }
-
-        0
     }
 
     /// The set a cell id counts for in the areas, and the pad around it (FUN_10398350): a tile's (id 0 is the first tile) with its size, a
@@ -709,7 +714,7 @@ impl<'a> TileMapFill<'a> {
 
                     let matched = cell_link.is_some_and(|c| db.tile_sets_match(db.sets[c].id, db.sets[link_set].id));
                     let li = (db.sets[link_set].id & 0x7fff_ffff) as usize;
-                    let v = &self.links[self.cell(px as u32, py as u32)];
+                    let v = &self.links[self.cell(px as u32, py as u32) * (db.sets.len() + 1)..][..=db.sets.len()];
                     match link.test {
                         LinkTest::Equals => {
                             if matched && v.iter().all(|b| !b) {
@@ -852,8 +857,9 @@ impl<'a> TileMapFill<'a> {
             }
 
             let c = (py as u32 * s.w + px as u32) as usize;
-            if let Some(b) = s.links[c].get_mut(index) {
-                *b = true;
+            let per = s.db.sets.len() + 1;
+            if index < per {
+                s.links[c * per + index] = true;
             }
         };
 
@@ -900,9 +906,6 @@ impl<'a> TileMapFill<'a> {
     }
 
     fn lf_min_maxs(&mut self, at: impl Fn(usize) -> Option<f32>, fw: u32, fh: u32) {
-        // In single precision, the start truncated (__ftol), as BOB computes it: on the campaign map (1437 rows, 4 field pixels per cell)
-        // a start of 92 comes out as 91.99999 and takes one more row; the 64-cell maps are exact either way.
-        let (mw, mh) = (self.w as f32, self.h as f32);
         for layer in 0..2 {
             for c in 0..self.layers[layer].len() {
                 let cell = self.layers[layer][c];
@@ -912,28 +915,8 @@ impl<'a> TileMapFill<'a> {
 
                 let (t, _) = self.placed[(cell.index - 1) as usize];
                 let tile = &self.db.tiles[t];
-                let size = tile.width.max(tile.height) as f32;
-                let clamp = |v: f32| v.clamp(0.0, 1.0);
-                let x0 = clamp((i32::from(cell.origin_x) - 2) as f32 / mw);
-                let y0 = clamp((i32::from(cell.origin_y) - 2) as f32 / mh);
-                let x1 = clamp((f32::from(cell.origin_x) + size + 2.0) / mw);
-                let y1 = clamp((f32::from(cell.origin_y) + size + 2.0) / mh);
-                let (sx, sy) = (x0 * fw as f32, y0 * fh as f32);
-                let (ex, ey) = (x1 * fw as f32, y1 * fh as f32);
-                let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-                let mut py = sy as i64;
-                while (py as f32) < ey {
-                    let mut px = sx as i64;
-                    while (px as f32) < ex {
-                        let v = at(py as usize * fw as usize + px as usize).unwrap_or(0.0);
-                        lo = lo.min(v);
-                        hi = hi.max(v);
-                        px += 1;
-                    }
-
-                    py += 1;
-                }
-
+                let window = lf_window([cell.origin_x, cell.origin_y], tile.width.max(tile.height), [self.w, self.h], [fw, fh]);
+                let [lo, hi] = lf_range(&at, window, fw);
                 let cell = &mut self.layers[layer][c];
                 cell.lf_min = lo;
                 cell.lf_max = hi;

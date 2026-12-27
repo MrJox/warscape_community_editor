@@ -131,6 +131,16 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
 - **A map's own placements** are kept in its folder as `wce_placements.tile_list` (`attila::PLACEMENTS`), written by Save once an edit
   made them other than BOB's, empty when the map went back to BOB's; opening and Export repair them against the images, so a tile map
   changed outside the editor only costs the tiles at the change. BOB run on the project ignores the file and fills the whole map.
+- **A pack map's cells** (Attila's lists, version 11; `battle_map::placed_cells`): the packs have the placements, not the colours they
+  were placed for, so a map opens with a tile set layer and a climate layer made from them (each cell the set and climate of the
+  placement on it; a mod's sets and climates come from the packs' tile database, `kit_settings::with_missing`, those without a colour
+  of their own given a free one, `with_own_colours`). They are painted as a kit map's; `repair_shipped` changes the placements at the
+  painted cells alone and `splice` puts them into the shipped list, every other placement's bytes, the names and the header kept:
+  unpainted, the file comes back byte for byte (`pack_cells_check`: both campaigns' and a battle's). Nothing but the list is saved: a
+  map saved with cells no tile fits opens with them black. A tile or variation painted by its own colour reads back as its set.
+- **The LF ranges of a pack map's placements**: the shipped ones are up to 0.04 wider than BOB's formula gives over the shipped LF
+  (over 99 % of a campaign's differ), so an LF edit moves them by what it changes under them (`move_lf_ranges`), as Phase 1's derived
+  files; a new placement gets the formula's.
 - **Entities**: the `.terry` scene picked in the viewport (no tree since the Outliner went, `outliner_removal.md`), filters by kind, the
   Inspector on one or several entities (the shared attributes, one history step), the gizmo (`ECTileAlignment` on the cell grid, a root
   `ECLandscapeAbove` on the LF), a polyline's points edited (Shift+click adds, Ctrl+click removes); creation of BCAs with their catchment

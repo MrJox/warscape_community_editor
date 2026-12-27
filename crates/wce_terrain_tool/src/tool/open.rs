@@ -273,7 +273,7 @@ pub(super) fn lf_field(f: &wce_terrain::paged::PagedU16) -> LfField {
 /// Reads a map (a worker's job).
 pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
     let packs_folder = game_map_folder(&i.name, i.game_dir);
-    let db = match (&packs_folder, &i.packs) {
+    let mut db = match (&packs_folder, &i.packs) {
         // A map of the packs names the packs' tiles (a mod's among them): read with their database.
         (Some(_), Some(p)) => p
             .raw()
@@ -291,7 +291,7 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
             // A game without kit maps: the built files are the model (its LF the one shown: a saved copy's edits).
             let model = match &i.built {
                 Some(_) => {
-                    let m = wce_terrain_io::built::read(&i.name, &built_files(i, &folder)?).map_err(|e| e.to_string())?;
+                    let mut m = wce_terrain_io::built::read(&i.name, &built_files(i, &folder)?).map_err(|e| e.to_string())?;
                     if let Some(f) = m.lf(LfRole::Land) {
                         Arc::make_mut(&mut placed).lf = Some(lf_field(f.get()));
                     }
@@ -300,6 +300,17 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
                     if let Some(list) = &m.tile_list {
                         let lf = placed.lf.clone();
                         placed = Arc::new(wce_tile::battle_map::context::PlacedMap::from_tile_list(&i.name, list.get(), &db, lf));
+                    }
+
+                    // Attila's: painted by the cell, over the placements as they are.
+                    if wce_terrain_io::built::painted(&m) {
+                        db = Arc::new(db.with_own_colours());
+                        let unknown = wce_terrain_io::built::add_cells(&mut m, &db)?;
+                        if unknown > 0 {
+                            log::warn(format!("terrain open {}: {unknown} placements of tiles the packs' database does not have", i.name));
+                        }
+
+                        fill = m.tile_list.as_ref().and_then(|l| Some(crate::refill::FillInputs::of(&m)?.shipped_fill(l.get())));
                     }
 
                     Some(m)

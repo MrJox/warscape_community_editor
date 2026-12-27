@@ -26,7 +26,7 @@ pub enum MapSource {
     Packs(String),
 }
 
-/// A kit map's fill as the view shows it.
+/// The placements the view shows of a map whose cells are painted: a kit map's, or a game's own (`built::painted`).
 #[derive(Clone)]
 pub struct KitFill {
     pub list: Arc<wce_tile::battle_map::tile_list::TileList>,
@@ -72,7 +72,7 @@ pub struct MapDocument {
     /// BOB's messages of the last fill ("Failed to find tile for point x x y": a cell no tile fits).
     pub fill_messages: Vec<String>,
 
-    /// The fill the view shows (a kit map's; none for a built map).
+    /// The placements the view shows (none for a map edited by the placement, Rome 2's).
     pub kit_fill: Option<KitFill>,
 
     /// The `.terry` scene: its revision (moves with every edit), the view's metres a scene unit, and the gizmo's gesture (its id, the
@@ -245,14 +245,10 @@ impl MapDocument {
     /// The map is read-only, or a file can't be made or written.
     pub fn autosave_to(&self, dir: &Path) -> Result<(), String> {
         let model = self.model().ok_or("a map of the game's packs is read-only")?;
-        let files = if model.built {
-            wce_terrain_io::built::write(model, Some(&self.db))
-        } else {
-            let mut model = model.clone();
-            self.keep_fill(&mut model);
-            wce_terrain_io::attila::write(&model)
-        }
-        .map_err(|e| e.to_string())?;
+        let mut model = model.clone();
+        self.keep_fill(&mut model)?;
+        let files = if model.built { wce_terrain_io::built::write(&model, Some(&self.db)) } else { wce_terrain_io::attila::write(&model) }
+            .map_err(|e| e.to_string())?;
         let map = dir.join(AUTOSAVE_MAP);
         let mut refs = String::new();
         for (rel, blob) in &files.folder {
@@ -888,11 +884,15 @@ impl MapDocument {
     pub fn normal_inputs(&self) -> Arc<std::sync::Mutex<std::collections::BTreeMap<String, Arc<[u8]>>>> {
         self.normal_source_bytes.clone()
     }
-    /// The shown placements into the files a kit map's model writes, when they are not BOB's fill.
-    fn keep_fill(&self, model: &mut MapModel) {
-        if let Some(f) = self.kit_fill.as_ref().filter(|_| !model.built) {
-            wce_terrain_io::attila::keep_placements(model, f.local.then_some(&*f.list));
+    /// The shown placements into the files the model writes, when they are not BOB's fill of a kit map.
+    fn keep_fill(&self, model: &mut MapModel) -> Result<(), String> {
+        match &self.kit_fill {
+            Some(f) if model.built => wce_terrain_io::built::keep_placements(model, &f.list).map_err(|e| e.to_string())?,
+            Some(f) => wce_terrain_io::attila::keep_placements(model, f.local.then_some(&*f.list)),
+            None => {}
         }
+
+        Ok(())
     }
 
     pub fn publication_model(&self) -> Result<MapModel, String> {
@@ -900,7 +900,7 @@ impl MapDocument {
         for (key, bytes) in &*self.normal_source_bytes.lock().map_err(|e| e.to_string())? {
             model.carried.insert(key.clone(), wce_tile_model::Blob::Bytes(bytes.clone()));
         }
-        self.keep_fill(&mut model);
+        self.keep_fill(&mut model)?;
         Ok(model)
     }
     pub fn observe_save_destination(&self) -> Result<(), String> {

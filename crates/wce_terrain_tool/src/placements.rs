@@ -150,7 +150,7 @@ impl PlacementsPanel {
     ) -> Result<String, String> {
         let before = Self::list(d).ok_or("a built map with a terrain.tile_list (Rome 2's pack maps) has placements to edit")?.clone();
         if before.version >= 11 {
-            return Err("placements are edited on Rome 2's tile lists (versions 7 to 9)".to_owned());
+            return Err("placements are edited on Rome 2's tile lists (versions 7 to 9); an Attila map's cells are painted".to_owned());
         }
 
         before.check_placement_edit(name, changes_count)?;
@@ -251,7 +251,7 @@ impl PlacementsPanel {
 
     pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId) {
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
-        let Some(l) = Self::list(d) else {
+        let Some(l) = Self::list(d).filter(|l| l.version < 11) else {
             self.mode = Mode::Off;
             return;
         };

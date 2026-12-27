@@ -22,6 +22,10 @@ pub enum LinkTest {
     NotEquals,
 }
 
+pub(super) fn colour_eq(c: [f32; 3], p: [u8; 3]) -> bool {
+    c[0] == f32::from(p[0]) && c[1] == f32::from(p[1]) && c[2] == f32::from(p[2])
+}
+
 #[derive(Clone, Debug)]
 pub struct TileSet {
     pub name: String,
@@ -367,6 +371,30 @@ impl TileDatabase {
     }
 
     /// `tile_set_from_id` (0x1029d230).
+    /// What a tile map's colour names (`get_tile_id`, 0x10281b40): a tile set's id, else a tile's, else a variation's; black, and a colour
+    /// of none, is 0.
+    pub fn id_of_colour(&self, p: [u8; 3]) -> u32 {
+        if p == [0; 3] {
+            return 0;
+        }
+
+        if let Some(s) = self.sets.iter().find(|s| colour_eq(s.colour, p)) {
+            return s.id;
+        }
+
+        for t in &self.tiles {
+            if colour_eq(t.colour, p) {
+                return t.id;
+            }
+
+            if let Some(v) = t.variations.iter().position(|v| colour_eq(v.colour, p)) {
+                return t.variation_id(v);
+            }
+        }
+
+        0
+    }
+
     pub fn set_from_id(&self, id: u32) -> Option<usize> {
         self.sets.iter().position(|s| s.id == id)
     }
@@ -392,6 +420,39 @@ impl TileDatabase {
         let set_of = |id: u32| if id & SET_BIT != 0 { self.set_from_id(id) } else { self.tile_from_id(id).and_then(|t| self.tiles[t].set) };
         let (sa, sb) = (set_of(a), set_of(b));
         sa.is_some() && sa == sb
+    }
+
+    /// This database with a colour of its own for every tile set and climate that black or another one's colour stands for (a mod's, whose
+    /// packs keep none), so a tile map made from a list names each (`placed_cells`). The colours the others have stay.
+    #[must_use]
+    pub fn with_own_colours(&self) -> Self {
+        let mut db = self.clone();
+        let key = |c: [f32; 3]| c.map(|v| v as u8);
+        let mut taken: std::collections::HashSet<[u8; 3]> =
+            db.tiles.iter().flat_map(|t| std::iter::once(key(t.colour)).chain(t.variations.iter().map(|v| key(v.colour)))).collect();
+        taken.insert([0; 3]);
+        for colours in [
+            db.sets.iter_mut().map(|s| &mut s.colour).collect::<Vec<_>>(),
+            db.climates.iter_mut().map(|c| &mut c.colour).collect::<Vec<_>>(),
+        ] {
+            // The first of a colour keeps it (the one a tile map's colour names).
+            let mut own = std::collections::HashSet::new();
+            let free: Vec<bool> = colours.iter().map(|c| **c != [0.0; 3] && own.insert(key(**c))).collect();
+            let mut next = 0u32;
+            for (c, _) in colours.into_iter().zip(free).filter(|(_, has)| !has) {
+                // Well apart from each other: steps of the golden ratio through each channel.
+                *c = loop {
+                    next += 1;
+                    let v = next.wrapping_mul(0x9E37_79B9).to_le_bytes();
+                    let made = [v[3] / 2 + 64, v[2] / 2 + 64, v[1] / 2 + 64];
+                    if !taken.contains(&made) && own.insert(made) {
+                        break made.map(f32::from);
+                    }
+                };
+            }
+        }
+
+        db
     }
 
     /// A database of these tiles alone, with this one's tile sets and climates, the tiles sorted and numbered as `load` does

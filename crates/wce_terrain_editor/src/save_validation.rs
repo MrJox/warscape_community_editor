@@ -46,7 +46,8 @@ fn keys<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<BTreeMap<String,
 
 fn inputs(m: &MapModel) -> Vec<(&str, &Blob)> {
     let mut out: Vec<_> = m.carried.iter().map(|(n, b)| (n.as_str(), b)).collect();
-    out.extend(m.layers.iter().map(|(_, i)| (i.path.as_str(), &i.origin)));
+    // A built map's layers are made from its list, no files.
+    out.extend(m.layers.iter().filter(|_| !m.built).map(|(_, i)| (i.path.as_str(), &i.origin)));
     out.extend(m.lf.iter().map(|(_, i)| (i.path.as_str(), &i.origin)));
     out.extend(m.xml.iter().map(|i| (i.path.as_str(), &i.origin)));
     if let Some(i) = &m.explicit {

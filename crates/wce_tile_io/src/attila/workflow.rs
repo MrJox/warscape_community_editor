@@ -185,6 +185,16 @@ impl Game {
         let db = self.data.database(kind).ok_or_else(|| format!("the game has no {kind} tile database"))?;
         Ok(crate::rome2::kit_settings::kit_settings_xml(db).into_bytes())
     }
+
+    /// [`Self::kit_settings`] with the climates and tile sets only the packs have (a mod's), for what reads the packs' own tiles.
+    ///
+    /// # Errors
+    ///
+    /// Neither the kit nor the packs have settings.
+    pub fn pack_settings(&self, kind: &str) -> Result<Vec<u8>, String> {
+        let kit = self.kit_settings(kind)?;
+        Ok(self.data.database(kind).map_or_else(|| kit.clone(), |db| crate::rome2::kit_settings::with_missing(&kit, db)))
+    }
 }
 
 /// The tile folder of a path (`terrain/tiles/battle/.../aa`, `/` separated): the part from `terrain/tiles/` on, as the packs name it.
@@ -701,7 +711,13 @@ pub fn neighbour_root(game: &Game, root: &Path) -> Result<PathBuf, String> {
         let Some(db) = game.data.database(kind) else { continue };
         let dir = raw.join("terrain/tiles").join(kind).join("_tile_database");
         let settings = dir.join("_settings.xml");
-        if settings.is_file() {
+        let bytes = game.pack_settings(kind)?;
+        if let Ok(there) = std::fs::read(&settings) {
+            // One written before the mods' own sets were added to the kit's.
+            if there != bytes {
+                wce_foundation::files::write_replacing(&settings, bytes).map_err(|e| format!("{}: {e}", settings.display()))?;
+            }
+
             continue;
         }
 
@@ -714,7 +730,7 @@ pub fn neighbour_root(game: &Game, root: &Path) -> Result<PathBuf, String> {
         }
 
         // Last: the folder is complete once the settings are there.
-        wce_foundation::files::write_replacing(&settings, game.kit_settings(kind)?).map_err(|e| format!("{}: {e}", settings.display()))?;
+        wce_foundation::files::write_replacing(&settings, bytes).map_err(|e| format!("{}: {e}", settings.display()))?;
     }
 
     Ok(raw)
