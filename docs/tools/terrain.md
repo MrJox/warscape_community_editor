@@ -28,10 +28,14 @@ two that paint. Esc stops what is being placed, then goes back to the first page
 
 `terrain_page` shows a page from a script.
 
+The mouse is the Tile tool's on every page: the left button selects and works, the right one turns the camera, the middle one moves it.
+
 ## Props, effects and trees of a campaign map
 
 The Entities page of a campaign map has two parts. The gizmo moves, turns and scales what is selected, a drag being one undo step;
-Ctrl+D duplicates it, Delete takes it away, and the Inspector has its values. Only the part shown can be clicked on the map.
+Ctrl+D duplicates it, Delete takes it away, and the Inspector has its values. A click on the map selects whatever is under it and shows
+the part it is in. A left drag that starts on nothing, or one after B, draws a box that selects what the part shown holds (Shift adds,
+Ctrl takes away); one that starts on a prop or a tree moves it. On the other pages neither can be clicked.
 
 - **Props and effects** (`terry_ui.rs`): the map's landmarks (gates, beacons, statues, wonders), its effects and its lighting volumes.
   A kit map's are its `.terry`'s; a pack map's are read out of `prop_marker.markers` (`built::markers`). *Select*, or a new prop (its

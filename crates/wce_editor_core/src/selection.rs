@@ -49,6 +49,14 @@ impl Selection {
         }
     }
 
+    /// These, and nothing else (none of them twice).
+    pub fn replace(&mut self, items: Vec<SourceRef>) {
+        if self.items != items {
+            self.items = items;
+            self.revision += 1;
+        }
+    }
+
     pub fn toggle(&mut self, r: SourceRef) {
         match self.items.iter().position(|&s| s == r) {
             Some(i) => {

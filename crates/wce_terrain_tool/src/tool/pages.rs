@@ -116,7 +116,14 @@ impl TerrainTool {
             return;
         }
         if pressed("terrain.cancel", false) {
+            if std::mem::take(&mut self.box_select).armed {
+                return;
+            }
             self.cancel(e);
+        }
+        if self.page == Page::Entities && pressed("terrain.box_select", false) && !self.claims_left_button(e) {
+            self.box_select.arm();
+            e.status("box select: drag a rectangle (Shift adds, Ctrl takes away; Esc cancels)", false);
         }
         if self.page == Page::Entities && !e.selection.is_empty() {
             let said = if pressed("terrain.delete", false) {
@@ -247,7 +254,10 @@ impl TerrainTool {
     fn draw_entities(&mut self, e: &mut Editor) {
         let has_trees = e.docs.find_as::<MapDocument>(self.shown).is_some_and(|d| d.forest().is_some());
         if has_trees {
-            const TIPS: [&str; 2] = ["Models, effects and areas with a lighting of their own", "The map's forests"];
+            const TIPS: [&str; 2] = [
+                "Models, effects and areas with a lighting of their own\nA click on one on the map comes here",
+                "The map's forests\nA click on a tree on the map comes here",
+            ];
             let width = gui::content_region_avail().x;
             let names = ["Props and effects", "Trees"];
             if let Some(i) = styled::segmented_tips("entities_of", &names, &TIPS, Some(usize::from(self.trees.on)), width) {
@@ -369,6 +379,7 @@ pub(super) const SHORTCUTS: &[wce_editor::shortcuts::Action] = {
     }
     &[
         a("terrain.cancel", "Cancel: stop placing, or leave the brush", &["Escape"]),
+        a("terrain.box_select", "Box select what the Entities page shows (a drag that starts on nothing does too)", &["B"]),
         a("terrain.delete", "Delete what is selected: an army or agent, props, trees", &["Delete"]),
         a("terrain.duplicate", "Duplicate what is selected: an army or agent, props, trees", &["Ctrl+D"]),
     ]

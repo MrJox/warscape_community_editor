@@ -210,3 +210,22 @@ fn a_drag_of_props_is_one_step_and_a_turn_leaves_them_in_place() {
     assert_eq!((get(&d, 1, "position").as_str(), get(&d, 1, "rotation").as_str()), ("2.0 1.0 2", "0 30.50 0"));
     assert_eq!((get(&d, 2, "position").as_str(), d.history_mut().undo()), ("6.0 1.0 2", false));
 }
+
+#[test]
+fn a_prop_and_a_tree_are_copied_in_one_step() {
+    let prop = "<entity id=\"1\" name=\"p\">\n<components>\n<ECTransform position=\"2 1 2\"/>\n</components>\n<children/>\n</entity>\n";
+    let xml = format!("<project version=\"3\">\n<scene version=\"10\">\n{prop}</scene>\n</project>\n");
+    let mut m = model(10_000);
+    m.project = Some(Item::new("test.terry", TerryProject::parse(xml.into_bytes()).unwrap(), nothing()));
+    let dir = scratch("copies");
+    let mut d = document(m);
+    read_into(&mut d, &dir);
+    let trees = d.forest().unwrap().standing();
+    let entities = |d: &MapDocument| d.project().unwrap().entities.len();
+
+    let copies = d.copy_items(&[1, tree_item(OAK)], 2.0).unwrap();
+    assert_eq!(copies.iter().filter(|&&i| item_tree(i).is_some()).count(), 1);
+    assert_eq!((copies.len(), entities(&d), d.forest().unwrap().standing()), (2, 2, trees + 1));
+    d.history_mut().undo();
+    assert_eq!((entities(&d), d.forest().unwrap().standing(), d.history_mut().undo()), (1, trees, false));
+}
