@@ -7,16 +7,14 @@
 //! 0.77188605, 0.44564864, 0.66847295). Units are world units.
 
 use std::collections::HashMap;
-use std::io::Cursor;
 
-use rpfm_lib::files::Decodeable;
-use rpfm_lib::files::esf::{ESF, NodeType};
 use rpfm_lib::schema::Schema;
 
 use super::border_fit::Grid;
 use super::borders::{BorderChain, chains, decode_pbd};
-use super::cities::{as_record, child, table_rows, u32_of, world_bounds};
+use super::cities::{table_rows, world_bounds};
 use super::diplomacy::{Diplomacy, FactionInfo, default_faction, faction_infos};
+use super::esf::{self, MAP_DATA, STARTPOS, u32_of};
 use super::start;
 use super::trade_routes::{TradeSegment, decode_ptd, segments, start_routes};
 
@@ -53,9 +51,8 @@ pub fn ptd_path(map: &str) -> String {
 #[must_use]
 pub fn grid_of(map_data: &[u8]) -> Option<Grid> {
     let [_, _, x1, _] = world_bounds(map_data)?;
-    let md = ESF::decode(&mut Cursor::new(map_data), &None).ok()?;
-    let root = as_record(md.root_node())?;
-    let hex = ["REGIONS_DATA", "theatres", "CAMPAIGN_THEATRE", "HEX_MAP_DATA"].iter().try_fold(root, |r, n| child(r, n))?;
+    let md = esf::decode(MAP_DATA, map_data).ok()?;
+    let hex = esf::hex_map_data(esf::regions_data(esf::root(MAP_DATA, &md).ok()?).ok()?)?;
     let v: Vec<u32> = hex.children().first()?.iter().filter_map(u32_of).take(2).collect();
     (v.len() == 2).then(|| Grid::new(v[0], v[1], x1, Grid::hex_height(v[0], v[1], x1)))
 }
@@ -67,17 +64,6 @@ pub fn provinces(schema: &Schema, list: &dyn Fn(&str) -> Vec<String>, read: &dyn
         .into_iter()
         .filter_map(|r| Some((r.get("region")?.clone(), r.get("province")?.clone())))
         .collect()
-}
-
-fn decode_startpos(bytes: &[u8]) -> Result<ESF, String> {
-    ESF::decode(&mut Cursor::new(bytes), &None).map_err(|e| format!("startpos.esf: {e}"))
-}
-
-fn root_of(esf: &ESF) -> Result<&rpfm_lib::files::esf::RecordNode, String> {
-    match esf.root_node() {
-        NodeType::Record(r) => Ok(r),
-        _ => Err("startpos.esf: no root record".to_owned()),
-    }
 }
 
 /// From the files themselves: `map_data.esf`, `borders.pbd`, `trade_routes.ptd` (none: no trade routes), the startpos, the provinces;
@@ -98,8 +84,8 @@ pub fn build(
 ) -> Result<CampaignOverlay, String> {
     let grid = grid_of(map_data).ok_or("map_data.esf: no hex grid")?;
     let pbd = decode_pbd(pbd).map_err(|e| format!("borders.pbd: {e}"))?;
-    let esf = decode_startpos(startpos)?;
-    let root = root_of(&esf)?;
+    let sp = esf::decode(STARTPOS, startpos)?;
+    let root = esf::root(STARTPOS, &sp)?;
     let diplomacy = Diplomacy::read(root)?;
     let faction = match faction {
         Some(f) => f.to_owned(),
@@ -178,8 +164,8 @@ pub fn factions(
     startpos: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<(Vec<FactionInfo>, Option<String>), String> {
     let start = start::find(schema, map, list, read, startpos)?;
-    let esf = decode_startpos(&start.startpos)?;
-    let infos = faction_infos(root_of(&esf)?);
+    let sp = esf::decode(STARTPOS, &start.startpos)?;
+    let infos = faction_infos(esf::root(STARTPOS, &sp)?);
     let default = default_faction(&infos).map(|i| i.key.clone());
     Ok((infos, default))
 }

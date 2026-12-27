@@ -11,13 +11,10 @@
 //! `rom_campaigns` gives `main_attila` its map too, while `main_attila`'s startpos (a loose file of the game's `data`) stays the game's,
 //! on `main_attila_map`.
 
-use std::io::Cursor;
-
-use rpfm_lib::files::Decodeable;
-use rpfm_lib::files::esf::ESF;
 use rpfm_lib::schema::Schema;
 
-use super::cities::{as_record, child, leaf, str_of, table_rows};
+use super::cities::table_rows;
+use super::esf::{self, STARTPOS, child, leaf, str_of};
 
 /// A campaign's start: its key (the db's `campaign`, as `campaign_map_roads` names it) and its startpos.
 #[derive(Clone, Debug)]
@@ -44,14 +41,13 @@ pub fn campaigns_of(schema: &Schema, map: &str, list: &dyn Fn(&str) -> Vec<Strin
 
 /// The campaign key and map name a startpos names (`CAMPAIGN_SETUP`, `CAMPAIGN_MAP_DATA`).
 pub fn named(startpos: &[u8]) -> Option<(String, String)> {
-    let esf = ESF::decode(&mut Cursor::new(startpos), &None).ok()?;
-    let root = as_record(esf.root_node())?;
-    let env = child(root, "CAMPAIGN_ENV")?;
+    let sp = esf::decode(STARTPOS, startpos).ok()?;
+    let env = child(esf::root(STARTPOS, &sp).ok()?, "CAMPAIGN_ENV")?;
     let first = |r: &rpfm_lib::files::esf::RecordNode, n: usize| -> Option<String> {
         r.children().iter().find_map(|g| leaf(g, None, n).and_then(str_of)).map(str::to_owned)
     };
     let campaign = first(child(env, "CAMPAIGN_SETUP")?, 1)?;
-    let map = first(child(child(env, "CAMPAIGN_MODEL")?, "CAMPAIGN_MAP_DATA")?, 3)?;
+    let map = first(esf::at(env, &["CAMPAIGN_MODEL", "CAMPAIGN_MAP_DATA"])?, 3)?;
     Some((campaign, map))
 }
 

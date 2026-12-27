@@ -17,6 +17,7 @@ pub mod characters;
 pub mod cities;
 pub mod custom_map;
 pub mod diplomacy;
+mod esf;
 pub mod heights;
 pub mod normals;
 pub mod overlay;

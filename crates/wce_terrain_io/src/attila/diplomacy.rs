@@ -3,7 +3,7 @@
 //!
 //! The startpos records (RPFM's leaf names: `^+n` the n-th leaf of a record's group before any record, `NAME+n` after the record):
 //! - `CAMPAIGN_ENV/CAMPAIGN_MODEL/WORLD/FACTION_ARRAY/FACTION`: `^+1` the faction's runtime id, its first text its key (`^+2`; Thrones'
-//!   after a record: `cities::faction_key`); its
+//!   after a record: `esf::faction_key`); its
 //!   `OLD_DIPLOMACY_MANAGER/DIPLOMACY_RELATIONSHIPS_ARRAY/OLD_DIPLOMACY_RELATIONSHIP`s (Rome 2's without the `OLD_`): `^+1` the other
 //!   faction's runtime id, `^+4` the
 //!   stance (`war` 0, `neutral` 1, `defensive_allies` 2, `military_allies` 3, `protector` 4, `client_state` 5, `master` 6, `vassal` 7);
@@ -18,7 +18,7 @@ use std::collections::HashMap;
 
 use rpfm_lib::files::esf::{NodeType, RecordNode};
 
-use super::cities::{as_record, child, faction_key, leaf, str_of, u32_of};
+use super::esf::{self, as_record, child, faction_key, leaf, record_in, records, records_in, records_named, str_of, u32_of};
 
 /// A stance of one faction to another (the startpos's strings, the game's enum order).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,21 +132,12 @@ pub struct Diplomacy {
 
 /// Every record named `name` under `r`, depth first in order.
 fn records_deep<'a>(r: &'a RecordNode, name: &str, out: &mut Vec<&'a RecordNode>) {
-    for c in r.children().iter().flatten().filter_map(as_record) {
+    for c in records(r) {
         if c.name() == name {
             out.push(c);
         }
         records_deep(c, name, out);
     }
-}
-
-fn records<'a>(r: &'a RecordNode, name: &'a str) -> impl Iterator<Item = &'a RecordNode> + 'a {
-    r.children().iter().flatten().filter_map(as_record).filter(move |c| c.name() == name)
-}
-
-/// `CAMPAIGN_ENV/CAMPAIGN_MODEL/WORLD` of a startpos's root.
-pub(crate) fn world(root: &RecordNode) -> Option<&RecordNode> {
-    ["CAMPAIGN_ENV", "CAMPAIGN_MODEL", "WORLD"].iter().try_fold(root, |r, n| child(r, n))
 }
 
 impl Diplomacy {
@@ -156,7 +147,7 @@ impl Diplomacy {
     ///
     /// The startpos has no world or no regions.
     pub fn read(root: &RecordNode) -> Result<Self, String> {
-        let world = world(root).ok_or("startpos.esf: no WORLD")?;
+        let world = esf::world(root)?;
         let mut d = Self::default();
         let faction = |f: &RecordNode, d: &mut Self| {
             for g in f.children() {
@@ -165,15 +156,15 @@ impl Diplomacy {
                 d.factions.push(StartFaction { id, key });
                 // Attila's, TDD's and Thrones' `OLD_DIPLOMACY_MANAGER` / `OLD_DIPLOMACY_RELATIONSHIP`; Rome 2's startpos has the same
                 // records without the `OLD_` (its stances were all neutral to the editor: no border at war red).
-                let old = g.iter().filter_map(as_record).any(|r| r.name() == "OLD_DIPLOMACY_MANAGER");
+                let old = record_in(g, "OLD_DIPLOMACY_MANAGER").is_some();
                 let (manager, relationship) = if old {
                     ("OLD_DIPLOMACY_MANAGER", "OLD_DIPLOMACY_RELATIONSHIP")
                 } else {
                     ("DIPLOMACY_MANAGER", "DIPLOMACY_RELATIONSHIP")
                 };
-                for m in g.iter().filter_map(as_record).filter(|r| r.name() == manager) {
-                    for arr in records(m, "DIPLOMACY_RELATIONSHIPS_ARRAY") {
-                        for rel in records(arr, relationship) {
+                for m in records_in(g, manager) {
+                    for arr in records_named(m, "DIPLOMACY_RELATIONSHIPS_ARRAY") {
+                        for rel in records_named(arr, relationship) {
                             for rg in rel.children() {
                                 let other = leaf(rg, None, 1).and_then(u32_of);
                                 let stance = leaf(rg, None, 4).and_then(str_of).and_then(Stance::from_key);
@@ -186,29 +177,26 @@ impl Diplomacy {
                 }
             }
         };
-        for array in records(world, "FACTION_ARRAY") {
-            for f in records(array, "FACTION") {
+        for array in records_named(world, "FACTION_ARRAY") {
+            for f in records_named(array, "FACTION") {
                 faction(f, &mut d);
             }
         }
-        for rebels in records(world, "REBEL_FACTION") {
-            for f in records(rebels, "FACTION") {
+        for rebels in records_named(world, "REBEL_FACTION") {
+            for f in records_named(rebels, "FACTION") {
                 faction(f, &mut d);
             }
         }
 
-        let regions = child(world, "REGION_MANAGER").and_then(|m| child(m, "REGIONS_ARRAY")).ok_or("startpos.esf: no REGIONS_ARRAY")?;
-        for region in records(regions, "REGION") {
-            for g in region.children() {
-                let (Some(id), Some(key)) = (leaf(g, None, 1).and_then(u32_of), leaf(g, None, 2).and_then(str_of)) else { continue };
-                let owner = leaf(g, Some("SETTLEMENT"), 9).and_then(u32_of).unwrap_or(0);
-                let abandoned = matches!(leaf(g, Some("REGION_REBEL_MANAGER"), 1), Some(NodeType::Bool(b)) if *b.value());
-                d.regions.push(StartRegion { id, key: key.to_owned(), owner, abandoned });
-            }
+        for g in esf::regions(world)? {
+            let (Some(id), Some(key)) = (leaf(g, None, 1).and_then(u32_of), leaf(g, None, 2).and_then(str_of)) else { continue };
+            let owner = leaf(g, Some("SETTLEMENT"), 9).and_then(u32_of).unwrap_or(0);
+            let abandoned = esf::is_true(leaf(g, Some("REGION_REBEL_MANAGER"), 1));
+            d.regions.push(StartRegion { id, key: key.to_owned(), owner, abandoned });
         }
 
-        for m in records(world, "SEA_REGION_MANAGER") {
-            for block in records(m, "SEA_REGIONS_BLOCK") {
+        for m in records_named(world, "SEA_REGION_MANAGER") {
+            for block in records_named(m, "SEA_REGIONS_BLOCK") {
                 for g in block.children() {
                     let Some(key) = leaf(g, None, 1).and_then(str_of) else { continue };
                     let mut managers = vec![];
@@ -295,14 +283,14 @@ impl Diplomacy {
 pub fn faction_infos(root: &RecordNode) -> Vec<FactionInfo> {
     let mut out = vec![];
     let Some(info) = child(root, "CAMPAIGN_PREOPEN_MAP_INFO") else { return out };
-    for r in records(info, "FACTION_INFOS") {
+    for r in records_named(info, "FACTION_INFOS") {
         for g in r.children() {
             let Some(key) = leaf(g, None, 1).and_then(str_of) else { continue };
             // Rome 2's entries have a text after the key (empty on main_rome: `key, "", flag, playable, order, ...`); Attila's,
             // TDD's and Thrones' go on with the flags. Read as Attila's, Rome 2's secession factions were playable and the most
             // regions' default.
             let k = if matches!(leaf(g, None, 2), Some(NodeType::Ascii(_))) { 1 } else { 0 };
-            let flag = |n: usize| matches!(leaf(g, None, n + k), Some(NodeType::Bool(b)) if *b.value());
+            let flag = |n: usize| esf::is_true(leaf(g, None, n + k));
             let int = |n: usize| match leaf(g, None, n + k) {
                 Some(NodeType::I32(v)) => *v.value(),
                 Some(other) => u32_of(other).map_or(0, |v| v as i32),

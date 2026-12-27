@@ -17,8 +17,8 @@ use rpfm_lib::files::esf::{NodeType, RecordNode};
 
 use super::border_fit::{Cubic, Grid, curve_length, f, vertex_ts};
 use super::borders::{BorderCurve, Reader, crc32, curve};
-use super::cities::{as_record, child, leaf, u32_of};
 use super::diplomacy::{ColourClass, Diplomacy};
+use super::esf::{self, as_record, leaf, records_in, records_named, u32_of};
 
 const MAGIC: &[u8; 8] = b"\x89PTD\r\n\x1a\n";
 
@@ -147,19 +147,17 @@ pub struct StartRoute {
 #[must_use]
 pub fn start_routes(root: &RecordNode) -> Vec<StartRoute> {
     let mut out = vec![];
-    let Some(tm) = ["CAMPAIGN_ENV", "CAMPAIGN_MODEL", "CAMPAIGN_TRADE_MANAGER"].iter().try_fold(root, |r, n| child(r, n)) else {
-        return out;
-    };
-    let Some(itr) = child(tm, "INTERNATIONAL_TRADE_ROUTES") else { return out };
+    let path = ["CAMPAIGN_ENV", "CAMPAIGN_MODEL", "CAMPAIGN_TRADE_MANAGER", "INTERNATIONAL_TRADE_ROUTES"];
+    let Some(itr) = esf::at(root, &path) else { return out };
     for g in itr.children() {
         let Some(owner) = leaf(g, None, 1).and_then(u32_of) else { continue };
-        for arr in g.iter().filter_map(as_record).filter(|r| r.name() == "FACTION_INTERNATIONAL_TRADE_ROUTES_ARRAY") {
-            for route in arr.children().iter().flatten().filter_map(as_record).filter(|r| r.name() == "INTERNATIONAL_TRADE_ROUTE") {
+        for arr in records_in(g, "FACTION_INTERNATIONAL_TRADE_ROUTES_ARRAY") {
+            for route in records_named(arr, "INTERNATIONAL_TRADE_ROUTE") {
                 for rg in route.children() {
                     let leaves: Vec<&NodeType> = rg.iter().take_while(|n| as_record(n).is_none()).collect();
                     let Some(partner) = leaves.first().copied().and_then(u32_of) else { continue };
                     let Some(NodeType::U32Array(path)) = leaves.get(1) else { continue };
-                    let by_sea = matches!(leaves.get(2), Some(NodeType::Bool(b)) if *b.value());
+                    let by_sea = esf::is_true(leaves.get(2).copied());
                     let sea = if by_sea {
                         match (leaves.get(3).copied().and_then(u32_of), leaves.get(4).copied().and_then(u32_of)) {
                             (Some(a), Some(b)) => Some((a as usize, b as usize)),

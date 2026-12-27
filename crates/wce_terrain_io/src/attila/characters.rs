@@ -13,12 +13,11 @@
 //!   commander's.
 
 use std::collections::HashMap;
-use std::io::Cursor;
 
-use rpfm_lib::files::Decodeable;
-use rpfm_lib::files::esf::{ESF, NodeType, RecordNode};
+use rpfm_lib::files::esf::{NodeType, RecordNode};
 
-use super::cities::{as_record, child, startpos_slot_cells, str_of, u32_of};
+use super::cities::startpos_slot_cells;
+use super::esf::{self, STARTPOS, as_record, child, faction_key, record_in, records_named, str_of, u32_of};
 
 /// A character of the start.
 #[derive(Clone, Debug, PartialEq)]
@@ -98,38 +97,29 @@ impl StartCharacters {
 
 /// The characters and forces of a startpos.
 pub fn read(startpos: &[u8]) -> Result<StartCharacters, String> {
-    let sp = ESF::decode(&mut Cursor::new(startpos), &None).map_err(|e| format!("startpos.esf: {e}"))?;
-    let root = as_record(sp.root_node()).ok_or("startpos.esf: no root record")?;
-    let world = child(root, "CAMPAIGN_ENV")
-        .and_then(|r| child(r, "CAMPAIGN_MODEL"))
-        .and_then(|r| child(r, "WORLD"))
-        .ok_or("startpos.esf: no CAMPAIGN_ENV/CAMPAIGN_MODEL/WORLD")?;
+    let sp = esf::decode(STARTPOS, startpos)?;
+    let world = esf::world(esf::root(STARTPOS, &sp)?)?;
     let factions = child(world, "FACTION_ARRAY").ok_or("startpos.esf: no FACTION_ARRAY")?;
     let mut out = StartCharacters::default();
     let regions = child(world, "REGION_MANAGER").and_then(|m| child(m, "REGIONS_ARRAY"));
-    for region in regions.into_iter().flat_map(records).filter(|r| r.name() == "REGION") {
-        for settlement in records(region).filter(|r| r.name() == "SETTLEMENT") {
+    for region in regions.into_iter().flat_map(|a| records_named(a, "REGION")) {
+        for settlement in records_named(region, "SETTLEMENT") {
             out.settlement_cells.extend(startpos_slot_cells(settlement).into_values().map(|(c, r)| (u32::from(c), u32::from(r))));
         }
     }
-    for faction in records(factions).filter(|r| r.name() == "FACTION") {
+    for faction in records_named(factions, "FACTION") {
         let Some(fg) = faction.children().first() else { continue };
-        let key = super::cities::faction_key(fg).unwrap_or_default().to_owned();
+        let key = faction_key(fg).unwrap_or_default().to_owned();
         if let Some(chars) = child(faction, "CHARACTER_ARRAY") {
-            out.characters.extend(records(chars).filter(|r| r.name() == "CHARACTER").filter_map(|c| character(c, &key)));
+            out.characters.extend(records_named(chars, "CHARACTER").filter_map(|c| character(c, &key)));
         }
         if let Some(forces) = child(faction, "ARMY_ARRAY") {
-            for f in records(forces).filter(|r| r.name() == "MILITARY_FORCE").filter_map(|f| force(f, &key)) {
+            for f in records_named(forces, "MILITARY_FORCE").filter_map(|f| force(f, &key)) {
                 out.forces.insert(f.id, f);
             }
         }
     }
     Ok(out)
-}
-
-/// The records under a record's groups.
-fn records(r: &RecordNode) -> impl Iterator<Item = &RecordNode> {
-    r.children().iter().flatten().filter_map(as_record)
 }
 
 fn f32_of(n: &NodeType) -> Option<f32> {
@@ -173,21 +163,17 @@ fn character(c: &RecordNode, faction: &str) -> Option<StartCharacter> {
         cell,
         facing,
         force,
-        leader: matches!(g.get(28).and_then(u32_of), Some(4)) && matches!(g.get(29), Some(NodeType::Bool(b)) if *b.value()),
+        leader: matches!(g.get(28).and_then(u32_of), Some(4)) && esf::is_true(g.get(29)),
     })
 }
 
 fn force(f: &RecordNode, faction: &str) -> Option<StartForce> {
     let g = f.children().first()?;
     // `UNIT_CONTAINER` by its name: [6] on Attila, elsewhere on Rome 2.
-    let units = g
-        .iter()
-        .filter_map(as_record)
-        .find(|r| r.name() == "UNIT_CONTAINER")
+    let units = record_in(g, "UNIT_CONTAINER")
         .and_then(|c| child(c, "UNITS_ARRAY"))
         .map(|a| {
-            records(a)
-                .filter(|u| u.name() == "UNIT")
+            records_named(a, "UNIT")
                 .filter_map(|u| {
                     let ug = u.children().first()?;
                     let key = ug.get(1).and_then(as_record).filter(|r| r.name() == "UNIT_RECORD_KEY")?;
@@ -200,7 +186,7 @@ fn force(f: &RecordNode, faction: &str) -> Option<StartForce> {
         id: g.first().and_then(u32_of)?,
         faction: faction.to_owned(),
         commander: g.get(1).and_then(u32_of).unwrap_or(0),
-        navy: matches!(g.get(19), Some(NodeType::Bool(b)) if *b.value()),
+        navy: esf::is_true(g.get(19)),
         residence: g.get(7).and_then(u32_of).filter(|&r| r != 0),
         units,
         // [3] `MILITARY_FORCE_LEGACY`: [5] the emblem on Attila, [3] on Rome 2 (its [5] a record).
