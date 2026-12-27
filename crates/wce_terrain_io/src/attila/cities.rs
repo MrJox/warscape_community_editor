@@ -32,18 +32,12 @@
 //! stands at its cell's centre, turned by its sixths; the sprawl and the walls follow the game's start (`read`).
 
 use std::collections::HashMap;
-use std::io::Cursor;
 
-use rpfm_lib::files::db::DB;
 use rpfm_lib::files::esf::{NodeType, RecordNode};
-use rpfm_lib::files::{Decodeable, DecodeableExtraData};
-use rpfm_lib::schema::Schema;
 
 use super::esf::{self, MAP_DATA, STARTPOS, child, faction_key, leaf, leaves, record_in, records, records_named, str_of, u32_of};
-
-/// Raw map units a cell, across and down; raw units past the world's origin.
-pub(crate) const CELL_RAW_WIDTH: f64 = 6.0;
-pub(crate) const CELL_RAW_HEIGHT: f64 = 8.0;
+use super::hex::{CELL_RAW_WIDTH, HexGrid, neighbour};
+use super::start::CampaignSource;
 
 /// A slot of a settlement.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,11 +71,8 @@ pub struct CitySlot {
 /// A campaign's settlements.
 #[derive(Clone, Debug, Default)]
 pub struct Cities {
-    /// The world's size (x, y).
-    pub world: (f64, f64),
-
-    /// The hex grid (columns, rows).
-    pub grid: (u32, u32),
+    /// The map's hex grid and its world.
+    pub grid: HexGrid,
 
     /// World units a settlement model unit (the models' footprint decal against the map's hexes: 0.405 on `main_attila_map`).
     pub model_scale: f64,
@@ -104,19 +95,6 @@ pub struct Cities {
 
     /// What was not found (counts by reason).
     pub notes: Vec<String>,
-}
-
-impl Cities {
-    /// A hex cell's centre in world units (x east, y north): as the read places the slots (RPFM's `world_position`).
-    #[must_use]
-    pub fn cell_centre(&self, (c, r): (u32, u32)) -> (f64, f64) {
-        let raw_w = f64::from(self.grid.0.saturating_sub(1)) * CELL_RAW_WIDTH;
-        let raw_h = f64::from(self.grid.1) * CELL_RAW_HEIGHT + CELL_RAW_HEIGHT / 2.0;
-        let (sx, sy) = (self.world.0 / raw_w, self.world.1 / raw_h);
-        let x = f64::from(c) * CELL_RAW_WIDTH * sx;
-        let y = f64::from(r) * CELL_RAW_HEIGHT * sy + if c % 2 == 1 { CELL_RAW_HEIGHT / 2.0 * sy } else { 0.0 };
-        (x, y)
-    }
 }
 
 /// A sprawl piece: a sprawl cell's model, turned by `turn` sixths of a turn clockwise seen from above (the game's `FUN_10b29d90`: the
@@ -143,19 +121,10 @@ impl SprawlPiece {
     }
 }
 
-/// A hex's neighbour in the game's direction `i` (0 .. 5, fn 0x10a67bc0: bit 1 << i; RPFM's clockwise order): (c, r + 1), (c + 1, r +
-/// odd), (c + 1, r - 1 + odd), (c, r - 1), (c - 1, r - 1 + odd), (c - 1, r + odd), odd the column's parity.
-fn game_neighbour((c, r): (u16, u16), i: u32) -> Option<(u16, u16)> {
-    let (c, r) = (i32::from(c), i32::from(r));
-    let odd = c & 1;
-    let (dc, dr) = [(0, 1), (1, odd), (1, odd - 1), (0, -1), (-1, odd - 1), (-1, odd)][i as usize % 6];
-    Some((u16::try_from(c + dc).ok()?, u16::try_from(r + dr).ok()?))
-}
-
 /// A port's turn as the game sets it when a campaign starts (fn 0x10a4c230, RenderDoc capture A's nine ports agreeing): the first
 /// direction whose neighbour and the next one clockwise are both water sprawl cells, else 0.
 fn port_turn(anchor: (u16, u16), water: &dyn Fn((u16, u16)) -> bool) -> u32 {
-    (0..6).find(|&i| game_neighbour(anchor, i).is_some_and(water) && game_neighbour(anchor, (i + 1) % 6).is_some_and(water)).unwrap_or(0)
+    (0..6).find(|&i| neighbour(anchor, i).is_some_and(water) && neighbour(anchor, (i + 1) % 6).is_some_and(water)).unwrap_or(0)
 }
 
 /// A main or secondary slot's turn (and a sprawl hex's without a road shape: `index` its cell). The game's is a draw of the campaign's
@@ -280,7 +249,7 @@ struct CellInfo {
 }
 
 /// An entry of a settlement's wall (`SETTLEMENT_EXPANSION_LEVEL_WALL_HEX_INFO`): its hex, its wall's edges (a bit a game direction,
-/// `game_neighbour`) and the edges found outside the wall.
+/// `hex::neighbour`) and the edges found outside the wall.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct WallEntry {
     cell: (u16, u16),
@@ -305,7 +274,7 @@ fn wall_trace(walls: &[(u16, u16)], in_map: &dyn Fn((u16, u16)) -> bool) -> Vec<
         if d == 4 && cur == start {
             break;
         }
-        let next = game_neighbour(cur, d.trailing_zeros()).filter(|n| set.contains(n));
+        let next = neighbour(cur, d.trailing_zeros()).filter(|n| set.contains(n));
         let Some(n) = next else {
             if cur == start {
                 start_outside |= d;
@@ -329,7 +298,7 @@ fn wall_trace(walls: &[(u16, u16)], in_map: &dyn Fn((u16, u16)) -> bool) -> Vec<
     }
 
     if let (Some(first), Some(last)) = (entries.first().map(|e| e.cell), entries.last_mut()) {
-        last.edges |= (0..6).find(|&i| game_neighbour(last.cell, i) == Some(first)).map_or(0, |i| 1 << i);
+        last.edges |= (0..6).find(|&i| neighbour(last.cell, i) == Some(first)).map_or(0, |i| 1 << i);
         last.outside |= start_outside;
     }
     entries
@@ -481,29 +450,6 @@ pub(crate) fn startpos_slot_cells(settlement: &RecordNode) -> HashMap<usize, (u1
     out
 }
 
-/// A db table's rows by column name (every file of `db/<table>/`; `read` gives a path's bytes, `list` the paths under a prefix).
-pub fn table_rows(
-    schema: &Schema,
-    table: &str,
-    list: &dyn Fn(&str) -> Vec<String>,
-    read: &dyn Fn(&str) -> Option<Vec<u8>>,
-) -> Vec<HashMap<String, String>> {
-    let mut out = vec![];
-    for path in list(&format!("db/{table}/")) {
-        let Some(bytes) = read(&path) else { continue };
-        let mut extra = DecodeableExtraData::default();
-        extra.set_schema(Some(schema));
-        extra.set_table_name(Some(table));
-        let Ok(db) = DB::decode(&mut Cursor::new(&bytes), &Some(extra)) else { continue };
-        let names: Vec<String> = db.definition().fields_processed().iter().map(|f| f.name().to_owned()).collect();
-        for row in db.data().iter() {
-            out.push(names.iter().cloned().zip(row.iter().map(|c| c.data_to_string().into_owned())).collect());
-        }
-    }
-
-    out
-}
-
 /// The tables the models are chosen with.
 #[derive(Clone, Debug, Default)]
 pub struct DisplayTables {
@@ -578,8 +524,8 @@ impl ModelState {
 
 impl DisplayTables {
     /// The tables of the game's packs.
-    pub fn read(schema: &Schema, list: &dyn Fn(&str) -> Vec<String>, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Self {
-        let rows = |t: &str| table_rows(schema, t, list, read);
+    pub fn read(source: &CampaignSource) -> Self {
+        let rows = |t: &str| source.rows(t);
         let get = |r: &HashMap<String, String>, k: &str| r.get(k).cloned().unwrap_or_default();
         let mut t = Self::default();
         for r in rows("factions_tables") {
@@ -784,35 +730,9 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
     let md = esf::decode(MAP_DATA, map_data)?;
     let sp = esf::decode(STARTPOS, startpos)?;
     let regions_data = esf::regions_data(esf::root(MAP_DATA, &md)?)?;
-    let world = regions_data
-        .children()
-        .iter()
-        .find_map(|g| {
-            g.iter()
-                .filter_map(|n| match n {
-                    NodeType::Coord2d(c) => Some((f64::from(*c.x()), f64::from(*c.y()))),
-                    _ => None,
-                })
-                .nth(1)
-        })
-        .ok_or("map_data.esf: no world size")?;
-    let grid = esf::hex_map_data(regions_data)
-        .and_then(|h| h.children().first().map(|g| g.iter().filter_map(u32_of).take(2).collect::<Vec<_>>()))
-        .filter(|v| v.len() == 2)
-        .map(|v| (v[0], v[1]))
-        .ok_or("map_data.esf: no hex grid")?;
-
-    // RPFM's MapScale: world units a raw unit, across and down.
-    let raw_w = f64::from(grid.0.saturating_sub(1)) * CELL_RAW_WIDTH;
-    let raw_h = f64::from(grid.1) * CELL_RAW_HEIGHT + CELL_RAW_HEIGHT / 2.0;
-    let (sx, sy) = (world.0 / raw_w, world.1 / raw_h);
-    // A cell's centre: RPFM's `world_position` (raw = world / scale + 4, a hex 8 raw units across: its centre is the raw origin of its
-    // column and row, 4 in, so the world position of column * 6 and row * 8 raw units, odd columns half a row up).
-    let centre = |(c, r): (u16, u16)| {
-        let x = f64::from(c) * CELL_RAW_WIDTH * sx;
-        let y = f64::from(r) * CELL_RAW_HEIGHT * sy + if c % 2 == 1 { CELL_RAW_HEIGHT / 2.0 * sy } else { 0.0 };
-        (x, y)
-    };
+    let grid = HexGrid::read(regions_data)?;
+    let (sx, _) = grid.scale();
+    let centre = |(c, r): (u16, u16)| grid.centre((u32::from(c), u32::from(r)));
 
     // The map's slots by region: main, port (or none), the secondary ones.
     let mut map_slots: HashMap<String, Vec<Option<(u16, u16)>>> = HashMap::new();
@@ -853,7 +773,7 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
     // regular in world units (6 * sx = 1.5 sides, 8 * sy = sqrt(3) sides: `main_attila_map` 0.4457 a side), so a model unit is
     // 0.4457 / 1.1 = 0.405 world units.
     let model_scale = CELL_RAW_WIDTH * sx / 1.5 / 1.1;
-    let mut cities = Cities { world, grid, model_scale, ..Default::default() };
+    let mut cities = Cities { grid, model_scale, ..Default::default() };
     let (mut no_cell, mut no_model, mut no_building) = (0, 0, 0);
     let (mut from_startpos, mut agree, mut differ) = (0, 0, 0);
     let mut unmatched: HashMap<String, usize> = HashMap::new();
@@ -1091,7 +1011,7 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                 let Some(info) = cell_info.get(&h.cell) else { continue };
                 let links: Vec<(u32, (u16, u16))> = (0..6)
                     .filter(|&i| h.edges & (1 << i) != 0)
-                    .filter_map(|i| game_neighbour(h.cell, i).filter(|n| cell_info.contains_key(n)).map(|n| (i, n)))
+                    .filter_map(|i| neighbour(h.cell, i).filter(|n| cell_info.contains_key(n)).map(|n| (i, n)))
                     .collect();
                 let at_sea = links.iter().filter(|(_, n)| next_to_sea(*n)).count();
                 if info.water || links.is_empty() || at_sea >= links.len() {
@@ -1201,16 +1121,16 @@ mod tests {
     #[test]
     fn a_ring_of_hexes_is_one_wall_piece_a_hex() {
         for centre in [(10u16, 10u16), (11, 10)] {
-            let ring: Vec<(u16, u16)> = (0..6).filter_map(|i| game_neighbour(centre, i)).collect();
+            let ring: Vec<(u16, u16)> = (0..6).filter_map(|i| neighbour(centre, i)).collect();
             let hexes = wall_hexes(&wall_trace(&ring, &|_| true));
             assert_eq!(hexes.len(), 6, "{hexes:?}");
             for h in &hexes {
                 // Two edges, each to a hex of the ring; the centre is inside: never an outside edge.
                 assert_eq!(h.edges.count_ones(), 2, "{h:?}");
                 for i in (0..6).filter(|i| h.edges & (1 << i) != 0) {
-                    assert!(game_neighbour(h.cell, i).is_some_and(|n| ring.contains(&n)), "{h:?}");
+                    assert!(neighbour(h.cell, i).is_some_and(|n| ring.contains(&n)), "{h:?}");
                 }
-                let to_centre = (0..6).find(|&i| game_neighbour(h.cell, i) == Some(centre)).unwrap();
+                let to_centre = (0..6).find(|&i| neighbour(h.cell, i) == Some(centre)).unwrap();
                 assert_eq!(h.outside & (1 << to_centre), 0, "{h:?}");
                 assert_ne!(h.outside, 0, "{h:?}");
             }
@@ -1220,7 +1140,7 @@ mod tests {
     #[test]
     fn hexes_outside_the_sprawl_map_are_walked_but_not_recorded() {
         let centre = (10u16, 10u16);
-        let ring: Vec<(u16, u16)> = (0..6).filter_map(|i| game_neighbour(centre, i)).collect();
+        let ring: Vec<(u16, u16)> = (0..6).filter_map(|i| neighbour(centre, i)).collect();
         let gone = ring[3];
         let hexes = wall_hexes(&wall_trace(&ring, &|c| c != gone));
         assert_eq!(hexes.len(), 5);

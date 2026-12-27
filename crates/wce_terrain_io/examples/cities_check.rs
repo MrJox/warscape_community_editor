@@ -5,6 +5,7 @@
 //!   cargo run --release -p wce_terrain_io --example cities_check -- <game dir> <campaign, e.g. main_attila> <map, e.g. main_attila_map> <lf_height> <vertical_offset> [region filter]
 
 use wce_terrain_io::attila::cities::{DisplayTables, read};
+use wce_terrain_io::attila::start::CampaignSource;
 use wce_vfs::{Config, GameProfile, Vfs};
 
 fn main() {
@@ -13,15 +14,12 @@ fn main() {
     let mut cfg = Config::new(&a[0], game.clone());
     // `WCE_MODS=<a.pack,b.pack>`: those mod packs over the game's (the editor's settings' list), none without it.
     cfg.mod_packs = Some(std::env::var("WCE_MODS").map(|m| m.split(',').map(str::to_owned).collect()).unwrap_or_default());
-    let vfs = Vfs::mount(&cfg).expect("vfs");
+    let vfs = std::sync::Arc::new(Vfs::mount(&cfg).expect("vfs"));
     let (campaign, map) = (&a[1], &a[2]);
     let (lf_height, offset): (f64, f64) = (a[3].parse().expect("lf_height"), a[4].parse().expect("offset"));
     let filter = a.get(5).cloned().unwrap_or_default();
-    let schema =
-        rpfm_lib::schema::Schema::load(&wce_foundation::settings::rpfm_schema_path(&game).expect("an rpfm schema"), None).expect("schema");
-    let list = |p: &str| vfs.list(p, "").iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    let read_vfs = |p: &str| vfs.read(p).ok().map(|b| b.to_vec());
-    let tables = DisplayTables::read(&schema, &list, &read_vfs);
+    let source = CampaignSource::open(vfs.clone(), &game, Some((&a[0]).into())).expect("source");
+    let tables = DisplayTables::read(&source);
     println!(
         "tables: {} factions, {} subcultures, {} building levels, {} models",
         tables.subculture.len(),
@@ -33,7 +31,7 @@ fn main() {
     let startpos =
         std::fs::read(std::path::Path::new(&a[0]).join(format!("data/campaigns/{campaign}/startpos.esf"))).expect("startpos.esf");
     let cities = read(&map_data, &startpos, &tables).expect("cities");
-    println!("world {:?}, grid {:?}, {} slots", cities.world, cities.grid, cities.slots.len());
+    println!("world {:?}, grid {:?}, {} slots", cities.grid.world, cities.grid, cities.slots.len());
 
     // The walled settlements: the provinces' capitals (the startpos's, else the db's) against the main slots' `_major_` buildings (the
     // older stand-in).
@@ -64,7 +62,7 @@ fn main() {
     let mut kinds = std::collections::BTreeMap::<String, usize>::new();
     for s in &cities.slots {
         *kinds.entry(s.kind.clone()).or_default() += 1;
-        let (fx, fy) = (s.world.0 / cities.world.0, 1.0 - s.world.1 / cities.world.1);
+        let (fx, fy) = (s.world.0 / cities.grid.world.0, 1.0 - s.world.1 / cities.grid.world.1);
         let (px, py) = (((fx * lw as f64) as usize).min(lw - 1), ((fy * lh as f64) as usize).min(lh - 1));
         let o = 128 + 2 * (py * lw + px);
         let m = f64::from(u16::from_le_bytes([lf[o], lf[o + 1]])) / 65535.0 * lf_height - offset;

@@ -11,7 +11,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 
-use wce_terrain_io::attila::{characters, cities, overlay, roads, shroud, start};
+use wce_terrain_io::attila::start::CampaignSource;
+use wce_terrain_io::attila::{characters, cities, overlay, roads, shroud};
 use wce_vfs::{Config, GameProfile, Vfs};
 
 /// The digests printed, and where the results are written out.
@@ -59,24 +60,21 @@ fn main() {
     }
 
     let game = GameProfile::from_env().clone();
-    let schema =
-        rpfm_lib::schema::Schema::load(&wce_foundation::settings::rpfm_schema_path(&game).expect("an rpfm schema"), None).expect("schema");
-    let mut cfg = Config::new(game_dir, game);
+    let mut cfg = Config::new(game_dir, game.clone());
     cfg.mod_packs = Some(std::env::var("WCE_MODS").map(|m| m.split(',').map(str::to_owned).collect()).unwrap_or_default());
-    let vfs = Vfs::mount(&cfg).expect("vfs");
+    let vfs = std::sync::Arc::new(Vfs::mount(&cfg).expect("vfs"));
     assert!(vfs.missing_mods().is_empty(), "mod packs not found: {:?}", vfs.missing_mods());
-    let list = |p: &str| vfs.list(p, "").iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let source = CampaignSource::open(vfs.clone(), &game, Some(game_dir.into())).expect("source");
     let read = |p: &str| vfs.read(p).ok();
-    let startpos = |p: &str| vfs.read(p).ok().or_else(|| std::fs::read(game_dir.join("data").join(p)).ok());
 
     let mut out = Report { dump, failed: 0 };
-    let started = start::find(&schema, map, &list, &read, &startpos).expect("the map's start");
+    let started = source.start(map).expect("the map's start");
     let map_data = read(&format!("campaign_maps/{map}/map_data.esf")).expect("map_data.esf");
     println!("{map}: campaign {}, startpos {} bytes, map_data {} bytes", started.campaign, started.startpos.len(), map_data.len());
 
-    let display = cities::DisplayTables::read(&schema, &list, &read);
+    let display = cities::DisplayTables::read(&source);
     if let Some(c) = out.take("cities", cities::read(&map_data, &started.startpos, &display)) {
-        out.lines("cities world", &[format!("{:?} {:?} {:?}", c.world, c.grid, c.model_scale)]);
+        out.lines("cities world", &[format!("{:?} {:?} {:?}", c.grid.world, (c.grid.w, c.grid.h), c.model_scale)]);
         out.lines("cities slots", &each(&c.slots));
         out.lines("cities aqueducts", &each(&c.aqueducts));
         out.lines("cities sprawl", &each(&c.sprawl));
@@ -88,22 +86,22 @@ fn main() {
     let upgrades = read("terrain/tiles/campaign/tile_upgrades.xml").expect("tile_upgrades.xml");
     let dynamic = read(&format!("campaign_maps/{map}/dynamic_resources.esf"));
     let ppd = read(&format!("campaign_maps/{map}/pathfinding.ppd"));
-    let tables = roads::RoadTables::read(&schema, &started.campaign, &list, &read);
+    let tables = roads::RoadTables::read(&source, &started.campaign);
     let r = roads::read(&map_data, &started.startpos, &upgrades, &tables, dynamic.as_deref(), ppd.as_deref());
     if let Some(r) = out.take("roads", r) {
-        let hexes = (0..r.hex.h).flat_map(|y| (0..r.hex.w).map(move |x| (x, y)));
+        let hexes = (0..r.hex.grid.h).flat_map(|y| (0..r.hex.grid.w).map(move |x| (x, y)));
         out.lines("roads hexes", &each(hexes.map(|c| (c, r.hex.region(c), r.hex.road(c)))));
         out.lines("roads regions", &each(r.hex.regions.iter().zip(&r.values).zip(&r.levels)));
         out.lines("roads roads", &each(r.roads.iter().flatten()));
         out.lines("roads farms", &each(&r.farms));
         // The map cells the hexes' centres lie in (any map size shows them).
         out.lines("roads events", &each(r.upgrade_events((1016, 720))));
-        let start = (r.hex.world, r.areas_on, r.areas_off, r.start_season, r.climate_stage, &r.notes);
+        let start = (r.hex.grid.world, r.areas_on, r.areas_off, r.start_season, r.climate_stage, &r.notes);
         out.lines("roads start", &[format!("{start:?}")]);
         // The cell at each point of a grid over the world and past its edges.
-        let (w, h) = r.hex.world;
+        let (w, h) = r.hex.grid.world;
         let points = (-2..=402).flat_map(|y| (-2..=402).map(move |x| (w * f64::from(x) / 400.0, h * f64::from(y) / 400.0)));
-        out.lines("roads cell_at", &each(points.map(|(x, y)| r.hex.cell_at(x, y))));
+        out.lines("roads cell_at", &each(points.map(|(x, y)| r.hex.grid.cell_at(x, y))));
     }
 
     if let Some(c) = out.take("characters", characters::read(&started.startpos)) {
@@ -113,7 +111,7 @@ fn main() {
         out.lines("characters settlement cells", &each(c.settlement_cells.iter().collect::<BTreeSet<_>>()));
     }
 
-    let factions = out.take("factions", overlay::factions(&schema, map, &list, &read, &startpos));
+    let factions = out.take("factions", overlay::factions(&source, map));
     let Some((infos, default)) = factions else { std::process::exit(1) };
     out.lines("factions", &each(&infos));
     let picks: BTreeSet<&str> = default
@@ -124,7 +122,7 @@ fn main() {
         .collect();
     for f in picks {
         let name = format!("overlay {f}");
-        if let Some(o) = out.take(&name, overlay::read(&schema, map, Some(f), false, &list, &read, &startpos)) {
+        if let Some(o) = out.take(&name, overlay::read(&source, map, Some(f), false)) {
             out.lines(&format!("{name} grid"), &[format!("{:?} {:?} {:?} {:?}", o.campaign, o.grid, o.colw, o.radius)]);
             out.lines(&format!("{name} borders"), &each(&o.borders));
             out.lines(&format!("{name} trade"), &each(&o.trade_routes));
@@ -132,7 +130,7 @@ fn main() {
         }
 
         let name = format!("shroud {f}");
-        if let Some(s) = out.take(&name, shroud::read(&schema, map, Some(f), &list, &read, &startpos)) {
+        if let Some(s) = out.take(&name, shroud::read(&source, map, Some(f))) {
             let head = (&s.campaign, s.width, s.height, s.content, s.padding, s.world);
             out.lines(&format!("{name} size"), &[format!("{head:?}")]);
             out.lines(&format!("{name} pixels"), &each(s.pixels.chunks(s.width.max(1))));

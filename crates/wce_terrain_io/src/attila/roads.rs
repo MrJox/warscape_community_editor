@@ -32,12 +32,12 @@
 use std::collections::HashMap;
 
 use rpfm_lib::files::esf::NodeType;
-use rpfm_lib::schema::Schema;
 use wce_tile::battle_map::context::PlacedMap;
 
-use super::cities::{CELL_RAW_HEIGHT, CELL_RAW_WIDTH, table_rows};
 use super::esf::{self, MAP_DATA, STARTPOS, as_record, child, leaf, leaves, record_in, records_in, records_named, str_of, u32_of};
+use super::hex::HexGrid;
 use super::pathfinding::Pathfinding;
+use super::start::CampaignSource;
 
 /// The road level the older per-region rule draws every road at, at most (a map without a `pathfinding.ppd`).
 pub const START_LEVEL: usize = 1;
@@ -76,16 +76,18 @@ pub struct RoadTables {
 }
 
 impl RoadTables {
-    /// From the db (`list` the paths under a prefix, `read` a path's bytes): `campaign`'s rows of `campaign_map_roads` and the road
+    /// From the db: `campaign`'s rows of `campaign_map_roads` and the road
     /// effect's rows of `building_effects_junction`.
-    pub fn read(schema: &Schema, campaign: &str, list: &dyn Fn(&str) -> Vec<String>, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Self {
-        let mut thresholds: Vec<f64> = table_rows(schema, "campaign_map_roads_tables", list, read)
+    pub fn read(source: &CampaignSource, campaign: &str) -> Self {
+        let mut thresholds: Vec<f64> = source
+            .rows("campaign_map_roads_tables")
             .iter()
             .filter(|r| r.get("campaign").is_some_and(|c| c == campaign))
             .filter_map(|r| r.get("threshold")?.parse().ok())
             .collect();
         thresholds.sort_by(f64::total_cmp);
-        let values = table_rows(schema, "building_effects_junction_tables", list, read)
+        let values = source
+            .rows("building_effects_junction_tables")
             .iter()
             // Attila's `att_effect_building_road`; Thrones' `vik_road_mod` (in the db, given by nothing in vanilla: its roads stay level 0).
             .filter(|r| r.get("effect").is_some_and(|e| e.ends_with("_building_road") || e.ends_with("_road_mod")))
@@ -94,11 +96,13 @@ impl RoadTables {
                 *m.entry(b).or_default() += v;
                 m
             });
-        let superchains: HashMap<String, String> = table_rows(schema, "building_chains_tables", list, read)
+        let superchains: HashMap<String, String> = source
+            .rows("building_chains_tables")
             .into_iter()
             .filter_map(|r| Some((r.get("key")?.clone(), r.get("building_superchain")?.clone())))
             .collect();
-        let chain_levels = table_rows(schema, "building_levels_tables", list, read)
+        let chain_levels = source
+            .rows("building_levels_tables")
             .into_iter()
             .filter_map(|r| {
                 Some((r.get("level_name")?.clone(), (superchains.get(r.get("chain")?)?.clone(), r.get("level")?.parse::<u32>().ok()?)))
@@ -153,11 +157,7 @@ impl Upgrades {
 /// A campaign map's hex cells: their regions and roads.
 #[derive(Clone, Debug, Default)]
 pub struct HexMap {
-    pub w: u32,
-    pub h: u32,
-
-    /// The world's size (x east, y north).
-    pub world: (f64, f64),
+    pub grid: HexGrid,
 
     /// The regions' keys by index.
     pub regions: Vec<String>,
@@ -173,18 +173,7 @@ impl HexMap {
     pub fn read(map_data: &[u8]) -> Result<Self, String> {
         let md = esf::decode(MAP_DATA, map_data)?;
         let rd = esf::regions_data(esf::root(MAP_DATA, &md)?)?;
-        let world = rd
-            .children()
-            .iter()
-            .find_map(|g| {
-                g.iter()
-                    .filter_map(|n| match n {
-                        NodeType::Coord2d(c) => Some((f64::from(*c.x()), f64::from(*c.y()))),
-                        _ => None,
-                    })
-                    .nth(1)
-            })
-            .ok_or("map_data.esf: no world size")?;
+        let grid = HexGrid::read(rd)?;
         let regions = child(rd, "REGIONS_BLOCK")
             .into_iter()
             .flat_map(|b| records_named(b, "REGION_DATA"))
@@ -192,7 +181,6 @@ impl HexMap {
             .collect();
         let hex = esf::hex_map_data(rd).ok_or("map_data.esf: no HEX_MAP_DATA")?;
         let g = hex.children().first().ok_or("map_data.esf: an empty HEX_MAP_DATA")?;
-        let dims: Vec<u32> = g.iter().filter_map(u32_of).take(2).collect();
         let cells = g
             .iter()
             .find_map(|n| match n {
@@ -200,16 +188,16 @@ impl HexMap {
                 _ => None,
             })
             .ok_or("map_data.esf: HEX_MAP_DATA without its cells")?;
-        let [w, h] = dims[..] else { return Err("map_data.esf: HEX_MAP_DATA without its size".to_owned()) };
+        let (w, h) = (grid.w, grid.h);
         if cells.len() != w as usize * h as usize * CELL_BYTES {
             return Err(format!("map_data.esf: {} bytes of hex cells for {w} x {h}", cells.len()));
         }
 
-        Ok(Self { w, h, world, regions, cells })
+        Ok(Self { grid, regions, cells })
     }
 
     fn byte(&self, (c, r): (u32, u32), k: usize) -> u8 {
-        self.cells[(r as usize * self.w as usize + c as usize) * CELL_BYTES + k]
+        self.cells[(r as usize * self.grid.w as usize + c as usize) * CELL_BYTES + k]
     }
 
     /// A cell's region (its index): the low 9 bits of the cell's first u16 (`HEX_MAP_CELL::m_region_area_index`; the high 7 the area).
@@ -220,34 +208,6 @@ impl HexMap {
     /// A cell's road edges (0: no road).
     pub fn road(&self, cell: (u32, u32)) -> u8 {
         self.byte(cell, 5)
-    }
-
-    /// The cell at a world position (x east, y north), as the game finds it (RPFM's `MapScale::cell_at`): raw = world / scale + 4,
-    /// columns 6 raw units apart and rows 8, odd columns half a row up; a hex is wider than its column, so in a column's first third the
-    /// positions beyond its slanted edges belong to the previous column's cells.
-    pub fn cell_at(&self, x: f64, y: f64) -> Option<(u32, u32)> {
-        const RAW_OFFSET: f64 = 4.0;
-        let sx = self.world.0 / (f64::from(self.w.saturating_sub(1)) * CELL_RAW_WIDTH);
-        let sy = self.world.1 / (f64::from(self.h) * CELL_RAW_HEIGHT + CELL_RAW_HEIGHT / 2.0);
-        let (raw_x, raw_y) = (x / sx + RAW_OFFSET, y / sy + RAW_OFFSET);
-        let columns = raw_x / CELL_RAW_WIDTH;
-        let mut column = columns.floor() as i64;
-        let up = if column.rem_euclid(2) == 1 { CELL_RAW_HEIGHT / 2.0 } else { 0.0 };
-        let rows = (raw_y - up) / CELL_RAW_HEIGHT;
-        let mut row = rows.floor() as i64;
-        let into_column = (columns - column as f64) * 3.0;
-        let from_middle = rows - row as f64 - 0.5;
-        if into_column < 1.0 {
-            let odd = column.rem_euclid(2);
-            if into_column <= from_middle * 2.0 {
-                (column, row) = (column - 1, row + odd);
-            } else if into_column <= from_middle * -2.0 {
-                (column, row) = (column - 1, row + odd - 1);
-            }
-        }
-
-        let ok = (0..i64::from(self.w)).contains(&column) && (0..i64::from(self.h)).contains(&row);
-        ok.then_some((column as u32, row as u32))
     }
 }
 
@@ -703,12 +663,10 @@ impl CampaignRoads {
     }
 
     /// The map cell (`w` x `h`, row 0 the north edge) holding a hex cell's centre (RPFM's `world_position`).
-    fn map_cell_of(&self, (c, r): (u32, u32), (w, h): (u32, u32)) -> (i32, i32) {
-        let sx = self.hex.world.0 / (f64::from(self.hex.w.saturating_sub(1)) * CELL_RAW_WIDTH);
-        let sy = self.hex.world.1 / (f64::from(self.hex.h) * CELL_RAW_HEIGHT + CELL_RAW_HEIGHT / 2.0);
-        let x = f64::from(c) * CELL_RAW_WIDTH * sx;
-        let y = f64::from(r) * CELL_RAW_HEIGHT * sy + if c % 2 == 1 { CELL_RAW_HEIGHT / 2.0 * sy } else { 0.0 };
-        ((x / self.hex.world.0 * f64::from(w)).floor() as i32, ((1.0 - y / self.hex.world.1) * f64::from(h)).floor() as i32)
+    fn map_cell_of(&self, cell: (u32, u32), (w, h): (u32, u32)) -> (i32, i32) {
+        let world = self.hex.grid.world;
+        let (x, y) = self.hex.grid.centre(cell);
+        ((x / world.0 * f64::from(w)).floor() as i32, ((1.0 - y / world.1) * f64::from(h)).floor() as i32)
     }
 
     /// The upgrades the game applies at the start, in its order: a map cell (where a hex cell's centre lies) and a group. The roads
@@ -736,8 +694,8 @@ impl CampaignRoads {
     /// per-region rule, for a map without a `pathfinding.ppd`.
     fn region_road_cells(&self, size: (u32, u32)) -> HashMap<MapCell, usize> {
         let mut roads: HashMap<(i32, i32), usize> = HashMap::new();
-        for r in 0..self.hex.h {
-            for c in 0..self.hex.w {
+        for r in 0..self.hex.grid.h {
+            for c in 0..self.hex.grid.w {
                 if self.hex.road((c, r)) != 0 {
                     let level = self.levels.get(usize::from(self.hex.region((c, r)))).copied().unwrap_or(0).min(START_LEVEL);
                     let e = roads.entry(self.map_cell_of((c, r), size)).or_default();
@@ -860,7 +818,7 @@ mod tests {
 
     #[test]
     fn a_cell_on_two_roads_takes_the_later_level() {
-        let hex = HexMap { w: 4, h: 3, world: (18.0, 28.0), regions: vec![], cells: vec![0; 4 * 3 * CELL_BYTES] };
+        let hex = HexMap { grid: HexGrid { w: 4, h: 3, world: (18.0, 28.0) }, regions: vec![], cells: vec![0; 4 * 3 * CELL_BYTES] };
         let road = |level, cells: Vec<(u32, u32)>| StartRoad { value: 0.0, level, cells };
         let roads = CampaignRoads {
             hex,
@@ -901,16 +859,16 @@ mod tests {
 
     #[test]
     fn cells_by_world_position() {
-        let hex = HexMap { w: 4, h: 3, world: (18.0, 28.0), regions: vec![], cells: vec![0; 4 * 3 * CELL_BYTES] };
+        let hex = HexMap { grid: HexGrid { w: 4, h: 3, world: (18.0, 28.0) }, regions: vec![], cells: vec![0; 4 * 3 * CELL_BYTES] };
         // 6 x 8 raw units a cell, the world 18 x 28 raw (3 columns' width past the first, 3.5 rows): a raw unit a world unit. A cell's
         // centre (RPFM's `world_position`: column * 6, row * 8, odd columns 4 up) is in it.
         for (c, r) in [(0u32, 0u32), (1, 0), (1, 1), (2, 2), (3, 2)] {
             let (x, y) = (f64::from(c) * 6.0, f64::from(r) * 8.0 + if c % 2 == 1 { 4.0 } else { 0.0 });
-            assert_eq!(hex.cell_at(x, y), Some((c, r)), "the centre of {c}, {r}");
+            assert_eq!(hex.grid.cell_at(x, y), Some((c, r)), "the centre of {c}, {r}");
         }
 
         // Half a column right of a cell's centre is still in it (a hex is 8 raw units across); beyond the map, none.
-        assert_eq!(hex.cell_at(3.0, 0.0), Some((0, 0)));
-        assert_eq!(hex.cell_at(-5.0, 0.0), None);
+        assert_eq!(hex.grid.cell_at(3.0, 0.0), Some((0, 0)));
+        assert_eq!(hex.grid.cell_at(-5.0, 0.0), None);
     }
 }

@@ -11,9 +11,14 @@
 //! `rom_campaigns` gives `main_attila` its map too, while `main_attila`'s startpos (a loose file of the game's `data`) stays the game's,
 //! on `main_attila_map`.
 
-use rpfm_lib::schema::Schema;
+use std::path::PathBuf;
+use std::sync::Arc;
 
-use super::cities::table_rows;
+use rpfm_lib::schema::Schema;
+use wce_foundation::game::GameProfile;
+use wce_vfs::db::{Row, table_rows};
+use wce_vfs::files::Files;
+
 use super::esf::{self, STARTPOS, child, leaf, str_of};
 
 /// A campaign's start: its key (the db's `campaign`, as `campaign_map_roads` names it) and its startpos.
@@ -23,20 +28,92 @@ pub struct CampaignStart {
     pub startpos: Vec<u8>,
 }
 
-/// The campaigns of `map` (by the db: `list` the paths under a prefix, `read` a path's bytes), in the order they are tried.
-pub fn campaigns_of(schema: &Schema, map: &str, list: &dyn Fn(&str) -> Vec<String>, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<String> {
-    let mut rows: Vec<(bool, i64, String)> = table_rows(schema, "campaigns_tables", list, read)
-        .into_iter()
-        .filter(|r| r.get("map_name").is_some_and(|m| m.eq_ignore_ascii_case(map)))
-        .filter_map(|r| {
-            let grand = r.get("is_grand").is_some_and(|g| g == "true" || g == "1");
-            let order = r.get("campaign_order").and_then(|o| o.parse().ok()).unwrap_or(0);
-            Some((grand, order, r.get("campaign_name")?.clone()))
+/// Where a campaign's files are read from: the packs (a mod's among them), the db's tables with the game's schema, and the game's `data`
+/// folder for the startposes the packs don't have (the game's own campaigns').
+#[derive(Clone)]
+pub struct CampaignSource {
+    pub files: Arc<dyn Files>,
+    pub schema: Schema,
+    install: Option<PathBuf>,
+}
+
+impl CampaignSource {
+    /// Over `files`, the game's, with its rpfm schema and its install folder.
+    ///
+    /// # Errors
+    ///
+    /// The game has no schema, or it does not load.
+    pub fn open(files: Arc<dyn Files>, game: &GameProfile, install: Option<PathBuf>) -> Result<Self, String> {
+        let path = wce_foundation::settings::rpfm_schema_path(game).ok_or("no rpfm schema")?;
+        let schema = Schema::load(&path, None).map_err(|e| e.to_string())?;
+        Ok(Self { files, schema, install })
+    }
+
+    /// A db table's rows by column name.
+    #[must_use]
+    pub fn rows(&self, table: &str) -> Vec<Row> {
+        table_rows(&self.schema, self.files.as_ref(), table)
+    }
+
+    /// A file of a map's folder in `campaign_maps`.
+    ///
+    /// # Errors
+    ///
+    /// The map has none.
+    pub fn map_file(&self, map: &str, file: &str) -> Result<Vec<u8>, String> {
+        self.files.read(&format!("campaign_maps/{map}/{file}")).map_err(|e| format!("{file}: {e}"))
+    }
+
+    /// A startpos's bytes by its path (`campaigns/<key>/startpos.esf`).
+    fn startpos(&self, path: &str) -> Option<Vec<u8>> {
+        self.files.read(path).ok().or_else(|| std::fs::read(self.install.as_ref()?.join("data").join(path)).ok())
+    }
+
+    /// The campaigns of `map` by the db, in the order they are tried.
+    fn campaigns_of(&self, map: &str) -> Vec<String> {
+        let mut rows: Vec<(bool, i64, String)> = self
+            .rows("campaigns_tables")
+            .into_iter()
+            .filter(|r| r.get("map_name").is_some_and(|m| m.eq_ignore_ascii_case(map)))
+            .filter_map(|r| {
+                let grand = r.get("is_grand").is_some_and(|g| g == "true" || g == "1");
+                let order = r.get("campaign_order").and_then(|o| o.parse().ok()).unwrap_or(0);
+                Some((grand, order, r.get("campaign_name")?.clone()))
+            })
+            .collect();
+        rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        rows.dedup_by(|a, b| a.2.eq_ignore_ascii_case(&b.2));
+        rows.into_iter().map(|r| r.2).collect()
+    }
+
+    /// The start of `map`: the first of its campaigns whose startpos is found and names the map.
+    ///
+    /// # Errors
+    ///
+    /// There is none: what was tried.
+    pub fn start(&self, map: &str) -> Result<CampaignStart, String> {
+        let campaigns = self.campaigns_of(map);
+        let mut tried = vec![];
+        for campaign in &campaigns {
+            let path = format!("campaigns/{campaign}/startpos.esf");
+            let Some(bytes) = self.startpos(&path) else {
+                tried.push(format!("{path}: not found"));
+                continue;
+            };
+
+            match named(&bytes) {
+                Some((_, on)) if on.eq_ignore_ascii_case(map) => return Ok(CampaignStart { campaign: campaign.clone(), startpos: bytes }),
+                Some((_, on)) => tried.push(format!("{path}: on {on}")),
+                None => tried.push(format!("{path}: no map named")),
+            }
+        }
+
+        Err(if campaigns.is_empty() {
+            format!("no campaign of {map} in the db")
+        } else {
+            format!("no startpos of {map}: {}", tried.join("; "))
         })
-        .collect();
-    rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-    rows.dedup_by(|a, b| a.2.eq_ignore_ascii_case(&b.2));
-    rows.into_iter().map(|r| r.2).collect()
+    }
 }
 
 /// The campaign key and map name a startpos names (`CAMPAIGN_SETUP`, `CAMPAIGN_MAP_DATA`).
@@ -49,36 +126,4 @@ pub fn named(startpos: &[u8]) -> Option<(String, String)> {
     let campaign = first(child(env, "CAMPAIGN_SETUP")?, 1)?;
     let map = first(esf::at(env, &["CAMPAIGN_MODEL", "CAMPAIGN_MAP_DATA"])?, 3)?;
     Some((campaign, map))
-}
-
-/// The start of `map`: the first of its campaigns (`campaigns_of`) whose startpos `startpos` finds (by its path,
-/// `campaigns/<key>/startpos.esf`) and names the map. The error lists what was tried.
-pub fn find(
-    schema: &Schema,
-    map: &str,
-    list: &dyn Fn(&str) -> Vec<String>,
-    read: &dyn Fn(&str) -> Option<Vec<u8>>,
-    startpos: &dyn Fn(&str) -> Option<Vec<u8>>,
-) -> Result<CampaignStart, String> {
-    let campaigns = campaigns_of(schema, map, list, read);
-    let mut tried = vec![];
-    for campaign in &campaigns {
-        let path = format!("campaigns/{campaign}/startpos.esf");
-        let Some(bytes) = startpos(&path) else {
-            tried.push(format!("{path}: not found"));
-            continue;
-        };
-
-        match named(&bytes) {
-            Some((_, on)) if on.eq_ignore_ascii_case(map) => return Ok(CampaignStart { campaign: campaign.clone(), startpos: bytes }),
-            Some((_, on)) => tried.push(format!("{path}: on {on}")),
-            None => tried.push(format!("{path}: no map named")),
-        }
-    }
-
-    Err(if campaigns.is_empty() {
-        format!("no campaign of {map} in the db")
-    } else {
-        format!("no startpos of {map}: {}", tried.join("; "))
-    })
 }

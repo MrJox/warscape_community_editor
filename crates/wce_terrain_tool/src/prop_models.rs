@@ -26,6 +26,7 @@ use wce_scene::render_scene::{
 };
 use wce_terrain::terry::EntityKind;
 use wce_terrain_editor::MapDocument;
+use wce_terrain_io::attila::start::CampaignSource;
 use wce_tile_editor::tile_document::context::Frame;
 
 /// A campaign's tree list (`trees.campaign_tree_list`).
@@ -136,7 +137,7 @@ impl CampaignTrees {
     /// each farmland area's explored cells, `toggle_tree`: the removable trees whose position is in the cell).
     fn hidden_by(&self, i: u32, farms: &Farms) -> bool {
         self.removable[i as usize]
-            .is_some_and(|(x, z)| farms.roads.hex.cell_at(f64::from(x), f64::from(z)).is_some_and(|c| farms.cells.contains(&c)))
+            .is_some_and(|(x, z)| farms.roads.hex.grid.cell_at(f64::from(x), f64::from(z)).is_some_and(|c| farms.cells.contains(&c)))
     }
 }
 
@@ -572,17 +573,13 @@ impl PropModels {
             let out = cell.clone();
             std::thread::spawn(move || {
                 let cities = (|| {
-                    let files = files?;
-                    let schema = rpfm_lib::schema::Schema::load(&wce_foundation::settings::rpfm_schema_path(game)?, None).ok()?;
-                    let list = |p: &str| files.list(p, "");
-                    let read = |p: &str| files.read(p).ok().map(|b| b.to_vec());
-                    let tables = wce_terrain_io::attila::cities::DisplayTables::read(&schema, &list, &read);
-                    let map_data = files.read(&format!("campaign_maps/{name}/map_data.esf")).ok()?;
-                    let reader = crate::tool::startpos_reader(&files, dir.as_deref());
-                    let start = wce_terrain_io::attila::start::find(&schema, &name, &list, &read, &reader).ok()?;
+                    let source = CampaignSource::open(files?, game, dir).ok()?;
+                    let tables = wce_terrain_io::attila::cities::DisplayTables::read(&source);
+                    let map_data = source.map_file(&name, "map_data.esf").ok()?;
+                    let start = source.start(&name).ok()?;
                     let cities = wce_terrain_io::attila::cities::read(&map_data, &start.startpos, &tables).ok()?;
                     let thrones = game.key == wce_foundation::game::GameProfile::THRONES_OF_BRITANNIA.key;
-                    let flags = flag_colours(&schema, &list, &read, thrones);
+                    let flags = flag_colours(&source, thrones);
                     Some(Arc::new(Settlements { cities, flags }))
                 })();
                 let _ = out.set(cities);
@@ -900,7 +897,7 @@ impl PropModels {
             let (w, h) = (f64::from(frame.map.width), f64::from(frame.map.height));
             let (a, b) = (frame.from_map.apply(0.0, 0.0), frame.from_map.apply(1.0, 0.0));
             // Frame units a model unit: the frame's per world unit times the models' world units a unit (their footprint decal, 0.405).
-            let k = ((b.0 - a.0).hypot(b.1 - a.1) * w / c.world.0 * c.model_scale) as f32;
+            let k = ((b.0 - a.0).hypot(b.1 - a.1) * w / c.grid.world.0 * c.model_scale) as f32;
             let (cx, cy) = frame.cell_of(f64::from(cam.target.x), f64::from(cam.target.z));
             // None where the faction has not explored, each model at its own point, as the trees (RenderDoc, Rome 2's L1: a walled
             // town, a resource's grove and a port's piers under the clouds that the game draws nothing of; its instances there are the
@@ -908,7 +905,7 @@ impl PropModels {
             let hidden = |at: (f64, f64)| self.sight.as_deref().is_some_and(|s| !s.explored(at.0, at.1));
             for (i, slot) in c.slots.iter().enumerate() {
                 let Some(model) = &slot.model else { continue };
-                let (x, y) = (slot.world.0 / c.world.0 * w, (1.0 - slot.world.1 / c.world.1) * h);
+                let (x, y) = (slot.world.0 / c.grid.world.0 * w, (1.0 - slot.world.1 / c.grid.world.1) * h);
                 if (x - cx).hypot(y - cy) > self.radius_cells {
                     continue;
                 }
@@ -944,7 +941,7 @@ impl PropModels {
 
             // The aqueducts of the regions with an aqueduct building, turned clockwise (seen from above) by their rotation, on the ground.
             for (i, aq) in c.aqueducts.iter().enumerate() {
-                let (x, y) = (aq.world.0 / c.world.0 * w, (1.0 - aq.world.1 / c.world.1) * h);
+                let (x, y) = (aq.world.0 / c.grid.world.0 * w, (1.0 - aq.world.1 / c.grid.world.1) * h);
                 if (x - cx).hypot(y - cy) > self.radius_cells || hidden(aq.world) {
                     continue;
                 }
@@ -976,7 +973,7 @@ impl PropModels {
             // RPFM's `coords.rs`; ASSUMPTION: a piece's model has its first edge north).
             for (i, sp) in c.sprawl.iter().enumerate() {
                 let Some(model) = &sp.model else { continue };
-                let (x, y) = (sp.world.0 / c.world.0 * w, (1.0 - sp.world.1 / c.world.1) * h);
+                let (x, y) = (sp.world.0 / c.grid.world.0 * w, (1.0 - sp.world.1 / c.grid.world.1) * h);
                 if (x - cx).hypot(y - cy) > self.radius_cells || hidden(sp.world) {
                     continue;
                 }
@@ -1159,12 +1156,7 @@ struct Settlements {
 /// `CAMPAIGN_BUILDING_RENDER_OBJECT::set_colour` gives it to the whole colour group). Thrones (`thrones`): its primary, secondary,
 /// tertiary and black on the flags (`GpuMesh::flag`) alone, the rest white (capture V2: Gwined's FCFCFC / A91400 / 000000 / 0 on the
 /// flags, the walls white).
-fn flag_colours(
-    schema: &rpfm_lib::schema::Schema,
-    list: &dyn Fn(&str) -> Vec<String>,
-    read: &dyn Fn(&str) -> Option<Vec<u8>>,
-    thrones: bool,
-) -> HashMap<String, FactionColours> {
+fn flag_colours(source: &CampaignSource, thrones: bool) -> HashMap<String, FactionColours> {
     let linear = |hex: Option<&String>| -> [f32; 3] {
         let hex = hex.map_or("", |h| h.trim().trim_start_matches('#'));
         std::array::from_fn(|i| {
@@ -1173,7 +1165,7 @@ fn flag_colours(
         })
     };
     let mut out = HashMap::new();
-    for r in wce_terrain_io::attila::cities::table_rows(schema, "faction_banners_tables", list, read) {
+    for r in source.rows("faction_banners_tables") {
         let Some(key) = r.get("key") else { continue };
         let primary = linear(r.get("primary_hex"));
         let colours = if thrones {

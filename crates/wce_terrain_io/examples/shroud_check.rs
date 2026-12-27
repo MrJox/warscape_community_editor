@@ -12,6 +12,7 @@
 use std::path::PathBuf;
 
 use wce_terrain_io::attila::shroud;
+use wce_terrain_io::attila::start::CampaignSource;
 use wce_vfs::{Config, GameProfile, Vfs};
 
 fn compare(name: &str, ours: &[u8], theirs: &[u8]) {
@@ -45,15 +46,11 @@ fn main() {
     let game = GameProfile::from_env().clone();
     let mut cfg = Config::new(&game_dir, game.clone());
     cfg.mod_packs = Some(vec![]);
-    let vfs = Vfs::mount(&cfg).expect("vfs");
-    let schema =
-        rpfm_lib::schema::Schema::load(&wce_foundation::settings::rpfm_schema_path(&game).expect("an rpfm schema"), None).expect("schema");
-    let list = |p: &str| vfs.list(p, "").iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    let read = |p: &str| vfs.read(p).ok().map(|b| b.to_vec());
-    let startpos = |p: &str| read(p).or_else(|| std::fs::read(game_dir.join("data").join(p)).ok());
+    let vfs = std::sync::Arc::new(Vfs::mount(&cfg).expect("vfs"));
+    let source = CampaignSource::open(vfs.clone(), &game, Some(game_dir.clone())).expect("source");
 
     let t = std::time::Instant::now();
-    let s = shroud::read(&schema, map, Some(faction), &list, &read, &startpos).expect("shroud");
+    let s = shroud::read(&source, map, Some(faction)).expect("shroud");
     println!(
         "campaign {}, faction {}, {} x {} (content {:?}, padding {}, world {:?}, uv offset {:?}), built in {:.2?}",
         s.campaign,
