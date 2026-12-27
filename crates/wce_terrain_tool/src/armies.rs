@@ -615,7 +615,7 @@ impl Armies {
         }
     }
 
-    /// The marks on the ground: the hexes of the selected character or `settlement`, and the one something would be put on.
+    /// The marks on the ground: the hexes of the selected character or town, and the one something would be put on.
     pub fn update(
         &mut self,
         e: &mut Editor,
@@ -623,7 +623,7 @@ impl Armies {
         figures: &StartFigures,
         frame: Option<&Frame>,
         ground: &dyn Fn(f64, f64) -> f32,
-        settlement: &[Cell],
+        town: &crate::towns::Marks,
     ) {
         let marks = (|| {
             let (frame, places) = (frame.filter(|_| self.on)?, figures.places()?);
@@ -634,8 +634,9 @@ impl Armies {
             if let Some(cell) = selected {
                 hexagon(&mut out, &places, frame, ground, cell, SELECTED);
             }
-            for cell in settlement {
-                hexagon(&mut out, &places, frame, ground, *cell, SELECTED);
+            let town = [(&town.selected[..], SELECTED), (&town.planned, FITS), (town.refused.as_slice(), DOES_NOT_FIT)];
+            for (cell, colour) in town.into_iter().flat_map(|(cells, colour)| cells.iter().map(move |c| (*c, colour))) {
+                hexagon(&mut out, &places, frame, ground, cell, colour);
             }
             if let Some((cell, place)) = over {
                 hexagon(&mut out, &places, frame, ground, *cell, if place.is_ok() { FITS } else { DOES_NOT_FIT });

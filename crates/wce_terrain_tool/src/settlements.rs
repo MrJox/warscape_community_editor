@@ -57,6 +57,9 @@ pub struct Settlements {
     mount: Option<u64>,
     pub filters: Filters,
     pub ui: crate::settlements_ui::UiState,
+
+    /// The selected one's town on the map.
+    pub towns: crate::towns::Towns,
 }
 
 /// The settlement of a slot at `cell` or beside one.

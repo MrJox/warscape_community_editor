@@ -18,6 +18,7 @@ use wce_terrain::campaign_start::CampaignTables;
 use wce_terrain_editor::document::MapDocument;
 use wce_terrain_io::attila::characters::{self, Drawn, StartCharacter, StartCharacters, StartForce};
 use wce_terrain_io::attila::cities::Cities;
+use wce_terrain_io::attila::movement::Movement;
 use wce_terrain_io::attila::places::Places;
 use wce_terrain_io::attila::start::CampaignSource;
 use wce_tile_editor::tile_document::context::Frame;
@@ -159,17 +160,17 @@ impl Default for StartFigures {
 struct Base {
     source: CampaignSource,
     campaign: String,
-    catalog: CampaignCatalog,
+    catalog: Arc<CampaignCatalog>,
     cities: Cities,
-    cultures: HashMap<String, String>,
+    cultures: Arc<HashMap<String, String>>,
 
     /// The start of the startpos, and what it drew for the characters of the tables it was made of.
     start: StartCharacters,
-    drawn: HashMap<String, Drawn>,
+    drawn: Arc<HashMap<String, Drawn>>,
     places: Option<Arc<Places>>,
 
     /// The figures made, by what they were wanted as: an edit makes only the ones it changes.
-    figures: Mutex<HashMap<String, Result<Arc<CampaignFigure>, String>>>,
+    figures: Arc<Mutex<HashMap<String, Result<Arc<CampaignFigure>, String>>>>,
 }
 
 /// What a read is for.
@@ -188,12 +189,7 @@ struct Key {
 type Slot<T> = Arc<OnceLock<Option<Arc<T>>>>;
 
 impl Base {
-    fn read(
-        source: CampaignSource,
-        name: &str,
-        tables: Option<&CampaignTables>,
-        movement: Option<Arc<wce_terrain_io::attila::movement::Movement>>,
-    ) -> Option<Self> {
+    fn read(source: CampaignSource, name: &str, tables: Option<&CampaignTables>, movement: Option<Arc<Movement>>) -> Option<Self> {
         let start = source.start(name).ok()?;
         let mut chars = characters::read(&start.startpos).ok()?;
         // The map's own slot cells too: a settlement whose startpos leaves its cells unset still keeps its characters in.
@@ -208,7 +204,34 @@ impl Base {
             .collect();
         let places = movement.map(|m| Arc::new(Places::new(m, &cities)));
         let drawn = tables.zip(places.as_ref()).map(|(t, p)| characters::drawn(t, &chars, p)).unwrap_or_default();
-        Some(Self { campaign: start.campaign, source, catalog, cities, cultures, start: chars, drawn, places, figures: Mutex::default() })
+        Some(Self {
+            campaign: start.campaign,
+            source,
+            catalog: Arc::new(catalog),
+            cities,
+            cultures: Arc::new(cultures),
+            start: chars,
+            drawn: Arc::new(drawn),
+            places,
+            figures: Arc::default(),
+        })
+    }
+
+    /// The same on a changed map: its settlements and hexes; the figures made are kept.
+    fn on_map(&self, cities: Cities, movement: Arc<Movement>) -> Self {
+        let mut start = self.start.clone();
+        start.settlement_cells = cities.slots.iter().map(|s| (u32::from(s.cell.0), u32::from(s.cell.1))).collect();
+        Self {
+            source: self.source.clone(),
+            campaign: self.campaign.clone(),
+            catalog: self.catalog.clone(),
+            cultures: self.cultures.clone(),
+            places: Some(Arc::new(Places::new(movement, &cities))),
+            cities,
+            start,
+            drawn: self.drawn.clone(),
+            figures: self.figures.clone(),
+        }
     }
 
     /// The characters shown: the tables' when the start is edited as tables, else the startpos's; and the rebel armies the campaign's
@@ -387,6 +410,14 @@ impl StartFigures {
     /// The start changed: read again at the next update.
     pub fn forget_start(&mut self) {
         (self.base, self.read, self.loaded) = (None, None, None);
+    }
+
+    /// The map's settlements or hexes changed: the characters are placed again on it, those drawn before staying until they are.
+    pub fn follow_map(&mut self, doc: DocumentId, cities: Cities, movement: Arc<Movement>) {
+        let Some((_, base)) = self.base.as_ref().filter(|(of, _)| *of == doc) else { return };
+        let Some(read) = base.get().cloned().flatten() else { return self.forget_start() };
+        self.base = Some((doc, Arc::new(OnceLock::from(Some(Arc::new(read.on_map(cities, movement)))))));
+        self.read = None;
     }
 
     /// Where armies, navies and agents may start on the map shown, once read.

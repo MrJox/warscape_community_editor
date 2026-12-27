@@ -29,6 +29,7 @@ mod squares;
 mod start_figures;
 mod terry_view;
 mod tool;
+mod towns;
 mod trees;
 mod validate;
 

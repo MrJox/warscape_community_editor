@@ -56,19 +56,26 @@ pub(super) struct Remade {
     id: DocumentId,
     start: CampaignStart,
     tables: CampaignTables,
+    hexes: Option<Arc<wce_terrain::map_hex::MapHex>>,
+
+    /// The settlements and the hexes of the map, when it is another than what was drawn.
+    map: Option<(wce_terrain_io::attila::cities::Cities, Arc<wce_terrain_io::attila::movement::Movement>)>,
 }
 
-/// The startpos of `tables`, as `start`'s.
+/// The startpos of `tables`, as `start`'s, over the map's files made again (`files`; none: the game's).
 pub(crate) fn make_start(
     source: &CampaignSource,
     start: &CampaignStart,
     tables: &CampaignTables,
+    files: Vec<(String, Vec<u8>)>,
     cache: &Path,
 ) -> Result<CampaignStart, String> {
     let t = std::time::Instant::now();
+    let files = Arc::new(files);
+    let source = &source.clone().with_start(Some(Arc::new(CampaignStart { files: files.clone(), ..start.clone() })));
     let startpos = Startpos::read(source, start, cache)?.generate(source, tables)?;
     log::info(format!("terrain: the start of {} made of its tables ({:.1} s)", tables.campaign, t.elapsed().as_secs_f64()));
-    Ok(CampaignStart { campaign: start.campaign.clone(), startpos, modded: start.modded, moved: tables.moved_regions() })
+    Ok(CampaignStart { campaign: start.campaign.clone(), startpos, modded: start.modded, moved: tables.moved_regions(), files })
 }
 
 /// The start of a map whose tables the project has, or its autosave copy; none when it has none. `game`: they are the
@@ -93,7 +100,7 @@ pub(super) fn read_start(i: &OpenInputs, game: bool) -> Result<Option<StartRead>
         return Ok(Some(StartRead { tables, made: Ok(None), from, taken: Taken::Game, roads: None }));
     }
     let taken = if copy.is_some() { Taken::Keep } else { Taken::Project };
-    let made = make_start(&source, &start, &tables, &i.start.cache).map(|m| Some(Arc::new(m)));
+    let made = make_start(&source, &start, &tables, vec![], &i.start.cache).map(|m| Some(Arc::new(m)));
     let roads = campaign_roads(i, made.as_ref().ok().cloned().flatten());
     Ok(Some(StartRead { tables, made, from, taken, roads }))
 }
@@ -171,7 +178,11 @@ impl TerrainTool {
             match made {
                 Ok(r) => {
                     let Some(d) = e.docs.find_as_mut::<MapDocument>(r.id) else { return };
-                    d.put_made(Arc::new(r.start), &r.tables);
+                    d.put_made(Arc::new(r.start), &r.tables, r.hexes);
+                    if let Some((cities, movement)) = r.map {
+                        d.movement = Some(movement.clone());
+                        self.figures.follow_map(r.id, cities, movement);
+                    }
                     if r.id == self.shown {
                         self.props.follow_start();
                         let name = e.docs.find_as::<MapDocument>(r.id).map(|d| map_kind(&d.name).1.to_owned()).unwrap_or_default();
@@ -185,7 +196,7 @@ impl TerrainTool {
         }
 
         let Some(d) = e.docs.find_as::<MapDocument>(self.shown) else { return };
-        let now = (self.shown, d.start_revision());
+        let now = (self.shown, d.start_revision() + d.hexes_revision());
         if self.remake_seen != now {
             self.remake_seen = now;
             self.remake_from = d.view_is_behind().then(std::time::Instant::now);
@@ -196,11 +207,21 @@ impl TerrainTool {
         self.remake_from = None;
         let (Some(tables), Some(files)) = (d.start_tables().cloned(), e.files()) else { return };
         let (id, name) = (self.shown, map_kind(&d.name).1.to_owned());
+        let (map, hexes, other_map) = (d.game_map().cloned(), d.hexes().cloned(), d.hexes_are_behind());
         let (game, dir, cache) = (e.game(), e.settings_ref().game_dir(), layouts_dir(e));
         self.remake = Some(Worker::spawn("campaign start again", move || {
             let source = CampaignSource::open(files, game, dir)?;
-            let start = make_start(&source, &source.start(&name)?, &tables, &cache)?;
-            Ok(Remade { id, start, tables })
+            let files = map.as_ref().zip(hexes.as_ref()).map_or(Ok(vec![]), |(m, h)| m.view_files(h))?;
+            let start = make_start(&source, &source.start(&name)?, &tables, files, &cache)?;
+            let map = if other_map {
+                let source = source.with_start(Some(Arc::new(start.clone())));
+                let data = source.map_file(&name, "map_data.esf")?;
+                let cities = wce_terrain_io::attila::cities::read(&data, &start.startpos, &Default::default())?;
+                Some((cities, Arc::new(wce_terrain_io::attila::movement::Movement::read(&source, &name)?)))
+            } else {
+                None
+            };
+            Ok(Remade { id, start, tables, hexes, map })
         }));
     }
 

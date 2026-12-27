@@ -94,11 +94,19 @@ step on the `start_pos_*` tables; the figures are drawn from the tables, so they
 
 ## Settlements
 
-The Campaign page too (its second list), over the same tables. The settlements there are can be edited; their place and borders can't
-yet (`docs/plans/terrain_finish.md`, Phase 5).
+The Campaign page too (its second list), over the same tables. The settlements there are can be edited and moved; their regions'
+borders can't yet (`docs/plans/terrain_finish.md`, Phase 5).
 
-- **On the map:** click a settlement, or one of its slots, to select it; its slots' hexes are marked. A figure there is picked first.
-  Right click has "Make it the capital".
+- **On the map:** click a settlement, or one of its slots, to select it; the hexes of what the gizmo moves are marked. A figure there
+  is picked first. Right click has "Make it the capital".
+- **Moving:** "Move" in the Inspector says what the gizmo takes: the town, its port or one of its slots (the one that was clicked). It
+  goes from hex to hex, the hexes it would take in green, or its hex in red and the reason in the Inspector. A building needs its hex
+  and the six around it in its region, inland, walkable, with no river and no other slot; a port stands on the shore, two of the six at
+  sea. A town takes its slots along, not its port; a slot without room beside it goes to the nearest place that has it. Sprawl joins
+  them, and a town without a road (a port without a sea route) gets one to the nearest there is. That road is the armies' map's: "Check
+  the map" says where to paint it. Those of the start who stand where a building goes start beside it. TDD's slots all stand in the
+  town itself: only the town and the port move. A landmark placed as a prop (TDD's Edoras) is a thing of the scene, and is moved as
+  one.
 - **Owner:** a faction or nobody. Those of the old owner's who start in it start on the nearest free hexes instead. If it was a
   capital, another settlement of the old owner's becomes it. Nobody's settlement is in ruins: its main building and port become the
   campaign's ruins and the rest go, as in every abandoned settlement of the game's and TDD's starts. Given to a faction, ruins become
@@ -121,8 +129,11 @@ yet (`docs/plans/terrain_finish.md`, Phase 5).
   `provinces`, `province_to_mercenary_set_junctions`, `season_province_effect_bundles` and `wce_texts` (`campaign_provinces`).
 - **Exported,** they are db files and `text/db/!!wce_<campaign>.loc` (`attila::lands`). A moved region is a row of the game's (or the
   mod's) own junctions' file, written whole at its path: the pack must load before the mod whose file it is.
-- **The view** follows a second after the last edit: the startpos is made again in the background, and its buildings and borders are
-  drawn from it. The roads at the start change when the map is opened again.
+- **Where the map is kept:** `raw_data/EmpireDesignData/campaign_maps/<map>/map.hex` in the project (CAIME opens it), written once it
+  is another than the game's. The hexes are read after the start, in the background. An export with a changed map adds the files made
+  from it ([campaign_map_source.md](../formats/campaign_map_source.md)) and its startpos.
+- **The view** follows a second after the last edit: the startpos (and the map's files, when it changed) is made again in the
+  background, and its buildings and borders are drawn from it. The roads at the start change when the map is opened again.
 - **Check the map** tells of buildings an owner can't have or the map has no slot for, owned ruins, abandoned towns, regions without a
   religion, and factions left with no settlement and no army.
 - **Command:** `terrain_settlement` (its usage lists the forms), for scripts.

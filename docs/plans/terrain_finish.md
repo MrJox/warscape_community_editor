@@ -14,16 +14,16 @@ startpos, tables, files, startpos with the same tables and the same view (`start
 works in game (step 5). Phase 4's code is done and checked unattended on both maps (below), not in game yet (with the rest, at the
 end). Phase 5, settlements: steps 1 (controls) and 2 (what the start's tables hold of the settlements) done, and names and provinces
 (taken out of step 6), not in game yet. Its steps 3 to 6 waited for CAIME's authors, who gave their permission on 2026-12-27 ("CAIME"
-below): **step 3 is under way** (`attila::map_source`: `map.hex` read, written and imported; `map_data.esf`, `pathfinding.ppd` and
-`trade_routes.ptd` built from it as the game's own, `map_source_check`). Meanwhile, asked for by the user: the cell brush tells of the big tiles it breaks, names and provinces,
-and the factions at the start (Phase 6), and the props and trees (Phase 6b), all done and checked unattended on both maps, not in game
-yet. An edit now updates only what it touched (Phase 6c: no more "something changed, make it all again"), and the scene and what is
-added to it have the Tile tool's panels (Phase 6d). **Next: the in-game tests, together, with the user**, then Phase 7. TDD's start had
-crashed the load: four armies without a home had a history whose place name had an empty key and no text after it, which the game
-always reads after an empty key. The first `main_attila` one had crashed on an array item without children. rpfm's generator now
-refuses to write either (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from the subculture's name, which
-no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and the AI took landless factions for hordes. The
-generator was then checked against the game's code (the symbolised Linux build): the start date and its season, starting effect
+below): **steps 3 (the map's source, `attila::map_source`, `map_source_check`) and 4 (moving towns, ports and slots) are done**,
+checked unattended on both maps; next are 5 and 6. Meanwhile, asked for by the user: the cell brush tells of the big tiles it breaks,
+names and provinces, and the factions at the start (Phase 6), and the props and trees (Phase 6b), all done and checked unattended on
+both maps, not in game yet. An edit now updates only what it touched (Phase 6c: no more "something changed, make it all again"), and
+the scene and what is added to it have the Tile tool's panels (Phase 6d). **Next: the in-game tests, together, with the user**, then
+Phase 7. TDD's start had crashed the load: four armies without a home had a history whose place name had an empty key and no text after
+it, which the game always reads after an empty key. The first `main_attila` one had crashed on an array item without children. rpfm's
+generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from the subculture's
+name, which no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and the AI took landless factions for hordes.
+The generator was then checked against the game's code (the symbolised Linux build): the start date and its season, starting effect
 bundles, building health, legion names, trade income and tributes, and eight columns that did nothing when edited (GDP, population,
 wealth, ...) are now written as the game does; starting prestige isn't, and the build warns of it. TDD's start was tried in game before
 that, and its pack made again after it. The rpfm side is the branch `startpos_crate` of a worktree (`../rpfm_startpos_crate`):
@@ -246,9 +246,10 @@ Steps, each ending with something that works:
    the start's tables, the names) and **deleting** (all of these, and what still points at it: armies in it, victory conditions,
    missions).
 
-Least certain: `hlp_data.esf` (its nodes' placing) and the exact edge costs of `pathfinding.ppd`. If the first can't be reproduced, the
-game's command makes it, as CA did: RPFM's startpos build already runs the game for it (`process_hlp_spd_data`). Scripts naming a
-deleted region can't be repaired, only listed.
+`hlp_data.esf`: a campaign plays with the copy in its startpos, so a changed one can't be left to the game
+([campaign_map_source.md](../formats/campaign_map_source.md)). Moves keep the game's; steps 5 and 6 make the changed regions' parts of
+it again. If that isn't good enough, the game's command makes it, as CA did: RPFM's startpos build already runs the game for it
+(`process_hlp_spd_data`). Scripts naming a deleted region can't be repaired, only listed.
 
 ### 6. Factions at the start
 

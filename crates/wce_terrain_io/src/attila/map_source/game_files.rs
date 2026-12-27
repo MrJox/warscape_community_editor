@@ -1,8 +1,9 @@
 //! A campaign map as the game has it, opened as its source, and the files of its folder made again for a changed one.
 //!
 //! What a change left alone stays as the game's files have it: the lines of borders and trade routes, and the lookup images' pixels.
-//! `hlp_data.esf` (the AI's ways between regions) comes of the engine's own pathfinder. The game makes it itself when the map's can't be
-//! read, so a changed map gets one that can't.
+//! `hlp_data.esf` (the AI's ways between the regions' areas) stays the game's: moved towns and roads leave the areas as they were.
+
+use std::sync::Arc;
 
 use super::super::borders::decode_pbd;
 use super::super::esf::MAP_DATA;
@@ -17,16 +18,12 @@ use super::{border_lines, import, import_routes, lookup, pathfinding, trade_curv
 const PATHFINDING: &str = "pathfinding.ppd";
 const TRADE_ROUTES: &str = "trade_routes.ptd";
 const BORDERS: &str = "display/borders/borders.pbd";
-const AI_WAYS: &str = "hlp_data.esf";
-
-/// An `hlp_data.esf` that has none of an ESF's first four bytes: the game stops there and makes its own.
-const LEFT_TO_THE_GAME: &[u8] = b"left out: the game makes this file again for a changed map\n";
 
 /// A map of the game (or of a mod) as its files have it.
 pub struct GameMap {
     /// Its folder's name in `campaign_maps`.
     pub name: String,
-    pub hex: MapHex,
+    pub hex: Arc<MapHex>,
     pub theatre: Theatre,
     earlier: Earlier,
     date: u32,
@@ -60,7 +57,7 @@ impl GameMap {
         });
         Ok(Self {
             name: map.to_owned(),
-            hex,
+            hex: Arc::new(hex),
             earlier: contents.earlier(),
             theatre: contents.theatre,
             date: contents.date,
@@ -69,6 +66,12 @@ impl GameMap {
             borders: source.map_file(map, BORDERS)?,
             lookups: lookups.collect::<Result<_, _>>()?,
         })
+    }
+
+    /// Whether all the slots of a region's town stand on its main one's hexes (The Dawnless Days' towns).
+    #[must_use]
+    pub fn is_stacked(&self, region: &str) -> bool {
+        self.earlier.stacked.contains_key(region)
     }
 
     /// What is worked out from a changed map's hexes: its areas, its settlements.
@@ -80,17 +83,45 @@ impl GameMap {
         MapModel::new(hex, self.theatre.max_x, &self.earlier)
     }
 
+    /// The files of a changed map that the editor's view reads, as [`Self::files`]'.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::files`].
+    pub fn view_files(&self, after: &MapHex) -> Result<Vec<(String, Vec<u8>)>, String> {
+        if *after == *self.hex {
+            return Ok(Vec::new());
+        }
+
+        let before = &*self.hex;
+        let (data, (routes, borders)) = rayon::join(
+            || self.model(after)?.build(&self.theatre, self.date),
+            || {
+                rayon::join(
+                    || trade_curves::rebuild(&decode_ptd(&self.routes)?, before, after),
+                    || border_lines::rebuild(&decode_pbd(&self.borders)?, before, after),
+                )
+            },
+        );
+        let out = vec![(MAP_DATA, data?), (TRADE_ROUTES, routes?.encode()), (BORDERS, borders?.encode())];
+        Ok(out.into_iter().map(|(path, bytes)| (self.path(path), bytes)).collect())
+    }
+
+    fn path(&self, file: &str) -> String {
+        format!("campaign_maps/{}/{file}", self.name)
+    }
+
     /// The files of a changed map by their paths in the packs; none for the map as it was.
     ///
     /// # Errors
     ///
     /// The map can't be built: the reason, as a mapper can mend it.
     pub fn files(&self, after: &MapHex) -> Result<Vec<(String, Vec<u8>)>, String> {
-        if *after == self.hex {
+        if *after == *self.hex {
             return Ok(Vec::new());
         }
 
-        let before = &self.hex;
+        let before = &*self.hex;
         let ((data, ways), (routes, (borders, lookups))) = rayon::join(
             || rayon::join(|| self.model(after)?.build(&self.theatre, self.date), || pathfinding::build(after, &self.costs)),
             || {
@@ -114,12 +145,11 @@ impl GameMap {
         let mut out = vec![
             (MAP_DATA.to_owned(), data?),
             (PATHFINDING.to_owned(), ways?),
-            (AI_WAYS.to_owned(), LEFT_TO_THE_GAME.to_vec()),
             (TRADE_ROUTES.to_owned(), routes?.encode()),
             (BORDERS.to_owned(), borders?.encode()),
         ];
         out.extend(lookups?);
-        out.iter_mut().for_each(|(path, _)| *path = format!("campaign_maps/{}/{path}", self.name));
+        out.iter_mut().for_each(|(path, _)| *path = self.path(path));
         Ok(out)
     }
 }

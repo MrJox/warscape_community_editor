@@ -7,6 +7,7 @@
 //! - [`trade_curves`]: `trade_routes.ptd`, the trade routes' lines;
 //! - [`border_lines`]: `borders.pbd`, the lines the borders are drawn along; [`lookup`]: the images that say which region is where;
 //! - [`import`] and [`import_routes`]: a `map.hex` from the game's files, for the maps whose source was not released;
+//! - [`edits`]: a town, its slots or its port moved, and regions' borders;
 //! - [`game_files`]: all of it together, a game's map opened as its source and a changed one's files.
 //!
 //! Ported from CAIME, the Campaign Map Toolkit (see THIRD_PARTY.md), with its authors' permission: each file names what it comes from.
@@ -14,17 +15,18 @@
 pub mod areas;
 pub mod border_lines;
 pub mod connectivity;
+pub mod edits;
 pub mod game_files;
-pub mod grid;
 pub mod ground;
 pub mod import;
 pub mod import_routes;
 pub mod lookup;
 pub mod map_data;
-pub mod map_hex;
 pub mod movement_costs;
 pub mod pathfinding;
 pub mod road_segments;
 pub mod settlements;
 pub mod trade_curves;
 pub mod trade_network;
+
+pub use wce_terrain::{hex_grid as grid, map_hex};

@@ -82,6 +82,16 @@ impl Places {
         }
     }
 
+    /// These with a region's town on `cells` instead, the main one's first.
+    #[must_use]
+    pub fn with_town(&self, region: &str, cells: &[Cell]) -> Self {
+        let mut out = self.clone();
+        out.slots.retain(|_, r| r != region);
+        out.slots.extend(cells.iter().map(|c| (*c, region.to_owned())));
+        out.main.extend(cells.first().map(|c| (region.to_owned(), *c)));
+        out
+    }
+
     #[must_use]
     pub fn grid(&self) -> &HexGrid {
         &self.movement.hexes().grid

@@ -172,7 +172,9 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
         kit_file(kit_roots, "terrain/tiles/battle/tile_upgrades.xml", e.files().as_deref(), "terrain/tiles/battle/tile_upgrades.xml");
     let profile = e.game();
     let packs = e.files();
-    let start = d.own_start().cloned();
+    // A campaign map that was edited moves its towns in the startpos too.
+    let land = d.game_map().cloned().zip(d.own_hexes().cloned());
+    let start = d.own_start().or(d.start_tables().filter(|_| land.is_some())).cloned();
     let forest = d.own_forest();
     let (install, layouts) = (e.settings_ref().game_dir(), crate::tool::layouts_dir(e));
     let (metres, cells_wide) = (d.placed.lf_height, d.placed.width);
@@ -210,8 +212,10 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
                     }
                     if let Some((tables, path)) = start.as_ref().zip(startpos.clone()) {
                         let source = CampaignSource::open(packs.clone().ok_or("no game files")?, profile, install)?;
-                        let made = crate::tool::make_start(&source, &source.start(bare)?, tables, &layouts)?;
+                        let files = land.as_ref().map_or(Ok(vec![]), |(game, hexes)| game.files(hexes))?;
+                        let made = crate::tool::make_start(&source, &source.start(bare)?, tables, files.clone(), &layouts)?;
                         elsewhere.push((path, made.startpos));
+                        elsewhere.extend(files);
                         elsewhere.extend(wce_terrain_io::attila::lands::pack_files(&source, tables)?);
                     }
 

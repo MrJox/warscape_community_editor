@@ -100,6 +100,9 @@ pub struct MapDocument {
     /// A campaign map's trees, beside those of its model (`crate::forest`).
     pub(crate) forest: crate::forest::ForestState,
 
+    /// A campaign map's hexes (`crate::hexes`).
+    pub(crate) hexes: crate::hexes::HexState,
+
     /// How far the land has been moved under them since they were read, as far as it is known (made on a worker).
     pub forest_lift: Option<Arc<wce_terrain_io::attila::campaign_heights::TreeLift>>,
 
@@ -282,6 +285,7 @@ impl MapDocument {
             roads_at_start: true,
             start: Default::default(),
             forest: Default::default(),
+            hexes: Default::default(),
             forest_lift: None,
             moved_trees: vec![],
             restored_from: None,
@@ -327,6 +331,7 @@ impl MapDocument {
 
         self.autosave_start(dir)?;
         self.autosave_forest(dir)?;
+        self.autosave_hexes(dir)?;
         std::fs::create_dir_all(&map).map_err(|e| format!("{}: {e}", map.display()))?;
         std::fs::write(dir.join(AUTOSAVE_REFS), refs).map_err(|e| format!("{}: {e}", dir.join(AUTOSAVE_REFS).display()))
     }
@@ -664,7 +669,7 @@ impl Document for MapDocument {
         let dir = if target.path.as_os_str().is_empty() { self.save_dir.as_ref().ok_or("no save destination")? } else { &target.path };
         let changed = self.io_changes.lock().map_err(|e| e.to_string())?.reason(dir)?;
         if changed.is_none() && self.is_save_dir(dir)? {
-            return Ok(self.start_changed()?.or(self.forest_changed()?));
+            return Ok(self.start_changed()?.or(self.forest_changed()?).or(self.hexes_changed()?));
         }
         Ok(changed)
     }
@@ -1277,6 +1282,7 @@ impl MapDocument {
         // The start's tables have a folder of their own: a copy of the map elsewhere goes without them.
         let start = if owned { self.save_start(overwrite)? } else { 0 };
         let trees = owned && self.save_forest(overwrite)?;
+        let hexes = owned && self.save_hexes(overwrite)?;
         // Preflight rejection leaves active/history/dirty state untouched. A successful save publishes a completed stroke only.
         self.normal_source_bytes.lock().map_err(|e| e.to_string())?.extend(normal_sources);
         let model = self.model().ok_or("no map model")?;
@@ -1347,6 +1353,11 @@ impl MapDocument {
             message += "; its trees written";
         } else if !owned && self.own_forest().is_some() {
             message += "; without the map's trees (they are the project's)";
+        }
+        if hexes {
+            message += "; its regions and towns written";
+        } else if !owned && self.own_hexes().is_some() {
+            message += "; without its regions and towns (they are the project's)";
         }
         self.message = Some(message);
         Ok(())

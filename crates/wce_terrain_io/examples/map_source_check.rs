@@ -15,6 +15,7 @@
 
 use std::time::Instant;
 
+use rayon::prelude::*;
 use rpfm_lib::files::esf::{ESF, NodeType};
 use rpfm_lib::files::{Decodeable, Encodeable};
 use wce_terrain_io::attila::borders::{Pbd, decode_pbd};
@@ -60,6 +61,7 @@ fn main() {
             let m = MapHex::read(&read(&a[1])).expect("map.hex");
             ok = compare(&m, &read(&a[2]));
         }
+        "moves" => ok = moves(&MapHex::read(&read(&a[1])).expect("map.hex")),
         "ppd" => ok = compare_ppd(&MapHex::read(&read(&a[1])).expect("map.hex"), &read(&a[2]), &costs(&a[3], &a[4])),
         "ptd" => {
             let bytes = read(&a[2]);
@@ -436,7 +438,7 @@ fn compare_files(game: &str, campaign: &str, map: &str) -> bool {
     println!("borders with nothing changed: the same {ok}");
     ok &= backwards == 0 && m.files(&m.hex).expect("files").is_empty();
 
-    let mut after = m.hex.clone();
+    let mut after = MapHex::clone(&m.hex);
     let grid = Grid { width: after.width, height: after.height };
     let plain = |h: usize| after.cells[h].is_plain_land() && after.cells[h].slot().is_none() && !after.cells[h].is_sprawl();
     let (h, to) = (0..after.cells.len())
@@ -460,4 +462,54 @@ fn compare_files(game: &str, campaign: &str, map: &str) -> bool {
     ok &= Contents::read(at("map_data.esf")).expect("map_data.esf").hexes[h].region == to.expect("region") as usize;
     ok &= Pathfinding::read(at("pathfinding.ppd")).is_ok() && decode_ptd(at("trade_routes.ptd")).is_ok_and(|p| p.crc_ok);
     ok && decode_pbd(at("borders.pbd")).is_ok_and(|p| p.crc_ok)
+}
+
+/// Every town, port and slot of a map moved to places around it where it says it fits: what is refused all the same, and why.
+fn moves(m: &MapHex) -> bool {
+    use wce_terrain_io::attila::map_source::edits::{Part, handle, move_part, town};
+    const NEAR: [(i64, i64); 6] = [(3, 1), (-4, 2), (6, -5), (-8, -7), (12, 3), (0, 15)];
+    let names: Vec<String> = m.land_regions.clone();
+    let results: Vec<(String, String)> = names
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(i, name)| {
+            let t = town(m, i as u32);
+            let parts = t.iter().flat_map(|t| [Part::Town, Part::Port].into_iter().chain((0..t.slots.len() - 1).map(Part::Slot)));
+            let mut out = vec![];
+            for part in parts.collect::<Vec<_>>() {
+                let Some(at) = t.as_ref().and_then(|t| handle(t, part)) else { continue };
+                for (dc, dr) in NEAR {
+                    let (w, h) = (i64::from(m.width), i64::from(m.height));
+                    let (c, r) = (at as i64 % w + dc, at as i64 / w + dr);
+                    if c < 0 || r < 0 || c >= w || r >= h {
+                        continue;
+                    }
+                    let to = (r * w + c) as usize;
+                    let mut after = m.clone();
+                    let said = match move_part(&mut after, name, part, to, false) {
+                        Ok(said) => {
+                            let there = town(&after, i as u32).and_then(|t| handle(&t, part)) == Some(to);
+                            if there { said.unwrap_or_else(|| "moved".to_owned()) } else { "MOVED ELSEWHERE".to_owned() }
+                        }
+                        Err(why) => why,
+                    };
+                    let kind = match part {
+                        Part::Slot(_) => "slot".to_owned(),
+                        p => format!("{p:?}").to_lowercase(),
+                    };
+                    out.push((
+                        format!("{kind}: {}", said.replace(|c: char| c.is_ascii_digit(), "n")),
+                        format!("{name} {part:?} to {c}, {r}"),
+                    ));
+                }
+            }
+            out
+        })
+        .collect();
+    let mut by: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    results.into_iter().for_each(|(k, v)| by.entry(k).or_default().push(v));
+    for (k, v) in &by {
+        println!("{:5} {k} ({})", v.len(), v[0]);
+    }
+    !by.keys().any(|k| k.contains("ELSEWHERE"))
 }
