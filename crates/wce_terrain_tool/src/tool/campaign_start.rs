@@ -142,6 +142,7 @@ impl TerrainTool {
     fn show_start(&mut self, e: &mut Editor, id: DocumentId) {
         self.props.forget_start();
         self.figures.forget_start();
+        self.armies.stop();
         if let Some(name) = e.docs.find_as::<MapDocument>(id).map(|d| map_kind(&d.name).1.to_owned()) {
             let faction = self.lines.faction.clone();
             self.lines.start(e, id, &name, faction);

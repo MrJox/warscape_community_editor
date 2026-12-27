@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod armies;
 mod campaign;
 mod edit;
 mod probe;
@@ -17,4 +18,5 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     probe::register(c);
     edit::register(c);
     campaign::register(c);
+    armies::register(c);
 }

@@ -16,8 +16,12 @@ use std::collections::HashMap;
 
 use rpfm_lib::files::esf::{NodeType, RecordNode};
 
+use wce_terrain::campaign_characters::{ForceKind, Place, TableCharacter};
+use wce_terrain::campaign_start::CampaignTables;
+
 use super::cities::startpos_slot_cells;
 use super::esf::{self, STARTPOS, as_record, child, faction_key, record_in, records_named, str_of, u32_of};
+use super::places::Places;
 
 /// A character of the start.
 #[derive(Clone, Debug, PartialEq)]
@@ -120,6 +124,101 @@ pub fn read(startpos: &[u8]) -> Result<StartCharacters, String> {
         }
     }
     Ok(out)
+}
+
+/// What a startpos drew for a character of the tables it was made of.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Drawn {
+    faction: String,
+    art_set: String,
+    emblem: String,
+}
+
+/// The facing of the characters at a campaign's start: south.
+const FACING: f32 = std::f32::consts::PI;
+
+/// Where a character of the tables stands (none: off the map).
+fn table_cell(c: &TableCharacter, settlements: &HashMap<String, (String, String)>, places: &Places) -> Option<(u32, u32)> {
+    match &c.place {
+        Place::Cell(cell) => Some(*cell),
+        Place::Settlement(s) => places.settlement_cell(&settlements.get(s)?.0),
+        Place::OffMap => None,
+    }
+}
+
+/// What `made`, the startpos of `tables`, drew for each of their characters, by its id: the one of its faction and kind on its cell.
+#[must_use]
+pub fn drawn(tables: &CampaignTables, made: &StartCharacters, places: &Places) -> HashMap<String, Drawn> {
+    let factions: HashMap<String, String> = tables.factions().into_iter().collect();
+    let settlements = tables.settlements();
+    let mut there: HashMap<(&str, &str, (u32, u32), bool), Vec<&StartCharacter>> = HashMap::new();
+    for c in made.characters.iter().rev() {
+        there.entry((&c.faction, &c.kind, c.cell, c.force.is_some())).or_default().push(c);
+    }
+
+    let characters = tables.characters();
+    let mut out = HashMap::new();
+    for c in characters.iter().filter(|c| c.alive) {
+        let (Some(faction), Some(cell)) = (factions.get(&c.faction), table_cell(c, &settlements, places)) else { continue };
+        let Some(m) = there.get_mut(&(faction.as_str(), c.kind.as_str(), cell, c.force.is_some())).and_then(Vec::pop) else { continue };
+        let emblem = made.force_of(m).map(|f| f.emblem.clone()).unwrap_or_default();
+        out.insert(c.id.clone(), Drawn { faction: faction.clone(), art_set: m.art_set.clone(), emblem });
+    }
+    out
+}
+
+/// The characters and forces of the tables, as the startpos made of them would have them, with what one drew before for the ones it had.
+/// `cultures`: a faction's culture and subculture.
+#[must_use]
+pub fn of_tables(
+    tables: &CampaignTables,
+    places: &Places,
+    drawn: &HashMap<String, Drawn>,
+    cultures: &dyn Fn(&str) -> (String, String),
+) -> StartCharacters {
+    let factions: HashMap<String, String> = tables.factions().into_iter().collect();
+    let settlements = tables.settlements();
+    let mut out = StartCharacters::default();
+    for c in tables.characters().into_iter().filter(|c| c.alive && !c.in_pool) {
+        let (Some(faction), Some(cell), Ok(id)) = (factions.get(&c.faction), table_cell(&c, &settlements, places), c.id.parse::<u32>())
+        else {
+            continue;
+        };
+        let before = drawn.get(&c.id).filter(|d| d.faction == *faction);
+        // The game gives a new army an emblem of its faction's: here, one of another army of it.
+        let emblem = before
+            .map(|d| &d.emblem)
+            .filter(|e| !e.is_empty())
+            .or_else(|| drawn.values().filter(|d| d.faction == *faction && !d.emblem.is_empty()).map(|d| &d.emblem).min());
+        if let Some(kind) = c.force {
+            let force = StartForce {
+                id,
+                faction: faction.clone(),
+                commander: id,
+                navy: kind == ForceKind::Navy,
+                residence: None,
+                units: c.units.iter().map(|u| u.key.clone()).collect(),
+                emblem: emblem.cloned().unwrap_or_default(),
+            };
+            out.forces.insert(id, force);
+        }
+
+        let (culture, subculture) = cultures(faction);
+        out.characters.push(StartCharacter {
+            id,
+            faction: faction.clone(),
+            kind: c.kind,
+            art_set: if c.art_set.is_empty() { before.map(|d| d.art_set.clone()).unwrap_or_default() } else { c.art_set },
+            culture,
+            subculture,
+            world: places.grid().centre(cell),
+            cell,
+            facing: FACING,
+            force: c.force.map(|_| id),
+            leader: c.leader,
+        });
+    }
+    out
 }
 
 fn f32_of(n: &NodeType) -> Option<f32> {

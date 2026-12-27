@@ -4,7 +4,10 @@ Goal: the campaign map in the Terrain tool shows a campaign's start position as 
 the settlements) and edits it by clicking on them: move, owner, an army's units, a settlement's buildings. Attila and TDD first
 (Thrones' start is drawn too); Rome 2 later (its startpos layout differs).
 
-**Scope now (user, 2026-11-21, later): read and draw only, no edits.** The start's armies, agents, navies, settlements and
+**Editing is done elsewhere now:** [terrain_finish.md](terrain_finish.md), phases 3 (tables) and 4 (armies), replaces phases 3 to 6
+here.
+
+**Scope then (user, 2026-11-21, later): read and draw only, no edits.** The start's armies, agents, navies, settlements and
 animated props are read and drawn as the game shows them; editing (phases 3 to 6 and the open questions below) is decided later.
 The start is read from the campaign's compiled startpos, as the settlements already are (what the game loads).
 

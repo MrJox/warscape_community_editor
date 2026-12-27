@@ -196,6 +196,20 @@ impl HexMap {
         Ok(Self { grid, regions, cells })
     }
 
+    /// A map of these regions, `region` a cell's.
+    #[cfg(test)]
+    pub(super) fn of_regions(grid: HexGrid, regions: Vec<String>, region: impl Fn((u32, u32)) -> u16) -> Self {
+        let cells = (0..grid.h)
+            .flat_map(|r| (0..grid.w).map(move |c| (c, r)))
+            .flat_map(|cell| {
+                let mut bytes = [0; CELL_BYTES];
+                bytes[..2].copy_from_slice(&region(cell).to_le_bytes());
+                bytes
+            })
+            .collect();
+        Self { grid, regions, cells }
+    }
+
     fn byte(&self, (c, r): (u32, u32), k: usize) -> u8 {
         self.cells[(r as usize * self.grid.w as usize + c as usize) * CELL_BYTES + k]
     }
