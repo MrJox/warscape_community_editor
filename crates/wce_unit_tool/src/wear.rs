@@ -180,11 +180,16 @@ impl UnitTool {
     /// Files of the loose folders changed: the models, pictures and lists made of them are made again.
     pub(super) fn forget_files(&mut self, e: &mut Editor, paths: &[String]) {
         self.forget_clips(e, paths);
+        for card in paths.iter().filter(|p| p.starts_with("ui/units/icons/")) {
+            wce_editor::unit_cards::Cards::forget(&mut e.images, card);
+        }
+
         let ours: Vec<&String> = paths.iter().filter(|p| p.starts_with("variantmeshes/")).collect();
         if ours.is_empty() {
             return;
         }
 
+        self.card_files_changed();
         for path in &ours {
             self.geometry.remove(*path);
             for name in [path.as_str(), path.trim_end_matches(".dds")] {
@@ -192,6 +197,7 @@ impl UnitTool {
             }
         }
 
+        self.relink(e, &ours);
         self.pics.files_changed();
         self.listings = None;
         self.problems_for = None;

@@ -196,9 +196,18 @@ impl Animation {
     }
 
     /// Gives the bones without a track their pose in `skeleton` (`animations/skeletons/<name>.anim`, whose first frame is the bind pose),
-    /// by name.
+    /// by name. A skeleton that goes on after the clip's own bones (`rome_man`: the soldiers' `rome_man_game`, then a face) gives it the
+    /// rest of them, in that pose.
     pub fn on_skeleton(&mut self, skeleton: &Animation) {
         let Some(rest) = skeleton.frames.first() else { return };
+        let own = self.bones.len();
+        if own < rest.len() && skeleton.bones.starts_with(&self.bones) && skeleton.parents.starts_with(&self.parents) {
+            self.bones.extend_from_slice(&skeleton.bones[own..]);
+            self.parents.extend_from_slice(&skeleton.parents[own..]);
+            self.tracked.resize(rest.len(), (false, false));
+            self.frames.iter_mut().for_each(|f| f.extend_from_slice(&rest[own..]));
+        }
+
         let of: Vec<Option<BoneLocal>> =
             self.bones.iter().map(|b| skeleton.bones.iter().position(|n| n == b).and_then(|i| rest.get(i)).copied()).collect();
         for frame in &mut self.frames {
@@ -472,6 +481,14 @@ mod tests {
         clip.on_skeleton(&skeleton);
         assert_eq!(clip.frames[1][0].0, [7.0, 8.0, 9.0], "the translation comes from the skeleton");
         assert_eq!(clip.frames[0][0].1, [0.0, 0.0, 0.0, 1.0], "the rotation is the clip's");
+
+        // A longer skeleton: a jaw after the clip's bone.
+        skeleton.bones.push("jaw".to_owned());
+        skeleton.parents.push(0);
+        skeleton.frames[0].push(([1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0]));
+        clip.on_skeleton(&skeleton);
+        assert_eq!((clip.bones.len(), clip.parents.clone(), clip.sample(5.0).len()), (2, vec![-1, 0], 2));
+        assert_eq!(clip.frames[1][1].0, [1.0, 2.0, 3.0]);
     }
 
     /// One bone, two frames, as version 4 stores them.

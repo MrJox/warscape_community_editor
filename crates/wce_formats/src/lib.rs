@@ -21,6 +21,7 @@ pub mod models_naval;
 pub mod old_lists;
 pub mod pixel_font;
 pub mod png_file;
+pub mod portrait_settings;
 pub mod rigid_model;
 pub mod text_encoding;
 pub mod texture_convert;

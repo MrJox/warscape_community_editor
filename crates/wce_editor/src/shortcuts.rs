@@ -30,7 +30,10 @@ const KEYS: std::ops::Range<i32> = 512..632;
 /// and right buttons, which pick and orbit.
 const MOUSE_KEYS: [(i32, i32); 3] = [(gui::KEY_MOUSE_MIDDLE, 2), (gui::KEY_MOUSE_X1, 3), (gui::KEY_MOUSE_X2, 4)];
 
-/// How far a mouse button may move between its press and its release to be a click (a shortcut), not a drag (pixels).
+/// The side buttons' numbers start here.
+const FIRST_SIDE_BUTTON: i32 = 3;
+
+/// How far the middle mouse button may move between its press and its release to be a click (a shortcut), not a drag (pixels).
 const CLICK_SLOP: f32 = 4.0;
 
 /// The mouse button a key is (`MOUSE_KEYS`).
@@ -38,8 +41,21 @@ pub fn mouse_button(key: i32) -> Option<i32> {
     MOUSE_KEYS.iter().find(|(k, _)| *k == key).map(|(_, b)| *b)
 }
 
-/// Whether a mouse button was clicked this frame: released where it was pressed (a drag, the middle button's pan, is not a click).
+/// Presses a key or lets it go, as the keyboard or the mouse would (the `key` command).
+pub(crate) fn send(key: i32, down: bool) {
+    match mouse_button(key) {
+        Some(b) => gui::add_mouse_button_event(b, down),
+        None => gui::add_key_event(key, down),
+    }
+}
+
+/// Whether a mouse button was clicked this frame: the side buttons when they go down, as in a browser (they drag nothing, and a hand moves the
+/// mouse as it presses them); the middle one released where it was pressed (a drag, its pan, is not a click).
 fn mouse_clicked(button: i32) -> bool {
+    if button >= FIRST_SIDE_BUTTON {
+        return gui::is_mouse_clicked(button);
+    }
+
     let i = button as usize;
     gui::is_mouse_released(button) && gui::io().MouseDragMaxDistanceSqr.get(i).is_some_and(|&d| d <= CLICK_SLOP * CLICK_SLOP)
 }

@@ -240,9 +240,13 @@ pub(crate) fn draw(e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
 
     gui::set_cursor_screen_pos(gui::v2(origin.x + size.x - e.viewport.chips_width - 8.0, origin.y + e.viewport.chips_top));
     gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
+    let gizmo = e.with_active_tool(|t, _| t.uses_gizmo()).unwrap_or(true);
     if gui::begin_pill("##viewchips") {
-        draw_snap_chip(e);
-        gui::same_line_touching();
+        if gizmo {
+            draw_snap_chip(e);
+            gui::same_line_touching();
+        }
+
         draw_camera_chip(e);
     }
 
@@ -254,10 +258,10 @@ pub(crate) fn draw(e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
 
 /// The viewport's mode strip, a vertical pill at the image's left edge (`origin`, `size`), under the tool's chips there: what the left
 /// mouse does (Select / Move / Rotate / Scale, 1 to 4), the gizmo's coordinates (Global / Local, L), then the tool's own modes
-/// (`Tool::viewport_modes`).
+/// (`Tool::viewport_modes`). A tool with nothing to move has none (`Tool::uses_gizmo`).
 pub(crate) fn draw_mode_strip(e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
     const TOP: f32 = 100.0;
-    if size.y < TOP + 160.0 {
+    if size.y < TOP + 160.0 || !e.with_active_tool(|t, _| t.uses_gizmo()).unwrap_or(true) {
         return;
     }
 

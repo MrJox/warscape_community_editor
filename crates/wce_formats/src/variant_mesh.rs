@@ -393,7 +393,7 @@ impl VariantMeshFile {
 /// The structural edits an editor makes to a definition. Each returns the new document, as [`XmlDoc`]'s structural edits do (the elements are
 /// numbered again), with the new element's index; what the file already holds is left as it was.
 pub mod edit {
-    use crate::xml_doc::{XmlDoc, XmlError};
+    use crate::xml_doc::{XmlDoc, XmlError, encode_entities};
 
     fn child(doc: &XmlDoc, parent: usize, name: &str, attrs: &[(&str, &str)]) -> Result<(XmlDoc, usize), XmlError> {
         let (mut doc, element) = doc.with_child(parent, name)?;
@@ -438,6 +438,25 @@ pub mod edit {
     /// Returns why the document can't take it.
     pub fn add_tint(doc: &XmlDoc, mesh: usize) -> Result<(XmlDoc, usize), XmlError> {
         child(doc, mesh, "TINT", &[("red", "1.0"), ("green", "1.0"), ("blue", "1.0"), ("random_range", "0.0")])
+    }
+
+    /// A `META_DATA` of a word, the last child of a `VARIANT_MESH`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the document can't take it.
+    pub fn add_meta_data(doc: &XmlDoc, mesh: usize, word: &str) -> Result<(XmlDoc, usize), XmlError> {
+        let word = String::from_utf8_lossy(&encode_entities(word.as_bytes(), b'"')).into_owned();
+        doc.with_child_text(mesh, format!("<META_DATA>{word}</META_DATA>").as_bytes())
+    }
+
+    /// The word of a `META_DATA`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the document can't take it.
+    pub fn set_meta_data(doc: &XmlDoc, meta_data: usize, word: &str) -> Result<XmlDoc, XmlError> {
+        doc.with_inner_text(meta_data, &encode_entities(word.as_bytes(), b'"'))
     }
 }
 
@@ -576,6 +595,17 @@ mod tests {
         let tree = VariantMeshFile::from_doc(doc, false).expect("a tree");
         let Some(Node::Mesh(m)) = tree.node(&[0, 0]) else { panic!("a mesh") };
         assert_eq!((m.tints.len(), m.tints[1].element, m.tints[1].red), (2, tint, 1.0));
+    }
+
+    #[test]
+    fn meta_data_is_added_and_changed_in_its_place() {
+        let f = VariantMeshFile::parse(FILE.as_bytes().to_vec()).expect("parses");
+        let Alternative::Mesh(m) = &f.root.slots[0].alternatives[0] else { panic!("a mesh") };
+        let changed = edit::set_meta_data(&f.doc, m.meta_elements[0], "a & b").expect("changes");
+        assert_eq!(changed.save(), FILE.replace("female", "a &amp; b").as_bytes());
+        let (added, _) = edit::add_meta_data(&f.doc, f.root.element, "female").expect("adds");
+        let tree = VariantMeshFile::from_doc(added, false).expect("a tree");
+        assert_eq!((tree.root.meta_data, tree.root.slots), (vec!["female".to_owned()], f.root.slots));
     }
 
     #[test]

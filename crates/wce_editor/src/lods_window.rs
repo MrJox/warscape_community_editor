@@ -51,9 +51,17 @@ struct Original {
     loose: bool,
 }
 
+/// What the active tool had selected when the window last looked, and its models.
+struct Followed {
+    selection: u64,
+    version: u64,
+    models: Vec<String>,
+}
+
 pub(crate) struct LodsWindow {
     open: bool,
     focus: bool,
+    followed: Option<Followed>,
 
     /// The models to choose from (a building's pieces), and the one shown.
     paths: Vec<String>,
@@ -77,6 +85,7 @@ impl Default for LodsWindow {
         Self {
             open: false,
             focus: false,
+            followed: None,
             paths: vec![],
             current: 0,
             loaded: None,
@@ -162,6 +171,17 @@ fn rows(model: &RigidModel, kind: Kind) -> Vec<Row> {
     wce_lod::wanted(model, kind).into_iter().enumerate().map(row).collect()
 }
 
+/// The models among paths, each once, as the game's files name them.
+fn models_of(paths: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    paths.iter().map(|p| normalize(p)).filter(|p| p.ends_with(".rigid_model_v2") && seen.insert(p.clone())).collect()
+}
+
+/// Whether two lists without doubles have the same models, in whatever order.
+fn same_models(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().collect::<std::collections::HashSet<_>>() == b.iter().collect()
+}
+
 fn file_name(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
     name.strip_suffix(".rigid_model_v2").unwrap_or(name)
@@ -174,9 +194,7 @@ fn thousands(n: usize) -> String {
 impl Editor {
     /// Opens the LODs window on a model, or on several to choose from (a building's pieces): paths in the game's files.
     pub fn open_lods(&mut self, paths: &[String]) {
-        let mut paths: Vec<String> = paths.iter().map(|p| normalize(p)).filter(|p| p.ends_with(".rigid_model_v2")).collect();
-        let mut seen = std::collections::HashSet::new();
-        paths.retain(|p| seen.insert(p.clone()));
+        let paths = models_of(paths);
         if paths.is_empty() {
             self.status("no model to make LODs for", true);
             return;
@@ -184,8 +202,35 @@ impl Editor {
 
         self.lods.open = true;
         self.lods.focus = true;
+        self.lods.followed = None;
         self.lods.paths = paths;
         self.choose_lods_model(0);
+    }
+
+    /// Moves the open LODs window on to what is selected, when that changes or gets other models; the active tool calls it each frame.
+    /// `selection` tells one selection from another, `version` one state of the document from another; `models` finds the selection's
+    /// models. With none the window stays where it is, as it does on what it was opened on (a picture's model) until the next selection.
+    pub fn follow_lods(&mut self, selection: u64, version: u64, models: impl FnOnce(&mut Self) -> Vec<String>) {
+        if !self.lods.open {
+            self.lods.followed = None;
+            return;
+        }
+
+        if self.lods.followed.as_ref().is_some_and(|f| f.selection == selection && f.version == version) {
+            return;
+        }
+
+        let models = models_of(&models(self));
+        if models.is_empty() && self.lods.followed.is_some() {
+            return;
+        }
+
+        let Some(was) = self.lods.followed.replace(Followed { selection, version, models: models.clone() }) else { return };
+        let other = was.selection != selection || !same_models(&was.models, &models);
+        if other && !same_models(&self.lods.paths, &models) {
+            self.lods.paths = models;
+            self.choose_lods_model(0);
+        }
     }
 
     /// The model the LODs window is on, while it is open: a tool shows it.

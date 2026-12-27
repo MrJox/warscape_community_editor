@@ -57,6 +57,9 @@ pub struct AssembledPart {
     /// Where it comes from in the focus file ([`Pins::focus`], the root definition by default): its mesh, or the reference it was reached
     /// through (another file's meshes are that reference's). `None`: not from the focus file.
     pub node: Option<NodePath>,
+
+    /// Its mesh: the definition that has it (normalized; empty for the one that is assembled), and its path in there.
+    pub origin: (String, NodePath),
 }
 
 /// One soldier.
@@ -100,6 +103,10 @@ pub struct Pins {
 
     /// A mesh's decal among its `.texture_array`'s.
     pub decals: HashMap<NodePath, usize>,
+
+    /// Tints and decals of meshes in other files ([`AssembledPart::origin`]), wherever those are worn.
+    pub tints_in: HashMap<(String, NodePath), usize>,
+    pub decals_in: HashMap<(String, NodePath), usize>,
 }
 
 /// splitmix64.
@@ -210,6 +217,9 @@ struct At {
 
     /// [`AssembledPart::weapons`] of the slots above.
     weapons: u8,
+
+    /// [`AssembledPart::origin`].
+    origin: (String, NodePath),
 }
 
 impl At {
@@ -221,15 +231,18 @@ impl At {
             p.push(place);
         }
 
-        Self { key: key(self.key, place as u64 + 1), path, pinned: self.pinned, weapons: self.weapons }
+        let mut origin = self.origin.clone();
+        origin.1.push(place);
+        Self { key: key(self.key, place as u64 + 1), path, pinned: self.pinned, weapons: self.weapons, origin }
     }
 
     /// Into a reference's file: the focus file's root, or a file below or above it.
     fn into(self, file: &str, focus: Option<&str>) -> Self {
+        let origin = (file.to_owned(), vec![]);
         if self.path.is_none() && focus == Some(file) {
-            Self { path: Some(vec![]), pinned: true, ..self }
+            Self { path: Some(vec![]), pinned: true, origin, ..self }
         } else {
-            Self { pinned: false, ..self }
+            Self { pinned: false, origin, ..self }
         }
     }
 
@@ -283,6 +296,14 @@ impl Assembler<'_> {
         found
     }
 
+    /// Whether an alternative leads to the focus file: a reference, or a mesh or a group with one in a slot below it.
+    fn alternative_leads(&mut self, alternative: &Alternative, depth: u32) -> bool {
+        match alternative {
+            Alternative::Reference { definition, .. } => self.leads(definition, depth),
+            Alternative::Mesh(mesh) => mesh.slots.iter().flat_map(|s| &s.alternatives).any(|a| self.alternative_leads(a, depth)),
+        }
+    }
+
     fn slot(&mut self, slot: &Slot, at: &At, parent: Option<&str>, attach: &Attach, depth: u32) {
         // A part tried on: worn whatever the slot holds and its probability, under a place none of the slot's own alternatives has.
         if let Some(tried) = at.pin(&self.pins.tries).cloned() {
@@ -328,10 +349,10 @@ impl Assembler<'_> {
         let mut pick = order[rng.below(order.len().min(VARIANT_MAX_VARIATIONS))];
         // Above the focus file, the way to it.
         let towards = if self.pins.show_focus && at.path.is_none() {
-            (0..slot.alternatives.len()).find(|&k| match &slot.alternatives[k] {
-                Alternative::Reference { definition, .. } => self.leads(definition, depth),
-                Alternative::Mesh(_) => false,
-            })
+            // The seed's own when it leads there: what else is worn stays.
+            Some(pick)
+                .filter(|&k| self.alternative_leads(&slot.alternatives[k], depth))
+                .or_else(|| slot.alternatives.iter().position(|a| self.alternative_leads(a, depth)))
         } else {
             None
         };
@@ -385,9 +406,11 @@ impl Assembler<'_> {
         if let Some(model) = &model {
             let mut rng = Rng(key(self.seed, at.key ^ 0xDEC4_1000));
             let decal_pick = rng.next() as usize;
-            let decal_pick = at.pin(&self.pins.decals).copied().unwrap_or(decal_pick);
+            let decal_pin = at.pin(&self.pins.decals).or_else(|| self.pins.decals_in.get(&at.origin));
+            let decal_pick = decal_pin.copied().unwrap_or(decal_pick);
             let tint_pick = rng.below(mesh.tints.len());
-            let tint = mesh.tints.get(at.pin(&self.pins.tints).copied().unwrap_or(tint_pick));
+            let tint_pin = at.pin(&self.pins.tints).or_else(|| self.pins.tints_in.get(&at.origin));
+            let tint = mesh.tints.get(tint_pin.copied().unwrap_or(tint_pick));
             // Each soldier's tint off the mesh's by its random range, a percentage of brightness (`VARIANT_MESH_PART_SLOT::generate_variation`):
             // rgb times `1 + random_range / 100 * (2u - 1)`, no hue change, no clamp (1.0 on the shields' wood of Attila's units: +-1 %).
             let shade = rng.unit().mul_add(2.0, -1.0);
@@ -407,6 +430,7 @@ impl Assembler<'_> {
                 attach: attach.clone(),
                 weapons: at.weapons,
                 node: at.path.clone(),
+                origin: at.origin.clone(),
             });
         }
 
@@ -427,9 +451,9 @@ pub fn assemble(read: &Reader, definition: &str, seed: u64) -> Option<AssembledU
 pub fn assemble_with(read: &Reader, file: &VariantMeshFile, seed: u64, pins: &Pins) -> AssembledUnit {
     let mut a = Assembler { read, seed, pins, files: HashMap::new(), leads: HashMap::new(), out: AssembledUnit::default(), ship: false };
     let root = if pins.focus.is_none() {
-        At { key: 0, path: Some(vec![]), pinned: true, weapons: 0 }
+        At { key: 0, path: Some(vec![]), pinned: true, weapons: 0, origin: Default::default() }
     } else {
-        At { key: 0, path: None, pinned: false, weapons: 0 }
+        At { key: 0, path: None, pinned: false, weapons: 0, origin: Default::default() }
     };
     a.mesh(&file.root, &root, None, &Attach::None, 0);
     a.out
@@ -440,9 +464,9 @@ pub fn assemble_with(read: &Reader, file: &VariantMeshFile, seed: u64, pins: &Pi
 pub fn assemble_ship_with(read: &Reader, file: &VariantMeshFile, seed: u64, pins: &Pins) -> AssembledUnit {
     let mut a = Assembler { read, seed, pins, files: HashMap::new(), leads: HashMap::new(), out: AssembledUnit::default(), ship: true };
     let root = if pins.focus.is_none() {
-        At { key: 0, path: Some(vec![]), pinned: true, weapons: 0 }
+        At { key: 0, path: Some(vec![]), pinned: true, weapons: 0, origin: Default::default() }
     } else {
-        At { key: 0, path: None, pinned: false, weapons: 0 }
+        At { key: 0, path: None, pinned: false, weapons: 0, origin: Default::default() }
     };
     a.mesh(&file.root, &root, None, &Attach::None, 0);
     a.out
@@ -458,7 +482,7 @@ fn assemble_as(read: &Reader, definition: &str, seed: u64, ship: bool) -> Option
     let pins = Pins::default();
     let mut a = Assembler { read, seed, pins: &pins, files: HashMap::new(), leads: HashMap::new(), out: AssembledUnit::default(), ship };
     let root = a.file(definition)?;
-    a.mesh(&root.root, &At { key: 0, path: Some(vec![]), pinned: true, weapons: 0 }, None, &Attach::None, 0);
+    a.mesh(&root.root, &At { key: 0, path: Some(vec![]), pinned: true, weapons: 0, origin: Default::default() }, None, &Attach::None, 0);
     Some(a.out)
 }
 
@@ -639,6 +663,30 @@ mod tests {
             let u = assemble_with(&read, &unit, seed, &pins);
             let models: Vec<(&str, Option<Vec<usize>>)> = u.parts.iter().map(|p| (p.model.as_str(), p.node.clone())).collect();
             assert_eq!(models, [("body", None), ("oval", Some(vec![0, 1]))], "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn a_file_in_a_group_is_worn_and_its_tints_are_tried_on_from_outside() {
+        let hair = br#"<VARIANT_MESH><SLOT name="h"><VARIANT_MESH model="hair"><TINT red="1" green="0" blue="0" random_range="0"/><TINT
+            red="0" green="1" blue="0" random_range="0"/></VARIANT_MESH></SLOT></VARIANT_MESH>"#;
+        let read = |p: &str| (p == "hair.variantmeshdefinition").then(|| hair.to_vec());
+        let unit = br#"<VARIANT_MESH><SLOT name="base"><VARIANT_MESH model="other"/><VARIANT_MESH><SLOT name="hair" probability="0.5">
+            <VARIANT_MESH model="bald"/><VARIANT_MESH_REFERENCE definition="hair.variantmeshdefinition"/></SLOT></VARIANT_MESH></SLOT></VARIANT_MESH>"#;
+        let unit = VariantMeshFile::parse(unit.to_vec()).expect("parses");
+        let hair = "hair.variantmeshdefinition".to_owned();
+        let inside = Pins { focus: Some(hair.clone()), show_focus: true, ..Pins::default() };
+        let mut outside = Pins::default();
+        outside.slots.insert(vec![0], SlotPin::Alternative(1));
+        outside.slots.insert(vec![0, 1, 0], SlotPin::Alternative(1));
+        outside.tints_in.insert((hair.clone(), vec![0, 0]), 1);
+        for seed in 0..16 {
+            let u = assemble_with(&read, &unit, seed, &inside);
+            assert_eq!(u.parts.iter().map(|p| p.model.as_str()).collect::<Vec<_>>(), ["hair"], "seed {seed}");
+            let u = assemble_with(&read, &unit, seed, &outside);
+            let p = &u.parts[0];
+            assert_eq!((&p.node, &p.origin), (&Some(vec![0, 1, 0, 1]), &(hair.clone(), vec![0, 0])), "seed {seed}");
+            assert_eq!(p.tint, [0.0, 1.0, 0.0, 1.0], "seed {seed}");
         }
     }
 

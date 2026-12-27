@@ -85,7 +85,7 @@ impl Renderer {
 
         // The near leaves are this view's (none if it draws nothing): the OIT pass must never see another view's.
         self.draw_lists.vis_oit = Visible::default();
-        if self.draw_lists.draws.items() == 0 && self.draw_lists.terrain_draws.items() == 0 {
+        if self.draw_lists.draws.items() == 0 && self.draw_lists.terrain_draws.items() == 0 && self.skinned_runs() == 0 {
             return;
         }
 

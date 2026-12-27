@@ -129,7 +129,7 @@ impl UnitTool {
         let (made_for, _) = Tracks::read(&bytes).ok_or_else(|| format!("{clip} does not read"))?;
         let model = self.models.first().ok_or("the unit is still loading")?;
         let theirs = &model.man.set.skeleton;
-        if theirs.eq_ignore_ascii_case(&made_for) {
+        if model.man.rig.carries(&|p| e.vfs().and_then(|v| v.read(p).ok()), &made_for) {
             return Ok(());
         }
 

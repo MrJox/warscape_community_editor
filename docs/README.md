@@ -23,7 +23,7 @@ are in [formats/](formats/); work in progress and its status is in [plans/](plan
 | Launch in game | [tools/tile/saving_and_launch.md](tools/tile/saving_and_launch.md), [re/game_command_line.md](re/game_command_line.md), [re/battle_xml.md](re/battle_xml.md), [plans/launch_in_game.md](plans/launch_in_game.md), [plans/launch_in_game_rework.md](plans/launch_in_game_rework.md) | `wce_launch`, `wce_game_lists` |
 | Weather, lighting, VFX | [tools/weather.md](tools/weather.md), [tools/vfx.md](tools/vfx.md), [formats/weather_files.md](formats/weather_files.md), [re/environment_to_shader.md](re/environment_to_shader.md), [re/particles.md](re/particles.md), [re/variation_db.md](re/variation_db.md) | `wce_weather*`, `wce_vfx_tool`, `wce_assets` |
 | Importing assets (textures, CS2) | [importing.md](importing.md), [plans/asset_import.md](plans/asset_import.md), [re/bob_assets.md](re/bob_assets.md) | `wce_import`, `wce_formats` |
-| Units | [tools/unit.md](tools/unit.md), [re/units.md](re/units.md), [plans/units.md](plans/units.md) | `wce_unit_tool` |
+| Units | [tools/unit.md](tools/unit.md), [re/units.md](re/units.md), [re/variant_editor.md](re/variant_editor.md), [formats/portrait_settings.md](formats/portrait_settings.md), [plans/units.md](plans/units.md) | `wce_unit_tool` |
 | UI layouts | [tools/ui.md](tools/ui.md), [ui_editor.md](ui_editor.md) | `wce_ui_*` |
 | Audio | [tools/audio.md](tools/audio.md), [re/audio.md](re/audio.md), [formats/wwise_bank.md](formats/wwise_bank.md), [formats/wem.md](formats/wem.md) | `wce_audio*` |
 | Cinematics | [tools/cinematic.md](tools/cinematic.md), [plans/cinematic.md](plans/cinematic.md) (grep `^## `) | `wce_cinematic*`, `wce_video` |
@@ -188,6 +188,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [thrones_renderer.md](re/thrones_renderer.md) (5 KB): Thrones of Britannia's battle renderer: what differs from Attila's
 - [tile_links.md](re/tile_links.md) (7 KB): Tile links
 - [units.md](re/units.md) (13 KB): Units: skinning, meshes, shaders, animations and assembly (Attila, Rome 2; 2026-11-06 / 07)
+- [variant_editor.md](re/variant_editor.md) (1 KB): The Variant Editor's field of view; unit cards
 - [variant_mesh_slots.md](re/variant_mesh_slots.md) (3 KB): Variant mesh definitions: slot names
 - [variation_db.md](re/variation_db.md) (11 KB): Battle weather selection (warscape_asset_variation_db)
 - [vegetation.md](re/vegetation.md) (42 KB): Battle vegetation: how the game places and draws it
@@ -203,6 +204,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [image_encoders.md](formats/image_encoders.md) (3 KB): Image encoders: what reproduces the kit's bytes
 - [map_files.md](formats/map_files.md) (4 KB): Map files: the Terrain tool's model and formats
 - [models_naval.md](formats/models_naval.md) (14 KB): `models_naval` (ship logic table)
+- [portrait_settings.md](formats/portrait_settings.md) (3 KB): Campaign portraits: pictures, masks, `portrait_settings.bin`
 - [rome2_tiles.md](formats/rome2_tiles.md) (14 KB): Rome 2's tiles
 - [sound_data.md](formats/sound_data.md) (4 KB): The game's other sound data
 - [three_kingdoms_tile_database.md](formats/three_kingdoms_tile_database.md) (3 KB): Three Kingdoms' tile database

@@ -152,14 +152,17 @@ limbs); a man burning by key has the former, placed as those clips place it.
 - Fragments (`animations/animation_fragments/*.txt`, plain text, 126) map 71 slots (`STAND`, `WALK_1`, `FIRE`...) to clips, with several
   clips per slot, `.meta` and `.snd.meta` paths and flags (`blend_in_time`, `weapon_bone_N = on`).
   `animations/animation_tables/animation_tables.txt` groups fragments by name with their `skeleton_type`.
-- Clip `.meta` entries (27 kinds, `anim_meta::Meta`), by count: sounds, `RHAND_POSE` / `LHAND_POSE`, `WEAPON_RHAND` / `LHAND` / `HIP` / `ON`, `SPLICE`
-  (another clip over part of this one), `BLOOD`, `PROP`, `ANIMATED_PROP`. Bows are `ANIMATED_PROP`s: the bow's model with its own clip,
-  on a bone. Finger poses come from the hand entries, which is why clips have no finger tracks. A pose number N is the fragment's
+- Clip `.meta` entries (27 kinds, `anim_meta::Meta`), by count: sounds, `RHAND_POSE` / `LHAND_POSE`, `WEAPON_RHAND` / `LHAND` / `HIP` /
+  `ON`, `SPLICE` (another clip over part of this one), `BLOOD`, `PROP`, `ANIMATED_PROP`. Bows are `ANIMATED_PROP`s: the bow's model
+  with its own clip, on a bone. Where one stands (every entry of Attila's and TDD's compared with its clips, 2026-12-27; the engine's
+  code not read): the clip of a bow, crossbow or sling has the weapon in the figure's space, on the figure's bone 4; a flag's, a
+  wheel's and that of the men on a Mûmakil (bone 12, `howdah_0`; the only ones with 1 in the field after the bone) start at their own
+  origin, and the entry's offset and turn are from the bone. An end after the start is when it goes: the crew of one clip are several
+  entries in turn. Finger poses come from the hand entries, which is why clips have no finger tracks. A pose number N is the fragment's
   `HAND_POSE_*` slot N (0 `RELAX`, 1 `FLAX`, 2 `FLAT`, 3 `SHIELD`, 4 `SPEAR_CLENCH`, 5 `SWORD_ANGLED`, 6 `SWORD_STAND`, 7
   `SWORD_STRAIGHT`, 8 `POINT`; Linux `EMPIREUTILITY::s_hand_pose_mapping`, `battle_entity_hand_pose`); a clip with no entry for a hand
-  takes `HAND_POSE_RELAX` (`ENTITY_MAN_TRACKER::mp_apply_face_hand_poses_metadata_impl`). The editor does so too, also over
-  the finger tracks some clips have of their own (251 of the clips vanilla units use). The campaign's `hand_poses` folders hold its
-  own.
+  takes `HAND_POSE_RELAX` (`ENTITY_MAN_TRACKER::mp_apply_face_hand_poses_metadata_impl`). The editor does so too, also over the finger
+  tracks some clips have of their own (251 of the clips vanilla units use). The campaign's `hand_poses` folders hold its own.
 - Some `.meta` paths start with a slash (`/animations/rome2/human/battle/...`: the splices of the raised shield, the crouch and the hit
   reactions): the file is the one without it (`unit_animation::file_path`).
 - How a soldier's weapon slots show (Linux `ENTITY_MAN_TRACKER::display_weapon_bone`, per frame): a clip with a `WEAPON_ON` entry for

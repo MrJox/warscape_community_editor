@@ -57,6 +57,14 @@ pub struct Viewport {
     campaign_table_lens: Option<[f32; 3]>,
     lens_asked: (bool, f32, f32),
 
+    /// The near plane of that lens, and the nearer one of a close-up (`set_close_up`).
+    lens_near: f32,
+    close_up: Option<f32>,
+
+    /// The vertical field of view of that lens, and a tool's in its place (`set_fov`), radians.
+    lens_fov: f32,
+    fov: Option<f32>,
+
     /// The settings' camera options (the editor copies them in), and edge scrolling.
     pub camera_options: CameraOptions,
     pub edge_scroll: bool,
@@ -180,6 +188,10 @@ impl Default for Viewport {
             mode: CameraMode::default(),
             campaign_table_lens: None,
             lens_asked: (false, 1.0, 0.0),
+            lens_near: Lens::default().znear,
+            close_up: None,
+            lens_fov: Lens::default().fov_y,
+            fov: None,
             camera_options: CameraOptions::default(),
             edge_scroll: false,
             view_held: false,
@@ -321,10 +333,46 @@ impl Viewport {
         let [fov, near, far] = self.campaign_table_lens.unwrap_or([campaign_fov_y, 1.0, Lens::CAMPAIGN_FAR]);
         let (fov_y, znear) = if campaign { (fov, near * unit) } else { (battle.fov_y, battle.znear) };
         for lens in [&mut self.total_war.lens, &mut self.top_down.lens, &mut self.walk.lens, &mut self.fly.lens, &mut self.orbit.lens] {
-            (lens.fov_y, lens.znear) = (fov_y, znear);
+            lens.fov_y = self.fov.unwrap_or(fov_y);
             if campaign {
                 lens.zfar = lens.zfar.max(far * unit);
             }
+        }
+
+        self.lens_fov = fov_y;
+        self.lens_near = znear;
+        self.apply_near();
+    }
+
+    /// A vertical field of view (radians) in place of the game's camera's; `None`: the game's again. A tool that sets it takes it back when
+    /// it is left.
+    pub fn set_fov(&mut self, fov_y: Option<f32>) {
+        if self.fov == fov_y {
+            return;
+        }
+
+        self.fov = fov_y;
+        let fov_y = fov_y.unwrap_or(self.lens_fov);
+        for lens in [&mut self.total_war.lens, &mut self.top_down.lens, &mut self.walk.lens, &mut self.fly.lens, &mut self.orbit.lens] {
+            lens.fov_y = fov_y;
+        }
+    }
+
+    /// A near plane nearer than the game's camera has it (scene units), for looking at something small from close by; the orbit camera goes
+    /// as near too. `None`: the game's again. A tool that sets it takes it back when it is left, and sets it only as near as the view needs:
+    /// what a 24-bit depth tells apart far away goes with the near plane.
+    pub fn set_close_up(&mut self, near: Option<f32>) {
+        if self.close_up != near {
+            self.close_up = near;
+            self.apply_near();
+        }
+    }
+
+    fn apply_near(&mut self) {
+        let near = self.close_up.map_or(self.lens_near, |n| n.min(self.lens_near));
+        for lens in [&mut self.total_war.lens, &mut self.top_down.lens, &mut self.walk.lens, &mut self.fly.lens, &mut self.orbit.lens] {
+            lens.znear = near;
+            lens.orbit_closest = if self.close_up.is_some() { Lens::CLOSE_UP_ORBIT } else { Lens::default().orbit_closest };
         }
     }
 

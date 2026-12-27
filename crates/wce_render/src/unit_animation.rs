@@ -13,9 +13,9 @@
 //! - `WEAPON_LHAND`, `WEAPON_RHAND` and `WEAPON_HIP` entries hold a weapon bone to the left hand, the right hand or the hips as the clip has it, or as
 //!   the clip's splice marked `is_weapon_pose` has it ([`Rig::hold_weapons`]). The bow in an archer's hand is there only by this: he stands and walks
 //!   on the unarmed clips, whose bow bone is on the back, under a splice of `arc_ready.anim`.
-//! - A clip's `PROP` and `ANIMATED_PROP` entries hold another model on a bone from their start to the clip's end (their end is their start): the bow
-//!   that bends while shooting, with a skeleton and a clip of its own. That clip is in the figure's space, so such a prop is placed at the figure's origin
-//!   (checked: the bow comes to the left hand). It takes the place of the weapon slot its bone shows, the rigid bow of the definition
+//! - A clip's `PROP` and `ANIMATED_PROP` entries hold another model on a bone from their start to their end (to the clip's when their end is their
+//!   start): the bow that bends while shooting, with a skeleton and a clip of its own. That clip is in the figure's space, so a bow is placed at the
+//!   figure's origin (checked: it comes to the left hand); the men on a howdah, flags and wheels are placed from their bone ([`Prop::on_bone`]). It takes the place of the weapon slot its bone shows, the rigid bow of the definition
 //!   (below). **ASSUMPTION** (not traced): its clip runs from the entry's start.
 //! - A soldier's weapon slots show by name, not by where they are attached ([`crate::unit_assembly::weapon_of_slot`]: `weapon_1`, `weapon_2`, `shield`,
 //!   `weapon_3`, `weapon_4` on weapon bones 1 to 5), as the game's `ENTITY_MAN_TRACKER::display_weapon_bone` displays the bone: inside a
@@ -29,7 +29,7 @@
 //!
 //! Not here yet: face poses, the `DOCK_EQPT_*` entries (no vanilla unit's clip has one).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use wce_formats::anim::{Animation, BoneLocal};
@@ -263,14 +263,29 @@ pub struct Prop {
     /// When it appears in the clip.
     pub start: f32,
 
+    /// When it goes; none after its start: it stays to the clip's end (a bow's end is its start).
+    pub end: f32,
+
     /// The figure's bone that carries it.
     pub bone: u32,
 
-    /// From that bone to the model.
+    /// From that bone to the model ([`Prop::on_bone`]).
     pub offset: Float4x4,
 
     /// Its own skeleton and clip; `None` for a model that doesn't move.
     pub anim: Option<(Rig, Animation)>,
+
+    /// Placed from its bone. Not a bow, a crossbow or a sling with a clip of its own: that clip has the weapon where the figure's
+    /// hand is, in the figure's space, and the bone only says what it replaces.
+    pub on_bone: bool,
+}
+
+impl Prop {
+    /// Whether it is there `t` seconds into a clip of `duration`. One whose end is the clip's (to a frame) stays when the clip is
+    /// held at its end.
+    fn shown(&self, t: f32, duration: f32) -> bool {
+        self.start <= t && (self.end <= self.start || t < self.end || self.end > duration - 0.05)
+    }
 }
 
 /// Another clip laid over a clip.
@@ -575,6 +590,16 @@ impl Rig {
         Some(Self { skeleton, binds, hands, regions })
     }
 
+    /// Whether models and clips made for the skeleton `name` move with this one: it is this one, or this one begins with its bones
+    /// (`rome_man`, the cinematics' and the campaign's, is the soldiers' `rome_man_game` and a face's bones after it).
+    pub fn carries(&self, read: &Reader, name: &str) -> bool {
+        let own = &self.skeleton.bones;
+        name.eq_ignore_ascii_case(&self.skeleton.skeleton)
+            || read(&format!("animations/skeletons/{name}.anim"))
+                .and_then(|b| Animation::decode(&b, 1))
+                .is_some_and(|other| own.starts_with(&other.bones))
+    }
+
     pub fn bone(&self, name: &str) -> Option<u32> {
         self.skeleton.bones.iter().position(|b| b == name).map(|i| i as u32)
     }
@@ -708,7 +733,11 @@ impl Rig {
             anim.on_skeleton(&rig.skeleton);
             Some((rig, anim))
         });
-        Some(Prop { model: file_path(e.str(0)?), start: e.start, bone: e.u32(9)?, offset, anim })
+        // Told apart by the data (every `ANIMATED_PROP` of Attila's and TDD's, 2026-12-27): the men on a Mûmakil's howdah have 1 in the
+        // field after the bone, and flags and wheels a clip whose first bone is at its origin; a weapon's is at the hand.
+        let from_origin = |(_, a): &(Rig, Animation)| a.sample(0.0).first().is_some_and(|(at, _)| at.iter().all(|v| v.abs() < 0.01));
+        let on_bone = e.u32(10) == Some(1) || anim.as_ref().is_none_or(from_origin);
+        Some(Prop { model: file_path(e.str(0)?), start: e.start, end: e.end, bone: e.u32(9)?, offset, anim, on_bone })
     }
 
     /// The hand pose number in force at `t`: the last entry of `kind` that has started, else the relaxed hand.
@@ -930,7 +959,8 @@ impl Figure {
         self.carry = entry.and_then(|e| self.layer(read, &e)).map(Arc::new);
     }
 
-    /// A segment of a slot; `length` 0: the clip's. A clip's own skeleton wins over the table's: a mod's rider is on one of its own.
+    /// A segment of a slot; `length` 0: the clip's. A clip's own skeleton wins over the table's (a mod's rider is on one of its own), unless
+    /// the table's goes on after its bones: a cinematic character keeps his face in a soldier's clip.
     fn segment(&mut self, read: &Reader, slot: &str, rng: &mut Rng, length: f32) -> Option<Segment> {
         // An animation file of the packs (a matched combat's clip): its metadata beside it, as the fragments name them.
         let entry = match slot.strip_prefix(FILE_SLOT) {
@@ -964,7 +994,9 @@ impl Figure {
         };
         let mut clip = self.rig.clip(read, &entry)?;
         let own = clip.anim.skeleton.clone();
+        let on_the_tables = self.rig.skeleton.skeleton.eq_ignore_ascii_case(&self.set.skeleton);
         if own != self.rig.skeleton.skeleton
+            && !(on_the_tables && self.rig.carries(read, &own))
             && let Some(other) = Rig::of_skeleton(read, &self.set, &own)
         {
             self.rig = other;
@@ -1180,6 +1212,16 @@ impl Figure {
         translation(Float3::new(ox, 0.0, oz)) * rotation_y(turn) * translation(Float3::new(-x, 0.0, -z))
     }
 
+    /// Where a prop's model stands, `world` being the figure's bones then.
+    fn prop_place(&self, k: usize, inside: f32, prop: &Prop, world: &[Float4x4]) -> Float4x4 {
+        let carrier = if prop.on_bone {
+            world.get(prop.bone as usize).copied().unwrap_or(Float4x4::IDENTITY)
+        } else {
+            self.own_clip_place(k, inside)
+        };
+        carrier * prop.offset
+    }
+
     /// His skeleton at `t`, then those of what he holds that has a clip of its own (a bow).
     fn skeletons(&self, t: f32, scale: f32) -> Vec<PosedSkeleton<'_>> {
         let Some((k, inside)) = self.at(t) else { return vec![] };
@@ -1189,11 +1231,13 @@ impl Figure {
         };
         let own = &self.rig.skeleton;
         let mut out = vec![PosedSkeleton { skeleton: own, points: at(Float4x4::IDENTITY, own, &self.locals_at(k, inside)) }];
-        let inside = self.segments[k].clip_time(inside);
+        let (within, inside) = (inside, self.segments[k].clip_time(inside));
         // A stump of a cut limb is made on the man's own.
-        for prop in self.segments[k].clip.props.iter().filter(|p| p.start <= inside && !p.model.contains("/bloodpack/")) {
+        let duration = self.segments[k].clip.anim.duration();
+        let world = world_pose(&own.parents, &self.locals_at(k, within));
+        for prop in self.segments[k].clip.props.iter().filter(|p| p.shown(inside, duration) && !p.model.contains("/bloodpack/")) {
             if let Some((rig, anim)) = &prop.anim {
-                let place = self.own_clip_place(k, inside) * prop.offset;
+                let place = self.prop_place(k, inside, prop, &world);
                 let points = at(place, &rig.skeleton, &anim.sample(inside - prop.start));
                 out.push(PosedSkeleton { skeleton: &rig.skeleton, points });
             }
@@ -1226,7 +1270,8 @@ impl Figure {
         let (body_palette, body_bones) = self.rig.pose(&locals);
         // The stumps of a cut limb show with it only, and stay after the clip that cut it.
         let stump = |p: &Prop| p.model.contains("/bloodpack/");
-        let mut held: Vec<&Prop> = clip.props.iter().filter(|p| p.start <= inside && (limb.is_some() || !stump(p))).collect();
+        let duration = clip.anim.duration();
+        let mut held: Vec<&Prop> = clip.props.iter().filter(|p| p.shown(inside, duration) && (limb.is_some() || !stump(p))).collect();
         if let Some(l) = limb.as_ref().filter(|l| l.segment != k) {
             held.extend(self.segments[l.segment].clip.props.iter().filter(|p| stump(p)));
         }
@@ -1280,16 +1325,10 @@ impl Figure {
                 offset: SKINNED_NO_OFFSET,
             };
 
-            // A clip of its own is authored in the figure's space, as the figure's are: the bone only says what it replaces.
-            let carrier = if prop.anim.is_some() {
-                self.own_clip_place(k, inside)
-            } else {
-                world.get(prop.bone as usize).copied().unwrap_or(Float4x4::IDENTITY)
-            };
             let wounds = burnt.clone();
             let instance =
                 SkinnedInstance { parts: Arc::new(vec![part]), palette: prop_palette, bones, casts_shadow, faction_colours, wounds };
-            let local = if on_man { Float4x4::IDENTITY } else { carrier * prop.offset };
+            let local = if on_man { Float4x4::IDENTITY } else { self.prop_place(k, inside, prop, &world) };
             out.push(UnitInstance { scale, local, instance, sources: Arc::new(vec![None]), mount: false });
         }
 
@@ -1397,6 +1436,40 @@ pub struct UnitModel {
     /// Where in its schedule the unit is at time 0: soldiers aren't in step.
     pub phase: f32,
     seed: u64,
+
+    /// A definition no unit wears stands here in the unit's place, on its own skeleton ([`Self::stand_as`]).
+    pub alone: bool,
+}
+
+/// The skeleton a definition's models are made for: the one most of their files name (a static model names none), or one that goes on after
+/// its bones when another file names it (a `rome_man` head on `rome_man_game` clothes: all of them move with the head's).
+pub fn skeleton_of(read: &Reader, parts: &AssembledUnit) -> Option<String> {
+    let mut named: BTreeMap<String, usize> = BTreeMap::new();
+    for p in parts.parts.iter().filter(|p| p.attach == Attach::None) {
+        if let Some(name) = read(&p.model).and_then(|b| wce_formats::rigid_model::skeleton_name(&b)) {
+            *named.entry(name).or_default() += 1;
+        }
+    }
+
+    let most = named.iter().max_by_key(|(_, n)| **n).map(|(name, _)| name.clone())?;
+    let bones = |name: &str| Some(Animation::decode(&read(&format!("animations/skeletons/{name}.anim"))?, 1)?.bones);
+    let longer = |own: &Vec<String>| {
+        let others = named.keys().filter(|n| **n != most).filter_map(|n| Some((n, bones(n)?)));
+        others.filter(|(_, b)| b.len() > own.len() && b.starts_with(own)).max_by_key(|(_, b)| b.len()).map(|(n, _)| n.clone())
+    };
+    let longer = if named.len() > 1 { bones(&most).as_ref().and_then(longer) } else { None };
+    Some(longer.unwrap_or(most))
+}
+
+/// Whether a skeleton is an animal's: the game names it so (`fauna_bird_flock`), it has a tail, or no hands and
+/// an animation table (a spider; a campaign ship has none).
+/// Trolls, ents and the like stand on two legs, with hands and no tail, though the game rides them as mounts.
+pub fn is_animal(read: &Reader, catalog: &UnitCatalog, skeleton: &str) -> bool {
+    let Some(a) = read(&format!("animations/skeletons/{skeleton}.anim")).and_then(|b| Animation::decode(&b, 1)) else { return false };
+    let has = |word: &str| a.bones.iter().any(|b| b.to_lowercase().contains(word));
+    skeleton.to_lowercase().starts_with("fauna")
+        || has("tail")
+        || (!has("hand") && catalog.tables.values().any(|t| t.skeleton.eq_ignore_ascii_case(skeleton)))
 }
 
 impl UnitModel {
@@ -1440,7 +1513,7 @@ impl UnitModel {
         let white = [[1.0; 3], [1.0; 3], [1.0; 3], [0.0; 3]];
         let colours = catalog.colours_as(entry, faction, kind).unwrap_or(white);
         let mount_colours = catalog.colours.get(faction).copied().unwrap_or(white);
-        let mut model = Self { man, mount: figure, scale, faction_colours: colours, mount_colours, phase: 0.0, seed };
+        let mut model = Self { man, mount: figure, scale, faction_colours: colours, mount_colours, phase: 0.0, seed, alone: false };
         model.arm(read);
         let slots: &[&str] = if model.mount.is_some() {
             &["RIDER_STAND", "STAND", "MISSING_ANIM"]
@@ -1456,6 +1529,68 @@ impl UnitModel {
         Ok(model)
     }
 
+    /// Stands the definition `path`, which no unit wears, in the man's place on the skeleton it is made for: a boar isn't a soldier. The
+    /// character's own animation table when a `battle_personalities` row has the definition, else the table of the skeleton its models
+    /// name that most units use (when they name none, the table of the mounts with the same model); one without a table that goes on after the bones of one that has (`rome_man`) plays that one's clips;
+    /// another stands as it is bound. False, and nothing changed, when the man's own skeleton is the one, or it doesn't load.
+    pub fn stand_as(&mut self, read: &Reader, catalog: &UnitCatalog, path: &str) -> bool {
+        let Some(parts) = assemble(read, path, self.seed) else { return false };
+        let own = catalog.personalities.values().filter(|p| variant_path(&p.variant) == path).map(|p| &p.animation).min();
+        let named = skeleton_of(read, &parts);
+        let bodies = || parts.parts.iter().filter(|p| p.attach == Attach::None);
+        let mounts = if named.is_none() { bodies().find_map(|p| catalog.mount_table(read, &p.model)) } else { None };
+        let own = mounts.or(own);
+        let Some(skeleton) = named.or_else(|| Some(catalog.tables.get(mounts?)?.skeleton.clone())) else { return false };
+        if own.is_none() && self.man.rig.carries(read, &skeleton) {
+            return false;
+        }
+
+        let made_for = |name: &str| -> Vec<&String> {
+            catalog.tables.iter().filter(|(_, t)| t.skeleton.eq_ignore_ascii_case(name)).map(|(k, _)| k).collect()
+        };
+        let mut tables = made_for(&skeleton);
+        if tables.is_empty()
+            && let Some(bare) = Rig::of_skeleton(read, &AnimationSet::default(), &skeleton)
+        {
+            let others: std::collections::BTreeSet<String> = catalog.tables.values().map(|t| t.skeleton.to_lowercase()).collect();
+            tables = others.iter().filter(|s| bare.carries(read, s)).flat_map(|s| made_for(s)).collect();
+        }
+
+        let users = |table: &String| {
+            catalog.land_units.values().filter(|l| l.man_animation == *table).count()
+                + catalog.mounts.values().filter(|m| m.animation == *table).count()
+                + catalog.personalities.values().filter(|p| p.animation == *table).count()
+        };
+        tables.sort_by_cached_key(|t| (own != Some(*t), std::cmp::Reverse(users(t)), (*t).clone()));
+
+        let was = (std::mem::take(&mut self.man), self.mount.take(), self.scale);
+        self.scale = 1.0;
+        for table in tables {
+            let mut set = AnimationSet::load(read, &catalog.tables[table]);
+            set.skeleton.clone_from(&skeleton);
+            let Some(rig) = Rig::load(read, &set) else { continue };
+            self.man = Figure::new(parts.clone(), rig, set);
+            self.arm(read);
+            if ["STAND", "MISSING_ANIM"].iter().any(|s| self.play(read, s)) {
+                self.alone = true;
+                return true;
+            }
+        }
+
+        let set = AnimationSet { skeleton, ..AnimationSet::default() };
+        if let Some(rig) = Rig::load(read, &set) {
+            let bound = format!("{FILE_SLOT}animations/skeletons/{}.anim", set.skeleton);
+            self.man = Figure::new(parts, rig, set);
+            if self.play(read, &bound) {
+                self.alone = true;
+                return true;
+            }
+        }
+
+        (self.man, self.mount, self.scale) = was;
+        false
+    }
+
     /// Dismounts him, as the game swaps a mounted unit to its men on foot: the mount gone, the man standing on his own (his table
     /// has the slots on foot beside his `RIDER_` ones). Nothing for a man on foot.
     pub fn dismount(&mut self, read: &Reader) {
@@ -1463,6 +1598,13 @@ impl UnitModel {
             self.man.carry = None;
             let _ = (self.man.set.missile() && self.play(read, "SHOOT_STAND")) || self.play(read, "STAND");
         }
+    }
+
+    /// Whether what he plays is made for a man on his mount: a `RIDER_` slot, a clip named by file (nothing tells there), or any slot of a
+    /// table without a rider's standing one (its men ride with the slots of a man on foot). Never for a man of a unit on foot.
+    pub fn plays_mounted(&self) -> bool {
+        let riding = |s: &Segment| s.body.starts_with("RIDER_") || s.body.starts_with(FILE_SLOT);
+        self.mount.is_some() && (!self.man.set.slots.contains_key("RIDER_STAND") || self.man.segments.iter().any(riding))
     }
 
     /// The weapons his table has for him, in its order: not the riders' for a man of a unit on foot.
@@ -1971,12 +2113,16 @@ mod tests {
         let prop = Prop {
             model: "bow.rigid_model_v2".to_owned(),
             start: 0.5,
-            bone: 0,
             offset: translation(Float3::new(0.0, 1.0, 0.0)),
             anim: Some((Rig { skeleton: bow.clone(), ..Rig::default() }, bow)),
+            ..Prop::default()
         };
-        let man = skeleton("man", [0.0, 2.0, 0.0]);
-        let clip = Clip { anim: man.clone(), props: vec![prop], ..Clip::default() };
+        // A man in a howdah: from the figure's second bone, for a while.
+        let passenger = Prop { start: 0.8, end: 0.9, bone: 1, on_bone: true, ..prop.clone() };
+        let mut man = skeleton("man", [0.0, 2.0, 0.0]);
+        man.frames = vec![man.frames[0].clone(); 11];
+        man.fps = 10.0;
+        let clip = Clip { anim: man.clone(), props: vec![prop, passenger], ..Clip::default() };
         let f = Figure {
             rig: Rig { skeleton: man, ..Rig::default() },
             segments: vec![Segment { clip: std::sync::Arc::new(clip), length: 1.0, root: [5.0, 0.0, 0.0], ..Segment::default() }],
@@ -1988,7 +2134,11 @@ mod tests {
         };
         let own = ("man".to_owned(), vec![[10.0, 0.0, 0.0], [10.0, 4.0, 0.0]]);
         assert_eq!(at(0.2), [own.clone()], "the bow isn't in his hand yet");
-        assert_eq!(at(0.7), [own, ("bow".to_owned(), vec![[10.0, 2.0, 0.0], [10.0, 2.0, 6.0]])]);
+        let bow = ("bow".to_owned(), vec![[10.0, 2.0, 0.0], [10.0, 2.0, 6.0]]);
+        assert_eq!(at(0.7), [own.clone(), bow.clone()]);
+        let passenger = ("bow".to_owned(), vec![[10.0, 6.0, 0.0], [10.0, 6.0, 6.0]]);
+        assert_eq!(at(0.85), [own.clone(), bow.clone(), passenger]);
+        assert_eq!(at(0.95), [own, bow], "the passenger is gone at his end");
     }
 
     #[test]

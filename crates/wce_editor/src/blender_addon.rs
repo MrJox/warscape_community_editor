@@ -1,5 +1,5 @@
 //! The Total War add-on for Blender, offered where Blender is found (`wce_updater::blender` finds it and installs): the Blender section of
-//! Settings > Folders, a dialog that asks before anything of Blender's is changed and stays for the outcome, and a notice in the window's
+//! Settings > Integrations, a dialog that asks before anything of Blender's is changed and stays for the outcome, and a notice in the window's
 //! corner, once, at an interactive start with a Blender that lacks the add-on. The looking and the installing run on threads.
 
 use std::path::{Path, PathBuf};
@@ -259,7 +259,7 @@ impl Editor {
         }
 
         if gui::is_item_hovered() {
-            gui::set_tooltip("It stays available in Settings > Folders");
+            gui::set_tooltip("It stays available in Settings > Integrations");
         }
 
         gui::end();

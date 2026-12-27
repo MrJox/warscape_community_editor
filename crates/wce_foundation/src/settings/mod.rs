@@ -376,7 +376,7 @@ pub struct ImportSettings {
     pub reimport_changed: bool,
 }
 
-/// Blender, for the Total War add-on (Settings > Folders).
+/// Blender, for the Total War add-on (Settings > Integrations).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BlenderSettings {

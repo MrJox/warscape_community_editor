@@ -4,9 +4,9 @@ A tool for editing a unit's looks: its **variant mesh definitions** (VMDs), show
 Then the DB rows that decide which VMD a unit wears. It replaced the `unit` placeholder in `wce_app::tools`. It builds on the unit
 rendering in [units.md](units.md); that plan's decision "Unit tool viewer: dev-only" is replaced by the decisions below.
 
-State (2026-11-22): planned 2026-11-14, decisions taken with the user (the list at the end); steps 1 to 7 built 2026-11-14 .. 15, in
-master (feature `unit`, in the default features; kept out of the `release` set 2026-11-21, "not ready for production"). What is left
-is under "Left". How it works for a user: [tools/unit.md](../tools/unit.md).
+State (2026-12-27): planned 2026-11-14, decisions taken with the user (the list at the end); steps 1 to 7 built 2026-11-14 .. 15, in
+master (feature `unit`, in the default features, and in the `release` set since 2026-12-27). What is left is under "Left". How it works
+for a user: [tools/unit.md](../tools/unit.md).
 
 2026-12-26, branch `feature/unit-viewport` (on `feature/asset-import` and `feature/lod-generation`): the viewport's chips, done: the
 skeletons with their names, one LOD for everything, the preview's sun, any animation of the skeleton, every weather. Not started: the
@@ -16,6 +16,25 @@ found in `empire.retail.dll` (`ImposterSceneNode`, `render_imposters`).
 
 2026-12-27, branch `feature/events-any-clip`: the events of any animation, done: for one unit or for all that use the same files, made
 where the game has none, and *Use for...* on the game's clips too. Not tried in a battle yet.
+
+2026-12-27, branch `feature/unit-panel`: one **Units** panel in place of Units and Unit files (scopes, model pictures, unit cards, a
+list; `library.rs`, `figures.rs`, `panel.rs`), File > New definition, the viewport's chips moved to the top right, and the Preview
+panel folded into a chip there ("The unit's looks (DB)" went to the Inspector, then out). Later, perhaps: an overview of the `.meta`
+files the project changed. Rome 2's and Thrones' unit cards are not checked: their packs aren't on this machine. The near plane comes
+close to the men, so that nothing is cut in a close-up. Then: the Preview chip without unit and faction, with the field of view and the
+mount; and the window for unit cards and campaign portraits (`card.rs`), done and compared with the game's pictures, not seen in the
+game yet. Left there: naming a new character's portrait in `portrait_settings.bin` (there is a reader only).
+
+Then, on the same branch, done and seen in the editor: the *Colours* chip (units of any faction had fallen to white without a faction),
+animation, LOD, sun and ground in *Preview*, the camera's views, the Wardrobe as a panel, a slot's settings under the tree, tints as
+swatches, meta data edited, a definition opened from within another and back, and ships afloat on the sea, with their sails, ropes and
+oars in motion. What no unit wears (animals, horses, characters) stands on its own skeleton (`rome_man` with the face for cinematic
+characters), the animals and mounts in the scope *Fauna*; men stand as far apart as `unit_spacings` has them; the men on a Mûmakil's
+howdah stand on it. Animals whose models name no skeleton (wargs) take that of the mounts that wear them, and the copies of ships and
+the campaign map's are in *Ships*. The LODs window follows the selection; the card window can shuffle the man; the timeline is heard
+until it is turned off. Last, a pass over how it is to use: only the selected part and the camera on it by a key or a menu, what is
+played picked on the timeline, the unit's name above the tree, the definitions opened last on the start screen, and in the Inspector a
+slot's settings with the tints and decals of what is worn there. With it the tool went into the `release` set.
 
 ## What it builds on
 
@@ -59,7 +78,7 @@ where the game has none, and *Use for...* on the game's clips too. Not tried in 
 ### Panels
 
 - **Units:** search over `unit_variants` (unit, faction, variant), open a unit's VMD. Mods included (as the catalog reads them).
-- **Files** (built as Unit files): the VMDs in the VFS, by folder, with their owner (pack, mod, project). The model and texture fields
+- **Files** (built as Unit files; one panel with Units since 2026-12-27): the VMDs in the VFS, by folder, with their owner (pack, mod, project). The model and texture fields
   pick through `wce_editor::pickers` (`pick_button`, `search_combo`).
 - **Structure:** the tree. Meshes show their model's file name, slots their name, attach point and probability, references their target
   (expandable, read-only, with Open). Context menu and buttons: add slot, add mesh, add reference, duplicate, delete, move up / down. Drag to
@@ -99,10 +118,9 @@ where the game has none, and *Use for...* on the game's clips too. Not tried in 
 - **Storage:** the edited rows as rpfm DB files in the project, `<projects>/loose/db/<table>_tables/!wce_unit_tool`, encoded by rpfm. The
   loose folder is mounted first, so the catalog and the preview see them, and they ship as they are. The `!` sorts the file before the
   game's: the catalog keeps a key's first row, and so does the game by modders' practice (**ASSUMPTION**, not checked in the game yet).
-- **Editing:** the Preview panel's "The unit's looks (DB)" section: the previewed unit's row for its faction (the VMD it wears, Wear the
-  open file, Its own copy..., height scale and variation), its own colours, Revert. Built differently from the first draft: the edits are
-  saved at once and are not in the undo history (Revert takes the project's rows of the unit away), and a faction without a row of its
-  own edits the row it falls back to (no new rows per faction yet).
+- **Editing:** the unit's own colours (the *Colours* chip) and its card's name (the card window), saved at once and not in the undo
+  history. The section that also edited which VMD a unit wears and its height ("Looks of <the unit>") was taken out on 2026-12-27, as
+  of little use; the script command `unit_db` still sets them.
 - **Export > To mod pack:** the project's VMDs and textures the tool wrote, and the DB files, through `write_pack_as` (merged into an
   existing pack as the UI tool does). A Launch in game for a unit (a custom battle with this unit on one side) is a later step:
   `battle_xml` already takes units.
@@ -160,7 +178,7 @@ name hold in the game, by kind and words, most worn first; a click tries one on 
 - **Preview:** seed as the game, plus per-slot pins and a grid of seeds.
 - **DB:** visual links first (`unit_variants`, `variants`, `mounts`, colours), as phase 2. Stats later, if ever.
 - **Release:** a release tool behind its own Cargo feature `unit`, in the default features once usable, replacing the placeholder.
-  Kept out of the `release` set 2026-11-21 (not ready for production).
+  In the `release` set since 2026-12-27.
 
 ## Open questions
 

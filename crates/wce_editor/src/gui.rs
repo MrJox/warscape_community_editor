@@ -109,6 +109,21 @@ pub fn select_dock_tab(name: &str) {
     })
 }
 
+/// Whether the focused window is another tab of the dock that the window named is in: bringing that one to the front would take the panel in
+/// use away.
+pub fn shares_dock_with_focus(name: &str) -> bool {
+    let n = cs(name);
+    call!({
+        let w = sys::igFindWindowByName(n.as_ptr());
+        let nav = (*sys::igGetCurrentContext()).NavWindow;
+        if w.is_null() || (*w).DockNode.is_null() || nav.is_null() || (*nav).RootWindow.is_null() {
+            return false;
+        }
+
+        (*nav).RootWindow != w && (*(*nav).RootWindow).DockNode == (*w).DockNode
+    })
+}
+
 /// Brings the next window to the front (a docked one: its tab is selected).
 pub fn set_next_window_focus() {
     call!(sys::igSetNextWindowFocus())
@@ -135,6 +150,14 @@ pub fn set_window_focus(name: &str) {
 pub fn window_exists(name: &str) -> bool {
     let n = cs(name);
     call!(!sys::igFindWindowByName(n.as_ptr()).is_null())
+}
+
+pub fn window_pos() -> Vec2 {
+    call!(sys::igGetWindowPos())
+}
+
+pub fn window_size() -> Vec2 {
+    call!(sys::igGetWindowSize())
 }
 
 pub fn window_width() -> f32 {
@@ -1166,6 +1189,17 @@ pub fn is_any_popup_open() -> bool {
     call!(sys::igIsPopupOpen_Str(std::ptr::null(), sys::ImGuiPopupFlags_AnyPopup))
 }
 
+pub fn is_any_modal_open() -> bool {
+    !call!(sys::igGetTopMostPopupModal()).is_null()
+}
+
+/// Closes every open popup.
+pub fn close_popups() {
+    if is_any_popup_open() {
+        call!(sys::igClosePopupToLevel(0, true));
+    }
+}
+
 // ---- item state
 
 /// Hovered, also when the item is disabled (to explain why).
@@ -1431,6 +1465,7 @@ pub const CHILD_AUTO_RESIZE: i32 =
     sys::ImGuiChildFlags_AutoResizeX | sys::ImGuiChildFlags_AutoResizeY | sys::ImGuiChildFlags_AlwaysUseWindowPadding;
 pub const SELECTABLE_LINE: i32 =
     sys::ImGuiSelectableFlags_SpanAllColumns | sys::ImGuiSelectableFlags_AllowDoubleClick | sys::ImGuiSelectableFlags_AllowOverlap;
+pub const COL_HEADER: i32 = sys::ImGuiCol_Header;
 pub const COL_CHILD_BG: i32 = sys::ImGuiCol_ChildBg;
 pub const COL_SLIDER_GRAB: i32 = sys::ImGuiCol_SliderGrab;
 pub const CHILD_AUTO_RESIZE_Y: i32 = sys::ImGuiChildFlags_AutoResizeY | sys::ImGuiChildFlags_AlwaysUseWindowPadding;

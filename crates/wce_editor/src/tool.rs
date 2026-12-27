@@ -213,6 +213,21 @@ pub trait Tool: Any {
         false
     }
 
+    /// Whether the tool has anything the gizmo moves: without, the viewport has no Select / Move / Rotate / Scale strip and no snapping.
+    fn uses_gizmo(&self) -> bool {
+        true
+    }
+
+    /// Whether the tool frames what it has selected itself (`focus`): its selection is not the editor's.
+    fn can_focus(&self) -> bool {
+        false
+    }
+
+    /// The camera on what the tool has selected ("Focus selection").
+    fn focus(&mut self, editor: &mut Editor) {
+        let _ = editor;
+    }
+
     /// Whether the move gizmo's centre is a handle of the tool's: a drag there moves the selection over the surface under the cursor
     /// (`begin_centre_drag`). The viewport draws the handle only then.
     fn can_centre_drag(&self, editor: &Editor) -> bool {
@@ -599,6 +614,12 @@ pub trait Tool: Any {
     /// `Settings::set_tool`); OK or Apply put it in place and call `settings_applied`.
     fn draw_settings(&mut self, draft: &mut Settings) {
         let _ = draft;
+    }
+
+    /// The other programs the tool works with (ffmpeg), each a section of the Settings window's Integrations page. What is picked there is
+    /// kept at once, not with the window's OK.
+    fn draw_integrations(&mut self, editor: &mut Editor) {
+        let _ = editor;
     }
 
     /// The settings window applied new settings: take up what changed.

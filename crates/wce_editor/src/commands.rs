@@ -1063,7 +1063,7 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
     });
 
     c.add("focus", "focus", "frame the selection in the viewport", |e, _| {
-        viewport::focus_selection(e);
+        e.focus_selection();
         ok("")
     });
 
@@ -1604,8 +1604,8 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "key",
-        "key [Ctrl+][Shift+][Alt+]<A-Z|0-9|F1-F12|Delete|Escape|Enter|Space|Tab|Up|Down|Left|Right|PageUp|PageDown>",
-        "press a key combination (held for two frames), as the keyboard would",
+        "key [Ctrl+][Shift+][Alt+]<A-Z|0-9|F1-F12|Delete|Escape|Enter|Space|Tab|Up|Down|Left|Right|PageUp|PageDown|MouseX1|MouseX2>",
+        "press a key combination (held for two frames), as the keyboard would; or a side button of the mouse",
         |e, a| {
             let Some(combo) = a.first() else { return fail("usage: key Ctrl+1") };
             let mut rest = combo.as_str();
@@ -1654,6 +1654,10 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
                 Some(sys::ImGuiKey_PageUp)
             } else if l == "pagedown" {
                 Some(sys::ImGuiKey_PageDown)
+            } else if l == "mousex1" {
+                Some(gui::KEY_MOUSE_X1)
+            } else if l == "mousex2" {
+                Some(gui::KEY_MOUSE_X2)
             } else if b.len() >= 2 && (b[0] == b'F' || b[0] == b'f') {
                 let n = atoi(&rest[1..]);
                 if (1..=12).contains(&n) { Some(sys::ImGuiKey_F1 + n - 1) } else { None }
@@ -1667,7 +1671,7 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
                 e.test_keys.push((m, 3));
             }
 
-            gui::add_key_event(key, true);
+            crate::shortcuts::send(key, true);
             e.test_keys.push((key, 3));
             ok("")
         },

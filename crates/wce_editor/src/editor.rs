@@ -1493,7 +1493,7 @@ impl Editor {
         for k in &mut self.test_keys {
             k.1 -= 1;
             if k.1 == 0 {
-                gui::add_key_event(k.0, false);
+                crate::shortcuts::send(k.0, false);
             }
         }
 
@@ -2400,7 +2400,8 @@ impl Editor {
 
     /// When what the Inspector shows changes (the selection, the active tool's part of it: a mode, what it places, a brush's settings) to
     /// something, its tab is selected in its dock, so that the change is seen; the keyboard stays where it was. Only on a change: a tab the
-    /// user picked over it stays picked while they work in it. A tool's switch only takes the new tool's as the start.
+    /// user picked over it stays picked while they work in it, and so does the panel the change was made in when it is a tab of the same
+    /// dock (the Unit tool's Structure beside the Inspector). A tool's switch only takes the new tool's as the start.
     fn raise_inspector(&mut self) {
         use std::hash::{Hash, Hasher};
         let tool = self.with_active_tool(|t, e| t.inspector_subject(e)).flatten();
@@ -2410,13 +2411,23 @@ impl Editor {
         let now = (self.active_tool, h.finish());
         let before = self.inspector_shown.replace(now);
         let shows = !self.selection.is_empty() || tool.is_some();
-        if self.panels.inspector && shows && before.is_some_and(|(t, k)| t == now.0 && k != now.1) {
+        let changed = before.is_some_and(|(t, k)| t == now.0 && k != now.1);
+        if self.panels.inspector && shows && changed && !gui::shares_dock_with_focus("Inspector") {
             gui::select_dock_tab("Inspector");
         }
     }
 
+    /// The camera on what is selected: the active tool's own selection, else the editor's.
     pub fn focus_selection(&mut self) {
-        crate::viewport::focus_selection(self);
+        if self.tool_can_focus() {
+            self.with_active_tool(|t, e| t.focus(e));
+        } else {
+            crate::viewport::focus_selection(self);
+        }
+    }
+
+    fn tool_can_focus(&mut self) -> bool {
+        self.with_active_tool(|t, _| t.can_focus()).unwrap_or(false)
     }
 
     fn draw_panels(&mut self, textures: &mut D3D11Renderer) {
@@ -2951,12 +2962,8 @@ impl Editor {
             gui::menu_item_toggle("History", &mut self.panels.history);
             gui::menu_item_toggle("Imported assets", &mut self.panels.imports);
             gui::separator();
-            if gui::menu_item(
-                &format!("{}  Focus selection", icons::FOCUS),
-                crate::shortcuts::label("focus").as_deref(),
-                false,
-                !self.selection.is_empty(),
-            ) {
+            let any = !self.selection.is_empty() || self.tool_can_focus();
+            if gui::menu_item(&format!("{}  Focus selection", icons::FOCUS), crate::shortcuts::label("focus").as_deref(), false, any) {
                 self.focus_selection();
             }
 

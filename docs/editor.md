@@ -98,10 +98,11 @@ tool's by its project.json; else by the path `Editor::open_path` opened it from,
 packs; disabled for a document opened from no file, as the Audio tool's edits); Export; the Tile tool's Share / Import shared project,
 the Prefab tool's Share / Import shared prefab; Close document, Close all; Settings...; Quit. **Edit**: Undo, Redo, Select none, the
 tool's (`Tool::edit_menu`: the Tile tool's selection menu, the UI tool's layout edits). **View**: the panels (Commands among them),
-Focus selection, Grid, Compass, Coordinates, Fog, Gizmo size, the tool's (`Tool::view_menu`: the Weather tool's Weather database and
-Weather definitions), Save layout, Reset layout. **Tile** (the Tile tool's only): Tile database..., Resize tile..., Import height map... (a
-picture's brightness as the heights, its top edge the tile's north as Gaea and World Machine draw theirs; *Gaea / World Machine height
-map (top = north)*, on by default; off for a tile's own map, whose rows run from the south edge; `import_heights <picture> <black>
+Focus selection (F; `Tool::focus` where the tool has its own, the Unit tool's), Grid, Compass, Coordinates, Fog, Gizmo size, the tool's
+(`Tool::view_menu`: the Weather tool's Weather database and Weather definitions), Save layout, Reset layout. **Tile** (the Tile tool's
+only): Tile database..., Resize tile..., Import height map... (a picture's brightness as the heights, its top edge the tile's north as
+Gaea and World Machine draw theirs; *Gaea / World Machine height map (top = north)*, on by default; off for a tile's own map, whose
+rows run from the south edge; `import_heights <picture> <black>
 <white> [add] [stored]`), Variations (Combine..., Separate, Tidy, Show), Launch in game (a combined project's: which variation),
 Screenshot, Generate Siege AI, then its display toggles. **Cinematic** (the Cinematic tool's only): Launch in game. **Help**: the
 version, Update Manager, Changelog (`changelog.rs`: the repository's `CHANGELOG.md` built in, its versions' sections drawn as headings
@@ -135,7 +136,8 @@ own along the viewport's edge, `gui::begin_bottom_bar`, so no docked panel cover
 opens the Log), the active document (amber with unsaved changes) and the frame rate at the right. What the left mouse does in the
 viewport is its **mode strip** (`chips::draw_mode_strip`, a vertical pill on the image's left edge, not in the game view): Select,
 Move, Rotate, Scale (1 to 4), Global / Local (L), then the tool's modes (`Tool::viewport_modes`; a gizmo button calls
-`Tool::leave_mode`): the Tile and Prefab tools' Sculpt and Paint.
+`Tool::leave_mode`): the Tile and Prefab tools' Sculpt and Paint. A tool whose things aren't moved has neither the strip nor the
+snapping chip (`Tool::uses_gizmo`: the Unit tool).
 
 ## Saving and exporting
 
@@ -248,9 +250,10 @@ the files. A layout that was never loaded (a switch before the first frame) is n
 
 When what the Inspector shows changes to something (the selection, or the active tool's part of it: `Tool::inspector_subject`, the Tile
 tool's mode, brush settings, flip panel, what it places; the Weather tool's environment file) and the Inspector is a tab behind another
-in its dock, its tab is selected (`Editor::raise_inspector`, `gui::select_dock_tab`): without taking the keyboard's focus, unless the
-focus is in another tab of that same dock (a dock keeps its focused window's tab in front), where the Inspector is focused. Only on a
-change: a tab picked over it stays in front while nothing it shows changes; a tool switch only takes the new tool's as the start.
+in its dock, its tab is selected (`Editor::raise_inspector`, `gui::select_dock_tab`), without taking the keyboard's focus. Not while
+the focus is in another tab of that same dock (`gui::shares_dock_with_focus`): a click in a Structure or Scene panel docked with the
+Inspector leaves that panel in front. Only on a change: a tab picked over it stays in front while nothing it shows changes; a tool
+switch only takes the new tool's as the start.
 
 A plain interactive start opens the tool the last interactive session was in (`last_tool` in the settings, kept on every switch,
 `Editor::restore_last_tool`). `--tool <id>` starts in that tool instead and leaves `last_tool` alone, and so does any scripted run
@@ -299,17 +302,20 @@ variable wins over the file and is never written back:
 | Tile: the projects in the kit's layout (tests) | `WCE_TILE_WORKSPACE` |
 
 **File > Settings...** (command `settings open [page] | close | apply`, `settings_window.rs`) edits every setting on pages (General,
-Game, Appearance, Shortcuts, one per tool with settings, Folders) on a copy of the settings: OK and Apply put it in place, write the
-file and pass on what changed (the frame cap at once; other mod packs or loose folders remount the packs; a new game folder is used
+Game, Appearance, Shortcuts, one per tool with settings, Integrations, Folders) on a copy of the settings: OK and Apply put it in
+place, write the file and pass on what changed (the frame cap at once; other mod packs or loose folders remount the packs; a new game folder is used
 from the next start; another game switches to it, below); Cancel drops it. A field an environment variable overrides says so. A tool
 adds its page with `Tool::has_settings` / `draw_settings` (on the copy, its own table) and hears of applied settings in
 `settings_applied`.
 
+**Integrations** has the other programs the editor works with: Blender with its add-on (below) and FFmpeg (found, downloaded or picked;
+the same as in the Cinematic tool's video export). A tool adds its own with `Tool::draw_integrations`. These act at once.
+
 ### The Blender add-on
 
 The Total War add-on for Blender ([blender-cs2-toolkit](https://github.com/MrJox/blender-cs2-toolkit): models, skeletons and clips
-exported as CS2) can be installed from the editor (`blender_addon.rs`; the work in `wce_updater::blender`). **Settings > Folders**,
-*Blender*, has a row per Blender found with its add-on's version, and *Install add-on...* or *Update...*; *Pick...* adds one that was
+exported as CS2) can be installed from the editor (`blender_addon.rs`; the work in `wce_updater::blender`). **Settings >
+Integrations**, *Blender*, has a row per Blender found with its add-on's version, and *Install add-on...* or *Update...*; *Pick...* adds one that was
 not found (`[blender] program`). These act at once, not with the window's OK. A dialog asks first, then shows the outcome. An
 interactive start with a Blender 4.2 or newer and no add-on in any shows a **notice** in the window's corner, once
 (`[blender] notice_seen`; not on the first run). Command: `blender_addon status | notice | ask | install`.
@@ -366,14 +372,15 @@ and grabbing keys; the UI tool's delete, duplicate and nudges). Code reads `shor
 `shortcuts::label(id)`. A chord matches when its key is pressed and Ctrl, Shift and Alt are exactly its own; a held action ignores
 Shift unless its chord has it, and a modifier key bound alone (the camera's *faster*, Left / Right Shift) matches whatever else is
 held. A key may be a mouse button too, the middle, Back or Forward one (`MouseMiddle`, `MouseX1`, `MouseX2`; not the left and right
-buttons, which pick and turn the camera): it counts when clicked, released within 4 pixels of where it went down (a middle drag still
-pans), and a viewport's action reads it over the viewport only (`shortcuts::pressed_here`). Variants are actions of their own (*Turn
-back*, *Paste in place*). Dialog keys (Esc cancels, Enter confirms) and text editing are not actions. **Settings > Shortcuts** lists
-them by group with a filter: a click on a key reads the next key pressed with its modifiers (no action fires meanwhile; a click again
-stops), the cross clears it, the arrow puts the defaults back, *Reset all*. Two actions whose keys are read at the same time (the same
-scope; the editor's with any; the viewport's with a tool's) may not share a key: such keys are red, the tooltip names the other action,
-and OK / Apply wait until it is changed. `[shortcuts]` in settings.toml keeps only the changed actions (`undo = ["Ctrl+K", ""]`).
-Commands `shortcut <id> [key 1 | -] [key 2 | -]`, test `assert_shortcut_clashes <n>`.
+buttons, which pick and turn the camera): Back and Forward count when they go down, the middle one when clicked, released within 4
+pixels of where it went down (a middle drag still pans), and a viewport's action reads it over the viewport only
+(`shortcuts::pressed_here`). Variants are actions of their own (*Turn back*, *Paste in place*). Dialog keys (Esc cancels, Enter
+confirms) and text editing are not actions. **Settings > Shortcuts** lists them by group with a filter: a click on a key reads the next
+key pressed with its modifiers (no action fires meanwhile; a click again stops), the cross clears it, the arrow puts the defaults back,
+*Reset all*. Two actions whose keys are read at the same time (the same scope; the editor's with any; the viewport's with a tool's) may
+not share a key: such keys are red, the tooltip names the other action, and OK / Apply wait until it is changed. `[shortcuts]` in
+settings.toml keeps only the changed actions (`undo = ["Ctrl+K", ""]`). Commands `shortcut <id> [key 1 | -] [key 2 | -]`, test
+`assert_shortcut_clashes <n>`.
 
 When the game folder is not set or does not exist the editor starts without the game and shows the first-run dialog: it picks the game,
 fills in the Steam library's folder of it (registry `SteamPath` + `libraryfolders.vdf`), lets you browse, and **Save and continue**
