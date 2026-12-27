@@ -5,15 +5,21 @@
 //! - [`map_data`]: `map_data.esf`, built as Attila's Assembly Kit builds it;
 //! - [`mod@pathfinding`]: `pathfinding.ppd`, what armies and fleets move by;
 //! - [`trade_curves`]: `trade_routes.ptd`, the trade routes' lines;
-//! - [`import`]: a `map.hex` from a `map_data.esf`, for the maps whose source was not released.
+//! - [`border_lines`]: `borders.pbd`, the lines the borders are drawn along; [`lookup`]: the images that say which region is where;
+//! - [`import`] and [`import_routes`]: a `map.hex` from the game's files, for the maps whose source was not released;
+//! - [`game_files`]: all of it together, a game's map opened as its source and a changed one's files.
 //!
 //! Ported from CAIME, the Campaign Map Toolkit (see THIRD_PARTY.md), with its authors' permission: each file names what it comes from.
 
 pub mod areas;
+pub mod border_lines;
 pub mod connectivity;
+pub mod game_files;
 pub mod grid;
 pub mod ground;
 pub mod import;
+pub mod import_routes;
+pub mod lookup;
 pub mod map_data;
 pub mod map_hex;
 pub mod movement_costs;

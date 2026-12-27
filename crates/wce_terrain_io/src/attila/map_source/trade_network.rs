@@ -218,7 +218,7 @@ impl Medium {
     }
 
     /// Whether a path ends at a hex: a town (a port by sea), or out of the medium. A bridge is the water a land route goes over.
-    fn ends(self, g: &Ground, h: usize) -> bool {
+    pub(super) fn ends(self, g: &Ground, h: usize) -> bool {
         let c = &g.cells[h];
         match self {
             Self::Land => c.slot() == Some(MAIN_SLOT) || c.is_sea() && !c.is_bridge(),

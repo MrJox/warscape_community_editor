@@ -48,7 +48,7 @@ fn main() {
                 p.height,
                 p.roads_offset(),
                 p.roads.len(),
-                p.restrictions,
+                p.restrictions.len(),
                 p.to_bytes() == *ppd_bytes.as_ref().expect("bytes")
             );
         }

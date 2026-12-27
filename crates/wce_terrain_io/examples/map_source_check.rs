@@ -2,9 +2,11 @@
 //!
 //!   cargo run -p wce_terrain_io --example map_source_check -- hex <map.hex>...
 //!   cargo run -p wce_terrain_io --example map_source_check -- data <map.hex> <map_data.esf>
-//!   cargo run -p wce_terrain_io --example map_source_check -- import <map_data.esf> [<map.hex to compare>]
+//!   cargo run -p wce_terrain_io --example map_source_check -- import <map_data.esf> [<pathfinding.ppd> [<trade_routes.ptd> [<map.hex to compare>]]]
 //!   cargo run -p wce_terrain_io --example map_source_check -- ppd <map.hex> <pathfinding.ppd> <db xml folder> <campaign>
 //!   cargo run -p wce_terrain_io --example map_source_check -- ptd <map.hex> <trade_routes.ptd>
+//!   cargo run -p wce_terrain_io --example map_source_check -- pbd <map.hex> <borders.pbd>
+//!   [WCE_MODS=<pack>,...] cargo run -p wce_terrain_io --example map_source_check -- files <game folder> <campaign> <map>
 //!
 //! `ptd` compares the stretches by their ends and the routes by their pairs: the game's file repeats its land routes, in an order of
 //! its own, which decides the end a stretch is fitted from. `ppd` compares `pathfinding.ppd` section by section (the bridges as a set: their order says nothing), its costs from an Assembly
@@ -15,12 +17,21 @@ use std::time::Instant;
 
 use rpfm_lib::files::esf::{ESF, NodeType};
 use rpfm_lib::files::{Decodeable, Encodeable};
+use wce_terrain_io::attila::borders::{Pbd, decode_pbd};
+use wce_terrain_io::attila::map_source::connectivity::restrictions;
+use wce_terrain_io::attila::map_source::game_files::GameMap;
+use wce_terrain_io::attila::map_source::grid::Grid;
+use wce_terrain_io::attila::map_source::ground::Ground;
 use wce_terrain_io::attila::map_source::import::import;
+use wce_terrain_io::attila::map_source::import_routes::{paint_restrictions, paint_trade_routes};
 use wce_terrain_io::attila::map_source::map_data::{Contents, MapModel};
 use wce_terrain_io::attila::map_source::map_hex::MapHex;
 use wce_terrain_io::attila::map_source::movement_costs::Costs;
-use wce_terrain_io::attila::map_source::{pathfinding, trade_curves};
+use wce_terrain_io::attila::map_source::{border_lines, pathfinding, trade_curves};
+use wce_terrain_io::attila::pathfinding::Pathfinding;
+use wce_terrain_io::attila::start::CampaignSource;
 use wce_terrain_io::attila::trade_routes::{Ptd, PtdSegment, decode_ptd};
+use wce_vfs::{Config, GameProfile, Vfs};
 
 fn read(p: &str) -> Vec<u8> {
     std::fs::read(p).unwrap_or_else(|e| panic!("{p}: {e}"))
@@ -71,6 +82,13 @@ fn main() {
                 ok &= x == y;
             }
         }
+        "pbd" => {
+            let m = MapHex::read(&read(&a[1])).expect("map.hex");
+            let game = decode_pbd(&read(&a[2])).expect("borders.pbd");
+            let built = border_lines::build(&m).expect("build");
+            ok = compare_pbd(&built, &game);
+        }
+        "files" => ok = compare_files(&a[1], &a[2], &a[3]),
         "settlements" => {
             let c = Contents::read(&read(&a[1])).expect("map_data.esf");
             let mut shapes = std::collections::BTreeMap::<String, Vec<&str>>::new();
@@ -97,9 +115,40 @@ fn main() {
         }
         "import" => {
             let bytes = read(&a[1]);
-            let m = import(&Contents::read(&bytes).expect("map_data.esf"), "map");
+            let mut m = import(&Contents::read(&bytes).expect("map_data.esf"), "map");
             ok = compare(&m, &bytes);
-            if let Some(source) = a.get(2) {
+            if let Some(ppd) = a.get(2) {
+                let levels = Pathfinding::read(&read(ppd)).expect("pathfinding.ppd").restrictions;
+                paint_restrictions(&mut m, &levels).expect("restrictions");
+                let again = restrictions(&Ground::new(&m).expect("ground"));
+                let place = |&(h, mask): &(usize, u8)| ((h % m.width as usize) as u16, (h / m.width as usize) as u16, mask);
+                let same = again.iter().map(|l| l.iter().map(place).collect::<Vec<_>>()).eq(levels.iter().cloned());
+                println!("{} restriction levels, built again the same: {same}", levels.len());
+                ok &= same;
+            }
+            if let Some(ptd) = a.get(3) {
+                let reference = decode_ptd(&read(ptd)).expect("trade_routes.ptd");
+                let t = Instant::now();
+                let missed = paint_trade_routes(&mut m, &reference).expect("trade routes");
+                let took = t.elapsed();
+                let built = trade_curves::build(&m).expect("build");
+                let (same, backwards, other) = stretches(&built, &reference);
+                println!(
+                    "trade routes painted in {took:.2?}, {missed} stretches by the nearest hexes; built again {} of {}: {same} the same, \
+                     {backwards} from their other end, {other} otherwise",
+                    built.segments.len(),
+                    reference.segments.len()
+                );
+                for i in 0..2 {
+                    let pairs = |p: &Ptd| {
+                        p.tables[i].iter().filter(|r| !r.refs.is_empty()).map(|r| (r.a, r.b)).collect::<std::collections::BTreeSet<_>>()
+                    };
+                    let (x, y) = (pairs(&built), pairs(&reference));
+                    println!("  table {i}: {} pairs joined, the game's {}, {} in both", x.len(), y.len(), x.intersection(&y).count());
+                    ok &= y.is_subset(&x);
+                }
+            }
+            if let Some(source) = a.get(4) {
                 against(&m, &MapHex::read(&read(source)).expect("map.hex"));
             }
         }
@@ -348,4 +397,67 @@ fn stretches(built: &Ptd, game: &Ptd) -> (usize, usize, usize) {
         } += 1;
     }
     (same, backwards, other)
+}
+
+/// The game's lines, one by one, among the built ones.
+fn compare_pbd(built: &Pbd, game: &Pbd) -> bool {
+    type Lines<'a> = std::collections::BTreeMap<(u32, u32), &'a Vec<Vec<(u16, u16)>>>;
+    fn of(p: &Pbd) -> Lines<'_> {
+        p.entries.iter().flat_map(|e| e.segments.iter().map(move |s| ((e.region, s.neighbour), &s.lines))).collect()
+    }
+    let (x, y) = (of(built), of(game));
+    let missing = y.keys().filter(|k| !x.contains_key(k)).count();
+    let lines = y.values().map(|l| l.len()).sum::<usize>();
+    let same = y.iter().filter_map(|(k, l)| Some(l.iter().filter(|l| x.get(k).is_some_and(|o| o.contains(l))).count())).sum::<usize>();
+    println!("{} pairs of regions, the game's {} ({missing} of them not built); {same} lines of {lines} the same", x.len(), y.len());
+    built.keys == game.keys && missing == 0 && same * 50 >= lines * 49
+}
+
+/// A map of the game opened and its files made again: the same ones with nothing changed; with a hex of land given to the neighbouring
+/// region, files that read back as the changed map.
+fn compare_files(game: &str, campaign: &str, map: &str) -> bool {
+    let profile = GameProfile::from_env().clone();
+    let mut config = Config::new(game, profile.clone());
+    config.mod_packs = Some(std::env::var("WCE_MODS").map(|m| m.split(',').map(str::to_owned).collect()).unwrap_or_default());
+    let vfs = std::sync::Arc::new(Vfs::mount(&config).expect("vfs"));
+    let source = CampaignSource::open(vfs, &profile, Some(game.into())).expect("source");
+    let t = Instant::now();
+    let m = GameMap::open(&source, map, campaign).expect("open");
+    println!("opened in {:.2?}", t.elapsed());
+
+    let shipped = |f: &str| source.map_file(map, f).expect("file");
+    let routes = decode_ptd(&shipped("trade_routes.ptd")).expect("ptd");
+    let again = trade_curves::rebuild(&routes, &m.hex, &m.hex).expect("trade routes");
+    let (same, backwards, other) = stretches(&again, &routes);
+    println!("trade routes with nothing changed: {same} stretches the same, {backwards} from their other end, {other} otherwise");
+    let borders = decode_pbd(&shipped("display/borders/borders.pbd")).expect("pbd");
+    let mut ok = borders.encode() == shipped("display/borders/borders.pbd");
+    ok &= border_lines::rebuild(&borders, &m.hex, &m.hex).expect("borders").encode() == borders.encode();
+    println!("borders with nothing changed: the same {ok}");
+    ok &= backwards == 0 && m.files(&m.hex).expect("files").is_empty();
+
+    let mut after = m.hex.clone();
+    let grid = Grid { width: after.width, height: after.height };
+    let plain = |h: usize| after.cells[h].is_plain_land() && after.cells[h].slot().is_none() && !after.cells[h].is_sprawl();
+    let (h, to) = (0..after.cells.len())
+        .filter(|&h| plain(h) && after.cells[h].roads() == 0)
+        .find_map(|h| {
+            let n = grid.around(h).into_iter().flatten().find(|&n| plain(n) && after.cells[n].region() != after.cells[h].region())?;
+            Some((h, after.cells[n].region()))
+        })
+        .expect("a border");
+    after.cells[h].set_region(to);
+    after.update_borders();
+    let t = Instant::now();
+    let files = m.files(&after).expect("files");
+    println!("the hex {h} given to another region: {} files in {:.2?}", files.len(), t.elapsed());
+    for (path, bytes) in &files {
+        let old = source.read(path).expect("shipped");
+        let differ = old.iter().zip(bytes).filter(|(a, b)| a != b).count() + old.len().abs_diff(bytes.len());
+        println!("  {path}: {} bytes, the game's {}, {differ} differ", bytes.len(), old.len());
+    }
+    let at = |f: &str| &files.iter().find(|(p, _)| p.ends_with(f)).expect("file").1;
+    ok &= Contents::read(at("map_data.esf")).expect("map_data.esf").hexes[h].region == to.expect("region") as usize;
+    ok &= Pathfinding::read(at("pathfinding.ppd")).is_ok() && decode_ptd(at("trade_routes.ptd")).is_ok_and(|p| p.crc_ok);
+    ok && decode_pbd(at("borders.pbd")).is_ok_and(|p| p.crc_ok)
 }

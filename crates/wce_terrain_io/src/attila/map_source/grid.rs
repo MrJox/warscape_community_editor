@@ -59,6 +59,15 @@ impl Grid {
         steps.map(|s| self.step(hex, s))
     }
 
+    /// How many steps two hexes are apart.
+    #[must_use]
+    pub fn distance(&self, a: usize, b: usize) -> u32 {
+        // In half rows: a step to another column goes up or down one of them, a step along a column two.
+        let height = |h: usize| 2 * self.row(h) + self.column(h) % 2;
+        let columns = self.column(a).abs_diff(self.column(b));
+        columns + height(a).abs_diff(height(b)).saturating_sub(columns) / 2
+    }
+
     /// Every hex column by column, each from the south.
     pub fn by_column(self) -> impl Iterator<Item = usize> {
         (0..self.width).flat_map(move |c| (0..self.height).map(move |r| self.at(c, r)))

@@ -200,6 +200,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 ## File formats (`formats/`)
 
 - [anim_three_kingdoms.md](formats/anim_three_kingdoms.md) (2 KB): Three Kingdoms' unit animations
+- [campaign_map_source.md](formats/campaign_map_source.md) (3 KB): A campaign map's source (`map.hex`) and the files made from it (Attila)
 - [campaign_borders.md](formats/campaign_borders.md) (13 KB): Campaign borders and trade routes (Attila, Rome 2)
 - [campaign_shroud.md](formats/campaign_shroud.md) (4 KB): Campaign shroud (Attila)
 - [compressed_map.md](formats/compressed_map.md) (2 KB): `.compressed_map` (Three Kingdoms)

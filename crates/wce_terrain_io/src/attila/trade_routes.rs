@@ -24,7 +24,7 @@ use wce_formats::bytes::{ByteReader, crc32};
 const MAGIC: &[u8; 8] = b"\x89PTD\r\n\x1a\n";
 
 /// A segment of `trade_routes.ptd`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PtdSegment {
     pub flags: [u8; 4],
     /// Per curve: X0, Z0, H1 dx, dz, H2 dx, dz, X3, Z3 (the handles signed).
