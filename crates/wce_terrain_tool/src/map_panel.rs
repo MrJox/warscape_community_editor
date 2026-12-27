@@ -13,6 +13,8 @@ use wce_terrain::LayerRole;
 use wce_terrain_editor::MapDocument;
 use wce_tile::battle_map::context::CELL;
 
+use crate::picker::role_name;
+
 /// The widest side of the LF picture (texels).
 const LF_SIDE: u32 = 2048;
 
@@ -73,16 +75,7 @@ fn layers(d: &MapDocument) -> Vec<(Layer, String)> {
     let mut out = vec![(Layer::Lf, "LF heights".to_owned()), (Layer::Placements, "placements (tile sets)".to_owned())];
     if let Some(m) = d.model() {
         for (k, (role, item)) in m.layers.iter().enumerate() {
-            let name = match role {
-                LayerRole::TileMap => "tile map".to_owned(),
-                LayerRole::Climate => "climates".to_owned(),
-                LayerRole::Culture => "cultures".to_owned(),
-                LayerRole::Snow(s) if s.is_empty() => "snow".to_owned(),
-                LayerRole::Snow(s) => format!("snow ({s})"),
-                LayerRole::SeasonMask(s) => format!("season mask ({s})"),
-                LayerRole::Layout => "layout".to_owned(),
-            };
-
+            let name = role_name(role);
             out.push((Layer::Cells(k), format!("{name} - {}", item.path)));
         }
     }

@@ -13,10 +13,9 @@ use wce_terrain_editor::MapDocument;
 use wce_terrain_editor::cells::ExplicitCommand;
 use wce_tile::battle_map::tile_db::TileDatabase;
 
-const ROTATIONS: [&str; 4] = ["0", "90", "180", "270"];
+use crate::picker::{Picker, overlap};
 
-/// The most entries the tile list shows (the filter narrows it).
-const LIST_MAX: usize = 400;
+const ROTATIONS: [&str; 4] = ["0", "90", "180", "270"];
 
 /// A tile's size in cells from its path in `explicit_tiles.txt` (a tile's location, or a variation's: `<tile>\<variation>`).
 pub fn tile_size(db: &TileDatabase, path: &str) -> Option<(i32, i32)> {
@@ -36,17 +35,13 @@ pub fn rect(t: &ExplicitTile, size: (i32, i32)) -> [i64; 4] {
     [i64::from(t.x), i64::from(t.y), i64::from(t.x + w), i64::from(t.y + h)]
 }
 
-fn overlap(a: [i64; 4], b: [i64; 4]) -> bool {
-    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
-}
-
 #[derive(Default)]
 pub struct ExplicitPanel {
     /// A click places the chosen tile.
     pub placing: bool,
     choice: String,
     rotation: i32,
-    filter: String,
+    picker: Picker,
     selected: Option<usize>,
 
     /// The tile under the cursor while placing: its cells and whether it fits.
@@ -210,26 +205,11 @@ impl ExplicitPanel {
         }
 
         gui::text_wrapped(if self.choice.is_empty() { "choose a tile (a variation at random) or a variation" } else { &self.choice });
-        gui::input_text("filter##explicit", Some("tile or variation"), &mut self.filter, 128, 0);
-        let needle = self.filter.to_lowercase();
         let entries = &self.entries.as_ref().expect("made above").1;
-        let found: Vec<&String> = entries.iter().filter(|n| needle.is_empty() || n.to_lowercase().contains(&needle)).collect();
-        if gui::begin_child("explicit tiles", gui::v2(0.0, 200.0), 1, 0) {
-            for (i, n) in found.iter().take(LIST_MAX).enumerate() {
-                gui::push_id_int(i as i32);
-                if gui::selectable(n, **n == self.choice, 0) {
-                    self.choice = (*n).clone();
-                }
-
-                gui::pop_id();
-            }
-
-            if found.len() > LIST_MAX {
-                gui::text_disabled(&format!("{} more: narrow the filter", found.len() - LIST_MAX));
-            }
+        let list = entries.iter().map(|n| (n.as_str(), None));
+        if let Some(i) = self.picker.draw("explicit", "tile or variation", 200.0, list, |i| entries[i] == self.choice) {
+            self.choice.clone_from(&entries[i]);
         }
-
-        gui::end_child();
     }
 
     /// For scripts: the tile to place and its rotation (degrees).

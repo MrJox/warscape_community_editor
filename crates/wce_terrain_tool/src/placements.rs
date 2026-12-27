@@ -17,8 +17,9 @@ use wce_terrain_editor::cells::TileListCommand;
 use wce_tile::battle_map::tile_db::TileDatabase;
 use wce_tile::battle_map::tile_list::{TileList, TileListPlacement};
 
+use crate::picker::{Picker, overlap};
+
 const ROTATIONS: [u16; 4] = [0x10, 0x20, 0x40, 0x80];
-const LIST_MAX: usize = 400;
 
 /// What a left click does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,7 +39,7 @@ pub struct PlacementsPanel {
     choice: String,
     variation: i32,
     rotation: i32,
-    filter: String,
+    picker: Picker,
     pub selected: Option<usize>,
 
     /// Under the cursor while placing or moving: the cells and whether they fit.
@@ -58,10 +59,6 @@ fn rect(list: &TileList, db: &TileDatabase, p: &TileListPlacement) -> [i64; 4] {
     let (w, h) = if matches!(p.flags & 0xf0, 0x20 | 0x80) { (h, w) } else { (w, h) };
     let (x, y) = (i64::from(p.x), i64::from(p.y));
     [x, y, x + i64::from(w), y + i64::from(h)]
-}
-
-fn overlap(a: [i64; 4], b: [i64; 4]) -> bool {
-    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
 /// Whether cells `r` lie inside the map and on no placement but `except`.
@@ -326,27 +323,12 @@ impl PlacementsPanel {
         }
 
         gui::combo("turn##placements", &mut self.rotation, &["0", "90", "180", "270"]);
-        gui::input_text("filter##placements", Some("tile"), &mut self.filter, 128, 0);
-        let needle = self.filter.to_lowercase();
         let entries = &self.entries.as_ref().expect("made above").1;
-        let found: Vec<&String> = entries.iter().filter(|n| needle.is_empty() || n.to_lowercase().contains(&needle)).collect();
-        if gui::begin_child("placement tiles", gui::v2(0.0, 180.0), 1, 0) {
-            for (i, n) in found.iter().take(LIST_MAX).enumerate() {
-                gui::push_id_int(i as i32);
-                if gui::selectable(n, **n == self.choice, 0) {
-                    self.choice = (*n).clone();
-                    self.variation = 0;
-                }
-
-                gui::pop_id();
-            }
-
-            if found.len() > LIST_MAX {
-                gui::text_disabled(&format!("{} more: narrow the filter", found.len() - LIST_MAX));
-            }
+        let list = entries.iter().map(|n| (n.as_str(), None));
+        if let Some(i) = self.picker.draw("placements", "tile", 180.0, list, |i| entries[i] == self.choice) {
+            self.choice.clone_from(&entries[i]);
+            self.variation = 0;
         }
-
-        gui::end_child();
     }
 }
 

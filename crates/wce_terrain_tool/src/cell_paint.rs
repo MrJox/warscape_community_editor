@@ -14,10 +14,9 @@ use wce_terrain_editor::MapDocument;
 use wce_terrain_editor::cells::CellStrokeCommand;
 use wce_tile::battle_map::tile_db::TileDatabase;
 
-pub const MODES: [&str; 4] = ["brush", "rectangle", "fill", "pick"];
+use crate::picker::{Picker, role_name};
 
-/// The most palette entries the list shows (the filter narrows it).
-const LIST_MAX: usize = 400;
+pub const MODES: [&str; 4] = ["brush", "rectangle", "fill", "pick"];
 
 /// A layer's palette list: names and colours.
 type Palette = Vec<(String, Rgba)>;
@@ -40,7 +39,7 @@ pub struct CellPaint {
     pub radius: i32,
     pub round: bool,
     pub colour: Rgba,
-    filter: String,
+    picker: Picker,
 
     /// The palette list of a layer (document, layer): names and colours.
     entries: Option<(DocumentId, usize, Palette)>,
@@ -59,24 +58,11 @@ impl Default for CellPaint {
             radius: 2,
             round: true,
             colour: [0, 0, 0, 255],
-            filter: String::new(),
+            picker: Picker::default(),
             entries: None,
             painting: None,
             dragging: None,
         }
-    }
-}
-
-/// A layer's name for the panel and the history.
-pub fn role_name(role: &LayerRole) -> String {
-    match role {
-        LayerRole::TileMap => "tile map".to_owned(),
-        LayerRole::Climate => "climates".to_owned(),
-        LayerRole::Culture => "cultures".to_owned(),
-        LayerRole::Snow(s) if s.is_empty() => "snow".to_owned(),
-        LayerRole::Snow(s) => format!("snow ({s})"),
-        LayerRole::SeasonMask(s) => format!("season mask ({s})"),
-        LayerRole::Layout => "layout".to_owned(),
     }
 }
 
@@ -170,29 +156,12 @@ impl CellPaint {
         }
 
         gui::text_wrapped(&current);
-        gui::input_text("filter##cells", Some("tile set, tile, variation, climate"), &mut self.filter, 128, 0);
-        let needle = self.filter.to_lowercase();
-        let found: Vec<&(String, Rgba)> = entries.iter().filter(|(n, _)| needle.is_empty() || n.to_lowercase().contains(&needle)).collect();
-        if gui::begin_child("cell palette", gui::v2(0.0, 220.0), 1, 0) {
-            for (i, (name, c)) in found.iter().take(LIST_MAX).enumerate() {
-                gui::push_id_int(i as i32);
-                let pos = gui::cursor_screen_pos();
-                gui::window_draw_list().rect_filled(pos, gui::v2(pos.x + 14.0, pos.y + 14.0), gui::col32(c[0], c[1], c[2], 255), 2.0);
-                gui::dummy(gui::v2(18.0, 14.0));
-                gui::same_line();
-                if gui::selectable(name, c[..3] == self.colour[..3], 0) {
-                    self.colour = *c;
-                }
-
-                gui::pop_id();
-            }
-
-            if found.len() > LIST_MAX {
-                gui::text_disabled(&format!("{} more: narrow the filter", found.len() - LIST_MAX));
-            }
+        let list = entries.iter().map(|(n, c)| (n.as_str(), Some(*c)));
+        let colour = self.colour;
+        if let Some(i) = self.picker.draw("cells", "tile set, tile, variation, climate", 220.0, list, |i| entries[i].1[..3] == colour[..3])
+        {
+            self.colour = entries[i].1;
         }
-
-        gui::end_child();
     }
 
     /// The left button pressed on cell `at` of the shown map. Whether a gesture started (the tool owns it until release).
