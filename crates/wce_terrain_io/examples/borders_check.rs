@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use wce_terrain_io::attila::borders::BorderChain;
 use wce_terrain_io::attila::overlay::{self, CampaignOverlay};
+use wce_terrain_io::attila::start::CampaignSource;
 use wce_vfs::{Config, GameProfile, Vfs};
 
 struct Drawn {
@@ -187,12 +188,9 @@ fn main() {
     let game = GameProfile::from_env().clone();
     let mut cfg = Config::new(&game_dir, game.clone());
     cfg.mod_packs = Some(vec![]);
-    let vfs = Vfs::mount(&cfg).expect("vfs");
-    let schema =
-        rpfm_lib::schema::Schema::load(&wce_foundation::settings::rpfm_schema_path(&game).expect("an rpfm schema"), None).expect("schema");
-    let list = |p: &str| vfs.list(p, "").iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let vfs = std::sync::Arc::new(Vfs::mount(&cfg).expect("vfs"));
+    let source = CampaignSource::open(vfs.clone(), &game, Some(game_dir.clone())).expect("source");
     let read = |p: &str| vfs.read(p).ok().map(|b| b.to_vec());
-    let startpos = |p: &str| read(p).or_else(|| std::fs::read(game_dir.join("data").join(p)).ok());
 
     if let Some(b) = read(&overlay::pbd_path(map)) {
         let d = wce_terrain_io::attila::borders::decode_pbd(&b).expect("pbd");
@@ -218,10 +216,10 @@ fn main() {
         );
     }
 
-    let (infos, default) = overlay::factions(&schema, map, &list, &read, &startpos).expect("factions");
+    let (infos, default) = overlay::factions(&source, map).expect("factions");
     println!("{} factions, {} playable, default {default:?}", infos.len(), infos.iter().filter(|i| i.playable).count());
     let t = std::time::Instant::now();
-    let o = overlay::read(&schema, map, Some(faction), false, &list, &read, &startpos).expect("overlay");
+    let o = overlay::read(&source, map, Some(faction), false).expect("overlay");
     println!("campaign {}, faction {}, grid {:?}, built in {:.2?}", o.campaign, o.faction, o.grid, t.elapsed());
     for n in &o.notes {
         println!("  {n}");

@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use rpfm_lib::files::Decodeable;
 use wce_terrain_io::attila::diplomacy::Diplomacy;
 use wce_terrain_io::attila::overlay;
+use wce_terrain_io::attila::start::CampaignSource;
 use wce_terrain_io::attila::trade_routes::{decode_ptd, start_routes};
 use wce_vfs::{Config, GameProfile, Vfs};
 
@@ -26,14 +27,11 @@ fn main() {
     let game = GameProfile::from_env().clone();
     let mut cfg = Config::new(&game_dir, game.clone());
     cfg.mod_packs = Some(vec![]);
-    let vfs = Vfs::mount(&cfg).expect("vfs");
-    let schema =
-        rpfm_lib::schema::Schema::load(&wce_foundation::settings::rpfm_schema_path(&game).expect("an rpfm schema"), None).expect("schema");
-    let list = |p: &str| vfs.list(p, "").iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let vfs = std::sync::Arc::new(Vfs::mount(&cfg).expect("vfs"));
+    let source = CampaignSource::open(vfs.clone(), &game, Some(game_dir.clone())).expect("source");
     let read = |p: &str| vfs.read(p).ok().map(|b| b.to_vec());
-    let startpos = |p: &str| read(p).or_else(|| std::fs::read(game_dir.join("data").join(p)).ok());
 
-    let start = wce_terrain_io::attila::start::find(&schema, map, &list, &read, &startpos).expect("start");
+    let start = source.start(map).expect("start");
     println!("campaign {}", start.campaign);
     let esf = rpfm_lib::files::esf::ESF::decode(&mut std::io::Cursor::new(&start.startpos), &None).expect("esf");
     let rpfm_lib::files::esf::NodeType::Record(root) = esf.root_node() else { panic!("root") };
@@ -97,7 +95,7 @@ fn main() {
     }
 
     if let Some(path) = a.get(3) {
-        let o = overlay::read(&schema, map, Some(faction), game.map.campaign_all_trade_routes, &list, &read, &startpos).expect("overlay");
+        let o = overlay::read(&source, map, Some(faction), game.map.campaign_all_trade_routes).expect("overlay");
         println!("overlay: {} chains, {} route segments drawn", o.borders.len(), o.trade_routes.iter().filter(|s| s.drawn).count());
         lines(path, &o);
     }

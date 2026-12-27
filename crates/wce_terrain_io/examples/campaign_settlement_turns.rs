@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use wce_terrain_io::attila::cities::{DisplayTables, read};
+use wce_terrain_io::attila::start::CampaignSource;
 use wce_vfs::{Config, GameProfile, Vfs};
 
 struct Inst {
@@ -35,15 +36,11 @@ fn main() {
     let game = GameProfile::from_env().clone();
     let mut cfg = Config::new(&game_dir, game.clone());
     cfg.mod_packs = Some(vec![]);
-    let vfs = Vfs::mount(&cfg).expect("vfs");
-    let schema =
-        rpfm_lib::schema::Schema::load(&wce_foundation::settings::rpfm_schema_path(&game).expect("an rpfm schema"), None).expect("schema");
-    let list = |p: &str| vfs.list(p, "").iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    let read_vfs = |p: &str| vfs.read(p).ok().map(|b| b.to_vec());
-    let tables = DisplayTables::read(&schema, &list, &read_vfs);
+    let vfs = std::sync::Arc::new(Vfs::mount(&cfg).expect("vfs"));
+    let source = CampaignSource::open(vfs.clone(), &game, Some(game_dir.clone())).expect("source");
+    let tables = DisplayTables::read(&source);
     // The settlements' rotations table (`campaign_settlement_display_settlement_rotations`): its rows.
-    let rotations =
-        wce_terrain_io::attila::cities::table_rows(&schema, "campaign_settlement_display_settlement_rotations_tables", &list, &read_vfs);
+    let rotations = source.rows("campaign_settlement_display_settlement_rotations_tables");
     println!("settlement rotations: {} rows", rotations.len());
     for r in rotations.iter().take(12) {
         println!("  {r:?}");

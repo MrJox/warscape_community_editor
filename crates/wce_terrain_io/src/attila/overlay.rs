@@ -8,14 +8,12 @@
 
 use std::collections::HashMap;
 
-use rpfm_lib::schema::Schema;
-
 use super::border_fit::Grid;
 use super::borders::{BorderChain, chains, decode_pbd};
-use super::cities::{table_rows, world_bounds};
+use super::cities::world_bounds;
 use super::diplomacy::{Diplomacy, FactionInfo, default_faction, faction_infos};
 use super::esf::{self, MAP_DATA, STARTPOS, u32_of};
-use super::start;
+use super::start::CampaignSource;
 use super::trade_routes::{TradeSegment, decode_ptd, segments, start_routes};
 
 /// The borders and trade routes of a campaign map for a faction.
@@ -59,8 +57,9 @@ pub fn grid_of(map_data: &[u8]) -> Option<Grid> {
 
 /// The db's region -> province (`region_to_province_junctions`).
 #[must_use]
-pub fn provinces(schema: &Schema, list: &dyn Fn(&str) -> Vec<String>, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> HashMap<String, String> {
-    table_rows(schema, "region_to_province_junctions_tables", list, read)
+pub fn provinces(source: &CampaignSource) -> HashMap<String, String> {
+    source
+        .rows("region_to_province_junctions_tables")
         .into_iter()
         .filter_map(|r| Some((r.get("region")?.clone(), r.get("province")?.clone())))
         .collect()
@@ -124,26 +123,17 @@ pub fn build(
     })
 }
 
-/// The borders and trade routes of `map` for `faction` (none: the default), its startpos found as [`start::find`] does: `list` the
-/// paths under a prefix, `read` a path's bytes (the packs' files), `startpos` a startpos path's bytes; `all_routes` as [`build`].
+/// The borders and trade routes of `map` for `faction` (none: the default), read from `source`; `all_routes` as [`build`].
 ///
 /// # Errors
 ///
 /// No startpos, no `map_data.esf` or `borders.pbd`, or as [`build`].
-pub fn read(
-    schema: &Schema,
-    map: &str,
-    faction: Option<&str>,
-    all_routes: bool,
-    list: &dyn Fn(&str) -> Vec<String>,
-    read: &dyn Fn(&str) -> Option<Vec<u8>>,
-    startpos: &dyn Fn(&str) -> Option<Vec<u8>>,
-) -> Result<CampaignOverlay, String> {
-    let start = start::find(schema, map, list, read, startpos)?;
-    let map_data = read(&format!("campaign_maps/{map}/map_data.esf")).ok_or("no map_data.esf")?;
-    let pbd = read(&pbd_path(map)).ok_or("no borders.pbd")?;
-    let ptd = read(&ptd_path(map));
-    let mut o = build(&map_data, &pbd, ptd.as_deref(), &start.startpos, &provinces(schema, list, read), faction, all_routes)?;
+pub fn read(source: &CampaignSource, map: &str, faction: Option<&str>, all_routes: bool) -> Result<CampaignOverlay, String> {
+    let start = source.start(map)?;
+    let map_data = source.map_file(map, MAP_DATA)?;
+    let pbd = source.files.read(&pbd_path(map)).map_err(|e| format!("borders.pbd: {e}"))?;
+    let ptd = source.files.read(&ptd_path(map)).ok();
+    let mut o = build(&map_data, &pbd, ptd.as_deref(), &start.startpos, &provinces(source), faction, all_routes)?;
     o.campaign = start.campaign;
     if ptd.is_none() {
         o.notes.push("no trade_routes.ptd".to_owned());
@@ -156,14 +146,8 @@ pub fn read(
 /// # Errors
 ///
 /// No startpos, or it does not decode.
-pub fn factions(
-    schema: &Schema,
-    map: &str,
-    list: &dyn Fn(&str) -> Vec<String>,
-    read: &dyn Fn(&str) -> Option<Vec<u8>>,
-    startpos: &dyn Fn(&str) -> Option<Vec<u8>>,
-) -> Result<(Vec<FactionInfo>, Option<String>), String> {
-    let start = start::find(schema, map, list, read, startpos)?;
+pub fn factions(source: &CampaignSource, map: &str) -> Result<(Vec<FactionInfo>, Option<String>), String> {
+    let start = source.start(map)?;
     let sp = esf::decode(STARTPOS, &start.startpos)?;
     let infos = faction_infos(esf::root(STARTPOS, &sp)?);
     let default = default_faction(&infos).map(|i| i.key.clone());

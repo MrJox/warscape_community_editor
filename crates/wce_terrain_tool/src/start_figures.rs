@@ -13,6 +13,7 @@ use wce_foundation::math::{Float3, Float4x4, rotation_y, translation};
 use wce_render::campaign_character::{Afloat, CampaignCatalog, CampaignFigure, Wanted};
 use wce_scene::render_scene::{DEFAULT_INSTANCE_PARAMS, DocumentId, EntityId, LayerId, MeshInstance, Payload, SourceRef};
 use wce_terrain_editor::document::MapDocument;
+use wce_terrain_io::attila::start::CampaignSource;
 use wce_tile_editor::tile_document::context::Frame;
 
 /// A character drawn.
@@ -134,18 +135,15 @@ fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Optio
     let (files, dir) = (e.files(), e.settings_ref().game_dir());
     std::thread::spawn(move || {
         let loaded = (|| {
-            let files = files?;
-            let schema = rpfm_lib::schema::Schema::load(&wce_foundation::settings::rpfm_schema_path(game)?, None).ok()?;
-            let list = |p: &str| files.list(p, "");
-            let read = |p: &str| files.read(p).ok().map(|b| b.to_vec());
-            let reader = crate::tool::startpos_reader(&files, dir.as_deref());
-            let start = wce_terrain_io::attila::start::find(&schema, &name, &list, &read, &reader).ok()?;
+            let source = CampaignSource::open(files?, game, dir).ok()?;
+            let files = &source.files;
+            let start = source.start(&name).ok()?;
             let mut chars = wce_terrain_io::attila::characters::read(&start.startpos).ok()?;
             // The map's own slot cells too: a settlement whose startpos leaves its cells unset still keeps its characters in.
-            let map_data = files.read(&format!("campaign_maps/{name}/map_data.esf")).ok()?;
+            let map_data = source.map_file(&name, "map_data.esf").ok()?;
             let cities = wce_terrain_io::attila::cities::read(&map_data, &start.startpos, &Default::default()).ok()?;
             chars.settlement_cells.extend(cities.slots.iter().map(|s| (u32::from(s.cell.0), u32::from(s.cell.1))));
-            let catalog = CampaignCatalog::load(files.as_ref(), &schema);
+            let catalog = CampaignCatalog::load(files.as_ref(), &source.schema);
             // The rebel armies the campaign's scripts raise at the start for the player (Thrones' `vik_starting_rebellions.lua`), as
             // armies of the culture's rebels (`<...>rebels_<culture>`, ASSUMPTION: capture V2's figure wears `vik_fact_rebels_welsh`'s
             // colours) at the script's hex, facing as the start's armies, with no legacy emblem (the default decorator).
@@ -180,7 +178,7 @@ fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Optio
                         kind: "general".to_owned(),
                         art_set: String::new(),
                         culture: String::new(),
-                        world: cities.cell_centre(r.cell),
+                        world: cities.grid.centre(r.cell),
                         cell: r.cell,
                         facing: std::f32::consts::PI,
                         force: Some(id),
@@ -192,7 +190,7 @@ fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Optio
             let mut at_sea = vec![];
             let (w, h) = (f64::from(frame.map.width), f64::from(frame.map.height));
             let on_water = |world: (f64, f64)| {
-                let (fx, fz) = frame.from_map.apply(world.0 / cities.world.0 * w, (1.0 - world.1 / cities.world.1) * h);
+                let (fx, fz) = frame.from_map.apply(world.0 / cities.grid.world.0 * w, (1.0 - world.1 / cities.grid.world.1) * h);
                 frame.lift(fx, fz) < frame.sea_y()
             };
             let exists = |p: &str| files.exists(p);
@@ -231,7 +229,7 @@ fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Optio
                         let wind = (u64::from(c.id).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f32 / (1u64 << 24) as f32;
                         Some((cloth, strength, wind))
                     });
-                    match catalog.figure(&read, &wanted) {
+                    match catalog.figure(&|p: &str| files.read(p).ok(), &wanted) {
                         Ok(figure) => Some(Placed {
                             world: c.world,
                             facing: c.facing,
@@ -248,7 +246,7 @@ fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Optio
                     }
                 })
                 .collect();
-            Some(Arc::new(Loaded { placed, at_sea, standard, ship_scale, world: cities.world, notes }))
+            Some(Arc::new(Loaded { placed, at_sea, standard, ship_scale, world: cities.grid.world, notes }))
         })();
         if let Some(l) = &loaded {
             wce_foundation::log::info(format!(

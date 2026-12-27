@@ -17,12 +17,11 @@
 use std::collections::{HashMap, HashSet};
 
 use rpfm_lib::files::esf::{NodeType, RecordNode};
-use rpfm_lib::schema::Schema;
 
 use super::diplomacy::{Diplomacy, Stance, default_faction, faction_infos};
 use super::esf::{self, MAP_DATA, STARTPOS, as_record, child, faction_key, record_in, records, records_in, records_named, str_of, u32_of};
 use super::roads::HexMap;
-use super::start;
+use super::start::CampaignSource;
 
 /// Texels of padding on every side of the content.
 pub const PADDING: usize = 64;
@@ -314,8 +313,8 @@ fn neighbours(map_data: &[u8]) -> Result<Vec<Vec<usize>>, String> {
 /// The region (index) of every content texel: the hex cell whose centre is nearest the texel's centre (x = (tx + 0.5) / 2, z = (ty +
 /// 0.5) / 2), cells as docs/formats/campaign_borders.md has them; ties to the first of columns c0 - 1 .. c0 + 2, rows r0 - 1 .. r0 + 1.
 fn texel_regions(hex: &HexMap, (tw, th): (usize, usize)) -> Vec<u16> {
-    let (hw, hh) = (i64::from(hex.w), i64::from(hex.h));
-    let colw = hex.world.0 / (hw - 1) as f64;
+    let (hw, hh) = (i64::from(hex.grid.w), i64::from(hex.grid.h));
+    let colw = hex.grid.world.0 / (hw - 1) as f64;
     let rowh = 3f64.sqrt() * colw / 1.5;
     let mut out = vec![0; tw * th];
     for ty in 0..th {
@@ -562,22 +561,14 @@ pub fn build(map_data: &[u8], startpos: &[u8], faction: Option<&str>) -> Result<
     })
 }
 
-/// The shroud of `map` for `faction` (none: the default) at the start, its startpos found as [`start::find`] does: `list` the paths
-/// under a prefix, `read` a path's bytes (the packs' files), `startpos` a startpos path's bytes.
+/// The shroud of `map` for `faction` (none: the default) at the start, read from `source`.
 ///
 /// # Errors
 ///
 /// No startpos or `map_data.esf`, or as [`build`].
-pub fn read(
-    schema: &Schema,
-    map: &str,
-    faction: Option<&str>,
-    list: &dyn Fn(&str) -> Vec<String>,
-    read: &dyn Fn(&str) -> Option<Vec<u8>>,
-    startpos: &dyn Fn(&str) -> Option<Vec<u8>>,
-) -> Result<CampaignShroud, String> {
-    let start = start::find(schema, map, list, read, startpos)?;
-    let map_data = read(&format!("campaign_maps/{map}/map_data.esf")).ok_or("no map_data.esf")?;
+pub fn read(source: &CampaignSource, map: &str, faction: Option<&str>) -> Result<CampaignShroud, String> {
+    let start = source.start(map)?;
+    let map_data = source.map_file(map, MAP_DATA)?;
     let mut s = build(&map_data, &start.startpos, faction)?;
     s.campaign = start.campaign;
     Ok(s)

@@ -12,6 +12,7 @@ use wce_terrain_io::attila::borders::BorderCurve;
 use wce_terrain_io::attila::diplomacy::FactionInfo;
 use wce_terrain_io::attila::overlay::CampaignOverlay;
 use wce_terrain_io::attila::shroud::CampaignShroud;
+use wce_terrain_io::attila::start::CampaignSource;
 
 /// The game's constants (RenderDoc, camp_attila and camp_rome2; docs/formats/campaign_borders.md): a border's half width and start /
 /// end fade lengths, a trade route's half width (its colour [`RouteClass::rgb`]: Attila's are all the player's own).
@@ -46,7 +47,7 @@ impl CampaignLinesView {
     /// Reads a campaign map's lines on a worker (`map`: the campaign's folder name) for `faction` (None: the map's default).
     pub fn start(&mut self, e: &Editor, id: DocumentId, map: &str, faction: Option<String>) {
         let Some(files) = e.files() else { return };
-        let Some(schema_path) = wce_foundation::settings::rpfm_schema_path(e.game()) else { return };
+        let game = e.game();
         let install = e.settings_ref().game_dir();
         let map = map.to_owned();
         let fog_on = self.fog_on;
@@ -55,15 +56,12 @@ impl CampaignLinesView {
         self.rx = Some(rx);
         std::thread::spawn(move || {
             let r = (|| {
-                let schema = rpfm_lib::schema::Schema::load(&schema_path, None).map_err(|e| e.to_string())?;
-                let list = |p: &str| files.list(p, "");
-                let read = |p: &str| files.read(p).ok().map(|b| b.to_vec());
-                let startpos = crate::tool::startpos_reader(&files, install.as_deref());
-                let (infos, default) = wce_terrain_io::attila::overlay::factions(&schema, &map, &list, &read, &startpos)?;
+                let source = CampaignSource::open(files, game, install)?;
+                let (infos, default) = wce_terrain_io::attila::overlay::factions(&source, &map)?;
                 let pick = faction.or_else(|| default.clone());
-                let o = wce_terrain_io::attila::overlay::read(&schema, &map, pick.as_deref(), all_routes, &list, &read, &startpos)?;
+                let o = wce_terrain_io::attila::overlay::read(&source, &map, pick.as_deref(), all_routes)?;
                 let fog = if fog_on {
-                    match wce_terrain_io::attila::shroud::read(&schema, &map, pick.as_deref(), &list, &read, &startpos) {
+                    match wce_terrain_io::attila::shroud::read(&source, &map, pick.as_deref()) {
                         Ok(f) => Some(f),
                         Err(err) => {
                             log::warn(format!("terrain: no fog of war: {err}"));

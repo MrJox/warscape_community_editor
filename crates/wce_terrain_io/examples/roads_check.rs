@@ -10,6 +10,7 @@
 use wce_terrain_io::attila::cities::{DisplayTables, read as read_cities};
 use wce_terrain_io::attila::pathfinding::Pathfinding;
 use wce_terrain_io::attila::roads::{CampaignRoads, RoadTables, dynamic_resources, read, region_buildings};
+use wce_terrain_io::attila::start::CampaignSource;
 use wce_vfs::{Config, GameProfile, Vfs};
 
 fn main() {
@@ -17,14 +18,11 @@ fn main() {
     let game = GameProfile::from_env().clone();
     let mut cfg = Config::new(&a[0], game.clone());
     cfg.mod_packs = Some(vec![]);
-    let vfs = Vfs::mount(&cfg).expect("vfs");
+    let vfs = std::sync::Arc::new(Vfs::mount(&cfg).expect("vfs"));
     let (campaign, map) = (&a[1], &a[2]);
     let filter = a.get(3).cloned().unwrap_or_default();
-    let schema =
-        rpfm_lib::schema::Schema::load(&wce_foundation::settings::rpfm_schema_path(&game).expect("an rpfm schema"), None).expect("schema");
-    let list = |p: &str| vfs.list(p, "").iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    let read_vfs = |p: &str| vfs.read(p).ok().map(|b| b.to_vec());
-    let tables = RoadTables::read(&schema, campaign, &list, &read_vfs);
+    let source = CampaignSource::open(vfs.clone(), &game, Some((&a[0]).into())).expect("source");
+    let tables = RoadTables::read(&source, campaign);
     println!("thresholds {:?}; {} buildings with a road value", tables.thresholds, tables.values.len());
     let map_data = vfs.read(&format!("campaign_maps/{map}/map_data.esf")).expect("map_data.esf");
     let startpos =
@@ -59,7 +57,7 @@ fn main() {
     let roads = read(&map_data, &startpos, &upgrades, &tables, dynamic.as_deref(), ppd_bytes.as_deref()).expect("roads");
     if let Some(r) = &roads.roads {
         let cells: std::collections::HashSet<(u32, u32)> = r.iter().flat_map(|r| r.cells.iter().copied()).collect();
-        let on_road = cells.iter().filter(|&&c| c.0 < roads.hex.w && c.1 < roads.hex.h && roads.hex.road(c) != 0).count();
+        let on_road = cells.iter().filter(|&&c| c.0 < roads.hex.grid.w && c.1 < roads.hex.grid.h && roads.hex.road(c) != 0).count();
         println!("ppd road cells {}, with road edges in HEX_MAP_DATA {on_road}; roads a level {:?}", cells.len(), roads.level_counts());
         let mut values: Vec<String> = r.iter().take(8).map(|r| format!("{} -> {}", r.value, r.level)).collect();
         values.dedup();
@@ -111,8 +109,8 @@ fn main() {
 
     println!(
         "hex {} x {}, {} regions; regions a level by the older rule {:?}",
-        roads.hex.w,
-        roads.hex.h,
+        roads.hex.grid.w,
+        roads.hex.grid.h,
         roads.hex.regions.len(),
         CampaignRoads { roads: None, ..roads.clone() }.level_counts()
     );
@@ -126,11 +124,11 @@ fn main() {
     }
 
     // The settlements' main slots: in their own region?
-    let tables = DisplayTables::read(&schema, &list, &read_vfs);
+    let tables = DisplayTables::read(&source);
     let cities = read_cities(&map_data, &startpos, &tables).expect("cities");
     let (mut same, mut other) = (0, vec![]);
     for s in cities.slots.iter().filter(|s| s.index == 0) {
-        let got = roads.hex.cell_at(s.world.0, s.world.1).map(|c| roads.hex.regions[usize::from(roads.hex.region(c))].clone());
+        let got = roads.hex.grid.cell_at(s.world.0, s.world.1).map(|c| roads.hex.regions[usize::from(roads.hex.region(c))].clone());
         if got.as_deref() == Some(s.region.as_str()) { same += 1 } else { other.push(format!("{} in {got:?}", s.region)) }
     }
 
