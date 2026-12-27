@@ -23,6 +23,9 @@ u8 barbarian, u8 use_alt_lf
 
 `scalable` holds other bytes than 0 and 1 in the game's files (`'1'`, `'h'`, up to 255: what was in the buffer); it is kept as stored.
 
+`use_alt_lf`: the game draws the tile's ground on the map's other LF, the sea's (`lf_sea_height_map`), in place of the land's. It is
+off on all 789 battle tiles, the sea's too, and on for 24 of the campaign's: the sets `sea` (20) and `generic_sea` (4).
+
 A variation (versions 8 to 10): its texture set first (u16 2, faction_key, then 8 textures `red0` .. `alpha1`), then location (the
 tile's folder, `terrain\tiles\battle\<set>\<name>\`), name, f32 min_height, scale, normal_strength, overlap_border_size,
 u32 raw_data_tri_density, blend_common, index_common, normal_common, colour (10: 3 x u8; older 3 x f32), u8 requires_sea_in_infield,

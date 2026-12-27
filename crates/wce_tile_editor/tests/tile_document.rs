@@ -854,6 +854,82 @@ fn a_map_context_lifts_what_is_drawn_not_the_items_positions() {
     assert_eq!(drawn(&scene), before, "a game whose objects are not lifted");
 }
 
+#[test]
+fn on_a_map_contexts_lf_the_marks_the_mouse_and_the_gizmo_meet_what_is_drawn() {
+    use wce_foundation::math::{length, normalize};
+    use wce_scene::render_scene::{LfMap, LfSamples, Overlay, Payload, RenderScene};
+
+    let (_dir, mut d) = open_with_house();
+    let mut scene = RenderScene::default();
+    let layer = scene.add_layer(d.id(), "tile");
+    d.publish(&mut scene, layer);
+    let house = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
+    let item = SourceRef { doc: d.id(), item: item_of(house) };
+    let mark = {
+        let mut o = Overlay::default();
+        o.line(Float3::new(5.0, 1.0, 5.0), Float3::new(25.0, 2.0, 9.0), 0xFFFF_FFFF);
+        o
+    };
+
+    // Every line and shape drawn over the tile, the tool's own mark with them.
+    let marks = |d: &mut TileDocument, scene: &mut RenderScene| {
+        d.tile_mut().update_view(scene, Float3::new(0.0, 100.0, 0.0));
+        d.tile_mut().set_highlight(scene, &[house], None, 1.0, &mark);
+        let overlays = scene.entities().iter().filter_map(|e| match &e.payload {
+            Payload::Overlay(o) => Some(o.lines.iter().chain(&o.triangles).map(|v| v.p).collect::<Vec<_>>()),
+            _ => None,
+        });
+        let mut all = overlays.flatten().map(|p| [p.x, p.z, p.y]).collect::<Vec<_>>();
+        all.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        all
+    };
+    let flat = marks(&mut d, &mut scene);
+    assert!(flat.contains(&[25.0, 9.0, 2.0]) && flat.len() > 2, "the tool's mark and the tile's own: {}", flat.len());
+
+    // Rising along x from 0 to 100 over 1000 units.
+    let values = LfSamples::new(vec![0, u16::MAX, 0, u16::MAX]);
+    let lf = std::sync::Arc::new(LfMap { step: 1000.0, nx: 2, nz: 2, values, scale: 100.0, id: 1, ..Default::default() });
+    let at = d.tile().world_position(house);
+    let there = lf.height_at(at.x, at.z);
+    assert!(there > 0.1, "the test's LF is off its reference under the house: {there}");
+    let place = d.item_transform(item);
+    assert_eq!(d.item_lift(item), 0.0);
+    d.tile_mut().set_context_lf(&mut scene, Some(lf.clone()), true);
+    assert_eq!(d.item_lift(item), there, "the gizmo's");
+    assert_eq!(d.item_transform(item), place, "its place stays");
+    let lifted = marks(&mut d, &mut scene);
+    assert_eq!(lifted.len(), flat.len());
+    for (a, b) in flat.iter().zip(&lifted) {
+        let lift = lf.height_at(a[0], a[1]);
+        assert!(a[..2] == b[..2] && (b[2] - a[2] - lift).abs() < 1e-3, "{a:?} drawn at {b:?}, the LF there is {lift}");
+    }
+
+    // Slanted rays at the ground and the house where they are drawn.
+    let dir = normalize(Float3::new(0.6, -0.5, 0.1));
+    let ground = Float3::new(at.x + 20.0, d.tile().terrain_height(at.x + 20.0, at.z), at.z);
+    let from = |d: &TileDocument, p: Float3| d.tile().shown_point(p) - dir * 100.0;
+    let hit = d.tile().pick_terrain(from(&d, ground), dir).expect("the ground");
+    assert!(length(hit - ground) < 0.05, "{hit:?} for {ground:?}: its own height, where it is drawn");
+    let middle = Float3::new(at.x, at.y + d.tile().marker_radius(house) * 0.5, at.z);
+    assert_eq!(d.tile().pick_instance(from(&d, middle), dir, false), Some(house));
+
+    // A preview stands where its item would be drawn.
+    let text = b"<BUILDING_INSTANCE key=\"house\" name=\"h\" position=\"vector(0,0,0)\" orientation=\"euler(0,0,0)\" surface_mode=\"MSM_FREEFORM\"/>".to_vec();
+    let previewed = |d: &mut TileDocument, scene: &mut RenderScene| {
+        d.tile_mut().set_preview(scene, Some(&text), ground, 0.0, None);
+        scene.entities().iter().filter(|e| e.transient).map(|e| e.world.m[1][3]).collect::<Vec<_>>()
+    };
+    let up = previewed(&mut d, &mut scene);
+    d.tile_mut().set_context_lf(&mut scene, None, false);
+    let down = previewed(&mut d, &mut scene);
+    assert!(!up.is_empty() && up.len() == down.len(), "the house's pieces: {} and {}", up.len(), down.len());
+    for (a, b) in up.iter().zip(&down) {
+        assert!((a - b - lf.height_at(ground.x, ground.z)).abs() < 1e-3, "{a} over {b}");
+    }
+    d.tile_mut().set_preview(&mut scene, None, ground, 0.0, None);
+    assert_eq!(marks(&mut d, &mut scene), flat, "without the context as they were");
+}
+
 /// What a scene shows of the items: (item, kind, its matrix's bits), sorted.
 fn items_shown(scene: &wce_scene::render_scene::RenderScene) -> Vec<(u64, String, Vec<u32>)> {
     let mut out = scene

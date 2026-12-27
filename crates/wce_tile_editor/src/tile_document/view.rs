@@ -1189,7 +1189,7 @@ impl Tile {
             }
         }
 
-        self.links_entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(o), self.source(TERRAIN));
+        self.links_entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(self.shown_overlay(o)), self.source(TERRAIN));
     }
 
     /// The automatic no-go areas, given by the tool (stage B's final heights, `WaterFields::no_go_outlines` in metres); `None` until worked
@@ -1229,7 +1229,7 @@ impl Tile {
         }
 
         if !o.lines.is_empty() {
-            self.nogo_entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(o), self.source(TERRAIN));
+            self.nogo_entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(self.shown_overlay(o)), self.source(TERRAIN));
         }
     }
 
@@ -1636,6 +1636,7 @@ impl Tile {
             self.wall_overlay(elem, &mut o);
         }
 
+        let o = self.shown_overlay(o);
         match self.outline_entity.get(&elem).copied().filter(|&e| scene.find(e).is_some()) {
             Some(e) => scene.update_payload(e, Payload::Overlay(o)),
             None => {
@@ -1727,6 +1728,7 @@ impl Tile {
         }
 
         // Unchanged (no marker of this type crossed its draw distance): nothing to upload again.
+        let o = self.shown_overlay(o);
         let entity = self.batch_entity[type_];
         if scene.find(entity).is_some_and(|en| matches!(&en.payload, Payload::Overlay(old) if *old == o)) {
             return;
@@ -2631,6 +2633,7 @@ impl Tile {
         h.surface.extend_from_slice(&tool_overlay.surface);
 
         // Only what changed goes to the scene; the structure revision this moves does not make the meshed elements be looked up again.
+        let (mask, h) = (self.shown_overlay(mask), self.shown_overlay(h));
         let current = self.meshed_for.1 == scene.structure_revision();
         if self.mask_entity != 0 && !self.last_mask.as_ref().is_some_and(|l| bits_equal(&l.triangles, &mask.triangles)) {
             self.last_mask = Some(mask.clone());

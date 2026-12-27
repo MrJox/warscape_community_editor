@@ -724,7 +724,7 @@ impl RefUnits {
                 let variation = (k * 7) % models.len();
                 let model = &models[variation];
                 let figures = poses.entry((&r.wanted, variation)).or_insert_with(|| model.instances(time, true));
-                let place = translation(Float3::new(x, y, z)) * turn * rotation_y(stand[3]);
+                let place = translation(t.shown_point(Float3::new(x, y, z))) * turn * rotation_y(stand[3]);
                 for figure in figures.iter() {
                     // Models are in game units; the tile's scene isn't.
                     let mut world = place;

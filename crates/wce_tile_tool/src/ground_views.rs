@@ -14,7 +14,7 @@ use wce_tile_editor::tile_document::TileDocument;
 
 pub(crate) use wce_editor::chips::{begin_chip_popup, chip};
 
-use crate::tool::{PAINT_WATER_TIP, TileTool, WATER_VIEW_TIP, document_id, set_near_leaves, set_sea_state};
+use crate::tool::{PAINT_WATER_TIP, TileTool, WATER_VIEW_TIP, document_id, on_screen, set_near_leaves, set_sea_state};
 
 /// The views of the ground the viewport and the minimap share: the view, its name, what it shows.
 pub(crate) const GROUND_VIEWS: [(TerrainView, &str, &str); 5] = [
@@ -355,7 +355,7 @@ pub(crate) fn draw_contour_labels(e: &mut Editor, origin: gui::Vec2, size: gui::
             continue;
         }
 
-        let Some((x, y)) = e.viewport.project(*p) else { continue };
+        let Some((x, y)) = on_screen(e, *p) else { continue };
         // In the game's metres.
         let level = level * u;
         let text = if level.fract().abs() < 1e-6 { format!("{level:.0} m") } else { format!("{level:.1} m") };

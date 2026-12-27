@@ -153,7 +153,8 @@ impl TileTool {
             let (lo, hi) = picked.and_then(|en| en.scale).unwrap_or((b.scale_min, b.scale_max));
             let scale = lo + (hi - lo).max(0.0) * self.random.unit();
             let yaw = if b.random_yaw { self.random.unit() * 360.0 } else { 0.0 };
-            let (y, normal) = on.map_or_else(|| (d.tile().terrain_height(x, z), None), |h| (h.point.y, Some(h.normal)));
+            let (y, normal) =
+                on.map_or_else(|| (d.tile().terrain_height(x, z), None), |h| (h.point.y - d.tile().context_lift(x, z), Some(h.normal)));
             stroke.planted.push(Planted { at: Float3::new(x, y, z), key, scale, yaw, normal });
         }
     }

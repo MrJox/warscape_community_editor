@@ -22,7 +22,7 @@ use wce_foundation::math::Float3;
 
 use crate::settings::{ReferenceImage, ReferenceShow, SETTINGS_ID, TileSettings};
 use crate::styled;
-use crate::tool::{document, document_id};
+use crate::tool::{document, document_id, on_screen};
 use wce_tile_editor::tile_document::TileDocument;
 
 const KEY: &str = "tile_reference";
@@ -203,8 +203,7 @@ impl ReferenceUi {
                         let (u, v) = (i as f32 / nu as f32, j as f32 / nv as f32);
                         let Some((x, z)) = self.ground_at(u, v) else { continue };
                         let p = Float3::new(x, t.terrain_height(x, z) + 0.05, z);
-                        pts[j * (nu + 1) + i] =
-                            e.viewport.project(p).map(|(px, py)| gui::v2(origin.x + px / density, origin.y + py / density));
+                        pts[j * (nu + 1) + i] = on_screen(e, p).map(|(px, py)| gui::v2(origin.x + px / density, origin.y + py / density));
                     }
                 }
 

@@ -1435,6 +1435,12 @@ pub const TILE_TOOL_ID: &str = "tile";
 /// The File > Export > As exported tile entry's key for its last destination (`Editor::export_dir`).
 pub const EXPORTED_TILE_KEY: &str = "exported_tile";
 
+/// The viewport pixel a point of the open tile is drawn at (`Tile::shown_point`).
+pub(crate) fn on_screen(e: &Editor, p: Float3) -> Option<(f32, f32)> {
+    let d = document_id(e).and_then(|id| e.docs.find_as::<TileDocument>(id));
+    e.viewport.project(d.map_or(p, |d| d.tile().shown_point(p)))
+}
+
 pub fn document(e: &mut Editor) -> Option<&mut TileDocument> {
     let id = document_id(e)?;
     e.docs.find_as_mut::<TileDocument>(id)
@@ -2706,7 +2712,7 @@ impl TileTool {
         }
 
         let reach = REACH_PX * gui::io().DisplayFramebufferScale.x.max(1.0);
-        e.viewport.project(first).is_some_and(|(x, y)| (x - ev.x as f32).hypot(y - ev.y as f32) <= reach)
+        on_screen(e, first).is_some_and(|(x, y)| (x - ev.x as f32).hypot(y - ev.y as f32) <= reach)
     }
 
     fn handle_size(e: &Editor) -> f32 {
@@ -3011,7 +3017,7 @@ impl TileTool {
         let Some(d) = document(e) else { return };
         self.over_point = self.gesture.is_none()
             && sel.filter(|&s| d.tile().is_polygon(s)).is_some_and(|s| {
-                nearest_handle(d.tile().polygon_display_points(s), o, dir).is_some()
+                nearest_handle(d.tile().polygon_display_points(s).into_iter().map(|p| d.tile().shown_point(p)), o, dir).is_some()
                     || (d.tile().tscene().type_of(s) == RIVER && Self::ford_handle_under(d, s, o, dir).is_some())
             });
         if let Some(hit) = d.tile().pick_terrain(o, dir) {
@@ -3342,7 +3348,7 @@ impl TileTool {
         let mut best: Option<(f32, usize, FordPart)> = None;
         for (i, f) in d.river_ford_shapes(river).iter().enumerate() {
             for (h, part) in f.handles.iter().zip(parts) {
-                if let Some(t) = handle_under_ray(Float3::new(h.x, h.y + 0.3, h.z), o, dir)
+                if let Some(t) = handle_under_ray(d.tile().shown_point(Float3::new(h.x, h.y + 0.3, h.z)), o, dir)
                     && best.is_none_or(|b| t < b.0)
                 {
                     best = Some((t, i, part));
@@ -3644,7 +3650,7 @@ impl TileTool {
         let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
         let (Some((o, dir)), Some(sel)) = (ray, sel.filter(|&s| d.tile().is_polygon(s))) else { return false };
         let pts = d.tile().polygon_display_points(sel);
-        if let Some(i) = nearest_handle(pts.iter().copied(), o, dir) {
+        if let Some(i) = nearest_handle(pts.iter().map(|&p| d.tile().shown_point(p)), o, dir) {
             self.status = match d.polygon_point(sel, "remove", i, self.cursor, 0) {
                 Ok(()) => {
                     self.poly_point = None;
@@ -5710,9 +5716,9 @@ impl TileTool {
         let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
         if let (Some((o, dir)), Some(sel)) = (ray, sel)
             && let Some((k, r)) = d.tile().light_radius_handle(sel)
-            && handle_under_ray(k, o, dir).is_some()
+            && handle_under_ray(d.tile().shown_point(k), o, dir).is_some()
         {
-            let c = d.tile().world_position(sel);
+            let c = d.tile().shown_point(d.tile().world_position(sel));
             let grab = light_plane_distance(c, o, dir).map_or(0.0, |at| r - at);
             self.gesture = Some(Gesture::LightRadius { light: sel, grab, gesture: d.next_gesture() });
             return true;
@@ -5721,7 +5727,7 @@ impl TileTool {
         // A civilian shelter's target handle starts a drag of the target over the ground.
         if let (Some((o, dir)), Some(sel)) = (ray, sel)
             && let Some(k) = d.tile().shelter_target(sel)
-            && handle_under_ray(Float3::new(k.x, k.y + 0.3, k.z), o, dir).is_some()
+            && handle_under_ray(d.tile().shown_point(Float3::new(k.x, k.y + 0.3, k.z)), o, dir).is_some()
         {
             self.gesture = Some(Gesture::ShelterTarget { shelter: sel, gesture: d.next_gesture() });
             return true;
@@ -5731,7 +5737,7 @@ impl TileTool {
         let (Some((o, dir)), Some(sel)) = (ray, sel.filter(|&s| d.tile().is_polygon(s))) else { return false };
         let pts = d.tile().polygon_display_points(sel);
         let spline = d.is_spline(sel);
-        let near = |c: Float3| handle_under_ray(c, o, dir);
+        let near = |c: Float3| handle_under_ray(d.tile().shown_point(c), o, dir);
 
         // A river's width handles (an edge of its water at each point) before its spline's.
         {
@@ -5776,7 +5782,7 @@ impl TileTool {
             }
         }
 
-        let best = nearest_handle(pts.iter().copied(), o, dir);
+        let best = nearest_handle(pts.iter().map(|&p| d.tile().shown_point(p)), o, dir);
         if let Some(i) = best {
             self.poly_point = best;
             self.poly_point_line = Some(sel);
@@ -5884,7 +5890,7 @@ impl TileTool {
             Some(Gesture::LightRadius { light, grab, gesture }) => {
                 // The radius: how far from the light, across, the mouse ray meets the light's horizontal plane.
                 let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
-                let c = d.tile().world_position(light);
+                let c = d.tile().shown_point(d.tile().world_position(light));
                 if let Some(at) = ray.and_then(|(o, dir)| light_plane_distance(c, o, dir)) {
                     d.set_light_radius(light, at + grab, gesture);
                 }
@@ -7143,7 +7149,7 @@ impl Tool for TileTool {
             top,
         );
         self.draw_measure_labels(e, origin);
-        self.brushes.draw_turn(e, origin, (1.0, 1.0));
+        self.brushes.draw_turn_projected(origin, (1.0, 1.0), |p| on_screen(e, p));
         self.box_select.draw(origin);
         self.draw_context_menu(e);
         self.context.draw_minimap(e, origin, size);

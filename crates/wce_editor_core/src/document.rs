@@ -252,6 +252,13 @@ pub trait Document: Any {
         None
     }
 
+    /// How much higher than [`Self::item_transform`] says the item is drawn (a tile's in a map context, on the map's LF): the gizmo
+    /// shows there, and moves it as it would at its own place.
+    fn item_lift(&self, item: SourceRef) -> f32 {
+        let _ = item;
+        0.0
+    }
+
     /// The world frame of the item's parent (its group, prefab or layer), in the space of [`Self::item_transform`]: the axes of local
     /// coordinates. None: the world's.
     fn item_parent_transform(&self, item: SourceRef) -> Option<Float4x4> {

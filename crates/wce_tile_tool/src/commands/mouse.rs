@@ -55,7 +55,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             };
             let steps = a.get(4).cloned().unwrap_or_else(|| "20".to_owned());
             let (p0, p1) = (Float3::new(x0, d.tile().terrain_height(x0, z0), z0), Float3::new(x1, d.tile().terrain_height(x1, z1), z1));
-            let (Some(a0), Some(a1)) = (e.viewport.project(p0), e.viewport.project(p1)) else {
+            let (Some(a0), Some(a1)) = (on_screen(e, p0), on_screen(e, p1)) else {
                 return fail("the points are not in view");
             };
             let args = [a0.0, a0.1, a1.0, a1.1].map(|v| format!("{v:.1}"));
@@ -78,7 +78,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             let pts = d.tile().polygon_display_points(el);
             let Some(&from) = usize::try_from(idx as i64).ok().and_then(|i| pts.get(i)) else { return fail("no such point") };
             let to = Float3::new(x, d.tile().terrain_height(x, z), z);
-            let (Some((x0, y0)), Some((x1, y1))) = (e.viewport.project(from), e.viewport.project(to)) else { return fail("not in view") };
+            let (Some((x0, y0)), Some((x1, y1))) = (on_screen(e, from), on_screen(e, to)) else { return fail("not in view") };
             // On the point first, as a mouse is before it presses (the hover tells the gizmo's centre the point is under it).
             let _ = CommandRegistry::run_args(e, "mouse", &["move".to_owned(), format!("{x0:.1}"), format!("{y0:.1}")]);
             let args = ["drag".to_owned(), format!("{x0:.1}"), format!("{y0:.1}"), format!("{x1:.1}"), format!("{y1:.1}"), "6".to_owned()];
@@ -101,7 +101,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             let (tx, tz) = (q.x + nx / len * metres * 0.5, q.z + nz / len * metres * 0.5);
             let from = Float3::new(k.x, q.y + 0.4, k.z);
             let to = Float3::new(tx, d.tile().terrain_height(tx, tz), tz);
-            let (Some((x0, y0)), Some((x1, y1))) = (e.viewport.project(from), e.viewport.project(to)) else { return fail("not in view") };
+            let (Some((x0, y0)), Some((x1, y1))) = (on_screen(e, from), on_screen(e, to)) else { return fail("not in view") };
             let _ = CommandRegistry::run_args(e, "mouse", &["move".to_owned(), format!("{x0:.1}"), format!("{y0:.1}")]);
             let args = ["drag".to_owned(), format!("{x0:.1}"), format!("{y0:.1}"), format!("{x1:.1}"), format!("{y1:.1}"), "6".to_owned()];
             mouse(e, &args, "")
@@ -120,7 +120,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             let Some((from, _)) = el.and_then(|el| d.tile().light_radius_handle(el)) else { return fail("no point light selected") };
             let c = d.tile().world_position(el.expect("selected"));
             let to = Float3::new(c.x + r, c.y, c.z);
-            let (Some((x0, y0)), Some((x1, y1))) = (e.viewport.project(from), e.viewport.project(to)) else { return fail("not in view") };
+            let (Some((x0, y0)), Some((x1, y1))) = (on_screen(e, from), on_screen(e, to)) else { return fail("not in view") };
             // On the point first, as a mouse is before it presses (the hover tells the gizmo's centre the point is under it).
             let _ = CommandRegistry::run_args(e, "mouse", &["move".to_owned(), format!("{x0:.1}"), format!("{y0:.1}")]);
             let args = ["drag".to_owned(), format!("{x0:.1}"), format!("{y0:.1}"), format!("{x1:.1}"), format!("{y1:.1}"), "6".to_owned()];
@@ -139,7 +139,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             let Some(from) = el.and_then(|el| d.tile().shelter_target(el)) else { return fail("no civilian shelter selected") };
             let from = Float3::new(from.x, from.y + 0.3, from.z);
             let to = Float3::new(x, d.tile().terrain_height(x, z), z);
-            let (Some((x0, y0)), Some((x1, y1))) = (e.viewport.project(from), e.viewport.project(to)) else { return fail("not in view") };
+            let (Some((x0, y0)), Some((x1, y1))) = (on_screen(e, from), on_screen(e, to)) else { return fail("not in view") };
             // On the point first, as a mouse is before it presses (the hover tells the gizmo's centre the point is under it).
             let _ = CommandRegistry::run_args(e, "mouse", &["move".to_owned(), format!("{x0:.1}"), format!("{y0:.1}")]);
             let args = ["drag".to_owned(), format!("{x0:.1}"), format!("{y0:.1}"), format!("{x1:.1}"), format!("{y1:.1}"), "6".to_owned()];
@@ -220,7 +220,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add("tile_selected_px", "tile_selected_px", "the viewport pixel of the selected instance (its gizmo's centre): x y", |e, _| {
         let Some(el) = crate::tool::primary(e) else { return fail("nothing selected") };
         let Some(p) = document(e).map(|d| d.tile().world_position(el)) else { return no_tile() };
-        match e.viewport.project(p) {
+        match on_screen(e, p) {
             Some((x, y)) => ok(format!("{x:.0} {y:.0}")),
             None => fail("not in view"),
         }

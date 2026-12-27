@@ -1427,15 +1427,14 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
          would",
         |e, a| {
             let source = e.docs.active().zip(a.first().and_then(|x| parse_u64(x))).map(|(d, item)| SourceRef { doc: d.id(), item });
-            let world = source.and_then(|s| e.docs.active().and_then(|d| d.item_transform(s)));
-            let Some((source, world)) = source.zip(world) else {
+            let place = source.and_then(|s| viewport::shown_place(e, s));
+            let Some((source, place)) = source.zip(place) else {
                 return fail("usage: click_item <item> [ctrl] (the item needs a transform)");
             };
 
             // The pivot sits at a building's foot, on the ground: which of the two a pick there finds depends on the GPU's depth.
             let ids = e.scene.entities_of(source);
-            let p = viewport::entity_bounds(e, &ids)
-                .map_or(Float3::new(world.m[0][3], world.m[1][3], world.m[2][3]), |(lo, hi)| (lo + hi) * 0.5);
+            let p = viewport::entity_bounds(e, &ids).map_or(place, |(lo, hi)| (lo + hi) * 0.5);
             let vp = &e.viewport;
             let Some((px, py)) = vp.target().valid().then(|| Renderer::project(&vp.camera(), vp.width(), vp.height(), p)).flatten() else {
                 return fail("the item is not in view");
@@ -1452,8 +1451,8 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
         |e, a| {
             let selected = first_selected_transform(e);
             let parent = selected.filter(|_| e.viewport.local_coordinates).and_then(|(s, _)| e.docs.find(s.doc)?.item_parent_transform(s));
-            let world = selected.map(|t| t.1);
-            let (Some(world), true, true) = (world, a.len() >= 2, e.viewport.target().valid()) else {
+            let place = selected.and_then(|(s, _)| viewport::shown_place(e, s));
+            let (Some(o), true, true) = (place, a.len() >= 2, e.viewport.target().valid()) else {
                 return fail("usage: gizmo_drag <x|y|z> <pixels> [steps] (something with a transform is selected)");
             };
 
@@ -1472,7 +1471,6 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
 
             let vp = &e.viewport;
             let cam = vp.camera();
-            let o = Float3::new(world.m[0][3], world.m[1][3], world.m[2][3]);
             let fwd = normalize(cam.target - cam.eye);
             let right = normalize(cross(Float3::new(0.0, 1.0, 0.0), fwd));
             let (Some((ox, oy)), Some((rx, ry))) = (vp.project(o), vp.project(o + right)) else { return fail("the item is not in view") };

@@ -152,9 +152,14 @@ impl Brushes {
     /// pie from the turn Alt went down with to the turn now, its border, and the turn in degrees and radians beside it).
     /// `axes`: the view's units in one of the radius's along the picture's x and y.
     pub fn draw_turn(&self, e: &Editor, origin: gui::Vec2, axes: (f32, f32)) {
+        self.draw_turn_projected(origin, axes, |p| e.viewport.project(p));
+    }
+
+    /// Draw the dial with the same projection as the brush outline on a tile in context.
+    pub fn draw_turn_projected(&self, origin: gui::Vec2, axes: (f32, f32), project: impl Fn(Float3) -> Option<(f32, f32)>) {
         let Some(b) = self.alt.filter(|b| !b.resize && self.brush.image.is_some()) else { return };
         let density = gui::io().DisplayFramebufferScale.x.max(1e-3);
-        let screen = |p: Float3| e.viewport.project(p).map(|(x, y)| gui::v2(origin.x + x / density, origin.y + y / density));
+        let screen = |p: Float3| project(p).map(|(x, y)| gui::v2(origin.x + x / density, origin.y + y / density));
         let Some(centre) = screen(b.at) else { return };
 
         // The image's own axis turns with it (`BrushImage::at`): (cos, sin) of the turn over x, z.

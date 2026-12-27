@@ -216,6 +216,10 @@ pub struct MapFacts {
     /// are terrain as the rest (Rome 2: no `ps_sea_geom` in its packs) and the far ground runs on from the land to the sea's bed unbroken.
     pub campaign_sea_pass: bool,
 
+    /// A battle map's sea tiles stand on the map's other LF, the sea's (`lf_sea_height_map`: Attila); else on the land's, as every tile
+    /// does (Three Kingdoms names it by tile, `use_alt_lf`, off on all its battle tiles: docs/formats/three_kingdoms_tile_database.md).
+    pub battle_sea_lf: bool,
+
     /// The campaign camera's tilt follows its distance (Rome 2's fn 0x107979f0, docs/re/rome2_renderer.md "Campaign camera": captures F1
     /// and E fit it); else the two are free within their limits (Attila).
     pub campaign_camera_coupled: bool,
@@ -313,6 +317,7 @@ impl GameProfile {
             campaign_custom_albedo: "terrain/textures/campaign/default/rock_b/3_su_diffuse.dds",
             campaign_custom_y_milli: 1000,
             campaign_sea_pass: true,
+            battle_sea_lf: true,
             campaign_camera_coupled: false,
             campaign_weather_fold: false,
             context_lifts_objects: false,
@@ -424,6 +429,7 @@ impl GameProfile {
             campaign_custom_albedo: "terrain/textures/campaign/cliff/0_su_diffuse.dds",
             campaign_custom_y_milli: 2000,
             campaign_sea_pass: false,
+            battle_sea_lf: true,
             campaign_camera_coupled: true,
             campaign_weather_fold: false,
             context_lifts_objects: false,
@@ -486,6 +492,7 @@ impl GameProfile {
             campaign_custom_albedo: "terrain/textures/campaign/default/rock_b/3_su_diffuse.dds",
             campaign_custom_y_milli: 1000,
             campaign_sea_pass: true,
+            battle_sea_lf: true,
             campaign_camera_coupled: false,
             campaign_weather_fold: true,
             context_lifts_objects: false,
@@ -572,6 +579,7 @@ impl GameProfile {
             campaign_custom_albedo: "terrain/textures/campaign/default/rock_b/3_su_diffuse.dds",
             campaign_custom_y_milli: 1000,
             campaign_sea_pass: true,
+            battle_sea_lf: false,
             campaign_camera_coupled: false,
             campaign_weather_fold: false,
             context_lifts_objects: true,

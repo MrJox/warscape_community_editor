@@ -61,8 +61,11 @@ impl TileTool {
                 && grabbed.is_some_and(|g| elem_of(en.source.item) == Some(g) || piece_of(en.source.item).is_some_and(|(p, _)| p == g))
         };
 
-        self.surface_hit =
-            wce_editor::viewport::surface_under(e, ev.x, ev.y, &skip).map(|h| SurfacePoint { point: h.point, normal: h.normal });
+        // At the tile's own height there: a map context may draw it on the map's LF.
+        self.surface_hit = wce_editor::viewport::surface_under(e, ev.x, ev.y, &skip).map(|h| {
+            let lift = document(e).map_or(0.0, |d| d.tile().context_lift(h.point.x, h.point.z));
+            SurfacePoint { point: Float3::new(h.point.x, h.point.y - lift, h.point.z), normal: h.normal }
+        });
     }
 
     /// Where a click places now: the surface under the mouse (Entity: Above) or the terrain under it; true: on the terrain.

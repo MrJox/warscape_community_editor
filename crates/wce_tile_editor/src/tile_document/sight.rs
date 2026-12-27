@@ -33,6 +33,7 @@ use wce_tile::sight::{
 };
 
 use super::areas::{EDGE_HALF, EdgeColours, edge_strip};
+use super::index::lifted_overlay;
 use super::tech::FiringLine;
 use super::{Job, JobPoll, TERRAIN, Tile};
 
@@ -738,7 +739,7 @@ impl Tile {
     /// The firing positions' exposure drawn a little over their lines (none: taken off): red where the attackers' unit can hit a man
     /// there from its deployment zone, blue where it can't.
     fn show_exposure(&mut self, scene: &mut RenderScene, x: Option<&Exposure>) {
-        let (layer, source) = (self.layer, self.source(TERRAIN));
+        let (layer, source, lf) = (self.layer, self.source(TERRAIN), self.shared_lifting_lf());
         self.sight.exposure.show(scene, layer, source, x, |x| {
             let mut o = Overlay { pickable: false, ..Default::default() };
             let lift = Float3::new(0.0, 1.4, 0.0);
@@ -749,7 +750,7 @@ impl Tile {
                 o.line(s.at + lift, s.at + lift * 0.6, c);
             }
 
-            o
+            lifted_overlay(o, lf.as_deref())
         });
     }
 
@@ -787,14 +788,14 @@ impl Tile {
 
     /// The views' areas as an overlay entity of the tile's layer (none: taken off).
     fn show_areas(&mut self, scene: &mut RenderScene, areas: Option<&Overlay>) {
-        let (layer, source) = (self.layer, self.source(TERRAIN));
-        self.sight.areas.show(scene, layer, source, areas, Overlay::clone);
+        let (layer, source, lf) = (self.layer, self.source(TERRAIN), self.shared_lifting_lf());
+        self.sight.areas.show(scene, layer, source, areas, |o| lifted_overlay(o.clone(), lf.as_deref()));
     }
 
     /// The firing check drawn over its lines (none: taken off): each position's stretch of its line in its colour, with a tick the way its
     /// men face.
     fn show_firing(&mut self, scene: &mut RenderScene, check: Option<&FiringCheck>) {
-        let (layer, source) = (self.layer, self.source(TERRAIN));
+        let (layer, source, lf) = (self.layer, self.source(TERRAIN), self.shared_lifting_lf());
         self.sight.firing.show(scene, layer, source, check, |check| {
             let mut o = Overlay { pickable: false, ..Default::default() };
             let lift = Float3::new(0.0, 0.4, 0.0);
@@ -806,7 +807,7 @@ impl Tile {
                 o.line(s.at + lift, s.at + lift + Float3::new(s.facing[0] / l, 0.0, s.facing[1] / l), c);
             }
 
-            o
+            lifted_overlay(o, lf.as_deref())
         });
     }
 }

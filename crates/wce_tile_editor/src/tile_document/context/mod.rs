@@ -1698,6 +1698,11 @@ impl Frame {
         self.files.as_ref().and_then(|f| f.game()).is_none_or(|g| g.map.campaign_sea_pass)
     }
 
+    /// Whether a battle map's sea tiles stand on the sea's LF (`MapFacts::battle_sea_lf`; without game files, as Attila's).
+    fn battle_sea_lf(&self) -> bool {
+        self.files.as_ref().and_then(|f| f.game()).is_none_or(|g| g.map.battle_sea_lf)
+    }
+
     /// The sea material's first texture (`sea_material`; empty without one).
     fn sea_diffuse(&self) -> String {
         self.sea_material.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map_or_else(String::new, |m| m.diffuse[0].clone())
@@ -1717,6 +1722,12 @@ impl Frame {
         // A campaign map's sea tiles are its open sea, wherever the land LF is (south of Rome it stands out of the water under some).
         if self.climates.kind == "campaign" {
             return true;
+        }
+
+        // Three Kingdoms' stand on the land's LF, which its coast tiles meet them on: on the sea's, 30 m under it there, the shore broke
+        // off in steps along the cells.
+        if !self.battle_sea_lf() {
+            return false;
         }
 
         let r = p.rect();
@@ -2430,6 +2441,8 @@ mod index_tests {
 
 #[cfg(test)]
 mod tests {
+    use wce_foundation::game::GameProfile;
+
     use super::*;
 
     #[test]
@@ -2494,5 +2507,78 @@ mod tests {
 
         let alone = PlacedMap { placements: vec![masked], ..map.clone() };
         assert_eq!(shown(&alone, &none), (vec![0], [2, 2, 2]), "no other tile there");
+    }
+
+    /// No files, but the game they would be of.
+    struct Of(&'static GameProfile);
+
+    impl Files for Of {
+        fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+            Err(format!("missing {path}"))
+        }
+
+        fn exists(&self, _: &str) -> bool {
+            false
+        }
+
+        fn list(&self, _: &str, _: &str) -> Vec<String> {
+            vec![]
+        }
+
+        fn game(&self) -> Option<&GameProfile> {
+            Some(self.0)
+        }
+    }
+
+    #[test]
+    fn sea_tiles_stand_on_the_lf_their_game_puts_them_on() {
+        let at = |kind: &str, set: &str, x| MapPlacement {
+            location: format!("terrain\\tiles\\{kind}\\{set}\\"),
+            variation: "aa".to_owned(),
+            x,
+            y: 0,
+            w: 1,
+            h: 1,
+            rotation: 0x10,
+            flipped: false,
+            climate: 0,
+            any_variation: false,
+            mask: None,
+        };
+        // The sea tile, the coast tile beside it: which stand on the sea's LF. The land's LF is at 0 m under both.
+        let on_sea = |kind: &str, files: Option<Arc<dyn Files>>| {
+            let map =
+                PlacedMap { width: 2, height: 1, placements: vec![at(kind, "sea", 0), at(kind, "sea_coast", 1)], ..Default::default() };
+            let request = ContextRequest {
+                map: Arc::new(map),
+                spot: Spot { x: 0, y: 0, rotation: 0x10 },
+                cells: (0, 0),
+                unit: 2.0,
+                mask: None,
+                lifts_objects: false,
+                near: 1,
+                mid: 1,
+                ground: 1,
+                far: 1,
+                raw_root: PathBuf::new(),
+                tile_roots: vec![],
+                game_kit: None,
+                look: TerrainLook::default(),
+                trees: false,
+                grass: false,
+                bake_ground: false,
+                plain: None,
+                groups: None,
+                cache: None,
+                provider: None,
+            };
+            let frame = Frame::new(&request, files);
+            [0, 1].map(|i| frame.on_sea_lf(i))
+        };
+        let of = |game| Some(Arc::new(Of(game)) as Arc<dyn Files>);
+        assert_eq!(on_sea("battle", None), [true, false]);
+        assert_eq!(on_sea("battle", of(&GameProfile::ATTILA)), [true, false]);
+        assert_eq!(on_sea("battle", of(&GameProfile::THREE_KINGDOMS)), [false, false], "it stands on the land's");
+        assert_eq!(on_sea("campaign", of(&GameProfile::THREE_KINGDOMS)), [true, false], "a campaign map's are its open sea");
     }
 }

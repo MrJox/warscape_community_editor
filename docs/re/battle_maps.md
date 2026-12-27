@@ -216,7 +216,9 @@ Read in Attila's Linux build; the areas of the shipped maps of Attila and Throne
   Three Kingdoms' campaign battle map is hilly under its tiles (`3k_main_map`: 115 m of relief in the median 8 x 8 cells of land), so
   the open tile's objects are drawn as the game stands them (`Tile::context_lift`, `MapFacts::context_lifts_objects`): instances, list
   trees, grass, rivers, walls and road pieces by the LF at their origin, decals fitted to the ground as drawn. The scene keeps its
-  positions, and the gizmo stands at them.
+  positions. What is drawn over it (markers, outlines, the tool's own marks: `Tile::shown_overlay`) and the gizmo (`Document::item_lift`)
+  are lifted by the LF at their place, and what the mouse meets is looked for there (`Tile::pick_terrain`, `shown_point`) and kept at
+  the tile's own height.
 - **Placements as world matrices**: a terrain entity may be turned about y (the renderer's patch rows take the rotation; the LF is looked up
   by world position, so it stays right), its blend box is the material's rectangle turned with it, and the rotation index the blend shader
   takes (`T2.x`, its `icb` table) turns the maps back: no resampling per placement or rotation (the first version resampled every
@@ -314,6 +316,10 @@ Read in Attila's Linux build; the areas of the shipped maps of Attila and Throne
     Only where the land LF under the tile is at or under the sea (the median of its quarter-cell samples at most 10 m above 0;
     `Frame::on_sea_lf`): TDD builds the Long Lake of `rom_third_age_map` from `sea` tiles on a flat 626 m LF, and its battle sea LF is
     -20 m there; on it the lake's tiles sank 646 m into pits between their coast tiles.
+    Three Kingdoms names the tiles that stand on the sea's LF in its tile database (`use_alt_lf`,
+    docs/formats/three_kingdoms_tile_database.md): none of its battle tiles, so its battle maps' sea tiles are on the land's
+    (`MapFacts::battle_sea_lf`). Along `3k_main_map`'s coasts the sea's lies about 30 m under it: on that one the shore broke off in
+    steps.
   - Open: the LOD rule the game uses for them. (What the LF patches do: docs/re/terry.md, "Per-tile LF patches".)
 - ASSUMPTIONS / known gaps: the median-LF reference for the open tile (above); the LF bilinear in the CPU lift and the shader on the same
   lattice (4.6 cm steps: the 16-bit LF); the tiles' alpha is the game's per-size texture (below, 2026-10-31); at the far ring's outer edge

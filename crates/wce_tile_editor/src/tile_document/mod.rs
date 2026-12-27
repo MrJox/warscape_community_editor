@@ -1855,6 +1855,10 @@ impl Document for TileDocument {
         self.tile().item_transform(item)
     }
 
+    fn item_lift(&self, item: SourceRef) -> f32 {
+        self.tile().item_transform(item).map_or(0.0, |m| self.tile().context_lift(m.m[0][3], m.m[2][3]))
+    }
+
     fn item_parent_transform(&self, item: SourceRef) -> Option<Float4x4> {
         self.tile().item_parent_transform(item)
     }
