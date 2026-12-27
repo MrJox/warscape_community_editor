@@ -668,12 +668,14 @@ impl UnitTool {
             return;
         }
 
-        if let (Some(vfs), Some((score, at))) = (e.vfs().cloned(), self.score(e)) {
-            self.timeline.speaker.update(&vfs, &score, self.playing, at);
+        // With nothing played, what was heard before stops: its mix goes round by itself.
+        match (e.vfs().cloned(), self.score(e)) {
+            (Some(vfs), Some((score, at))) => self.timeline.speaker.update(&vfs, &score, self.playing, at),
+            _ => self.hush(e),
         }
     }
 
-    /// Nothing is heard while another tool is used.
+    /// Nothing is heard while another tool is used, a ship is shown or no file is open.
     pub(super) fn hush(&mut self, e: &Editor) {
         if let Some(vfs) = e.vfs() {
             self.timeline.speaker.update(vfs, &Score::default(), false, 0.0);

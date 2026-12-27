@@ -657,7 +657,7 @@ impl UnitTool {
         {
             let units = e.scene.game_units.max(1e-3);
             let instances: Vec<UnitInstance> =
-                model.instances(self.time, true).into_iter().filter(|i| self.draws(model, i.mount)).collect();
+                model.instances(self.time, true).into_iter().filter(|i| self.draws_instance(model, i)).collect();
             let instances = if maker.view.armed { instances } else { self.disarmed(instances) };
             self.find_portraits(e, &mut maker);
             self.size_card(e, &mut maker);
@@ -811,7 +811,8 @@ impl UnitTool {
     }
 
     fn frame_card(&mut self, e: &Editor, maker: &mut CardMaker, instances: &[UnitInstance], frame: Frame) {
-        let all = frame == Frame::All;
+        // A mount whose rider is hidden is all there is.
+        let all = frame == Frame::All || instances.iter().all(|i| i.mount);
         if maker.kind != Kind::Card
             && !all
             && let Some((_, head)) = self.head()

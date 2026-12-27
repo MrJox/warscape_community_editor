@@ -172,7 +172,8 @@ impl UnitTool {
         }
 
         let model = self.models.get(k)?;
-        let (_, man) = model.skeletons(self.time).into_iter().find(|(mount, _)| !mount)?;
+        // The man, or the mount when he is hidden.
+        let (_, man) = model.skeletons(self.time).into_iter().find(|(mount, _)| self.draws(model, *mount, false))?;
         let head = Self::head_bone(&man.skeleton.bones).and_then(|b| man.points.get(b)).copied()?;
         let feet = man.points.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
         Some(of_man(part, head + self.place_of(k, 1.0), feet))

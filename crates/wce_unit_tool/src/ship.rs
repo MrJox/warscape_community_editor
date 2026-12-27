@@ -124,6 +124,17 @@ fn in_ships_folder(path: &str) -> bool {
     path.contains("/_variantmodels/ships/")
 }
 
+/// Where the game's wind comes from: it blows along +Z, the way the ship heads here (degrees from +Z towards +X, as the sun's).
+pub(super) const WIND_FROM: f32 = 180.0;
+
+/// The rotation of a ship (rows, model to world) that has the game's wind as this one has it from `from`: the game turns the ships, never
+/// the wind, so the sails do as on a ship of that heading.
+fn turned_to_wind(rows: [[f32; 3]; 3], from: f32) -> [[f32; 3]; 3] {
+    let (sin, cos) = (from - WIND_FROM).to_radians().sin_cos();
+    let [x, y, z] = rows;
+    [[0, 1, 2].map(|c| cos * x[c] - sin * z[c]), y, [0, 1, 2].map(|c| sin * x[c] + cos * z[c])]
+}
+
 impl UnitTool {
     /// A document opened: whether it is a ship's, and the naval unit whose ship it is.
     pub(super) fn ship_opened(&mut self, e: &mut Editor, path: &str) {
@@ -297,6 +308,11 @@ impl UnitTool {
         self.outline_ship(e, id, layer);
     }
 
+    /// Where the wind comes from: as moved, else the game's.
+    pub(super) fn wind_from(&self) -> f32 {
+        self.view.wind.unwrap_or(WIND_FROM)
+    }
+
     /// One frame of the ship's motion: where the waves lift it, and its sails' cloth in the wind of its heading. Held still, it is level
     /// and its sails are as the file has them.
     fn move_ship(&mut self, e: &mut Editor, units: f32) {
@@ -328,7 +344,8 @@ impl UnitTool {
         let on_waves = if renderer.is_some() { model.afloat(&wave) } else { Float4x4::IDENTITY };
         self.ship.place = Some(level * on_waves);
 
-        let wind = ship_wind([0, 1, 2].map(|r| [on_waves.m[r][0], on_waves.m[r][1], on_waves.m[r][2]]));
+        let rows = [0, 1, 2].map(|r| [on_waves.m[r][0], on_waves.m[r][1], on_waves.m[r][2]]);
+        let wind = ship_wind(turned_to_wind(rows, self.wind_from()));
         self.ship.sails.resize_with(model.parts.len(), || None);
         for (k, (part, sail)) in model.parts.iter().zip(&mut self.ship.sails).enumerate() {
             let Some(rig) = &part.cloth else {
@@ -820,4 +837,19 @@ fn payloads(p: &ShipPart, rest: &Arc<Vec<[f32; 12]>>, colours: [[f32; 3]; 4], sa
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turned_wind_is_a_ship_of_another_heading() {
+        let level = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let wind = |from: f32| ship_wind(turned_to_wind(level, from)).map(|v| (v * 10.0).round() / 10.0);
+        let game = ship_wind(level).map(|v| (v * 10.0).round() / 10.0);
+        assert_eq!(wind(WIND_FROM), game, "from astern, the game's");
+        assert_eq!((wind(0.0)[0], wind(0.0)[2]), (0.0, 1.0), "against the bow: the least the game has");
+        assert_eq!((wind(270.0)[0], wind(90.0)[0]), (5.0, -5.0), "from -X it blows to +X, held to the game's share of the way ahead");
+    }
 }

@@ -103,14 +103,15 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   chosen in the *Preview* chip), as rigid meshes, its decal and weighted parts (the shields along the sides) and sails by the skinned
   path, and framed. Its origin is its waterline: it floats on the game's sea, in the pictures too. It moves as the tile's ships do
   (`move_ship`; `wce_render::cloth_sim`, [re/cloth.md](../re/cloth.md)): it rides the waves under its buoyancy spheres, its sails and
-  ropes are the game's cloth in the game's one wind (30 along the ship's heading, whatever the weather), its oars row. *Motion* and
-  *Oars* in the *Preview* chip hold it, or its oars, still; still, it is level and its sails are as the file has them. A click picks
-  the nearest part from the parts' triangles as they are drawn (the renderer picks only rigid meshes); the selection outlines the rigid
-  parts by their entities and the sails and skinned parts by a mask of their triangles, which follows them. In ship mode the pictures
-  show parts at rest, as the ship draws them (a sail on a soldier's palette came out empty). A ship's part file
-  (`variantmeshes/_variantmodels/ships/<ship>/att_sas_01.variantmeshdefinition`: its sails) opened from within a ship stays on it,
-  pinned where it is, with its edits; picked on its own it is drawn alone, without sea, oars or weapons, its sails in the wind, never
-  on a soldier.
+  ropes are the game's cloth in the game's one wind (30 along +Z, the ship's heading here, whatever the weather), its oars row.
+  *Motion* and *Oars* in the *Preview* chip hold it, or its oars, still, and *Wind from* turns the wind, for the preview only: the
+  sails do as on a ship of that heading to the game's wind, hanging when it is against the bow; still, it is level and its sails are as
+  the file has them. A click picks the nearest part from the parts' triangles as they are drawn (the renderer picks only rigid meshes);
+  the selection outlines the rigid parts by their entities and the sails and skinned parts by a mask of their triangles, which follows
+  them. In ship mode the pictures show parts at rest, as the ship draws them (a sail on a soldier's palette came out empty). A ship's
+  part file (`variantmeshes/_variantmodels/ships/<ship>/att_sas_01.variantmeshdefinition`: its sails) opened from within a ship stays
+  on it, pinned where it is, with its edits; picked on its own it is drawn alone, without sea, oars or weapons, its sails in the wind,
+  never on a soldier.
 - **Slot names** are free labels but for the ones the engine looks up ([re/variant_mesh_slots.md](../re/variant_mesh_slots.md)): a
   soldier's `shield` and `weapon_1` to `weapon_4`, a ship piece's `<piece>_dm<state>`, `misc_99_dm1`, `night_lights_dm1`. The slot's
   name field lists the names the game uses (most used first) and says what the engine makes of one; a name that is nearly one of the
@@ -136,13 +137,14 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
     their skeleton, whose headers are read on a thread when it is first opened; the timeline below plays and holds it); how many men;
     the **skeleton** of each over him as he is posed, with its name, his mount's, and that of what he holds when it has a clip of its
     own (a bow), the cursor on a joint naming the bone; the **mount** shown or hidden while the animation is a rider's (one on foot
-    shows none); the **field of view** (10° to 120°; 60°, the Assembly Kit's Variant Editor's, until it is changed;
-    [re/variant_editor.md](../re/variant_editor.md); the orbit camera moves with it, so that the man keeps his size and only the
-    perspective widens or narrows); the **LOD** (`RenderSettings::lods`, its `all`: everything at one whatever the distance, a part
-    with fewer at its last; the list has one soldier's triangles at each, and the LODs window's *Show* goes before it for its own
-    model); the **sun**'s direction and height, for the preview only, as **Ctrl+L** held over the viewport with the mouse moved
-    (`unit.sun_drag`): it stays when another weather is picked, until it is put back or the editor closes, and the file's ambient light
-    and sky stay; the **ground**, or a ship's **sea**, shown or not; a ship's **motion**; what is shown of the selection.
+    shows none), or over a mount's definition the **rider**, with the men a howdah carries; the **field of view** (10° to 120°; 60°,
+    the Assembly Kit's Variant Editor's, until it is changed; [re/variant_editor.md](../re/variant_editor.md); the orbit camera moves
+    with it, so that the man keeps his size and only the perspective widens or narrows); the **LOD** (`RenderSettings::lods`, its
+    `all`: everything at one whatever the distance, a part with fewer at its last; the list has one soldier's triangles at each, and
+    the LODs window's *Show* goes before it for its own model); the **sun**'s direction and height, for the preview only, as **Ctrl+L**
+    held over the viewport with the mouse moved (`unit.sun_drag`): it stays when another weather is picked, until it is put back or the
+    editor closes, and the file's ambient light and sky stay; the **ground**, or a ship's **sea**, shown or not; a ship's **motion**;
+    what is shown of the selection.
   - *Colours* (`colours.rs`): the faction whose colours are worn, and *The unit's own colours* in their place
     (`unit_variants_colours`): ticked, the three colours can be changed, show at once, and are written to the project's table when the
     picker is let go; unticked, the project's row goes. A row of the game's can be changed but not taken away.

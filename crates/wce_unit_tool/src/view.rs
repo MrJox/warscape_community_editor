@@ -74,6 +74,9 @@ pub(super) struct View {
     /// The sun as moved here (azimuth, elevation, degrees); `None`: the weather's.
     sun: Option<(f32, f32)>,
 
+    /// Where the wind in a ship's sails comes from, as moved (degrees from +Z towards +X, as the sun's).
+    pub(super) wind: Option<f32>,
+
     /// The packs' clips: read on a thread when first asked for.
     clips: Option<ClipsOf>,
     clips_rx: Option<Receiver<ClipsOf>>,
@@ -414,8 +417,12 @@ impl UnitTool {
         for (k, model) in self.models.iter().enumerate() {
             let place = self.place_of(k, units);
             let mut theirs = vec![];
+            let mut mounts = 0;
             for (j, (mount, posed)) in model.skeletons(self.time).into_iter().enumerate() {
-                if !self.draws(model, mount) {
+                // The first of the mount's is its own, the others those of what it carries.
+                mounts += usize::from(mount);
+                let held = mounts > 1;
+                if !self.draws(model, mount, held) {
                     continue;
                 }
 
@@ -614,7 +621,7 @@ impl UnitTool {
             .unwrap_or_default();
         let (azimuth, elevation) = self.sun();
         format!(
-            "plays {}; skeleton {} {}; lod {} triangles {:?}; sun {azimuth} {elevation} {}; fov {}; mount {}",
+            "plays {}; skeleton {} {}; lod {} triangles {:?}; sun {azimuth} {elevation} {}; fov {}; mount {}{}",
             self.shown_animation(),
             if self.settings.skeleton { "on" } else { "off" },
             bones.join(", "),
@@ -624,13 +631,14 @@ impl UnitTool {
             self.fov(),
             match self.models.first() {
                 Some(m) if m.plays_mounted() =>
-                    if self.draws(m, true) {
+                    if self.draws(m, true, false) {
                         "shown"
                     } else {
                         "hidden"
                     },
                 _ => "none",
             },
+            if self.dressed_mount && self.hide_rider { ", rider hidden" } else { "" },
         )
     }
 }

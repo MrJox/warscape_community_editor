@@ -7,7 +7,7 @@ use wce_editor::pickers::{Item, item_picker_of};
 use wce_editor::{gui, icons, styled, theme};
 use wce_editor_core::camera_controller::CameraMode;
 use wce_foundation::math::Float3;
-use wce_render::unit_animation::UnitModel;
+use wce_render::unit_animation::{UnitInstance, UnitModel};
 use wce_render::unit_assembly::Pins;
 
 use super::{UNIT_TOOL_ID, UnitSettings, UnitTool, file_name};
@@ -192,8 +192,13 @@ impl UnitTool {
             format!("{}, {}", self.unit_name(&self.unit), self.faction_name(&self.faction))
         };
         let how = if self.worn_how.is_empty() || self.ship.on { String::new() } else { format!("\nThe file: {}", self.worn_how) };
-        let changed = self.isolate || self.men > 1 || self.pinned() > 0 || self.hide_mount || self.settings.fov.is_some();
-        let changed = changed || self.settings.lod.is_some() || self.settings.no_ground || self.sun_moved();
+        let changed =
+            self.isolate || self.men > 1 || self.pinned() > 0 || self.hide_mount || self.hide_rider || self.settings.fov.is_some();
+        let changed = changed
+            || self.settings.lod.is_some()
+            || self.settings.no_ground
+            || self.sun_moved()
+            || (self.ship.on && self.view.wind.is_some());
         let changed = changed || (self.settings.skeleton && !self.ship.on);
         let tip = format!("Shown on {whom}{how}\nClick: animation, men, skeleton, field of view, LOD, sun, ground");
         if chip(changed, icons::USERS, "unitpreview", &tip) {
@@ -294,6 +299,27 @@ impl UnitTool {
         if changed {
             self.move_ships(e, moving, rowing);
         }
+
+        self.preview_wind(moving);
+    }
+
+    /// Where the wind in the sails comes from.
+    fn preview_wind(&mut self, moving: bool) {
+        gui::begin_disabled(!moving);
+        let tip = "Where the wind in the sails comes from, for this preview only: they do as on a ship of the game that heads so to it. Against the bow they hang.";
+        let r = styled::row("Wind from", tip);
+        gui::set_next_item_width(r.width - gui::button_width(icons::UNDO_2) - gui::item_spacing().x);
+        let mut from = self.wind_from();
+        if gui::slider_float("##unitwindfrom", &mut from, 0.0, 359.9, "%.0f\u{b0}") {
+            self.view.wind = Some(from);
+        }
+
+        gui::same_line();
+        if styled::icon_button_enabled(icons::UNDO_2, "unitwindback", moving && self.view.wind.is_some(), "The game's: from astern.") {
+            self.view.wind = None;
+        }
+
+        gui::end_disabled();
     }
 
     /// The preview's field of view, in place of the battle camera's.
@@ -357,15 +383,38 @@ impl UnitTool {
         }
     }
 
-    /// Whether a figure of a soldier is drawn: a mount only under a man who rides it in what he plays, and not when it is hidden. The
-    /// mount that wears the open definition always is.
-    pub(super) fn draws(&self, model: &UnitModel, mount: bool) -> bool {
-        !mount || self.dressed_mount || (model.plays_mounted() && !self.hide_mount)
+    /// Whether a figure of a soldier is drawn, or what it holds (`held`): a mount only under a man who rides it in what he plays, and not
+    /// when it is hidden. What wears the open definition always is: over a mount's, the man can be hidden, with the men it carries (a
+    /// howdah's are props of the mount's clip).
+    pub(super) fn draws(&self, model: &UnitModel, mount: bool, held: bool) -> bool {
+        if self.dressed_mount {
+            return !self.hide_rider || (mount && !held);
+        }
+
+        !mount || (model.plays_mounted() && !self.hide_mount)
     }
 
-    /// The mount's switch: there only while what they play has them ride one.
+    /// [`Self::draws`] for what the model has in the scene.
+    pub(super) fn draws_instance(&self, model: &UnitModel, instance: &UnitInstance) -> bool {
+        self.draws(model, instance.mount, instance.sources.iter().all(Option::is_none))
+    }
+
+    /// The switch of the rider over a mount's definition, or of the mount under a man's: that one only while what they play has them ride.
     fn preview_mount(&mut self) {
-        if self.dressed_mount || !self.models.first().is_some_and(UnitModel::plays_mounted) {
+        if self.dressed_mount {
+            let mut shown = !self.hide_rider;
+            if gui::checkbox("Rider", &mut shown) {
+                self.hide_rider = !shown;
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The men on the mount; hidden, it moves as it does under them.");
+            }
+
+            return;
+        }
+
+        if !self.models.first().is_some_and(UnitModel::plays_mounted) {
             return;
         }
 

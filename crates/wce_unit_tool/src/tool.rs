@@ -344,6 +344,9 @@ pub struct UnitTool {
     /// The mount isn't drawn, though they ride.
     hide_mount: bool,
 
+    /// The men on the mount that wears the open definition aren't drawn.
+    hide_rider: bool,
+
     selected: Option<NodePath>,
 
     models: Vec<UnitModel>,
@@ -505,6 +508,7 @@ impl Default for UnitTool {
             show_selection: true,
             isolate: false,
             hide_mount: false,
+            hide_rider: false,
             card_maker: None,
             selected: None,
             models: vec![],
@@ -1346,8 +1350,9 @@ impl UnitTool {
         let mut placed = vec![];
         for (k, model) in self.models.iter().enumerate() {
             let place = self.place_of(k, units);
-            let mount = self.draws(model, true);
-            for figure in model.instances(self.time, true).into_iter().filter(|f| mount || !f.mount) {
+            let mut figures = model.instances(self.time, true);
+            figures.retain(|f| self.draws_instance(model, f));
+            for figure in figures {
                 let mut world = translation(place);
                 let s = figure.scale / units;
                 for row in 0..3 {
@@ -2162,6 +2167,7 @@ impl Tool for UnitTool {
         self.light(e);
         e.viewport.set_fov(Some(self.fov().to_radians()));
         let Some(id) = e.docs.of_tool(UNIT_TOOL_ID).filter(|&id| e.docs.find_as::<VmdDocument>(id).is_some()) else {
+            self.hush(e);
             self.clear(e);
             self.clear_ship(e);
             self.close_card(e);
@@ -2208,6 +2214,7 @@ impl Tool for UnitTool {
         if self.ship.on {
             // The soldiers are loaded all the same (their pose and colours make the pictures), not shown.
             self.clear(e);
+            self.hush(e);
             self.update_ship(e);
         } else {
             self.dress(e);
@@ -2469,8 +2476,8 @@ fn register(c: &mut CommandRegistry<Editor>) {
     );
     c.add(
         "unit_view",
-        "unit_view [skeleton <on|off> | lod <auto|N> | sun <direction> <height> | sun off | fov <degrees|default> | mount <on|off> | ground <on|off> | motion <on|off> | oars <on|off> | clips]",
-        "the viewport's chips: the skeletons, one LOD for everything, the preview's sun, field of view and mount, a ship's motion and its oars'; clips: waits until those of the skeleton are \
+        "unit_view [skeleton <on|off> | lod <auto|N> | sun <direction> <height> | sun off | fov <degrees|default> | mount <on|off> | rider <on|off> | ground <on|off> | motion <on|off> | wind <degrees|off> | oars <on|off> | clips]",
+        "the viewport's chips: the skeletons, one LOD for everything, the preview's sun, field of view, mount and rider, a ship's motion, its wind and its oars'; clips: waits until those of the skeleton are \
          listed; prints them",
         |e, a| {
             let args: Vec<String> = a.to_vec();
@@ -2488,6 +2495,9 @@ fn register(c: &mut CommandRegistry<Editor>) {
                     ["fov", "default"] => t.set_fov(e, None),
                     ["fov", degrees] if degrees.parse::<f32>().is_ok() => t.set_fov(e, degrees.parse().ok()),
                     ["mount", on @ ("on" | "off")] => t.hide_mount = *on == "off",
+                    ["wind", "off"] => t.view.wind = None,
+                    ["wind", from] if from.parse::<f32>().is_ok() => t.view.wind = from.parse().ok().map(|w: f32| w.rem_euclid(360.0)),
+                    ["rider", on @ ("on" | "off")] => t.hide_rider = *on == "off",
                     ["ground", on @ ("on" | "off")] => t.show_ground(e, *on == "on"),
                     ["motion", on @ ("on" | "off")] => t.move_ships(e, *on == "on", !t.settings.oars_still),
                     ["oars", on @ ("on" | "off")] => t.move_ships(e, !t.settings.ship_still, *on == "on"),
