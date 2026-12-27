@@ -307,6 +307,13 @@ pub struct TiffFile {
 }
 
 impl TiffFile {
+    /// The samples of a 16-bit single-channel image, row by row; none for another format.
+    #[must_use]
+    pub fn samples_u16(&self) -> Option<Vec<u16>> {
+        (self.bits_per_sample == 16 && self.samples_per_pixel == 1)
+            .then(|| self.pixels.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect())
+    }
+
     /// Reads a TIFF file.
     ///
     /// # Errors

@@ -32,20 +32,9 @@ pub struct NormalImage {
 impl NormalImage {
     /// An uncompressed 32-bit DDS (B, G, R, A bytes).
     pub fn from_dds(b: &[u8]) -> Option<Self> {
-        let u = |o: usize| b.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
-        if b.get(..4) != Some(b"DDS ") || u(88)? != 32 {
-            return None;
-        }
-
-        let (h, w) = (u(12)?, u(16)?);
-        let data = b.get(128..128 + (w * h * 4) as usize)?;
-        Some(Self { w, h, px: data.as_chunks::<4>().0.iter().map(|c| [c[2], c[1], c[0], c[3]]).collect() })
+        let (w, h, px) = wce_formats::dds_decode::rgba32(b)?;
+        Some(Self { w, h, px })
     }
-}
-
-/// The LF's samples (u16, row by row).
-fn samples(f: &PagedU16) -> Vec<u16> {
-    f.to_le_rows().as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect()
 }
 
 /// The chunk pixel (R 255, G y, B 0, A x) of the LF's normal at a sample, `step` metres between samples.
@@ -104,7 +93,7 @@ fn edited_chunks(
     base: &dyn Fn(i64, i64, i64, i64, i64) -> Option<[u8; 4]>,
 ) -> Vec<(String, Vec<u8>)> {
     let (w, h) = (i64::from(lf.width()), i64::from(lf.height()));
-    let now = samples(lf);
+    let now = lf.to_vec();
     if now.len() != original.len() || now == original {
         return vec![];
     }
@@ -200,7 +189,5 @@ pub fn edited_shipped_chunks(
 
 /// The LF's samples as a 16-bit TIFF holds them (the map file's, before the edits).
 pub fn tiff_samples(bytes: &[u8]) -> Option<Vec<u16>> {
-    let t = TiffFile::parse(bytes).ok()?;
-    (t.bits_per_sample == 16 && t.samples_per_pixel == 1)
-        .then(|| t.pixels.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect())
+    TiffFile::parse(bytes).ok()?.samples_u16()
 }

@@ -40,13 +40,7 @@ pub const SCENE: &str = "locations.blm (scene)";
 
 /// The samples of an L16 DDS (a 128-byte header, then the rows): its size and field.
 fn l16(bytes: &[u8]) -> Option<PagedU16> {
-    let u = |o: usize| bytes.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
-    if bytes.get(..4)? != b"DDS " {
-        return None;
-    }
-
-    let (h, w) = (u(12)?, u(16)?);
-    let rows = bytes.get(128..128 + w as usize * h as usize * 2)?;
+    let (w, h, rows) = wce_formats::dds_decode::l16_rows(bytes)?;
     Some(PagedU16::from_le_rows(w, h, rows))
 }
 
@@ -113,7 +107,7 @@ fn cells(m: &MapModel) -> Option<(u32, u32)> {
 
 /// The CHMF of an edited LF (see the module's notes); none to keep the shipped one.
 pub fn chmf(field: &PagedU16, cells: (u32, u32), shipped: Option<&[u8]>) -> Option<Vec<u8>> {
-    let samples: Vec<u16> = field.to_le_rows().as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+    let samples = field.to_vec();
     let made = crate::attila::heights::lf_height_data_rome2(&samples, field.width(), field.height(), cells);
     let Some(shipped) = shipped else { return Some(made) };
     let (mut m, s) = (ChmfFile::parse(&made).ok()?, ChmfFile::parse(shipped).ok()?);

@@ -122,6 +122,36 @@ pub fn dds_info(f: &[u8]) -> DdsInfo {
     i
 }
 
+/// The top level's rows of a DDS of `bits` a pixel, uncompressed, with the plain 128-byte header the campaign and battle maps' files
+/// have: its width, height and bytes.
+fn plain_rows(f: &[u8], bits: usize) -> Option<(u32, u32, &[u8])> {
+    let u = |at: usize| f.get(at..at + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
+    if f.get(..4)? != b"DDS " {
+        return None;
+    }
+
+    let (h, w) = (u(12)?, u(16)?);
+    let size = (w as usize).checked_mul(h as usize)?.checked_mul(bits / 8)?;
+    Some((w, h, f.get(128..)?.get(..size)?))
+}
+
+/// A 16-bit single-channel DDS's samples as they are in the file (little-endian, row by row): its width, height and rows.
+#[must_use]
+pub fn l16_rows(f: &[u8]) -> Option<(u32, u32, &[u8])> {
+    plain_rows(f, 16)
+}
+
+/// An uncompressed 32-bit DDS's pixels (B, G, R, A bytes) as RGBA: its width, height and pixels.
+#[must_use]
+pub fn rgba32(f: &[u8]) -> Option<(u32, u32, Vec<[u8; 4]>)> {
+    if f.get(88..92)? != 32u32.to_le_bytes() {
+        return None;
+    }
+
+    let (w, h, px) = plain_rows(f, 32)?;
+    Some((w, h, px.as_chunks::<4>().0.iter().map(|c| [c[2], c[1], c[0], c[3]]).collect()))
+}
+
 /// Decodes mip level `mip` (0 = the largest; clamped to the last one).
 ///
 /// # Errors

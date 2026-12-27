@@ -6,10 +6,6 @@ use wce_formats::markers::{KeyPart, MarkersFile, Value};
 
 /// A native prop's document item id (separate from Terry ids and the other campaign previews).
 pub const PROP_KEY: u64 = 1 << 59;
-pub fn record_id(item: u64) -> Option<u32> {
-    (item & !u64::from(u32::MAX) == PROP_KEY).then_some(item as u32)
-}
-
 #[derive(Clone, Debug)]
 pub struct CampaignProps {
     original: Arc<[u8]>,

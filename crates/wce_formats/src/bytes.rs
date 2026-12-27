@@ -101,6 +101,19 @@ impl<'a> ByteReader<'a> {
 
         Ok(n)
     }
+
+    /// A u32 length and that many bytes of text.
+    pub fn text32(&mut self) -> Result<String, Short> {
+        let n = self.count(1)?;
+        Ok(String::from_utf8_lossy(self.take(n)?).into_owned())
+    }
+}
+
+/// CRC-32 (IEEE, reflected: zlib's).
+#[must_use]
+pub fn crc32(data: &[u8]) -> u32 {
+    // SAFETY: zlib reads `len` bytes from a valid slice.
+    unsafe { libz_sys::crc32(0, data.as_ptr(), data.len() as libz_sys::uInt) as u32 }
 }
 
 /// A format's reader: `struct $name<'a>(ByteReader<'a>)`, which derefs to the shared reader (its reads and its `b` and `p`), for the

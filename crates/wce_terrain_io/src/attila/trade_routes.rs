@@ -16,9 +16,10 @@ use std::collections::{BTreeMap, HashMap};
 use rpfm_lib::files::esf::{NodeType, RecordNode};
 
 use super::border_fit::{Cubic, Grid, curve_length, f, vertex_ts};
-use super::borders::{BorderCurve, Reader, crc32, curve};
+use super::borders::{BorderCurve, curve};
 use super::diplomacy::{ColourClass, Diplomacy};
 use super::esf::{self, as_record, leaf, records_in, records_named, u32_of};
+use wce_formats::bytes::{ByteReader, crc32};
 
 const MAGIC: &[u8; 8] = b"\x89PTD\r\n\x1a\n";
 
@@ -60,14 +61,14 @@ pub fn decode_ptd(d: &[u8]) -> Result<Ptd, String> {
         return Err("not a PTD file".to_owned());
     }
 
-    let mut r = Reader { d, o: 8 };
+    let mut r = ByteReader { b: d, p: 8 };
     let version = r.u32()?;
     let n = r.count(4)?;
-    let keys = (0..n).map(|_| r.string()).collect::<Result<Vec<_>, _>>()?;
+    let keys = (0..n).map(|_| r.text32()).collect::<Result<Vec<_>, _>>()?;
     let n = r.count(8)?;
     let mut segments = Vec::with_capacity(n);
     for _ in 0..n {
-        let flags: [u8; 4] = r.bytes(4)?.try_into().unwrap_or_default();
+        let flags: [u8; 4] = r.take(4)?.try_into().unwrap_or_default();
         let nc = r.count(16)?;
         let mut curves = Vec::with_capacity(nc);
         for _ in 0..nc {
@@ -90,10 +91,10 @@ pub fn decode_ptd(d: &[u8]) -> Result<Ptd, String> {
             .collect()
     };
     let tables = [table()?, table()?];
-    let end = r.o;
+    let end = r.p;
     let crc = r.u32()?;
-    if r.o != d.len() {
-        return Err(format!("{} bytes past the trailer", d.len() - r.o));
+    if r.p != d.len() {
+        return Err(format!("{} bytes past the trailer", d.len() - r.p));
     }
 
     Ok(Ptd { version, keys, segments, tables, crc, crc_ok: crc == crc32(&d[..end]) })

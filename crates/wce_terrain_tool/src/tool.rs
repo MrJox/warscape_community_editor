@@ -1865,12 +1865,7 @@ impl TerrainTool {
                     .iter()
                     .find_map(|r| std::fs::read(r.join(&rel)).ok())
                     .and_then(|b| wce_formats::image_containers::TiffFile::parse(&b).ok())
-                    .filter(|t| t.bits_per_sample == 16 && t.samples_per_pixel == 1)
-                    .map(|t| lf_patch::LfPatch {
-                        w: t.width,
-                        h: t.height,
-                        values: t.pixels.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect(),
-                    })
+                    .and_then(|t| Some(lf_patch::LfPatch { w: t.width, h: t.height, values: t.samples_u16()? }))
             });
 
             let Some(mask) = mask else { continue };
@@ -3121,7 +3116,7 @@ impl Tool for TerrainTool {
 
                 let r = t.end_stroke(e);
                 t.paint = saved;
-                let sum: u64 = e.docs.find_as::<MapDocument>(t.shown).and_then(|d| d.lf_field(LfRole::Land)).map_or(0, |f| f.to_le_rows().as_chunks::<2>().0.iter().map(|c| u64::from(u16::from_le_bytes(*c))).sum());
+                let sum: u64 = e.docs.find_as::<MapDocument>(t.shown).and_then(|d| d.lf_field(LfRole::Land)).map_or(0, |f| f.to_vec().iter().map(|&v| u64::from(v)).sum());
                 match r {
                     Some(bytes) => CommandResult::success(format!("{} along ({x0}, {y0}) .. ({x1}, {y1}), {events} moves: the record keeps {} KB, the field's sum {sum}", LF_OPS[op], bytes / 1024)),
                     None => CommandResult::fail("the stroke changed nothing"),
