@@ -1429,6 +1429,7 @@ impl Frame {
             foam: 0.0,
             verts: vec![v(b[0], b[1]), v(b[2], b[1]), v(b[0], b[3]), v(b[2], b[3])],
             indices: vec![0, 2, 1, 1, 2, 3],
+            material: None,
             version,
         };
         (Float4x4::IDENTITY, Payload::Water(sea))
