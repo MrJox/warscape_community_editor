@@ -100,24 +100,36 @@ pub fn move_part(m: &mut MapHex, region: &str, part: Part, to: usize, stacked: b
     Ok(said)
 }
 
+/// Whether a region (its index) can be given a hex: land to a land region, sea to a sea. A town's land, and its port's, stay with it; the
+/// water of a port is any sea's.
+#[must_use]
+pub fn takes(m: &MapHex, region: u32, hex: usize) -> bool {
+    m.cells.get(hex).is_some_and(|c| {
+        let of_town = !c.is_sea() && (c.slot().is_some() || c.is_sprawl());
+        c.region() != Some(region) && c.is_sea() == (region as usize >= m.land_regions.len()) && !of_town
+    })
+}
+
 /// Gives hexes to a region: land to a land region, sea to a sea one. Those that can't be are left out, the land of towns among them. How
 /// many changed.
 ///
 /// # Errors
 ///
-/// The map has no such region.
+/// The map has no such region, or another would be left without a hex. The map is then changed: this is for a copy.
 pub fn give(m: &mut MapHex, region: &str, hexes: &[usize]) -> Result<usize, String> {
     let index = region_index(m, region)?;
-    let sea = index as usize >= m.land_regions.len();
     let mut changed = 0;
+    let mut losing: HashSet<u32> = HashSet::new();
     for &h in hexes {
-        let Some(c) = m.cells.get_mut(h) else { continue };
-        // A town's land, and its port's, stay with it; the water of a port is any sea's.
-        let of_town = !c.is_sea() && (c.slot().is_some() || c.is_sprawl());
-        if c.region() != Some(index) && c.is_sea() == sea && !of_town {
-            c.set_region(Some(index));
+        if takes(m, index, h) {
+            losing.extend(m.cells[h].region());
+            m.cells[h].set_region(Some(index));
             changed += 1;
         }
+    }
+    losing.retain(|r| !m.cells.iter().any(|c| c.region() == Some(*r)));
+    if let Some(name) = losing.iter().find_map(|r| m.regions().nth(*r as usize)) {
+        return Err(format!("{name} would have no hex left"));
     }
     if changed > 0 {
         borders_around(m, hexes);

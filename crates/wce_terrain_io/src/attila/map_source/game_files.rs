@@ -1,7 +1,7 @@
 //! A campaign map as the game has it, opened as its source, and the files of its folder made again for a changed one.
 //!
-//! What a change left alone stays as the game's files have it: the lines of borders and trade routes, and the lookup images' pixels.
-//! `hlp_data.esf` (the AI's ways between the regions' areas) stays the game's: moved towns and roads leave the areas as they were.
+//! What a change left alone stays as the game's files have it: the lines of borders and trade routes, the lookup images' pixels, and in
+//! `hlp_data.esf` the ways between the areas that are as they were.
 
 use std::sync::Arc;
 
@@ -10,10 +10,11 @@ use super::super::esf::MAP_DATA;
 use super::super::pathfinding::Pathfinding;
 use super::super::start::CampaignSource;
 use super::super::trade_routes::decode_ptd;
+use super::ai_ways::HLP_DATA;
 use super::map_data::{Contents, Earlier, MapModel, Theatre};
 use super::map_hex::MapHex;
 use super::movement_costs::Costs;
-use super::{border_lines, import, import_routes, lookup, pathfinding, trade_curves};
+use super::{ai_ways, border_lines, import, import_routes, lookup, pathfinding, trade_curves};
 
 const PATHFINDING: &str = "pathfinding.ppd";
 const TRADE_ROUTES: &str = "trade_routes.ptd";
@@ -27,8 +28,11 @@ pub struct GameMap {
     pub theatre: Theatre,
     earlier: Earlier,
     date: u32,
-    costs: Costs,
+
+    /// The movement costs of the db.
+    pub costs: Costs,
     routes: Vec<u8>,
+    ai_ways: Vec<u8>,
     borders: Vec<u8>,
 
     /// The lookup images, by their file names.
@@ -63,6 +67,7 @@ impl GameMap {
             date: contents.date,
             costs: costs(source, campaign),
             routes,
+            ai_ways: source.map_file(map, HLP_DATA)?,
             borders: source.map_file(map, BORDERS)?,
             lookups: lookups.collect::<Result<_, _>>()?,
         })
@@ -94,8 +99,8 @@ impl GameMap {
         }
 
         let before = &*self.hex;
-        let (data, (routes, borders)) = rayon::join(
-            || self.model(after)?.build(&self.theatre, self.date),
+        let ((data, ai_ways), (routes, borders)) = rayon::join(
+            || self.data_and_ai_ways(after),
             || {
                 rayon::join(
                     || trade_curves::rebuild(&decode_ptd(&self.routes)?, before, after),
@@ -103,8 +108,18 @@ impl GameMap {
                 )
             },
         );
-        let out = vec![(MAP_DATA, data?), (TRADE_ROUTES, routes?.encode()), (BORDERS, borders?.encode())];
+        let out = vec![(MAP_DATA, data?), (HLP_DATA, ai_ways?), (TRADE_ROUTES, routes?.encode()), (BORDERS, borders?.encode())];
         Ok(out.into_iter().map(|(path, bytes)| (self.path(path), bytes)).collect())
+    }
+
+    /// `map_data.esf` and `hlp_data.esf`, both of the areas.
+    fn data_and_ai_ways(&self, after: &MapHex) -> (Result<Vec<u8>, String>, Result<Vec<u8>, String>) {
+        let (before, after) = rayon::join(|| self.model(&self.hex), || self.model(after));
+        let after = match after {
+            Ok(m) => m,
+            Err(e) => return (Err(e.clone()), Err(e)),
+        };
+        rayon::join(|| after.build(&self.theatre, self.date), || ai_ways::rebuild(&self.ai_ways, &before?, &after, &self.costs))
     }
 
     fn path(&self, file: &str) -> String {
@@ -122,8 +137,8 @@ impl GameMap {
         }
 
         let before = &*self.hex;
-        let ((data, ways), (routes, (borders, lookups))) = rayon::join(
-            || rayon::join(|| self.model(after)?.build(&self.theatre, self.date), || pathfinding::build(after, &self.costs)),
+        let (((data, ai_ways), ways), (routes, (borders, lookups))) = rayon::join(
+            || rayon::join(|| self.data_and_ai_ways(after), || pathfinding::build(after, &self.costs)),
             || {
                 rayon::join(
                     || trade_curves::rebuild(&decode_ptd(&self.routes)?, before, after),
@@ -144,6 +159,7 @@ impl GameMap {
         );
         let mut out = vec![
             (MAP_DATA.to_owned(), data?),
+            (HLP_DATA.to_owned(), ai_ways?),
             (PATHFINDING.to_owned(), ways?),
             (TRADE_ROUTES.to_owned(), routes?.encode()),
             (BORDERS.to_owned(), borders?.encode()),
@@ -158,8 +174,11 @@ impl GameMap {
 fn costs(source: &CampaignSource, campaign: &str) -> Costs {
     let cost = |r: &wce_vfs::db::Row| r.get("movement_cost").and_then(|c| c.parse().ok());
     let roads = source.rows("campaign_map_roads_tables");
+    let own = || roads.iter().filter(|r| r.get("campaign").is_some_and(|c| c.eq_ignore_ascii_case(campaign)));
+    let threshold = |r: &wce_vfs::db::Row| r.get("threshold").and_then(|t| t.parse::<f32>().ok()).map_or(i64::MAX, |t| t as i64);
     Costs {
         grounds: source.rows("campaign_ground_types_tables").iter().filter_map(|r| Some((r.get("type")?.clone(), cost(r)?))).collect(),
-        best_road: roads.iter().rfind(|r| r.get("campaign").is_some_and(|c| c.eq_ignore_ascii_case(campaign))).and_then(cost),
+        best_road: own().next_back().and_then(cost),
+        first_road: own().min_by_key(|r| threshold(r)).and_then(cost),
     }
 }

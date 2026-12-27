@@ -60,6 +60,7 @@ pub struct Settlements {
 
     /// The selected one's town on the map.
     pub towns: crate::towns::Towns,
+    pub borders: crate::borders::Borders,
 }
 
 /// The settlement of a slot at `cell` or beside one.

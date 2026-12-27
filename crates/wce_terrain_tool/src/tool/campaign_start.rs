@@ -192,7 +192,6 @@ impl TerrainTool {
                 }
                 Err(err) => e.status(&format!("Terrain: no startpos can be made of the start: {err}"), true),
             }
-            return;
         }
 
         let Some(d) = e.docs.find_as::<MapDocument>(self.shown) else { return };

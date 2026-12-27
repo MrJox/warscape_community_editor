@@ -7,7 +7,7 @@ use wce_terrain_io::attila::map_source::edits::Part;
 use super::*;
 use crate::provinces::Named;
 
-const USAGE: &str = "usage: terrain_settlement [refused] [list [words] | show <region> | choices <region> <main|port|slot n> | select <region> | look <region> | owner <region> <faction|nobody> | capital <region> | building <region> <main|port|slot n> [building] | convert <region> | number <region> <order|growth|fertility|wealth|slaves> <value> | religion <region> <religion> <percent> | template <region> <secondary|port> <template> | rename <region> <settlement|region|province> [name] | province <region> <province> | new_province <region> [name] | provinces [words] | click <pixel x> <y> | where <region> | move <region> <town|port|slot n> <column> <row> | drag <region> <town|port|slot n> <column> <row> | wait]";
+const USAGE: &str = "usage: terrain_settlement [refused] [list [words] | show <region> | choices <region> <main|port|slot n> | select <region> | look <region> | owner <region> <faction|nobody> | capital <region> | building <region> <main|port|slot n> [building] | convert <region> | number <region> <order|growth|fertility|wealth|slaves> <value> | religion <region> <religion> <percent> | template <region> <secondary|port> <template> | rename <region> <settlement|region|province> [name] | province <region> <province> | new_province <region> [name] | provinces [words] | click <pixel x> <y> | where <region> | move <region> <town|port|slot n> <column> <row> | drag <region> <town|port|slot n> <column> <row> | paint <region> <column> <row> <radius> | at <column> <row> | wait]";
 
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
@@ -163,6 +163,23 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
             let parts = crate::settlements::Settlements::parts_on_map(e, doc, region);
             let said = parts.iter().map(|(p, at)| format!("{} {}, {}", crate::towns::part_name(*p), at.0, at.1));
             Ok(said.collect::<Vec<_>>().join("; "))
+        }
+        ["at", x, y] => {
+            t.settle_hexes(e, std::time::Duration::from_secs(100))?;
+            let (x, y): (u32, u32) = x.parse().ok().zip(y.parse().ok()).ok_or(USAGE)?;
+            let m = e.docs.find_as::<MapDocument>(doc).and_then(|d| d.hexes()).ok_or("no map")?;
+            let region = (x < m.width && y < m.height).then(|| m.cells[(y * m.width + x) as usize].region()).flatten();
+            Ok(region.and_then(|r| m.regions().nth(r as usize)).map_or("no region", String::as_str).to_owned())
+        }
+        // One stroke of the brush, with its events.
+        ["paint", region, x, y, radius] => {
+            use wce_editor::tool::{ViewportEvent, ViewportEventKind as K};
+            t.settle_hexes(e, std::time::Duration::from_secs(100))?;
+            let to = x.parse().ok().zip(y.parse().ok()).ok_or(USAGE)?;
+            let b = &mut t.settlements.borders;
+            (b.on, b.radius) = (true, radius.parse().map_err(|_| USAGE)?);
+            let mut send = |kind| b.input(e, doc, &ViewportEvent { kind, ..Default::default() }, Some(to), Some(region), &lands);
+            send(K::Press).or_else(|| send(K::Drag)).or_else(|| send(K::Release)).unwrap_or_else(|| Ok("nothing changed".to_owned()))
         }
         [how @ ("move" | "drag"), region, part, x, y] => {
             t.settle_hexes(e, std::time::Duration::from_secs(100))?;

@@ -14,9 +14,10 @@ modules' headers. `map_source_check` compares all of it with the game's files, o
 | `trade_routes.ptd` | `trade_curves`, `trade_network` | the same stretches and routes; the land routes' rows, which the game's repeats, once each |
 | `display/borders/borders.pbd` | `border_lines` | 98.6% to 99.9% of the lines; the rest end a hex earlier in the game's |
 | `*_lookup.tga`, `*_lookup_minimap.tga` | `lookup` | drawn by hand: only the changed hexes' pixels are painted again |
-| `hlp_data.esf` | | the game's is kept, below |
+| `hlp_data.esf` | `ai_ways` | the areas that are as they were keep the game's; the others by its rules, below |
 
-The movement costs are the db's: `campaign_ground_types` and the campaign's last row of `campaign_map_roads`.
+The movement costs are the db's: `campaign_ground_types` and the campaign's last row of `campaign_map_roads` (`hlp_data.esf`: its first
+level, the lowest `threshold`).
 
 ## A map without its source
 
@@ -39,9 +40,32 @@ pathfinder. From the symbolised Linux build:
   `CAI_REGION_BORDER_ANALYSER::determine_region_transitions`, then `compute_distances`.
 - A file made for another map isn't noticed: the check for it (`it_s_going_to_be_okay`) has no callers.
 
-How the engine makes it: a node per walkable area of a region, at the settlement's position when it is in the area, else at the area's
-central cell. A flood over the area's hexes finds the stretches of border with each neighbour area. Each stretch gets a transition
-point, where the way between the two nodes crosses it. The costs between an area's transition points are the cheapest ways over the
-area alone, round its settlements.
+The record is one flat list, whose fields the head of `ai_ways` names. After the nodes come three region by region tables that the game
+fills in when it loads the file; they are kept as they are.
 
-Moving towns, slots, ports or roads leaves the areas and their borders as they are, so the game's file is kept.
+The rules, as the engine applies them and `ai_ways` follows them:
+
+- **Nodes:** the areas of kinds land (0), bridge (3) and sea (4), in the regions' order and the areas'. A node stands at the settlement
+  when that is in the area, else at the area's centre. Its body is the area's walking group in `map_data.esf`.
+- **Borders:** a flood from the node over its area, and over the areas without a node (beaches, cliffs) whatever region they are of.
+  The first hexes it comes to of other nodes' areas are the border on their side.
+- **First crossing** of two areas: on the cheapest way between the two nodes, the last hex of the border on one side and the first on
+  the other. Border hexes less than 10 from it are dropped.
+- **More crossings**, while there are border hexes left: the last of them (by column, then row; the second area's side first) and all
+  that touch it, on both sides, make a stretch. The hexes left nearest its mean position, one of each side, are the next crossing, if
+  they are less than twice as far apart as each is from the nearest hex of the whole border opposite; then those near it are dropped
+  too. If not, only the hex the stretch began at is.
+- **Costs:** the cheapest way from hex to hex by the ground's costs; a road's first level along roads; 500 over a bridge; nothing
+  within a town; boarding away from a port has a price of its own (3200 in `main_attila_map`, 1400 in `rom_third_age_map`), which is
+  taken from the file, as most of its crossings from land to sea have it. Between a node's crossings, over the area alone and round its
+  town.
+- **Flags:** whether the two areas are of different kinds; and, for those, whether the way goes through a town.
+
+`map_source_check ways` makes all the nodes of the four maps anew and compares. The nodes, their places and bodies are the same. The
+crossings are as many within 2%, 86% to 90% of them within 5 hexes of the game's and 13% to 25% on the very same hexes: the engine's
+choice between ways that cost the same is not known, and each crossing moves those after it. The costs between crossings on the same
+hexes are the same in 58% to 99.9%, and within a tenth in 81% to all.
+
+So only what a change touches is made this way (`ai_ways::rebuild`): the nodes of changed areas, and their neighbours' crossings to
+them. Everything between two areas that have the same hexes stays the game's, number for number, wherever the regions' numbers go.
+Moved towns move their nodes; moved roads change nothing.

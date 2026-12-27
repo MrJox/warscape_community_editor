@@ -19,6 +19,9 @@ pub struct Costs {
 
     /// The `movement_cost` of the campaign's best road (`campaign_map_roads`).
     pub best_road: Option<u16>,
+
+    /// That of its first level, which the campaign starts with.
+    pub first_road: Option<u16>,
 }
 
 impl Costs {
@@ -34,8 +37,8 @@ impl Costs {
 
 /// The first costs of the table: none, then the two the game fills in, for boarding and landing.
 const FREE: u8 = 0;
-const TO_BEACH_FROM_LAND: u8 = 1;
-const TO_BEACH_FROM_SEA: u8 = 2;
+pub(super) const TO_BEACH_FROM_LAND: u8 = 1;
+pub(super) const TO_BEACH_FROM_SEA: u8 = 2;
 
 /// An edge byte's top bit: whether one can cross; the rest is the cost's place in the table.
 const CROSSED: u8 = 0x80;
@@ -44,6 +47,15 @@ const CROSSED: u8 = 0x80;
 pub struct EdgeCosts {
     pub table: Vec<u16>,
     pub edges: Vec<[u8; 6]>,
+}
+
+impl EdgeCosts {
+    /// The cost of a hex's edge and its place in the table, if one can cross it.
+    pub(super) fn crossed(&self, h: usize, direction: usize) -> Option<(u8, u16)> {
+        let edge = self.edges[h][direction];
+        let place = edge & !CROSSED;
+        (edge & CROSSED != 0).then(|| (place, self.table[usize::from(place)]))
+    }
 }
 
 /// # Errors

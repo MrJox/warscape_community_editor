@@ -7,18 +7,21 @@
 //!   cargo run -p wce_terrain_io --example map_source_check -- ptd <map.hex> <trade_routes.ptd>
 //!   cargo run -p wce_terrain_io --example map_source_check -- pbd <map.hex> <borders.pbd>
 //!   [WCE_MODS=<pack>,...] cargo run -p wce_terrain_io --example map_source_check -- files <game folder> <campaign> <map>
+//!   [WCE_MODS=<pack>,...] cargo run -p wce_terrain_io --example map_source_check -- ways <game folder> <campaign> <map>
 //!
 //! `ptd` compares the stretches by their ends and the routes by their pairs: the game's file repeats its land routes, in an order of
 //! its own, which decides the end a stretch is fitted from. `ppd` compares `pathfinding.ppd` section by section (the bridges as a set: their order says nothing), its costs from an Assembly
 //! Kit's `raw_data/db` tables. `data` and `import` build `map_data.esf` with the reference's date and theatre and compare all its bytes; a difference prints the
 //! first nodes that differ. Exits with 1 on any.
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use rayon::prelude::*;
 use rpfm_lib::files::esf::{ESF, NodeType};
 use rpfm_lib::files::{Decodeable, Encodeable};
 use wce_terrain_io::attila::borders::{Pbd, decode_pbd};
+use wce_terrain_io::attila::map_source::ai_ways::{self, Crossing, HLP_DATA, Node, Ways};
 use wce_terrain_io::attila::map_source::connectivity::restrictions;
 use wce_terrain_io::attila::map_source::game_files::GameMap;
 use wce_terrain_io::attila::map_source::grid::Grid;
@@ -90,6 +93,7 @@ fn main() {
             let built = border_lines::build(&m).expect("build");
             ok = compare_pbd(&built, &game);
         }
+        "ways" => ok = compare_ways(&a[1], &a[2], &a[3]),
         "files" => ok = compare_files(&a[1], &a[2], &a[3]),
         "settlements" => {
             let c = Contents::read(&read(&a[1])).expect("map_data.esf");
@@ -284,6 +288,7 @@ fn costs(folder: &str, campaign: &str) -> Costs {
     Costs {
         grounds: rows("campaign_ground_types").iter().map(|r| (r["type"].clone(), cost(r))).collect(),
         best_road: rows("campaign_map_roads").iter().rfind(|r| r["campaign"] == campaign).map(cost),
+        first_road: rows("campaign_map_roads").iter().find(|r| r["campaign"] == campaign).map(cost),
     }
 }
 
@@ -417,12 +422,80 @@ fn compare_pbd(built: &Pbd, game: &Pbd) -> bool {
 
 /// A map of the game opened and its files made again: the same ones with nothing changed; with a hex of land given to the neighbouring
 /// region, files that read back as the changed map.
-fn compare_files(game: &str, campaign: &str, map: &str) -> bool {
+fn mount(game: &str) -> CampaignSource {
     let profile = GameProfile::from_env().clone();
     let mut config = Config::new(game, profile.clone());
     config.mod_packs = Some(std::env::var("WCE_MODS").map(|m| m.split(',').map(str::to_owned).collect()).unwrap_or_default());
     let vfs = std::sync::Arc::new(Vfs::mount(&config).expect("vfs"));
-    let source = CampaignSource::open(vfs, &profile, Some(game.into())).expect("source");
+    CampaignSource::open(vfs, &profile, Some(game.into())).expect("source")
+}
+
+/// The AI's ways, `hlp_data.esf`: kept whole for the map as it is, and how near the game's own are those made anew.
+fn compare_ways(game: &str, campaign: &str, map: &str) -> bool {
+    let source = mount(game);
+    let m = GameMap::open(&source, map, campaign).expect("open");
+    let shipped = source.map_file(map, HLP_DATA).expect("file");
+    let ways = Ways::read(&shipped).expect("read");
+    let model = m.model(&m.hex).expect("model");
+    let written = ways.write().expect("write") == shipped;
+    let t = Instant::now();
+    let kept = ai_ways::rebuild(&shipped, &model, &model, &m.costs).expect("rebuild") == shipped;
+    println!("read and written the same {written}; with nothing changed the same {kept}, in {:.2?}", t.elapsed());
+    let t = Instant::now();
+    let anew = ways.made_anew(&model, &m.costs).expect("made anew");
+    println!("made anew in {:.2?}", t.elapsed());
+
+    let all = |w: &Ways| w.regions.iter().flatten().map(|n| (n.area, n.clone())).collect::<BTreeMap<_, _>>();
+    let (theirs, ours) = (all(&ways), all(&anew));
+    let same = |f: &dyn Fn(&Node, &Node) -> bool| theirs.iter().filter(|(a, n)| ours.get(a).is_some_and(|o| f(n, o))).count();
+    let beside = |n: &Node| n.crossings.iter().map(|c| c.area).collect::<std::collections::BTreeSet<_>>();
+    println!(
+        "nodes: {} and {}; as many: the place {}, the body {}, the areas beside {}, the crossings {}",
+        theirs.len(),
+        ours.len(),
+        same(&|n, o| n.at == o.at),
+        same(&|n, o| n.body == o.body),
+        same(&|n, o| beside(n) == beside(o)),
+        same(&|n, o| n.crossings.len() == o.crossings.len())
+    );
+
+    let (mut there, mut near, mut cost, mut port, mut count) = (0, 0, 0, 0, 0);
+    let (mut ways_same, mut ways_near, mut ways_count) = (0, 0, 0);
+    let apart =
+        |a: (u16, u16), b: (u16, u16)| model.grid.distance(model.grid.at(a.0.into(), a.1.into()), model.grid.at(b.0.into(), b.1.into()));
+    let close = |a: u32, b: u32| a.abs_diff(b) <= b / 10;
+    for (area, n) in &theirs {
+        let Some(o) = ours.get(area) else { continue };
+        let twin = |c: &Crossing| o.crossings.iter().find(|d| (d.area, d.from, d.to) == (c.area, c.from, c.to));
+        for c in &n.crossings {
+            count += 1;
+            near += usize::from(o.crossings.iter().any(|d| d.area == c.area && apart(c.from, d.from) < 5));
+            let Some(d) = twin(c) else { continue };
+            there += 1;
+            cost += usize::from(c.cost == d.cost);
+            port += usize::from((c.land_sea, c.port) == (d.land_sea, d.port));
+            for e in n.crossings.iter().filter(|e| e.place != c.place) {
+                let Some(f) = twin(e) else { continue };
+                let of = |n: &Node, i: u8, j: u8| n.costs[usize::from(i) * (n.crossings.len() - 1) + usize::from(j) - usize::from(i < j)];
+                let (x, y) = (of(n, c.place, e.place), of(o, d.place, f.place));
+                ways_count += 1;
+                ways_same += usize::from(x == y);
+                ways_near += usize::from(close(x, y));
+                if x != y && std::env::var("SHOW").is_ok() {
+                    println!("  {area} {:?} to {:?}: {x}, made {y}", c.from, e.from);
+                }
+            }
+        }
+    }
+    println!("crossings: {count}; made the same {there} (cost {cost}, kind {port}), or within 5 hexes {near}");
+    println!("ways between the same crossings: {ways_count}; the same cost {ways_same}, within a tenth {ways_near}");
+    let made: usize = ours.values().map(|n| n.crossings.len()).sum();
+    println!("crossings made: {made}");
+    written && kept
+}
+
+fn compare_files(game: &str, campaign: &str, map: &str) -> bool {
+    let source = mount(game);
     let t = Instant::now();
     let m = GameMap::open(&source, map, campaign).expect("open");
     println!("opened in {:.2?}", t.elapsed());
@@ -460,6 +533,10 @@ fn compare_files(game: &str, campaign: &str, map: &str) -> bool {
     }
     let at = |f: &str| &files.iter().find(|(p, _)| p.ends_with(f)).expect("file").1;
     ok &= Contents::read(at("map_data.esf")).expect("map_data.esf").hexes[h].region == to.expect("region") as usize;
+    let (old, new) = (Ways::read(&shipped(HLP_DATA)).expect("ways"), Ways::read(at(HLP_DATA)).expect("ways"));
+    let same = old.regions.iter().zip(&new.regions).filter(|(a, b)| a == b).count();
+    println!("the AI's ways of {same} of {} regions are as they were", old.regions.len());
+    ok &= same + 40 > old.regions.len();
     ok &= Pathfinding::read(at("pathfinding.ppd")).is_ok() && decode_ptd(at("trade_routes.ptd")).is_ok_and(|p| p.crc_ok);
     ok && decode_pbd(at("borders.pbd")).is_ok_and(|p| p.crc_ok)
 }
