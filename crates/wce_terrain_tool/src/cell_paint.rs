@@ -1,5 +1,6 @@
-//! Painting a kit map's cell layers (docs/plans/terrain_editor.md, Phase 4): the tile map (tile sets, tiles, variations by their colours
-//! in the tile database), the climates and the other layers, with a brush (round or square), a rectangle, a flood fill and a picker, in
+//! Painting the cell layers of a kit map, or of a map of Attila's packs (its made from its placements; docs/plans/terrain_editor.md,
+//! Phase 4): the tile map (tile sets, tiles, variations by their colours in the tile database), the climates and the other layers, with
+//! a brush (round or square), a rectangle, a flood fill and a picker, in
 //! the Map panel or on the ground of the 3D view. A stroke is one step on the map's history (`CellStrokeCommand`).
 
 use std::sync::Arc;
@@ -96,8 +97,7 @@ impl CellPaint {
         self.painting.is_some()
     }
 
-    /// The section in the Terrain panel.
-    /// Whether BOB's fill of the whole map was asked for.
+    /// The section in the Terrain panel. Whether BOB's fill of the whole map was asked for.
     pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId) -> bool {
         if !gui::collapsing_header("Cell layers", 0) {
             return false;
@@ -105,12 +105,12 @@ impl CellPaint {
 
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return false };
         let Some(m) = d.model() else {
-            gui::text_disabled("Open a kit map (not one of the game's packs) to paint its cells.");
+            gui::text_disabled("This map is read-only.");
             self.on = false;
             return false;
         };
 
-        if m.built {
+        if m.built && !wce_terrain_io::built::painted(m) {
             gui::text_wrapped(
                 "A map of a game without kit maps (Rome 2) is edited in its built form: its tiles in the Placements section, its LF with the LF brush.",
             );
@@ -162,6 +162,11 @@ impl CellPaint {
         if let Some(i) = self.picker.draw("cells", "tile set, tile, variation, climate", 220.0, list, |i| entries[i].1[..3] == colour[..3])
         {
             self.colour = entries[i].1;
+        }
+
+        if m.built {
+            gui::text_disabled("tiles: the game's own (edited a place at a time)");
+            return false;
         }
 
         let own = d.kit_fill.as_ref().is_some_and(|f| f.local);

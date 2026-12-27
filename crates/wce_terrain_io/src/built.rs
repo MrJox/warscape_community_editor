@@ -16,6 +16,9 @@
 //! alone does not give: with them kept, 110 of its 111 maps' CHMFs come out byte for byte from their DDS, `built_lf_check`). A shipped
 //! CHMF of another region layout is kept as it was (`settlement_preset`). ASSUMPTION: a lowered region keeps its old tag maximum.
 //!
+//! Attila's lists (version 11) are painted by the cell: [`add_cells`] makes the cells' tile sets and climates from the placements,
+//! [`keep_placements`] takes the repaired ones; an edited LF moves the ranges the list keeps of it.
+//!
 //! A campaign map's edited LF has other coarse files (a sample a cell, a quarter-size DDS): `attila::campaign_heights`.
 
 pub mod scene;
@@ -24,8 +27,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use wce_formats::chmf::ChmfFile;
+use wce_terrain::cells::CellLayer;
 use wce_terrain::paged::PagedU16;
-use wce_terrain::{Item, LfRole, MapKind, MapModel};
+use wce_terrain::{Item, LayerRole, LfRole, MapKind, MapModel};
 use wce_tile_model::Blob;
 
 use crate::{MapFiles, Result, file_error};
@@ -88,6 +92,71 @@ pub fn read(name: &str, files: &MapFiles) -> Result<MapModel> {
 
     crate::campaign_props::load(&mut m)?;
     Ok(m)
+}
+
+/// The cell images made from a version 11 list, no files (the list is theirs).
+const TILE_SETS_VIEW: &str = "terrain.tile_list (tile sets)";
+const CLIMATES_VIEW: &str = "terrain.tile_list (climates)";
+
+/// Whether a map's tiles are painted as a kit map's though it ships built: Attila's lists, which name each placement's layer (Rome 2's
+/// placements are edited one by one).
+pub fn painted(m: &MapModel) -> bool {
+    m.built && m.tile_list.as_ref().is_some_and(|t| t.get().version == 11 && t.get().climates.is_empty())
+}
+
+/// The tile sets and climates of a [`painted`] map's cells as layers of its model, from its list (`battle_map::placed_cells`; `db`: the
+/// packs' database, `with_own_colours`). The placements no cell could be made of.
+///
+/// # Errors
+///
+/// The list's size makes no image.
+pub fn add_cells(m: &mut MapModel, db: &wce_tile::battle_map::tile_db::TileDatabase) -> std::result::Result<usize, String> {
+    let Some(list) = m.tile_list.as_ref().filter(|_| painted(m)) else { return Ok(0) };
+    let cells = wce_tile::battle_map::placed_cells::cells_of(db, list.get());
+    for (role, view, rgb) in [(LayerRole::TileMap, TILE_SETS_VIEW, &cells.tiles), (LayerRole::Climate, CLIMATES_VIEW, &cells.climates)] {
+        let layer = CellLayer::from_pixels(cells.width, cells.height, 3, rgb.as_flattened())?;
+        m.layers.push((role, Item::new(view, layer, Blob::Bytes(Arc::from(&[][..])))));
+    }
+
+    Ok(cells.unknown)
+}
+
+/// `list`, the placements shown, as the map's: written when they are not its file's (compared with the file as it is now: an undo after a
+/// save has to be written too).
+///
+/// # Errors
+///
+/// The map's own list can't be read.
+pub fn keep_placements(m: &mut MapModel, list: &wce_tile::battle_map::tile_list::TileList) -> Result<()> {
+    if !painted(m) {
+        return Ok(());
+    }
+
+    if let Some(t) = m.tile_list.as_mut()
+        && t.origin.bytes()?[..] != list.write()[..]
+    {
+        t.edit().clone_from(list);
+    }
+
+    Ok(())
+}
+
+/// A [`painted`] map's list with the LF ranges of the LF as edited.
+fn moved_ranges(m: &MapModel, db: &wce_tile::battle_map::tile_db::TileDatabase) -> Result<Option<Vec<u8>>> {
+    use wce_tile::battle_map::placed_cells::{LfEdit, move_lf_ranges};
+    let (Some(t), Some(lf)) = (m.tile_list.as_ref().filter(|_| painted(m)), m.lf(LfRole::Land).filter(|l| l.edited())) else {
+        return Ok(None);
+    };
+    let Some(old) = l16(&lf.origin.bytes()?) else { return Ok(None) };
+    let shipped = wce_tile::battle_map::tile_list::TileList::parse(&t.origin.bytes()?).map_err(|err| file_error(&t.path, err))?;
+    let mut list = if t.edited() { t.get().clone() } else { shipped.clone() };
+    let (old, new) = (old.to_vec(), lf.get().to_vec());
+    if old.len() == new.len() {
+        let edit = LfEdit { width: lf.get().width(), height: lf.get().height(), old: &old, new: &new };
+        move_lf_ranges(db, &shipped, &mut list, &edit);
+    }
+
+    Ok(Some(list.write()))
 }
 
 /// The map's tile map, read.
@@ -171,6 +240,12 @@ fn write_for(m: &MapModel, db: Option<&wce_tile::battle_map::tile_db::TileDataba
                 if t.get().same_bits(&original) {
                     unchanged = Some(Blob::Bytes(bytes));
                 }
+            }
+
+            if let Some(db) = db
+                && let Some(bytes) = moved_ranges(m, db)?
+            {
+                unchanged = Some(Blob::Bytes(Arc::from(bytes)));
             }
 
             let blob = unchanged.unwrap_or_else(|| if t.edited() { Blob::Bytes(Arc::from(t.get().write())) } else { t.origin.clone() });

@@ -5,6 +5,7 @@ pub mod context;
 pub mod fill;
 pub mod link_candidates;
 pub mod locations;
+pub mod placed_cells;
 pub mod tile_db;
 pub mod tile_list;
 pub mod tile_map;
@@ -140,7 +141,7 @@ pub fn repair_list(
     list: &TileList,
     changed: &[usize],
 ) -> (TileList, Vec<String>) {
-    let mut fill = fill::local::repair(db, images, list, changed);
+    let mut fill = fill::local::repair(db, images, list, changed, false);
     if let Some(f) = lf {
         fill.calculate_lf_min_maxs_u16(&f.values.read(), f.w, f.h);
     }
@@ -148,9 +149,27 @@ pub fn repair_list(
     (tile_list(db, &fill, images.campaign), fill.messages)
 }
 
+/// The shipped list of a map without kit images, repaired at the cells painted (`images`: its own, `placed_cells::cells_of`, painted):
+/// every placement elsewhere keeps its bytes.
+pub fn repair_shipped(
+    db: &TileDatabase,
+    images: &MapImages,
+    lf: Option<&context::LfField>,
+    shipped: &TileList,
+    changed: &[usize],
+) -> (TileList, Vec<String>) {
+    let fill = fill::local::repair(db, images, shipped, changed, true);
+    let (mut list, new) = placed_cells::splice(db, shipped, &tile_list(db, &fill, images.campaign));
+    if let Some(f) = lf {
+        placed_cells::set_lf_ranges(db, &mut list, &new, f);
+    }
+
+    (list, fill.messages)
+}
+
 /// [`build_images`] of a map that has placements already (`fill::local`).
 pub fn repair_images(db: &TileDatabase, images: &MapImages, list: &TileList) -> (TileMap, TileList, Vec<String>) {
-    let mut fill = fill::local::repair(db, images, list, &[]);
+    let mut fill = fill::local::repair(db, images, list, &[], false);
     if let Some((field, fw, fh)) = images.lf {
         fill.calculate_lf_min_maxs(field, fw, fh);
     } else if let Some((field, fw, fh)) = images.lf_u16 {
