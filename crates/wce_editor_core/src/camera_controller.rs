@@ -165,6 +165,9 @@ pub struct Lens {
     pub znear: f32,
     pub zfar: f32,
 
+    /// How near its target the orbit camera goes (scene units).
+    pub orbit_closest: f32,
+
     /// A campaign map's camera limits: distance in and out in world units, tilt below the horizon least and most in radians (the game's
     /// `campaign_variables` `camera_minimum_distance`, `camera_maximum_distance`, and a quarter turn less `camera_maximum_tilt_angle`,
     /// `camera_minimum_tilt_angle`, which are from straight down: Attila 9 / 45 / 0.35 / 1.15 (its capture F1 at 0.349 from straight
@@ -185,12 +188,15 @@ impl Lens {
     /// The game's campaign camera's far plane: 500 world units (`projection`'s [2][2] 1.002 over a near of 1, the five campaign
     /// captures). The ground streams to it: the map is drawn to the horizon, as the game's.
     pub const CAMPAIGN_FAR: f32 = 500.0;
+
+    /// `orbit_closest` in a close-up of a soldier: 15 cm on the Unit tool's stage.
+    pub const CLOSE_UP_ORBIT: f32 = 0.15;
 }
 
 impl Default for Lens {
     /// The game's battle camera.
     fn default() -> Self {
-        Self { fov_y: 1.13446, znear: 1.0, zfar: 13000.0, campaign_limits: None, campaign_coupled: false }
+        Self { fov_y: 1.13446, znear: 1.0, zfar: 13000.0, orbit_closest: 2.0, campaign_limits: None, campaign_coupled: false }
     }
 }
 
@@ -1003,7 +1009,7 @@ impl CameraController for OrbitCamera {
 
         if input.wheel != 0.0 {
             // As far back as the view reaches: further, the ground at the target is past the far plane.
-            self.dist = (self.dist * 0.9f32.powf(input.wheel)).clamp(2.0, (self.lens.zfar * 0.9).max(6000.0));
+            self.dist = (self.dist * 0.9f32.powf(input.wheel)).clamp(self.lens.orbit_closest, (self.lens.zfar * 0.9).max(6000.0));
         }
 
         let mut m = fwd * input.edge[1] + right * input.edge[0];
@@ -1058,7 +1064,7 @@ impl CameraController for OrbitCamera {
 
     fn set_camera(&mut self, cam: &Camera) {
         let d = cam.eye - cam.target;
-        self.dist = length(d).max(1.0);
+        self.dist = length(d).max(self.lens.orbit_closest.min(1.0));
         self.target = cam.target;
         self.pitch = (d.y / self.dist).clamp(-1.0, 1.0).asin();
         self.yaw = d.x.atan2(-d.z);
