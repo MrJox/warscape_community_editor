@@ -7,7 +7,8 @@ use std::sync::Arc;
 use wce_editor::editor::Editor;
 use wce_editor::pickers::Filters;
 use wce_scene::render_scene::DocumentId;
-use wce_terrain::campaign_factions::{Relation, TableFaction, Tie};
+use wce_terrain::campaign_characters::FACTIONS;
+use wce_terrain::campaign_factions::{RELATION_TABLES, Relation, TableFaction, Tie};
 use wce_terrain_editor::MapDocument;
 use wce_terrain_io::attila::lore::{Technology, with_heirs, with_needs};
 
@@ -58,8 +59,9 @@ fn campaign_of(e: &Editor, doc: DocumentId) -> String {
 impl Factions {
     pub fn all(&mut self, e: &Editor, doc: DocumentId) -> &[TableFaction] {
         let Some((d, tables)) = e.docs.find_as::<MapDocument>(doc).and_then(|d| Some((d, d.start_tables()?))) else { return &[] };
-        let key = (doc, d.start_revision());
+        let key = (doc, d.start_revision_of(&[FACTIONS]));
         if self.all.as_ref().is_none_or(|(k, _)| *k != key) {
+            wce_foundation::wce_prof!("start.factions");
             self.all = Some((key, tables.table_factions()));
         }
         self.all.as_ref().map_or(&[], |(_, f)| f)
@@ -82,7 +84,7 @@ impl Factions {
     /// A faction's relations and technologies at the start.
     pub(crate) fn page(&mut self, e: &Editor, doc: DocumentId, id: &str) -> Arc<Page> {
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return Arc::default() };
-        let key = (doc, d.start_revision(), id.to_owned());
+        let key = (doc, d.start_revision_of(&RELATION_TABLES), id.to_owned());
         match &self.page {
             Some((k, page)) if *k == key => page.clone(),
             _ => {

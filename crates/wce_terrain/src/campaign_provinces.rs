@@ -22,6 +22,9 @@ pub const SEASONS: &str = "season_province_effect_bundles";
 /// The texts renamed, by their key in the game's localisation.
 pub const TEXTS: &str = "wce_texts";
 
+/// The tables the names and provinces are read from: [`CampaignTables::renamed`], `moved_regions`, `made_provinces`.
+pub const NAME_TABLES: [&str; 3] = [TEXTS, JUNCTIONS, PROVINCES];
+
 /// The tables that are the game's, but for their rows.
 pub const LAND_TABLES: [&str; 4] = [JUNCTIONS, PROVINCES, MERCENARIES, SEASONS];
 

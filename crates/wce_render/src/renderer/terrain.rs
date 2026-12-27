@@ -2756,6 +2756,7 @@ impl Renderer {
             }
         }
 
+        self.follow_lf_edits(scene);
         let from = self.surface_from(scene);
         if self.terrain.surface_from.as_ref() == Some(&from)
             && let Some((frame, ids)) = &mut self.terrain.surface
@@ -2765,14 +2766,10 @@ impl Renderer {
         }
 
         wce_prof!("terrain.surface_entities.made");
-        // Whole again when every placement may have changed (another scene, terrains' payloads, the LF maps, the units or the render
-        // origin) or the slots have many holes; else only the terrains that came, went or moved.
+        // Whole again when every placement may have changed (another scene, terrains' payloads, the units or the render origin) or the slots
+        // have many holes; else only the terrains that came, went or moved, or whose LF was edited under them (`follow_lf_edits`).
         let whole = self.terrain.surface_from.as_ref().is_none_or(|was| {
-            was.scene != from.scene
-                || was.terrain_revision != from.terrain_revision
-                || was.units != from.units
-                || was.origin != from.origin
-                || was.lfs != from.lfs
+            was.scene != from.scene || was.terrain_revision != from.terrain_revision || was.units != from.units || was.origin != from.origin
         }) || self.terrain.free_slots.len() * 3 > self.terrain.slot_ids.len().max(64)
             || self.terrain.precs_dead * 2 > self.terrain.precs.len().max(4096);
         if whole {
@@ -2796,6 +2793,42 @@ impl Renderer {
         self.terrain.surface = Some((self.terrain.frame, ids));
         self.terrain.surface_from = Some(self.surface_from(scene));
         ents
+    }
+
+    /// The LF maps' samples edited since the list was made: their normals on the GPU, and the terrains standing on those samples placed
+    /// again (their boxes hold the heights under them), the others left as they are.
+    fn follow_lf_edits(&mut self, scene: &RenderScene) {
+        for lf in self.terrain.surface_lfs.clone() {
+            let was = self.terrain.surface_from.as_ref().and_then(|f| f.lfs.iter().find(|l| l.0 == lf.id)).map_or(0, |l| l.1);
+            if was == lf.values.revision() {
+                continue;
+            }
+
+            self.build_lf(&lf);
+            let edited = lf.values.changed_since(was).0.map(|r| lf.reach(r));
+            let over =
+                |lo: [f32; 3], hi: [f32; 3]| edited.is_none_or(|[x0, z0, x1, z1]| lo[0] <= x1 && hi[0] >= x0 && lo[2] <= z1 && hi[2] >= z0);
+            let on_it: Vec<EntityId> = self
+                .terrain
+                .recs
+                .iter()
+                .filter(|r| !r.dead && r.lf == lf.id)
+                .filter(|r| {
+                    let b = r.blend;
+                    (r.len > 0 && over(r.bmin, r.bmax))
+                        || (r.has_blend && over([b[0], b[1], b[2]], [b[3], b[4], b[5]]))
+                        || (r.custom && scene.find(r.id).and_then(|e| self.custom_box(e)).is_none_or(|(lo, hi)| over(lo, hi)))
+                })
+                .map(|r| r.id)
+                .collect();
+            for id in &on_it {
+                if let Some(p) = self.terrain.placed.get_mut(id) {
+                    p.lf = u64::MAX;
+                }
+            }
+
+            self.terrain.moved_ids.extend(on_it);
+        }
     }
 
     /// The frame's list made whole (`terrain_surface_entities`): the slots in the terrains' order, the clusters' cell from their extent.

@@ -16,7 +16,7 @@ const LAND_UNITS: &str = "start_pos_land_units";
 const NAVAL_UNITS: &str = "start_pos_naval_units";
 const HORDES: &str = "start_pos_horde_details";
 const FAMILY: &str = "start_pos_family_relationships";
-const FACTIONS: &str = "start_pos_factions";
+pub const FACTIONS: &str = "start_pos_factions";
 const REGIONS: &str = "start_pos_regions";
 const SETTLEMENTS: &str = "start_pos_settlements";
 
@@ -35,6 +35,12 @@ const REFERENCES: [(&str, &str); 8] = [
 /// New rows' ids start here: over the kit's and under a table's largest number. A character's id is also part of the text key its
 /// army is named by, so a new one must not be one that another campaign's characters have.
 const NEW_IDS: i64 = 2_146_000_000;
+
+/// The tables [`CampaignTables::characters`] reads: another's edit leaves them as they are.
+pub const CHARACTER_TABLES: [&str; 7] = [CHARACTERS, TO_SETTLEMENTS, LAND_UNITS, NAVAL_UNITS, HORDES, REGIONS, SETTLEMENTS];
+
+/// Those [`CampaignTables::settlements`] reads.
+pub const OWNER_TABLES: [&str; 2] = [REGIONS, SETTLEMENTS];
 
 const LEADER: &str = "faction_leader";
 pub const GENERAL: &str = "general";
@@ -560,6 +566,27 @@ mod tests {
             ]
             .into(),
             victory_objectives: vec![],
+        }
+    }
+
+    /// What is read of the start hangs on no other table than those said, so that an edit of another need not read it again.
+    #[test]
+    fn what_is_read_hangs_on_the_tables_said() {
+        let t = tables();
+        for name in t.tables.keys() {
+            let mut without = t.clone();
+            without.tables.remove(name);
+            let same = [
+                (without.characters() == t.characters(), CHARACTER_TABLES.contains(&name.as_str())),
+                (without.settlements() == t.settlements(), OWNER_TABLES.contains(&name.as_str())),
+                (without.factions() == t.factions(), name == FACTIONS),
+                (
+                    without.table_settlements() == t.table_settlements(),
+                    crate::campaign_settlements::SETTLEMENT_TABLES.contains(&name.as_str()),
+                ),
+                (without.table_factions() == t.table_factions(), name == FACTIONS),
+            ];
+            assert!(same.iter().all(|(same, said)| *same || *said), "{name}: {same:?}");
         }
     }
 

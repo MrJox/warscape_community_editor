@@ -10,17 +10,42 @@ use wce_editor_core::command::Command;
 use wce_formats::xml_doc::XmlSplice;
 use wce_terrain::MapModel;
 
-/// Moves with every `.terry` edit, undo and redo included, and knows which entities the last ones only moved: a scene of thousands is not
-/// read again for each frame of a drag.
+/// Moves with every `.terry` edit, undo and redo included, and knows which entities each of the last ones touched: what is made from the
+/// scene follows those alone, whatever the edit. There is no "something changed": an edit always says what.
 #[derive(Default)]
 pub struct Revision {
-    /// Which it is, and of the last ones what each did: the entity it moved, or none (anything else).
-    log: Mutex<(u64, VecDeque<Option<u64>>)>,
+    /// Which it is, and what each of the last ones did.
+    log: Mutex<(u64, VecDeque<Edit>)>,
 }
 
 pub type TerryRevision = Arc<Revision>;
 
-/// How many revisions are remembered.
+#[derive(Clone)]
+enum Edit {
+    /// Moved, turned or scaled an entity.
+    Moved(u64),
+
+    /// Added, took away or changed entities.
+    Changed(Arc<[u64]>),
+}
+
+/// What edits did to a scene's entities. One that is not in the scene (any more) was taken away.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SceneChanges {
+    /// Those only moved, turned or scaled.
+    pub moved: HashSet<u64>,
+
+    /// Those that came, went or are otherwise not what they were (none of them in `moved`).
+    pub changed: HashSet<u64>,
+}
+
+impl SceneChanges {
+    pub fn all(&self) -> impl Iterator<Item = u64> + '_ {
+        self.moved.iter().chain(&self.changed).copied()
+    }
+}
+
+/// How many revisions are remembered: far more than edits come between two frames.
 const REMEMBERED: usize = 65_536;
 
 impl Revision {
@@ -28,21 +53,31 @@ impl Revision {
         self.log.lock().unwrap_or_else(PoisonError::into_inner).0
     }
 
-    fn next(&self, moved: Option<u64>) {
+    fn next(&self, edit: Edit) {
         let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
         log.0 += 1;
-        log.1.push_back(moved);
+        log.1.push_back(edit);
         if log.1.len() > REMEMBERED {
             log.1.pop_front();
         }
     }
 
-    /// The entities moved, turned or scaled since a revision, when nothing else was done.
-    pub fn moved_since(&self, revision: u64) -> Option<HashSet<u64>> {
+    /// What was done since a revision; none: it is not remembered (read the scene again).
+    pub fn since(&self, revision: u64) -> Option<SceneChanges> {
         let log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
         let n = usize::try_from(log.0.checked_sub(revision)?).ok()?;
         let from = log.1.len().checked_sub(n)?;
-        log.1.range(from..).copied().collect()
+        let mut out = SceneChanges::default();
+        for edit in log.1.range(from..) {
+            match edit {
+                Edit::Moved(id) => {
+                    out.moved.insert(*id);
+                }
+                Edit::Changed(ids) => out.changed.extend(ids.iter().copied()),
+            }
+        }
+        out.moved.retain(|id| !out.changed.contains(id));
+        Some(out)
     }
 }
 
@@ -64,15 +99,13 @@ impl TerryAttrCommand {
         let Some(item) = model.as_mut().and_then(|m| m.project.as_mut()) else { return };
         let p = item.edit();
         if self.component.is_empty() {
-            if let Some(e) = p.entity(self.id).map(|e| e.elem) {
-                p.doc.set(e, &self.attr, value);
-                p.reindex();
-            }
+            p.set_entity_attr(self.id, &self.attr, value);
         } else {
             p.set_attr(self.id, &self.component, &self.attr, value);
         }
 
-        self.revision.next((self.component == "ECTransform").then_some(self.id));
+        let moved = self.component == "ECTransform";
+        self.revision.next(if moved { Edit::Moved(self.id) } else { Edit::Changed(Arc::new([self.id])) });
     }
 }
 
@@ -160,6 +193,9 @@ impl Command<Option<MapModel>> for TerryAttrsCommand {
 pub struct TerrySpliceCommand {
     pub name: String,
     pub splices: Vec<XmlSplice>,
+
+    /// The entities they touch (`TerryProject::take_touched`).
+    pub touched: Arc<[u64]>,
     pub done: bool,
     pub revision: TerryRevision,
 }
@@ -172,20 +208,20 @@ impl Command<Option<MapModel>> for TerrySpliceCommand {
     fn apply(&mut self, model: &mut Option<MapModel>) {
         if self.done {
             self.done = false;
-            self.revision.next(None);
+            self.revision.next(Edit::Changed(self.touched.clone()));
             return;
         }
 
         if let Some(item) = model.as_mut().and_then(|m| m.project.as_mut()) {
-            item.edit().redo(&self.splices);
-            self.revision.next(None);
+            item.edit().redo(&self.splices, &self.touched);
+            self.revision.next(Edit::Changed(self.touched.clone()));
         }
     }
 
     fn revert(&mut self, model: &mut Option<MapModel>) {
         if let Some(item) = model.as_mut().and_then(|m| m.project.as_mut()) {
-            item.edit().undo(&self.splices);
-            self.revision.next(None);
+            item.edit().undo(&self.splices, &self.touched);
+            self.revision.next(Edit::Changed(self.touched.clone()));
         }
     }
 
@@ -199,20 +235,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_revision_knows_what_only_moved() {
+    fn a_revision_knows_what_was_done() {
         let r = Revision::default();
-        assert_eq!(r.moved_since(0), Some(HashSet::new()));
-        r.next(None);
-        let made = r.now();
-        r.next(Some(7));
-        r.next(Some(9));
-        r.next(Some(7));
-        assert_eq!(r.moved_since(made), Some(HashSet::from([7, 9])));
-        assert_eq!(r.moved_since(made - 1), None);
-        assert_eq!(r.moved_since(r.now() + 1), None);
+        assert_eq!(r.since(0), Some(SceneChanges::default()));
+        r.next(Edit::Moved(7));
+        let from = r.now();
+        r.next(Edit::Moved(7));
+        r.next(Edit::Moved(9));
+        r.next(Edit::Changed(Arc::new([9, 12])));
+        assert_eq!(r.since(from), Some(SceneChanges { moved: [7].into(), changed: [9, 12].into() }));
+        assert_eq!(r.since(r.now()), Some(SceneChanges::default()));
+        assert_eq!(r.since(r.now() + 1), None);
         for _ in 0..REMEMBERED {
-            r.next(Some(1));
+            r.next(Edit::Moved(1));
         }
-        assert_eq!(r.moved_since(made), None);
+        assert_eq!(r.since(from), None, "too long ago");
     }
 }

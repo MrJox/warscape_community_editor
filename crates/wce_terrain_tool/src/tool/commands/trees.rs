@@ -66,7 +66,7 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
     };
 
     match args[..] {
-        [] | ["count"] => Ok(format!("{} trees of {} models; {} drawn", forest.standing(), forest.kinds.len(), t.props.tree_count)),
+        [] | ["count"] => Ok(format!("{} trees of {} models; {} drawn", forest.standing(), forest.kinds.len(), t.props.tree_count())),
         ["wait"] => {
             t.props.follow_land(e, doc, true);
             Ok("the land under the trees is known".to_owned())

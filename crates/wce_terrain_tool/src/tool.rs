@@ -1138,7 +1138,7 @@ impl Tool for TerrainTool {
         self.props.sight = self.lines.sight.clone();
         self.props.follow_land(e, self.shown, false);
         self.props.pick_trees = self.trees_shown();
-        self.props.update(e, self.shown, frame.clone(), &|x, z| view.ground_at(x, z), view.tiles_loaded());
+        self.props.update(e, self.shown, frame.clone(), &|x, z| view.ground_so_far(x, z), view.tiles_loaded());
         self.props.pose_animated(e, self.shown);
         wce_foundation::wce_prof!("terrain_tool.figures");
         // The player: the faction the lines are for (the panel's pick, else the map's default).

@@ -223,6 +223,24 @@ fn lf_map_and_ground() {
     assert!((tall.height_at(100.0, 220.0) - 25.0).abs() < 1e-3);
     assert_eq!(tall.range(100.0, 215.0, 101.0, 216.0), (-5.0, 25.0));
 
+    // The ground an edit of the samples is felt on: up to the samples next to them, without end past the map's edge.
+    assert_eq!(lf.reach([1, 1, 2, 2]), [100.0, 200.0, 120.0, f32::MAX]);
+    assert_eq!(lf.reach([0, 0, 1, 1]), [f32::MIN, f32::MIN, 110.0, 210.0]);
+    let nowhere = lf.reach([0; 4]);
+    assert!(nowhere[0] > nowhere[2]);
+
+    // What was edited since a revision, and that it isn't known for one from before the edits remembered.
+    assert_eq!(lf.values.changed_since(0), (Some([0; 4]), 0));
+    lf.values.touched([0, 0, 1, 1]);
+    lf.values.touched([1, 1, 2, 2]);
+    assert_eq!(lf.values.changed_since(0), (Some([0, 0, 2, 2]), 2));
+    assert_eq!(lf.values.changed_since(1), (Some([1, 1, 2, 2]), 2));
+    for _ in 0..300 {
+        lf.values.touched([2, 0, 3, 1]);
+    }
+    assert_eq!(lf.values.changed_since(1), (None, 302));
+    assert_eq!(lf.values.changed_since(300), (Some([2, 0, 3, 1]), 302));
+
     // A 2 x 2 grid (heights 0, 1 / 2, 3) turned a quarter about y and moved: world (x, z) = (z + 50, -x + 60).
     let t = Terrain {
         nx: 2,

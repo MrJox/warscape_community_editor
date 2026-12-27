@@ -11,6 +11,8 @@ use std::time::Instant;
 
 use wce_foundation::worker::{Poll, Worker};
 use wce_scene::render_scene::DocumentId;
+use wce_terrain::cells::CellLayer;
+use wce_terrain::explicit::ExplicitTiles;
 use wce_terrain::{LayerRole, LfRole};
 use wce_terrain_editor::MapDocument;
 use wce_terrain_editor::document::KitFill;
@@ -37,6 +39,7 @@ pub struct Done {
 }
 
 /// What a fill reads of a map's model.
+#[derive(Default)]
 pub struct FillInputs {
     w: u32,
     h: u32,
@@ -55,9 +58,43 @@ pub struct FillInputs {
     kept: Option<TileList>,
 }
 
+/// A model's layers as they are at a moment: the inputs of a fill are read from them away from the UI (three million cells' colours).
+struct Snapshot {
+    tiles: CellLayer,
+    climate: Option<CellLayer>,
+    explicit: Option<ExplicitTiles>,
+    inputs: FillInputs,
+}
+
+impl Snapshot {
+    fn read(self) -> FillInputs {
+        let explicit = self.explicit.map(|x| x.write().iter().map(|&c| char::from(c)).collect());
+        FillInputs { tiles: Arc::new(rgb(&self.tiles)), climate: self.climate.as_ref().map(rgb), explicit, ..self.inputs }
+    }
+}
+
+/// The inputs of a fill, or what to read them from.
+enum Asked {
+    Read(Box<FillInputs>),
+    Unread(Box<Snapshot>),
+}
+
+impl Asked {
+    fn read(self) -> FillInputs {
+        match self {
+            Self::Read(i) => *i,
+            Self::Unread(s) => s.read(),
+        }
+    }
+}
+
 impl FillInputs {
     /// The model's tile map, climates, explicit tiles and LF as they are (none without a tile map).
     pub fn of(m: &wce_terrain::MapModel) -> Option<Self> {
+        Self::asked(m).map(Asked::read)
+    }
+
+    fn asked(m: &wce_terrain::MapModel) -> Option<Asked> {
         let lf_of = |m: &wce_terrain::MapModel| {
             m.lf(LfRole::Land).map(|f| {
                 // The model's own samples (shared: no copy).
@@ -67,7 +104,7 @@ impl FillInputs {
 
         if let Some(list) = m.tile_list.as_ref().filter(|_| m.built && !wce_terrain_io::built::painted(m)) {
             let l = list.get();
-            return Some(Self {
+            return Some(Asked::Read(Box::new(Self {
                 w: l.battle_size[0],
                 h: l.battle_size[1],
                 tiles: Arc::default(),
@@ -77,24 +114,25 @@ impl FillInputs {
                 list: Some(l.clone()),
                 shipped: false,
                 kept: None,
-            });
+            })));
         }
 
         let tiles = m.layer(&LayerRole::TileMap).map(|l| l.get())?;
         let (w, h) = (tiles.width(), tiles.height());
-        let climate = m.layer(&LayerRole::Climate).map(|l| l.get()).filter(|l| l.width() == w && l.height() == h).map(rgb);
-        let explicit = m.explicit.as_ref().map(|x| x.get().write().iter().map(|&c| char::from(c)).collect());
-        Some(Self {
+        let climate = m.layer(&LayerRole::Climate).map(|l| l.get()).filter(|l| l.width() == w && l.height() == h).cloned();
+        let inputs = Self {
             w,
             h,
-            tiles: Arc::new(rgb(tiles)),
-            climate,
-            explicit,
+            tiles: Arc::default(),
+            climate: None,
+            explicit: None,
             lf: lf_of(m),
             list: None,
             shipped: m.built,
             kept: wce_terrain_io::attila::kept_placements(m),
-        })
+        };
+        let explicit = m.explicit.as_ref().map(|x| x.get().clone());
+        Some(Asked::Unread(Box::new(Snapshot { tiles: tiles.clone(), climate, explicit, inputs })))
     }
 
     fn images(&self) -> MapImages<'_> {
@@ -302,7 +340,7 @@ pub struct Refill {
 }
 
 /// A cell layer's colours, row by row (RGB).
-fn rgb(l: &wce_terrain::cells::CellLayer) -> Vec<[u8; 3]> {
+fn rgb(l: &CellLayer) -> Vec<[u8; 3]> {
     l.cells()
         .iter()
         .map(|&i| {
@@ -434,14 +472,13 @@ impl Refill {
     /// Fills the document's map again on a worker (when one is running, once it is done): the tiles at its edits, or with `whole` all of
     /// them as BOB does. False when the map has no tile map to fill.
     pub fn request(&mut self, d: &MapDocument, doc: DocumentId, frame: Arc<Frame>, whole: bool) -> bool {
+        wce_foundation::wce_prof!("terrain_tool.refill_request");
         if self.busy() {
             self.again = true;
             return true;
         }
 
-        let Some(mut fill) = d.model().and_then(FillInputs::of) else { return false };
-        // The document's fill is newer than the list its folder was read with.
-        fill.kept = None;
+        let Some(fill) = d.model().and_then(FillInputs::asked) else { return false };
         if let Ok(mut m) = self.before.lock()
             && m.doc != doc
         {
@@ -452,14 +489,19 @@ impl Refill {
             doc,
             name: d.placed.name.clone(),
             db: d.db.clone(),
-            fill,
+            fill: FillInputs::default(),
             old: d.placed.clone(),
             shown: d.kit_fill.clone().filter(|_| !whole),
             before: self.before.clone(),
             frame,
             roads: d.start_roads(),
         };
-        self.worker = Some(Worker::spawn("terrain fill", move || run(inputs)));
+        self.worker = Some(Worker::spawn("terrain fill", move || {
+            let mut fill = fill.read();
+            // The document's fill is newer than the list its folder was read with.
+            fill.kept = None;
+            run(Inputs { fill, ..inputs })
+        }));
         self.since = Some(Instant::now());
         self.again = false;
         true

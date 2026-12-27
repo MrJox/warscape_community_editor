@@ -15,20 +15,20 @@ works in game (step 5). Phase 4's code is done and checked unattended on both ma
 end). Phase 5, settlements: steps 1 (controls) and 2 (what the start's tables hold of the settlements) done, and names and provinces
 (taken out of step 6), not in game yet. **Its steps 3 to 6 wait for CAIME's authors** ("CAIME" below: their permission was asked on
 2026-12-27). Meanwhile, asked for by the user: the cell brush tells of the big tiles it breaks, names and provinces, and the factions
-at the start (Phase 6), and the props and trees (Phase 6b), all done and checked unattended on both maps, not in game yet. **Next: the
-in-game tests, together, with the user**, then Phase 7. TDD's start had crashed the load: four armies without a home had a history
-whose place name had an empty key and no text after it, which the game always reads after an empty key. The first `main_attila` one had
-crashed on an array item without children. rpfm's generator now refuses to write either (`check_readable`), for Attila. Also fixed: the
-armies' tradition sets came from the subculture's name, which no mod follows (now from `character_skill_node_sets`), spies had a
-bodyguard, and the AI took landless factions for hordes. The generator was then checked against the game's code (the symbolised Linux
-build): the start date and its season, starting effect bundles, building health, legion names, trade income and tributes, and eight
-columns that did nothing when edited (GDP, population, wealth, ...) are now written as the game does; starting prestige isn't, and the
-build warns of it. TDD's start was tried in game before that, and its pack made again after it. The rpfm side is the branch
-`startpos_crate` of a worktree (`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on rpfm's `develop`. To do with the
-user: that merge, and a look at TDD's new start and patch. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests
-against `base/`; `heights.sh`; `sp.sh`: `startpos_check` on both; the packs to try in `app/export/`), `~/wce_re/scratch/terrain_plan/`
-(`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab notebook is
-`~/startpos_research/NOTES.md`.
+at the start (Phase 6), and the props and trees (Phase 6b), all done and checked unattended on both maps, not in game yet. An edit now
+updates only what it touched (Phase 6c: no more "something changed, make it all again"). **Next: the in-game tests, together, with the
+user**, then Phase 7. TDD's start had crashed the load: four armies without a home had a history whose place name had an empty key and
+no text after it, which the game always reads after an empty key. The first `main_attila` one had crashed on an array item without
+children. rpfm's generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from
+the subculture's name, which no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and the AI took landless
+factions for hordes. The generator was then checked against the game's code (the symbolised Linux build): the start date and its
+season, starting effect bundles, building health, legion names, trade income and tributes, and eight columns that did nothing when
+edited (GDP, population, wealth, ...) are now written as the game does; starting prestige isn't, and the build warns of it. TDD's start
+was tried in game before that, and its pack made again after it. The rpfm side is the branch `startpos_crate` of a worktree
+(`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on rpfm's `develop`. To do with the user: that merge, and a look at
+TDD's new start and patch. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`; `heights.sh`;
+`sp.sh`: `startpos_check` on both; the packs to try in `app/export/`), `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit;
+TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab notebook is `~/startpos_research/NOTES.md`.
 
 Not a bug after all: the shroud's world bounds stay a constant for `main_attila_map`. The captured `g_campaign_world_bounds` ends at
 555.625, `map_data.esf`'s world at 556.144, so the map file does not give it; how the game gets it is unknown (other maps: half the
@@ -269,6 +269,36 @@ unedited).
 - A prop's or tree's y is the LF's metres x 5/128 x the world's units a cell, plus the relief of the tile under it.
 - Checked by script on both maps: move, turn, scale, copy, delete, paint, thin, clear, undo, save and open again, and the export.
 - TDD's `beacons_of_gondor.lua` goes by units and regions, never by the beacons' props: they can be moved.
+
+### 6c. An edit updates only what it touched
+
+Until now an edit moved one revision, and whoever saw it move made its things again, all of them. Now an edit says what it changed, and
+each reader follows that; a new reader does the same. The Tile tool had this treatment before (`edit_performance.md`).
+
+- **What an edit says:** the `.terry` scene, the entities (`MapDocument::scene_since`); the start, the tables
+  (`start_revision_of(&[tables])`: a panel names those it reads); the LF, the rectangle of samples (`LfSamples::changed_since`); the
+  cells, their rectangle (`tool/paint.rs`). When it is no longer remembered (more edits than the log holds), the reader starts over.
+- **Props, effects, trees, settlements** (`prop_models/`, a module each): `Standing::follow` compares by item, so one comes, goes or
+  moves alone; an effect that moves keeps its particles. Trees and buildings stand again only on edited land.
+- **Marks, the entity list, the layout guide:** marks and guide by squares of the map (`squares.rs`), the list by row.
+- **The start's figures, banners and panels:** by their own tables; the parts whose tables didn't change are kept.
+- **The renderer:** the fog's low heights take the edited rectangle, and only the terrains over it are placed again. Before, every
+  terrain was listed again, and yet kept the culling boxes of its old heights: raised land could go missing at the view's edge.
+- **The refill** converts its picture of the map on its worker.
+
+Worst frame of an edit on `main_attila_map`, debug build (ms; "idle" is the worst frame without an edit in the same run):
+
+| Edit | Before | After | Idle after |
+| --- | --- | --- | --- |
+| A prop's model changed / undone | 318 / 453 | 57 / 76 | 57 |
+| A prop duplicated / deleted | 369 / 350 | 88 / 86 | 57 |
+| An army moved | 415 | 110 | 100 |
+| A faction's gold / a vassal | 321 / 334 | 93 / 99 | 100 |
+
+The brushes, in the parts that were made again (worst, ms): land raised: trees 53 -> 0, buildings 17 -> 0.4, fog 33 -> 0.1, terrain
+list 32 -> 5; cells painted: the tool's update 162 -> 10. Painting trees costs what the same view costs idle. The runs repeat to the
+pixel, so an edit and its undo were compared with a run without them: they differ only in the edited land's shading, whose normals are
+made from the heights after an edit instead of read from the game's file (as before).
 
 ### 7. Release
 

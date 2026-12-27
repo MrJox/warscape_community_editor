@@ -1,10 +1,10 @@
 //! A campaign map's start in its document: the tables it is edited as (`MapModel::start`), their files beside the map's folder and the
 //! startpos made of them, which the view shows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use wce_editor_core::command::Command;
 use wce_foundation::files::write_replacing;
@@ -43,8 +43,35 @@ pub struct StartState {
     /// exported.
     game: Option<CampaignTables>,
 
-    /// Moves with every change of the tables, undo and redo included.
-    revision: Arc<AtomicU64>,
+    /// Which state the tables are in.
+    revision: Arc<StartRevision>,
+}
+
+/// Moves with every change of the start's tables, undo and redo included, and knows when each last changed: what is read of some of them
+/// follows those alone.
+#[derive(Default)]
+pub struct StartRevision {
+    now: AtomicU64,
+
+    /// When all of them were taken in, and each changed since.
+    changed: Mutex<(u64, HashMap<String, u64>)>,
+}
+
+impl StartRevision {
+    /// `tables` changed; none: all of them.
+    fn next<'a>(&self, tables: Option<impl Iterator<Item = &'a String>>) {
+        let mut changed = self.changed.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = self.now.fetch_add(1, Ordering::Relaxed) + 1;
+        match tables {
+            Some(tables) => changed.1.extend(tables.map(|t| (t.clone(), now))),
+            None => *changed = (now, HashMap::new()),
+        }
+    }
+
+    fn of(&self, tables: &[&str]) -> u64 {
+        let changed = self.changed.lock().unwrap_or_else(PoisonError::into_inner);
+        tables.iter().filter_map(|t| changed.1.get(*t)).copied().max().unwrap_or(0).max(changed.0)
+    }
 }
 
 /// Whose the tables taken in are.
@@ -65,7 +92,7 @@ struct TablesCommand {
     name: String,
     before: Vec<(String, Option<TableXml>)>,
     after: Vec<(String, Option<TableXml>)>,
-    revision: Arc<AtomicU64>,
+    revision: Arc<StartRevision>,
 }
 
 impl TablesCommand {
@@ -77,7 +104,7 @@ impl TablesCommand {
                 None => start.tables.remove(name),
             };
         }
-        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.revision.next(Some(tables.iter().map(|t| &t.0)));
     }
 }
 
@@ -117,7 +144,7 @@ impl MapDocument {
         if let Some(model) = self.model_mut() {
             model.start = Some(tables);
         }
-        self.start.revision.fetch_add(1, Ordering::Relaxed);
+        self.start.revision.next(None::<std::iter::Empty<&String>>);
     }
 
     /// Whether the settlements' tables are not those the startpos the view reads was made of.
@@ -145,7 +172,12 @@ impl MapDocument {
 
     /// Which state of the tables the document holds: another number after any change of them.
     pub fn start_revision(&self) -> u64 {
-        self.start.revision.load(Ordering::Relaxed)
+        self.start.revision.now.load(Ordering::Relaxed)
+    }
+
+    /// Which state some of the tables are in: another number after a change of one of those, and no other's.
+    pub fn start_revision_of(&self, tables: &[&str]) -> u64 {
+        self.start.revision.of(tables)
     }
 
     /// Edits the start's tables, as one step of the history named `name`. An error changes nothing.
@@ -155,6 +187,7 @@ impl MapDocument {
     /// The start is not edited as tables, or what `edit` says.
     pub fn edit_start<R>(&mut self, name: &str, edit: impl FnOnce(&mut CampaignTables) -> Result<R, String>) -> Result<R, String> {
         let was = self.start_tables().ok_or("the campaign's start is not edited as tables")?;
+        wce_foundation::wce_prof!("start.edit");
         let mut now = was.clone();
         let out = edit(&mut now)?;
         let names: std::collections::BTreeSet<&String> = was.tables.keys().chain(now.tables.keys()).collect();
@@ -310,6 +343,8 @@ mod tests {
         })
         .unwrap();
         assert!(d.start_revision() > first && d.modified());
+        let regions = d.start_revision_of(&["start_pos_regions", "start_pos_units"]);
+        assert_eq!((regions, d.start_revision_of(&["start_pos_units"])), (d.start_revision(), first));
         d.history_mut().undo();
         assert_eq!((d.start_tables(), d.modified()), (Some(&tables("7")), false));
         d.history_mut().redo();

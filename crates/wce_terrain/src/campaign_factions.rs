@@ -12,6 +12,9 @@ const FACTIONS: &str = "start_pos_factions";
 pub const DIPLOMACY: &str = "start_pos_diplomacy";
 const TECHNOLOGIES: &str = "start_pos_technologies";
 
+/// The tables a faction's relations and technologies are read from.
+pub const RELATION_TABLES: [&str; 2] = [DIPLOMACY, TECHNOLOGIES];
+
 /// The most a faction's treasury can be set to: the game keeps it as a signed 32-bit number, with room to grow.
 pub const MOST_TREASURY: i64 = 1_000_000_000;
 

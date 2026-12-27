@@ -217,6 +217,11 @@ impl MapView {
         known.then_some(h)
     }
 
+    /// The ground's height at a point with the tiles read so far, and whether those there all are.
+    pub fn ground_so_far(&self, x: f64, z: f64) -> (f32, bool) {
+        self.streamer.as_ref().map_or((0.0, true), |s| s.ground_known(&s.frame(), x, z))
+    }
+
     /// How many tiles the map's view has in memory so far (`Streamer::tiles_loaded`).
     pub fn tiles_loaded(&self) -> usize {
         self.streamer.as_ref().map_or(0, |s| s.tiles_loaded())

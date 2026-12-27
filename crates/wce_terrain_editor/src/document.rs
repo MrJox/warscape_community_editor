@@ -410,6 +410,36 @@ impl MapDocument {
         self.history.push(cmd);
     }
 
+    /// Adds, takes away or changes entities of the `.terry`, `f` making the splices: one step on the history.
+    ///
+    /// # Errors
+    ///
+    /// The map has no `.terry`, or what `f` says.
+    pub fn edit_scene(
+        &mut self,
+        name: &str,
+        f: impl FnOnce(&mut wce_terrain::terry::TerryProject) -> Result<Vec<wce_formats::xml_doc::XmlSplice>, String>,
+    ) -> Result<(), String> {
+        let revision = self.terry_revision.clone();
+        let p = self.project_mut().ok_or("this map has no .terry project")?;
+        p.take_touched();
+        let splices = f(p)?;
+        let touched = p.take_touched().into();
+        self.push_terry(Box::new(crate::terry::TerrySpliceCommand { name: name.to_owned(), splices, touched, done: true, revision }));
+        Ok(())
+    }
+
+    /// What was done to the scene since a revision of it, with all that hangs from what was; none: too long ago, read it again.
+    pub fn scene_since(&self, revision: u64) -> Option<crate::terry::SceneChanges> {
+        let mut c = self.terry_revision.since(revision)?;
+        if let Some(p) = self.project() {
+            c.changed = p.with_descendants(c.changed);
+            c.moved = p.with_descendants(c.moved);
+            c.moved.retain(|id| !c.changed.contains(id));
+        }
+        Some(c)
+    }
+
     /// An entity's position in the view's frame (scene units).
     pub fn frame_position(&self, id: u64) -> Option<wce_foundation::math::Float3> {
         let p = self.project()?;
@@ -1136,14 +1166,7 @@ impl MapDocument {
         }
 
         let xml = xml.trim_end().to_owned();
-        let splices = self.project_mut().ok_or("no scene")?.insert_entities(&xml).map_err(|e| e.to_string())?;
-        let revision = self.terry_revision.clone();
-        self.push_terry(Box::new(crate::terry::TerrySpliceCommand {
-            name: "duplicate entities".to_owned(),
-            splices,
-            done: true,
-            revision,
-        }));
+        self.edit_scene("duplicate entities", |p| p.insert_entities(&xml).map_err(|e| e.to_string()))?;
         Ok(copies)
     }
 }

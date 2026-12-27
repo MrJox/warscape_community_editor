@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use wce_editor::editor::Editor;
 use wce_scene::render_scene::DocumentId;
-use wce_terrain::campaign_provinces::MOST_REGIONS;
+use wce_terrain::campaign_provinces::{MOST_REGIONS, NAME_TABLES};
 use wce_terrain::campaign_settlements::TableSettlement;
 use wce_terrain_editor::MapDocument;
 use wce_terrain_io::attila::lands::{Lands, province_text, region_text, settlement_text};
@@ -70,11 +70,12 @@ impl Settlements {
         let Some((d, tables)) = e.docs.find_as::<MapDocument>(doc).and_then(|d| Some((d, d.start_tables()?))) else {
             return self.game_lands.clone();
         };
-        let key = (doc, d.start_revision());
+        let key = (doc, d.start_revision_of(&NAME_TABLES));
         match &self.lands {
             Some((k, lands)) if *k == key => lands.clone(),
             _ => {
                 let lands = Arc::new(self.game_lands.with(tables));
+                wce_foundation::wce_prof!("start.lands");
                 self.lands = Some((key, lands.clone()));
                 lands
             }
