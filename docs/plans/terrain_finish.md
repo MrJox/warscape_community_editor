@@ -12,7 +12,8 @@ map edit") and the pack maps' cells ("A pack map's cells") are done. "Check the 
 sees: made again beside Caras Gorgryth, to be looked at). Phase 3's code is done (steps 1 to 4): both `main_attila` and TDD go
 startpos, tables, files, startpos with the same tables and the same view (`startpos_check`); and an unedited start of each loads and
 works in game (step 5). Phase 4's code is done and checked
-unattended on both maps (below), not in game yet. **Next: its starts in game, then Phase 5.** TDD's had crashed the load: four armies
+unattended on both maps (below), not in game yet. **Next: its starts in game (with the rest, at the end), and
+Phase 5, settlements: its plan waits for the user.** TDD's had crashed the load: four armies
 without a home had a history whose place name had an empty key and no text after it, which the game always reads after an empty key.
 The first `main_attila` one had crashed on an array item without children. rpfm's generator now refuses to write either
 (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from the subculture's name, which no mod follows (now from
@@ -47,7 +48,7 @@ tool edits those, and **export** compiles them again.
 | Tiles | `tile_map.png`, `explicit_tiles.txt` (kit); the placement table (pack) | `terrain.tile_list` | exists | exists |
 | Armies, characters, owners, buildings | `start_pos_*` tables | `campaigns/<key>/startpos.esf` | RPFM, with losses | RPFM |
 | Provinces | `region_to_province_junctions`, `provinces` | the db tables and the startpos | plain db | RPFM reads them |
-| Settlement cells, region borders | a new map source (Phase 6) | `map_data.esf` and what derives from it | to write | to write |
+| Settlement cells, region borders | a new map source (Phase 5) | `map_data.esf` and what derives from it | to write | to write |
 
 ## Findings (2026-12-27)
 
@@ -180,26 +181,46 @@ and the places `attila::places`, the UI `armies.rs` and `armies_ui.rs`.
 - A character with land unit rows leads an army, with naval ones a navy. The general's own unit is no row: it comes from the faction's
   permissions unless the character overrides it.
 - No order of units: the game sorts them by `ui_unit_groupings`.
-- The hex layers hold nothing found to mark impassable ground, so an army can be put on a mountain; only sea and land are checked.
+- Impassable ground is known after all (found 2026-12-27, below): an area's type 7. An army put there isn't refused yet; to do first in
+  the next phase.
 - New ids start at 2,146,000,000, above the shipped ones.
 - Checked: on `main_attila`, new armies, a navy and a spy, a moved army, a deleted navy and spy, exported and read back from the
   startpos; on TDD, the same edits saved and opened again.
 
-### 5. Settlements and provinces, without moving them
+### 5. Settlements: edited, moved, created and deleted
 
-Pick a settlement: owner, buildings (from the chains the owner may build, so none is dropped silently), faction capital, wealth,
-religion, public order, names. Provinces: a region's province, its capital, a new or renamed province, drawn as an overlay. Garrisons
-are shown, computed. Fields the generator doesn't read are not offered.
+Asked for by the user on 2026-12-27, all four for the first release: this takes in the old phases 5 and 6. **Proposed, not approved.**
 
-### 6. The map itself: settlement positions and region borders
+Found (2026-12-27; `main_attila_map`, `cha_attila_map`, `bel_attila_map`, `rom_third_age_map`):
 
-1. **Spike, with a stop:** does `BOB_Campaign` run headless, and what is `map.hex`? (Ghidra on the reader; none ships to compare with.)
-2. Extract `map_data.esf` to a source: the hex layers (region, area, ground, climate, attrition, road and river edges) as images, the
-   settlements' slots and zones as XML. Compiled back with nothing changed, it must be the same data.
-3. Moving a settlement and its slots; then painting region borders; then the files that derive from them, each by BOB's action if the
-   spike worked, else reimplemented against the shipped files.
+- A settlement has a region of its own, and a region at most one: creating one takes land from others, deleting one gives it back.
+- `map_data.esf`'s regions follow from its hexes: the cell counts of all 736 regions, and the counts and boxes of all 5 651 areas
+  (boxes of regions: all but 7, on `main_attila_map`). A link between two regions exists for each pair of touching ones (checked on Belisarius' and TDD's); its number is about the touching cells whose areas are passable (rule to be made exact).
+- An area's type (the game's `REGION_AREA_TYPE`): 0 land, 1 beach, 2 fast beach, 3 ford, 4 sea, 5 river, 6 cliff, 7 impassable, 8 cliff
+  at a ford. In `pathfinding.ppd` every impassable cell sampled costs 0 on all edges (Belisarius' and TDD's maps).
+- The kit's `ToolDataBuilderDll` has the code that made the file (`REGIONS_DATA_FOR_PROCESSING::create_map_data`,
+  `SOURCE_HEX_MAP_DATA::load`; Ghidra project `~/wce_re/tdb_proj`), and the game a command that makes the AI's map
+  (`process_campaign_ai_map_data`).
+- Limits: 256 regions with the seas (the AI's distance tables are 256 x 256; `main_attila_map` has 224, TDD's 217), 128 areas a region,
+  4 slots a settlement in every map. Provinces have 3 regions in the game's maps, 2 to 4 in TDD's.
+- `trade_routes.ptd` and `dynamic_resources.esf` can be close to empty (TDD's).
 
-This is the largest and least certain phase: `hlp_data.esf`, the areas and the unread part of `metadata.dat` have no known rules.
+Steps, each ending with something that works:
+
+1. **Controls**, shared with the armies: see the open questions. Armies on impassable ground refused.
+2. **What the start's tables hold**, for the settlements there are: owner, buildings (from the chains the owner may build), capital,
+   population, public order, religion, resources, names, province. No map file changes.
+3. **The map's source**: `map_data.esf` extracted to the project as hex layers (region, ground, climate, attrition, roads, rivers) and
+   a settlements file (slots, zones, port), and built back. Gate: with nothing changed, the same data on the four maps. Then the files
+   that follow from it: `pathfinding.ppd`, `hlp_data.esf`, `borders.pbd` (the fit is ported), `trade_routes.ptd`, the lookup images.
+4. **Moving** a settlement within its region, and its slots; the port on a coast. In game: the first map built by the editor.
+5. **Region borders**: a brush that gives hexes to a region.
+6. **Creating** (a region, its rows in `regions`, `campaign_map_regions`, `campaign_map_settlements`, `region_to_province_junctions`,
+   the start's tables, the names) and **deleting** (all of these, and what still points at it: armies in it, victory conditions,
+   missions). Export then carries db tables and texts too.
+
+Least certain: `hlp_data.esf` (its nodes' placing) and the exact edge costs of `pathfinding.ppd`. If the first can't be reproduced, the
+game's command makes it, as CA did. Scripts naming a deleted region can't be repaired, only listed.
 
 ### 7. Release
 
@@ -215,7 +236,7 @@ Tool docs (`docs/tools/terrain.md`), user README, `terrain` into the `release` f
 
 ## Decisions (user, 2026-12-27)
 
-1. **Settlements:** Phase 5 is enough for the first release; Phase 6 comes after it.
+1. **Settlements:** the old Phase 5 was enough for the first release; changed on 2026-12-27: creating, moving and deleting too.
 2. **RPFM:** the startpos module becomes its own crate, `rpfm_startpos`, in the rpfm repository, used by RPFM and the editor. Mind the
    disk: one cargo profile, no second target folder.
 3. **Tables:** one set a campaign, `raw_data/EmpireDesignData/campaigns/<campaign>/`, as BOB lays them out.
