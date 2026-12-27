@@ -30,6 +30,7 @@ pub mod tile_climate;
 pub mod tile_entry;
 pub mod tile_index;
 pub mod variant_mesh;
+pub mod wsmodel;
 pub mod xml_doc;
 
 pub use self::text_encoding::{TextEncoding, decode_text, encode_text};
