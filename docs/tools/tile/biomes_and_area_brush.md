@@ -15,6 +15,12 @@ rules' layer, inside the area only. The tile keeps the biomes its areas use in `
 projects' `raw_data/art/biomes`. A biome's contents are laid by `wce_tile::layers` (its trees, undergrowth and rocks are its three
 standard layers); shore biomes have layers of their own (the water's section below, *Shore biomes*).
 
+An area made again swaps in the scene only what differs (`tile_document/generated.rs`, `Tile::show_parts`): an item with the same text
+and place on the same slope keeps its entities, the others go in one pass, so a stroke on a large wood costs what it adds and takes
+away ([performance.md](../../performance.md)). What an edit puts where nothing stood pops in (`tile_document/pop_in.rs`): it grows from
+almost nothing to a tenth over its size and settles at it, in about 0.4 s, each plant a moment after another. Plants that only follow
+the ground, and those of a tile just opened, do not.
+
 An edit of the Inspector's settings goes to the tile once no field is being edited (a drag is one undo entry), when the tile keeps a
 biome of that name: its areas and waters follow, and it is saved with the tile. A biome the tile does not keep stays a draft until it is
 drawn, given to an area or a water, or saved as a preset. `biomes set <field> <value>` edits the draft the same way (a `<BIOME>`

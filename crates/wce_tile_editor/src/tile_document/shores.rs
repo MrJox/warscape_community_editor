@@ -503,7 +503,7 @@ impl Tile {
                         .attr("surface_mode", "MSM_FREEFORM");
                     let Ok(text) = wce_tile::new_instances::element_text(&n) else { continue };
                     let text = super::draft::turned(&text, p.yaw);
-                    out.push(BiomeItem { area: w.elem, text, position: [at.x, at.y, at.z] });
+                    out.push(BiomeItem::new(w.elem, text, [at.x, at.y, at.z]));
                 }
 
                 let splashes = if w.splashes { shore.splashes.as_slice() } else { &[] };
@@ -525,7 +525,7 @@ impl Tile {
                             text = super::draft::with_root_attr(&text, "surface_mode", "MSM_FREEFORM");
                         }
 
-                        out.push(BiomeItem { area: w.elem, text, position: [at.x, at.y, at.z] });
+                        out.push(BiomeItem::new(w.elem, text, [at.x, at.y, at.z]));
                     }
                 }
 
@@ -538,7 +538,7 @@ impl Tile {
                         text = super::draft::tilted(&text, Double3::new(f64::from(c.up[0]), f64::from(c.up[1]), f64::from(c.up[2])));
                     }
 
-                    out.push(BiomeItem { area: w.elem, text, position: [at.x, at.y, at.z] });
+                    out.push(BiomeItem::new(w.elem, text, [at.x, at.y, at.z]));
                 }
 
                 made.push((*signature, out));

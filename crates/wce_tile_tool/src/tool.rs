@@ -6427,7 +6427,8 @@ impl Tool for TileTool {
         let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
         let overlay = self.tool_overlay(e, d);
         // The preview: the stroke's trees while the brush paints, else what a click places.
-        let (preview, at, yaw, normal) = if self.painting_trees(e) {
+        let painted = self.painting_trees(e);
+        let (preview, at, yaw, normal) = if painted {
             // The stroke's trees are where they are, turned as they are.
             (self.stroke_preview(e), Float3::default(), 0.0, None)
         } else if self.terrain_hit && (e.viewport.hovered || self.preview_forced) {
@@ -6442,6 +6443,7 @@ impl Tool for TileTool {
         let now = e.clock.time();
         let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
         d.tile_mut().update_fire(&mut e.scene, now);
+        d.tile_mut().update_pop_in(&mut e.scene, now);
         // A drag under way (in the viewport or the river's profile): the rivers' terrain waits for its end.
         // The viewport's drags too (the gizmo's, a press on an item): the rivers' beds and shores were made again at every step of them
         // (14 ms a frame on western_city_a), not once at the release.
@@ -6452,7 +6454,7 @@ impl Tool for TileTool {
         d.update_sight(&mut e.scene);
         d.want_changes(std::mem::take(&mut self.changes_open) || self.changes_pinned);
         d.update_changes(&mut e.scene);
-        d.tile_mut().set_preview(&mut e.scene, preview.as_deref(), at, yaw, normal);
+        d.tile_mut().set_preview(&mut e.scene, preview.as_deref(), at, yaw, normal, painted);
         let hot = if matches!(self.gesture, Some(Gesture::LightRadius { .. })) {
             Some(wce_tile_editor::tile_document::LIGHT_RADIUS_HANDLE)
         } else if matches!(self.gesture, Some(Gesture::ShelterTarget { .. })) {

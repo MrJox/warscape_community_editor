@@ -97,6 +97,7 @@ impl TileDocument {
             Ok(()) => {
                 // Inserting appends inside the layer, so the elements added first keep their indices.
                 self.push_splice_added(what.to_owned(), mark, vec![], added.iter().map(|&e| item_of(e)).collect(), &added);
+                self.tile_mut().pop_in.placed = Some(super::pop_in::Placed::Painted);
                 Ok(added)
             }
 

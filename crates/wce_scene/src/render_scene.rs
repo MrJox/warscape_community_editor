@@ -1252,6 +1252,15 @@ const NONE: u32 = u32::MAX;
 /// Moved-entity log entries kept while nobody follows the log.
 const MOVED_LOG_LIMIT: usize = 1 << 20;
 
+/// Forgets the older half of a full log: nobody followed it that far back, and who reads it every frame misses nothing.
+fn trim_log(log: &mut Vec<EntityId>, base: &mut u64) {
+    if log.len() > MOVED_LOG_LIMIT {
+        let half = log.len() / 2;
+        log.drain(..half);
+        *base += half as u64;
+    }
+}
+
 /// A structural change of the scene that a consumer can follow without starting over (see [`RenderScene::structure_since`]); entities
 /// added are not logged (their ids follow the last one seen).
 #[derive(Clone, Debug, PartialEq)]
@@ -1800,12 +1809,7 @@ impl RenderScene {
             self.content += 1;
         }
 
-        // Nobody is following: forget the old entries.
-        if self.moved_log.len() > MOVED_LOG_LIMIT {
-            self.moved_base += self.moved_log.len() as u64;
-            self.moved_log.clear();
-        }
-
+        trim_log(&mut self.moved_log, &mut self.moved_base);
         self.moved_log.push(id);
     }
 
@@ -1816,12 +1820,22 @@ impl RenderScene {
         self.poses += 1;
         let Some(e) = self.find_mut(id) else { return };
         e.world = world;
-        if self.moved_log.len() > MOVED_LOG_LIMIT {
-            self.moved_base += self.moved_log.len() as u64;
-            self.moved_log.clear();
-        }
-
+        trim_log(&mut self.moved_log, &mut self.moved_base);
         self.moved_log.push(id);
+    }
+
+    /// An entity's size as it pops in, every frame: as [`Self::update_world_quiet`], with a tree's untilted matrix (`rows`: its POSITION5..7),
+    /// logged for [`Self::burn_since`].
+    pub fn update_size(&mut self, id: EntityId, world: Float4x4, rows: Option<[[f32; 4]; 3]>) {
+        self.update_world_quiet(id, world);
+        let (Some(rows), Some(Payload::MeshInstance(mi))) = (rows, self.find_mut(id).map(|e| &mut e.payload)) else { return };
+        [mi.p5, mi.p6, mi.p7] = rows;
+        self.log_burn(id);
+    }
+
+    fn log_burn(&mut self, id: EntityId) {
+        trim_log(&mut self.burn_log, &mut self.burn_base);
+        self.burn_log.push(id);
     }
 
     /// Moves a placed effect (one on a soldier's bone, every frame): as [`Self::update_world_quiet`], and [`Self::emitter_revision`] moves
@@ -1862,17 +1876,10 @@ impl RenderScene {
     pub fn update_burn(&mut self, id: EntityId, p6: [f32; 4]) {
         let Some(Payload::MeshInstance(mi)) = self.find_mut(id).map(|e| &mut e.payload) else { return };
         mi.p6 = p6;
-
-        // Nobody is following: forget the old entries.
-        if self.burn_log.len() > MOVED_LOG_LIMIT {
-            self.burn_base += self.burn_log.len() as u64;
-            self.burn_log.clear();
-        }
-
-        self.burn_log.push(id);
+        self.log_burn(id);
     }
 
-    /// The mesh instances whose burn changed since `cursor`, as [`Self::moved_since`].
+    /// The mesh instances whose burn (or size: [`Self::update_size`]) changed since `cursor`, as [`Self::moved_since`].
     pub fn burn_since(&self, cursor: &mut u64) -> Option<Vec<EntityId>> {
         let end = self.burn_base + self.burn_log.len() as u64;
         let start = *cursor;

@@ -509,18 +509,18 @@ fn a_preview_turns_without_being_made_again_and_as_the_item_will_be() {
     let at = Float3::new(20.0, 3.0, 30.0);
     let shown = |s: &RenderScene| s.entities().iter().filter(|e| e.transient).map(|e| (e.id, e.world)).collect::<Vec<_>>();
 
-    d.tile_mut().set_preview(&mut scene, Some(&text), at, 0.0, None);
+    d.tile_mut().set_preview(&mut scene, Some(&text), at, 0.0, None, false);
     let (before, structure) = (shown(&scene), scene.structure_revision());
     assert!(!before.is_empty(), "the preview shows");
 
-    d.tile_mut().set_preview(&mut scene, Some(&text), at, 37.0, None);
+    d.tile_mut().set_preview(&mut scene, Some(&text), at, 37.0, None, false);
     let by_yaw = shown(&scene);
     assert_eq!(by_yaw.iter().map(|e| e.0).collect::<Vec<_>>(), before.iter().map(|e| e.0).collect::<Vec<_>>(), "the same entities");
     assert_eq!(scene.structure_revision(), structure, "nothing was made again");
     assert!(by_yaw[0].1 != before[0].1, "it turned");
 
     // What a click places, shown from its turned text.
-    d.tile_mut().set_preview(&mut scene, Some(&turned(&text, 37.0)), at, 0.0, None);
+    d.tile_mut().set_preview(&mut scene, Some(&turned(&text, 37.0)), at, 0.0, None, false);
     let placed = shown(&scene);
     assert_eq!(placed.len(), by_yaw.len());
     let same = |a: &[(u32, wce_foundation::math::Float4x4)], b: &[(u32, wce_foundation::math::Float4x4)]| {
@@ -538,22 +538,22 @@ fn a_preview_turns_without_being_made_again_and_as_the_item_will_be() {
 
     // Tilted to a surface as well: the same entities again, and what a click places: turned, then tilted.
     let normal = Double3::new(0.3, 1.0, -0.2);
-    d.tile_mut().set_preview(&mut scene, Some(&text), at, 0.0, None);
+    d.tile_mut().set_preview(&mut scene, Some(&text), at, 0.0, None, false);
     let (before, structure) = (shown(&scene), scene.structure_revision());
-    d.tile_mut().set_preview(&mut scene, Some(&text), at, 37.0, Some(tilt_to(normal)));
+    d.tile_mut().set_preview(&mut scene, Some(&text), at, 37.0, Some(tilt_to(normal)), false);
     let by_matrix = shown(&scene);
     assert_eq!(by_matrix.iter().map(|e| e.0).collect::<Vec<_>>(), before.iter().map(|e| e.0).collect::<Vec<_>>(), "the same entities");
     assert_eq!(scene.structure_revision(), structure, "nothing was made again");
-    d.tile_mut().set_preview(&mut scene, Some(&tilted(&turned(&text, 37.0), normal)), at, 0.0, None);
+    d.tile_mut().set_preview(&mut scene, Some(&tilted(&turned(&text, 37.0), normal)), at, 0.0, None, false);
     same(&by_matrix, &shown(&scene));
 
     // Upright on a slope (Follow slope): what a click places, turned then stood on the slope, as the preview shows it.
     let tilt = d.tile().slope_preview_tilt(&text, at, 37.0);
     assert!((tilt.m[1][1] - 1.0).abs() > 1e-4, "the test tile's ramp tilts it: {tilt:?}");
-    d.tile_mut().set_preview(&mut scene, Some(&text), at, 37.0, Some(tilt));
+    d.tile_mut().set_preview(&mut scene, Some(&text), at, 37.0, Some(tilt), false);
     let by_slope = shown(&scene);
     let placed = d.tile().slope_tilted_text(&turned(&text, 37.0), at);
-    d.tile_mut().set_preview(&mut scene, Some(&placed), at, 0.0, None);
+    d.tile_mut().set_preview(&mut scene, Some(&placed), at, 0.0, None, false);
     same(&by_slope, &shown(&scene));
 }
 
@@ -3183,6 +3183,105 @@ fn a_biome_lays_its_texture_inside_its_area_only() {
     assert_eq!(at(&d, x1 * 0.5, z1 * 0.5)[9], u16::MAX, "the forest floor inside");
     assert_eq!(at(&d, ex * 0.9, ez * 0.9)[9], 0, "nothing outside");
     assert!(d.texture_rules().is_none(), "no rules of the tile's own: the biome's alone");
+}
+
+/// The house, and any plant's model.
+struct PlantFiles;
+
+impl wce_vfs::files::Files for PlantFiles {
+    fn exists(&self, path: &str) -> bool {
+        path.starts_with("battleterrain/vegetation/trees/") || HouseFiles.exists(path)
+    }
+
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        HouseFiles.read(path)
+    }
+
+    fn list(&self, prefix: &str, suffix: &str) -> Vec<String> {
+        HouseFiles.list(prefix, suffix)
+    }
+}
+
+/// A stroke on a biome area leaves the plants it does not touch in the scene as they are, and the whole as a new publish would.
+#[test]
+fn a_biome_stroke_swaps_only_the_plants_that_differ() {
+    use wce_scene::render_scene::{EntityId, RenderScene};
+
+    let (dir, _) = open();
+    let open_it = || checked(TileProject::open(dir.path()).unwrap(), Some(std::sync::Arc::new(PlantFiles)));
+    let mut d = open_it();
+    let mut scene = RenderScene::default();
+    let layer = scene.add_layer(d.id(), "tile");
+    let eye = Float3::new(0.0, 100.0, 0.0);
+    d.publish(&mut scene, layer);
+    let mut now = 0.0;
+    let mut look = |d: &mut TileDocument, scene: &mut RenderScene| {
+        let dirty = d.history_mut().take_dirty();
+        d.republish(scene, layer, &dirty);
+        d.update_view(scene, eye);
+        d.finish_biomes();
+        d.update_view(scene, eye);
+        // Those that pop in: small now, at their size once grown.
+        let small = |s: &RenderScene| s.entities().iter().filter(|e| e.locked && e.world.m[1][1].abs() < 0.2).count();
+        let popping = small(scene);
+        for _ in 0..60 {
+            now += 1.0 / 60.0;
+            d.tile_mut().update_pop_in(scene, now);
+        }
+
+        assert_eq!(small(scene), 0, "all grown");
+        popping
+    };
+
+    let into = d.tile().tscene().find_all("LayerInstance")[0];
+    let line = |x0: f32, x1: f32, z: f32| (0..=20).map(|k| (x0 + (x1 - x0) * k as f32 / 20.0, z)).collect::<Vec<_>>();
+    let area = d.biome_stroke(None, into, "Pine forest", &line(10.0, 50.0, 20.0), 8.0, false).unwrap()[0];
+    let plants = |s: &RenderScene, e: usize| {
+        let of = s.entities().iter().filter(|x| x.source.item == item_of(e) && x.kind() == wce_scene::render_scene::Kind::MeshInstance);
+        of.map(|x| x.id).collect::<std::collections::BTreeSet<EntityId>>()
+    };
+    assert!(look(&mut d, &mut scene) > 10, "the first ones pop in");
+    let before = plants(&scene, area);
+    assert!(before.len() > 10, "{}", before.len());
+
+    let grown = d.biome_stroke(Some(area), into, "", &[(50.0, 30.0)], 6.0, false).unwrap()[0];
+    let popping = look(&mut d, &mut scene);
+    let after = plants(&scene, grown);
+    let kept = after.intersection(&before).count();
+    assert!(kept * 2 > before.len(), "{kept} of {} kept", before.len());
+    assert!(popping > 0 && popping <= after.len() - kept, "{popping} popped in, {} new", after.len() - kept);
+
+    // As it would be opened now.
+    let pine = wce_tile::biomes::builtin().into_iter().find(|b| b.name == "Pine forest").unwrap();
+    let shown = |d: &TileDocument| {
+        std::fs::write(dir.path().join("tile.ted"), text(d)).unwrap();
+        let mut d = open_it();
+        d.adopt_biome(&pine);
+        let mut scene = RenderScene::default();
+        let layer = scene.add_layer(d.id(), "tile");
+        d.publish(&mut scene, layer);
+        d.update_view(&mut scene, eye);
+        d.finish_biomes();
+        d.update_view(&mut scene, eye);
+        d.tile_mut().update_pop_in(&mut scene, 0.0);
+        d.tile_mut().update_pop_in(&mut scene, 1.0);
+        items_shown(&scene)
+    };
+    assert_eq!(items_shown(&scene), shown(&d));
+
+    // Undone: as before the stroke, those that stayed still the same ones.
+    d.history_mut().undo();
+    look(&mut d, &mut scene);
+    let back = plants(&scene, area);
+    assert_eq!(back.len(), before.len());
+    assert_eq!(back.intersection(&before).count(), kept);
+    assert_eq!(items_shown(&scene), shown(&d));
+
+    // The area gone: nothing of it stays.
+    assert!(d.remove(area));
+    look(&mut d, &mut scene);
+    assert_eq!(items_shown(&scene), shown(&d));
+    assert!(scene.entities().iter().all(|e| !before.contains(&e.id)));
 }
 
 #[test]

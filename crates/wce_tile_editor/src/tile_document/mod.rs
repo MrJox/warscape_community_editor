@@ -50,6 +50,7 @@ mod kit_walls;
 pub mod layers;
 pub mod minimap;
 mod pick;
+mod pop_in;
 pub mod prefab_ground;
 mod preview;
 mod radar;
@@ -801,6 +802,9 @@ pub struct Tile {
     /// The shores along the rivers and lakes (`shores.rs`): as the biome areas' contents, a part a water.
     pub(crate) shore_parts: generated::Parts,
 
+    /// The plants just placed, growing to their size.
+    pub(crate) pop_in: pop_in::PopIn,
+
     /// The sea's coastline as last traced (`coast.rs`), and what it was traced from (the heights' version and the tile's extent).
     pub(crate) coastline_cache: RefCell<Option<(u64, Arc<wce_tile::coast::Coastline>)>>,
 
@@ -1235,6 +1239,7 @@ impl TileDocument {
             biome_parts: generated::Parts::new("biomes"),
             biome_areas_seen: biomes::BiomeAreasSeen::default(),
             shore_parts: generated::Parts::new("shores"),
+            pop_in: pop_in::PopIn::default(),
             coastline_cache: RefCell::new(None),
             capture_errors_cache: RefCell::new(None),
             shore_gate: 0,

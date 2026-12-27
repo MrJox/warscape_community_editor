@@ -74,6 +74,9 @@ it by default (`wce_render::gpu_adapter`: the high performance adapter unless `W
 **Tile tool** (`wce_tile_editor::tile_document`):
 * the element index (`tile_document/index.rs`): one parallel pass over the XML elements (type, position, orientation, scale, building key, polygon flag) and one sequential pass for the parent chains replace the per
   instance walk; `is_instance`, `world_position`, `world_matrix` read it. Kept in sync by attribute edits (`index_edited`) and patched by structural ones (`patch_index`).
+* A biome area or shore made again swaps only the plants that differ, and takes the rest out in one pass
+  (`tile_document/generated.rs`). They were all removed one by one, each removal going over the scene: a small stroke on a wood of
+  23 000 plants on `terrain_rolling_hills/8x8/aa` was a frame of 4.4 s, on a marsh of 59 000 one of 27 s; now about 30 and 60 ms.
 * Markers (everything without a model) are grouped by type in structure-of-arrays form; draw-distance culling is a loop over three float arrays. Pick: a uniform grid over the ground plane and a
   ray walk through its cells instead of testing 77 000 spheres.
 * Opening: the scene parses while the tile database and the height map load; models are not read at open any more (the draw set requests them, the document learns from the model cache which
