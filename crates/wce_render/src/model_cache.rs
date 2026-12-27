@@ -25,7 +25,7 @@ use wce_scene::render_scene::{
 };
 
 use crate::renderer::game::RenderGame;
-use crate::renderer::xml_material::{MATERIAL_SHADERS, MeshMaterial, material_shader};
+use crate::renderer::xml_material::{MATERIAL_SHADERS, MeshMaterial, Technique, complete, material_shader, technique};
 use crate::texture::{Texture, load_dds, load_dds_tail, make_rgba_texture, make_solid_texture, plan_dds_stream};
 
 /// The bytes of an in-pack file, from any thread.
@@ -108,6 +108,9 @@ pub const CINEMATIC_STRIDE: u32 = 32;
 
 /// The Uk8 vertex format of water meshes: position (f16 x 4) and uv (f16 x 2).
 pub const WATER_STRIDE: u32 = 12;
+
+/// The normal, tangent and bitangent (blue first) and the colour of a level water vertex.
+const LEVEL_FRAME: [u8; 16] = [127, 255, 127, 255, 127, 127, 255, 255, 255, 127, 127, 255, 255, 255, 255, 255];
 
 /// A campaign tree clump's vertex (`MeshKind::CampaignVegetation`): f16 (position, u), f16 (normal, v).
 pub const CAMPAIGN_VEGETATION_STRIDE: u32 = 16;
@@ -348,6 +351,13 @@ fn decal_box(corners: &[[f32; 3]]) -> Option<Float4x4> {
 unsafe impl Send for GpuMesh {}
 // SAFETY: free-threaded buffers and shared textures, and plain data.
 unsafe impl Sync for GpuMesh {}
+
+impl GpuMesh {
+    /// Whether its material's own shader is water (`renderer::water_3k`): it casts no shadow, and no other pass draws it.
+    pub(crate) fn own_water(&self) -> bool {
+        self.own.as_ref().is_some_and(|own| technique(own.shader) == Technique::Water)
+    }
+}
 
 /// Per-instance vertex data, POSITION1..7 of rigidcommon.hlsl vs30_main.
 #[repr(C)]
@@ -1178,7 +1188,7 @@ impl ModelInner {
             }
 
             if let Some(defaults) = self.shader_defaults(&material.shader) {
-                *material = std::mem::take(material).or_defaults(defaults);
+                *material = complete(std::mem::take(material), defaults);
             }
         }
 
@@ -1204,11 +1214,11 @@ impl ModelInner {
             .as_ref()
     }
 
-    /// A mesh's material for its own shader, when that shader is drawn: the shader counts then, not the rigid model's material type (the
-    /// small rocks' is TerrainBlend, which Three Kingdoms has no shader for). A shader that isn't drawn is logged (once) for a mesh this
-    /// leaves without its colour. A group of materials (`.xml.matgroup`) names none itself, and its mesh keeps the rigid model's textures.
+    /// A mesh's material for its own shader, when that shader is drawn: the shader counts then, not the rigid model's material type. A
+    /// shader that isn't drawn is logged (once) for a mesh this leaves without its colour. A group of materials (`.xml.matgroup`) names
+    /// none itself, and its mesh keeps the rigid model's textures.
     fn own_material(&self, mesh: &GpuMesh, material: &XmlMaterial, model: &str) -> Option<Arc<MeshMaterial>> {
-        if !matches!(mesh.kind, MeshKind::Standard | MeshKind::TerrainBlend) {
+        if !matches!(mesh.kind, MeshKind::Standard | MeshKind::Water) {
             return None;
         }
 
@@ -1479,6 +1489,11 @@ impl ModelInner {
             (MaterialType::DefaultMaterial, VertexFormat::Static) => (MeshKind::Standard, VertexFormat::Static),
             (MaterialType::Cloth, VertexFormat::Static) if flags => (MeshKind::Standard, VertexFormat::Static),
             (MaterialType::TiledDirtmap, VertexFormat::Static) => (MeshKind::TiledDirtmap, VertexFormat::Static),
+            // Three Kingdoms has no shader for the type: these rocks, cliffs and canals name their own (`own_material`), or are drawn as
+            // the other meshes are.
+            (MaterialType::TerrainBlend, VertexFormat::Static) if self.game == RenderGame::ThreeKingdoms => {
+                (MeshKind::Standard, VertexFormat::Static)
+            }
             (MaterialType::TerrainBlend, VertexFormat::Static) => (MeshKind::TerrainBlend, VertexFormat::Static),
             (MaterialType::Dirtmap, VertexFormat::Static) => (MeshKind::Dirtmap, VertexFormat::Static),
             (MaterialType::StandardAmbient, VertexFormat::Static) => (MeshKind::AmbientMap, VertexFormat::Static),
@@ -1489,6 +1504,8 @@ impl ModelInner {
             (MaterialType::TreeLeaf, VertexFormat::Tree) => (MeshKind::TreeLeaf, VertexFormat::Tree),
             (MaterialType::TreeBillboardMaterial, VertexFormat::Billboard) => (MeshKind::TreeBillboard, VertexFormat::Billboard),
             (MaterialType::Grass, VertexFormat::Grass) => (MeshKind::Grass, VertexFormat::Grass),
+            // Three Kingdoms' city canals: with the frame their shader reads, which the file leaves out.
+            (MaterialType::Water, VertexFormat::Uk8) if self.game == RenderGame::ThreeKingdoms => (MeshKind::Water, VertexFormat::Static),
             (MaterialType::Water, VertexFormat::Uk8) => (MeshKind::Water, VertexFormat::Uk8),
             // A Three Kingdoms campaign's river (`terrain/campaigns/<map>/models/river_<n>`: f32 x 4 position, two UVs, a frame): drawn as
             // water, its position and first UV in the water's layout.
@@ -1532,6 +1549,10 @@ impl ModelInner {
         for vertex in mesh.vertices() {
             let mtype = if format == VertexFormat::Static { MaterialType::DefaultMaterial } else { *mesh.material_type() };
             vertex.write(&mut vertices, write_version, format, mtype).ok()?;
+            if *material.vertex_format() == VertexFormat::Uk8 && format == VertexFormat::Static {
+                let frame = vertices.len() - LEVEL_FRAME.len();
+                vertices[frame..].copy_from_slice(&LEVEL_FRAME);
+            }
         }
 
         if vertices.len() != mesh.vertices().len() * stride as usize {
@@ -1830,6 +1851,21 @@ impl ModelCache {
 
     pub fn textures(&self) -> &Arc<TextureCache> {
         &self.inner.textures
+    }
+
+    /// The `.xml.material` of a surface that is no model's (`Water::material`), for its own shader; `None`, logged, when the file can't
+    /// be read or its shader isn't drawn.
+    pub(crate) fn surface_material(&self, path: &str) -> Option<Arc<MeshMaterial>> {
+        let read = |path: &str| {
+            let material = XmlMaterial::parse(self.inner.read_file(path)?)?;
+            let defaults = self.inner.shader_defaults(&material.shader);
+            let defaults = defaults.ok_or_else(|| format!("its shader {:?} is not drawn", material.shader))?;
+            Ok(MeshMaterial::load(&complete(material, defaults), path, &self.inner.textures))
+        };
+        read(path).unwrap_or_else(|error: String| {
+            log::warn(format!("{path}: {error}; what it is on is left out"));
+            None
+        })
     }
 
     /// Blocking: the model (loading it now, or waiting for the load in flight); `None` when the file has no drawable standard meshes

@@ -528,7 +528,6 @@ impl Renderer {
                     let (env, sky) = (r.env_srv(), r.sky_srv());
                     bind_srv(&r.ctx, &ps, "s_environment", env.as_ref());
                     bind_srv(&r.ctx, &ps, "s_sky", sky.as_ref());
-                    r.bind_tk_sh(&ps);
                     r.upload();
                     ps_samplers(&r.ctx, &ps, &r.states.s_wrap_aniso);
                     bind_sampler(&r.ctx, &ps, "s_environment", r.states.s_wrap_linear.as_ref());
@@ -543,7 +542,6 @@ impl Renderer {
             self.draw_stats.triangles += triangles;
         }
 
-        self.tk_tint_white();
         self.draw_lists.terrain_draws = terrain_draws;
         self.draw_lists.draws = draws;
         self.draw_lists.vis_terrain = vis_terrain;
@@ -1233,8 +1231,11 @@ impl Renderer {
                 );
                 self.ctx.set_rasterizer_state(rs_shadow_rigid.as_ref());
                 // A model's static ropes (`#ropes`) cast none here: their vertices aren't the rigid layout. The moving ropes cast theirs below.
-                let rigid =
-                    |m: &GpuMesh| !m.kind.is_tree() && !matches!(m.kind, MeshKind::Water | MeshKind::Rope | MeshKind::CampaignVegetation);
+                let rigid = |m: &GpuMesh| {
+                    !m.kind.is_tree()
+                        && !m.own_water()
+                        && !matches!(m.kind, MeshKind::Water | MeshKind::Rope | MeshKind::CampaignVegetation)
+                };
                 let alpha_tested = |m: &GpuMesh| alpha_ps.is_some() && m.alpha_mode == 1;
                 let rigid_scope =
                     wce_foundation::profile::Scope::new(SHADOW_RIGID.get_or_init(|| wce_foundation::profile::slot("shadow.rigid")));

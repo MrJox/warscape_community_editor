@@ -16,6 +16,9 @@ tile, terrain or tool crates: those fill the scene, the renderer draws it. No Im
   `blend_mesh.rs`.
 - `renderer/water.rs`, `ocean.rs`, `reflection.rs` — rivers, lakes, sea; `sky.rs` sky / environment cube; `lights.rs` point lights;
   `decals.rs`, `grass.rs`, `skinned.rs` (units), `ropes.rs`, `banner_cloth.rs`, `campaign_overlay.rs`, `shroud.rs`.
+- Three Kingdoms (`docs/re/three_kingdoms_renderer.md`): `renderer/terrain_3k.rs`, `ground_cuts_3k.rs` (the ground cut open over a
+  canal), `water_3k.rs` (water models, rivers and flat waters), `xml_material.rs` (meshes drawn with their material's own
+  shader), `shadow_3k.rs`, `probe_3k.rs` and `sh_3k.rs` (the environment's light), `sky_3k.rs`, `post_3k.rs`.
 - `renderer/post.rs` — SSAO, tone mapping, hdr_to_screen, lens flare, debug displays; `dof.rs`, `oit.rs`, `nis.rs` (render scale).
 - `renderer/editor.rs` — selection outline, overlay pass (scene overlays, grid), entity picking, ground tints.
 - `renderer/draws.rs`, `draw_set.rs` — the scene as culling items and instanced draw sets.
@@ -39,8 +42,9 @@ tile, terrain or tool crates: those fill the scene, the renderer draws it. No Im
 ## Invariants
 
 - Only the game's shaders draw the game's look. Editor-own HLSL exists only for editor passes (`renderer/editor.rs`, `shared.rs`),
-  the baked terrain views (`wce_terrain_baked_*` in `terrain.rs` / `terrain_rome2.rs`) and NIS (`third_party/nis`). A new own shader
-  for anything the game draws, or any visual deviation, needs explicit permission.
+  the baked terrain views (`wce_terrain_baked_*` in `terrain.rs` / `terrain_rome2.rs`), Three Kingdoms' depth copies and its plain
+  ground for a terrain without a 3K material (`wce_tk_*`), and NIS (`third_party/nis`). A new own shader for anything the game draws,
+  or any visual deviation, needs explicit permission.
 - Pass order and shader choices follow the game; anything not confirmed against it is marked `ASSUMPTION` in a comment.
 - Never commit shader binaries or game assets. Shaders are read at runtime through `files.rs` (packs or a folder).
 - The same code runs on Windows D3D11 and Linux DXVK-native; `build.rs` sets the RPATH for examples and tests on Linux.
@@ -56,5 +60,6 @@ tile, terrain or tool crates: those fill the scene, the renderer draws it. No Im
 ## Docs
 
 - `docs/re/renderer.md` (80 KB: grep `^## `), `docs/re/terrain.md`, `docs/re/water.md`, `docs/re/environment_to_shader.md`,
-  `docs/re/particles.md`, `docs/re/units.md`, `docs/re/cloth.md`, `docs/re/rome2_renderer.md`, `docs/re/graphics_options.md`.
+  `docs/re/particles.md`, `docs/re/units.md`, `docs/re/cloth.md`, `docs/re/rome2_renderer.md`, `docs/re/three_kingdoms_renderer.md`,
+  `docs/re/graphics_options.md`.
 - Shader inventory: `docs/re/shaders/index.tsv`, `docs/re/shaders/cbuffers.txt`. Performance: `docs/performance.md`.

@@ -29,6 +29,7 @@ mod draws;
 mod editor;
 pub mod game;
 mod grass;
+mod ground_cuts_3k;
 mod lights;
 mod ropes;
 mod skinned;
@@ -47,7 +48,6 @@ mod post;
 mod post_3k;
 mod probe_3k;
 mod reflection;
-mod river_3k;
 mod sh_3k;
 mod shadow_3k;
 mod shadow_baked;
@@ -64,6 +64,7 @@ mod terrain_custom;
 mod terrain_rome2;
 mod tile_params;
 mod water;
+mod water_3k;
 pub mod xml_material;
 
 pub(crate) use draws::SceneDraws;
@@ -1220,6 +1221,7 @@ pub struct Renderer {
     pub(crate) editor: editor::EditorGpu,
     pub(crate) water: water::WaterGpu,
     pub(crate) terrain: terrain::TerrainGpuState,
+    pub(crate) ground_cuts: ground_cuts_3k::GroundCutsGpu,
     pub(crate) decals: decals::DecalGpu,
     pub(crate) lights: lights::LightGpu,
     pub(crate) grass: grass::GrassGpu,
@@ -1458,6 +1460,7 @@ impl Renderer {
             editor: editor::EditorGpu::default(),
             water: water::WaterGpu::default(),
             terrain: terrain::TerrainGpuState::default(),
+            ground_cuts: ground_cuts_3k::GroundCutsGpu::default(),
             decals: decals::DecalGpu::default(),
             lights: lights::LightGpu::default(),
             grass: grass::GrassGpu::default(),
@@ -2107,7 +2110,7 @@ impl Renderer {
 
         let mut env = scene.environment.resolved().turned(scene.world_yaw);
         // Three Kingdoms has none of Attila's tone mapping shaders, and its light is in other units: an environment without its 3K block
-        // (the editor's default, a capture's) is the game's own default one.
+        // (a sample scene or a capture) uses the game's editor preset.
         if self.game == game::RenderGame::ThreeKingdoms && env.three_kingdoms.is_none() {
             let (output_gamma, output_brightness) = (env.output_gamma, env.output_brightness);
             env = EnvironmentParams { output_gamma, output_brightness, ..self.tk_default_environment().turned(scene.world_yaw) };
@@ -2411,21 +2414,22 @@ impl Renderer {
         self.gpu_timer.mark("sea");
         self.pass_sea_overlay(scene, cam.eye, o, view_m, time_s, (width, height));
         self.pass_water(scene, false);
+        self.pass_tk_water_models(scene);
+        // With the waters' surfaces, for the fog, the particles and the depth of field.
+        self.fill_depth_channel();
 
         // Attila, as the game: the rivers with the other water, before the environment specular pass that adds their reflection (they are
         // stencil 2: the fog pass leaves them, their shader fogs itself). Rome 2's battle ones are forward and come after the fog.
         let rome2 = self.game == game::RenderGame::Rome2;
-        // A campaign map's rivers are in its overlay (pass_campaign_overlay), not drawn as meshes.
-        if !rome2 && self.overlay.view_proj.is_none() {
+        // A campaign map's rivers are in its overlay (pass_campaign_overlay), not drawn as meshes; Three Kingdoms' are with its water models.
+        if !rome2 && self.game != game::RenderGame::ThreeKingdoms && self.overlay.view_proj.is_none() {
             self.gpu_timer.mark("rivers");
             self.pass_water(scene, true);
         }
 
-        // With the waters' surfaces, for the fog, the particles and the depth of field.
-        self.fill_depth_channel();
-
         self.pass_environment_specular();
         self.pass_fog();
+        self.pass_tk_pits();
         // A campaign map's shroud plane, after the fog (RenderDoc, camp_attila: fog 18667, the plane 18699).
         self.pass_shroud_plane(scene);
         // Not on a campaign map: its rivers are only in the overlay (RenderDoc, Rome 2's captures A and L1: every `rigidriver` draw goes to

@@ -11,9 +11,10 @@
 //!
 //! The viewport's depth range is pinned to the far plane, so the sky fills only what no geometry covers.
 
+use wce_formats::wsmodel::XmlMaterial;
 use wce_foundation::wce_prof;
 
-use super::river_3k::{TkXmlMaterial, parse_material};
+use super::xml_material::ShaderMaterial;
 use super::*;
 use crate::shader_lib::{bind_sampler, bind_srv};
 
@@ -24,7 +25,7 @@ const PS: &str = "dx11_shaders__rigid_skydome_01.xml.hlsl_sm_5_0__ps_ps_skybox";
 pub(crate) struct TkSky {
     prefab: String,
     model: Option<std::sync::Arc<crate::model_cache::GpuModel>>,
-    material: TkXmlMaterial,
+    material: ShaderMaterial,
     inst_vb: Option<ID3D11Buffer>,
 }
 
@@ -35,7 +36,25 @@ fn instance_rows(scale: f32, offset: Float3) -> [f32; 28] {
     rows
 }
 
+/// The texture of a slot for an hour of the day. A campaign sky lists one for each time of the day (`<night>;<morning>;<noon>;<evening>;
+/// <night>`), the others name one. ASSUMPTION: the list is spread evenly from midnight to midnight, as the names say.
+fn texture_at(paths: &str, hour: f32) -> &str {
+    let listed: Vec<&str> = paths.split(';').map(str::trim).filter(|p| !p.is_empty()).collect();
+    let last = listed.len().saturating_sub(1);
+    listed.get(((hour / 24.0 * last as f32).round() as usize).min(last)).copied().unwrap_or_default()
+}
+
 impl Renderer {
+    /// A sky's material, with the textures of the hour a campaign is lit at.
+    fn sky_material(&self, path: &str) -> Result<ShaderMaterial, String> {
+        let mut material = XmlMaterial::parse(self.files.read(path)?)?;
+        for (_, texture) in &mut material.textures {
+            *texture = texture_at(texture, wce_scene::environment::CAMPAIGN_TIME_OF_DAY).to_owned();
+        }
+
+        Ok(ShaderMaterial::load(&material, path, &self.textures))
+    }
+
     /// Draws the sky of an environment with a prefab and no sky dome (the game's release files). False, with nothing drawn, for the
     /// others and when the prefab's model or a shader is missing: the dome pass draws then.
     pub(crate) fn pass_tk_sky(&mut self, env: &EnvironmentParams, vp: D3D11_VIEWPORT) -> bool {
@@ -52,7 +71,7 @@ impl Renderer {
                 self.error(format!("sky {}: no sky model found", tk.prefab));
             }
             let material = found.as_ref().map(|m| {
-                self.files.read(&m.material).and_then(parse_material).unwrap_or_else(|error| {
+                self.sky_material(&m.material).unwrap_or_else(|error| {
                     self.error(format!("{}: {error}", m.material));
                     Default::default()
                 })
@@ -69,10 +88,9 @@ impl Renderer {
         let material = sky.material.clone();
         let Some(layout) = self.layout(&vs, "rigid_std", &rigid_layout()) else { return false };
 
-        self.set_material_params(&material);
+        self.set_material_params(&ps, &material);
         // The file's `sky_colour_scale` (evening_04: 80 000 in both).
         self.cbs.set_f("cb_environment", "g_cubemap_sun_colour_scale", &[tk.sky_light_scale]);
-        self.cbs.set_i("rigid_config_PS", "g_pixel_selection_active", 0);
         // The battle fog over the sky (1 at this draw in the game, 0 at the fog passes, which do not read it).
         self.cbs.set_i("fog", "g_fog_mode", 1);
         self.set_tk_sh_constants();
@@ -100,6 +118,7 @@ impl Renderer {
         bind_srv(ctx, &ps, "t_2d_noise", flat.as_ref());
         self.bind_tk_sh(&ps);
         self.bind_material_textures(&ps, &material);
+        let ctx = &self.ctx;
         // As in the battle capture. The shader's place in `s_xml_diffuse_toponly`, the picture overhead, runs below 0 and above 1.
         for (s, state) in [
             ("s_sky", &self.states.s_clamp_linear),
@@ -130,6 +149,16 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_list_of_textures_gives_the_hours_one() {
+        let sky = "night.dds;morning.dds;noon.dds;evening.dds;night.dds";
+        assert_eq!(
+            [0.0, 6.0, 12.0, 16.0, 24.0].map(|h| super::texture_at(sky, h)),
+            ["night.dds", "morning.dds", "noon.dds", "evening.dds", "night.dds"]
+        );
+        assert_eq!(["one.dds", "", ";"].map(|p| super::texture_at(p, 16.0)), ["one.dds", "", ""]);
+    }
+
     #[test]
     fn the_sky_rows_scale_the_model_and_its_offset() {
         let r = super::instance_rows(900.0, super::Float3::new(0.0, 1.0, 0.0));

@@ -101,17 +101,22 @@ fn lut_file(name: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
 }
 
 impl Renderer {
-    /// The game's own default environment (`weather/default.environment`), for a scene whose environment is not Three Kingdoms'; with
-    /// Three Kingdoms' default settings and its sun's scale where the file cannot be read.
+    /// Use the editor preset for a scene without Three Kingdoms weather. The general default has a black sky and no prefab.
     pub(crate) fn tk_default_environment(&mut self) -> EnvironmentParams {
         let files = &self.files;
         let read = || {
-            let doc = files.read("weather/default.environment").ok().and_then(|bytes| XmlDoc::parse(bytes).ok());
-            doc.map(|doc| read_environment(&doc)).filter(|e| e.three_kingdoms.is_some()).unwrap_or_else(|| EnvironmentParams {
-                sun_colour_scale: 80_000.0,
-                three_kingdoms: Some(Default::default()),
-                ..Default::default()
-            })
+            for path in ["weather/editor_default.environment", "weather/default.environment"] {
+                if let Ok(bytes) = files.read(path)
+                    && let Ok(doc) = XmlDoc::parse(bytes)
+                {
+                    let env = read_environment(&doc);
+                    if env.three_kingdoms.is_some() {
+                        return env;
+                    }
+                }
+            }
+
+            EnvironmentParams { sun_colour_scale: 80_000.0, three_kingdoms: Some(Default::default()), ..Default::default() }
         };
         self.tk_default_env.get_or_insert_with(read).clone()
     }

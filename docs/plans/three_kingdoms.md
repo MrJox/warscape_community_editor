@@ -21,7 +21,7 @@ Each area is a pull request of its own, which shows its tool and fills in its ro
 |---|---|
 | Packs, loose folders, preferences | read; the texts in the game's language |
 | Mods | the data folder's and the Steam Workshop's, as for every game ([vfs.md](../vfs.md), "Where the mods are") |
-| Drawing (models, terrain, sky, light) | not yet |
+| Drawing (models, terrain, sky, light) | [Battle renderer](../re/three_kingdoms_renderer.md) for ground, models, decals, trees, water, sky and lighting. The VFX sample scene uses it. Missing units, particles, ambient occlusion, fog of war, campaign terrain and some material shaders. |
 | Unit tool | hidden until units can be drawn; reads the animations ([anim_three_kingdoms.md](../formats/anim_three_kingdoms.md)) |
 | Terrain and Prefab tools | hidden |
 | VFX tool | all 665 effects open, are edited (curves with their interpolations) and saved; the particles are not drawn, the handles and tooltips know Attila's names |

@@ -78,18 +78,15 @@ pub(crate) struct WaterGpu {
     /// The sea planes' ocean pass (renderer/ocean.rs).
     pub(crate) ocean: super::ocean::OceanGpu,
 
-    /// Three Kingdoms' rivers (river_3k.rs): their material, instance rows (and the world rows they hold), the shared normal frame.
-    pub(crate) tk_material: Option<Rc<super::river_3k::TkXmlMaterial>>,
-    pub(crate) tk_inst_vb: Option<ID3D11Buffer>,
-    pub(crate) tk_inst_rows: [f32; 12],
-    pub(crate) tk_frame_vb: Option<ID3D11Buffer>,
+    /// Three Kingdoms' water models, rivers and flat surfaces (water_3k.rs).
+    pub(crate) tk_models: super::water_3k::TkWaterGpu,
 }
 
 /// The size of a water vertex.
 pub(crate) const WATER_VERTEX: u32 = 32;
 
 impl Renderer {
-    fn water_refraction(&mut self) {
+    pub(crate) fn water_refraction(&mut self) {
         let (tw, th) = ((self.gbuffer.w / 2).max(1), (self.gbuffer.h / 2).max(1));
         if self.water.refr.tex.is_none() || self.water.refr_w != tw || self.water.refr_h != th {
             self.water.refr = make_target(&self.dev, tw, th, DXGI_FORMAT_R16G16B16A16_FLOAT);
@@ -284,10 +281,6 @@ impl Renderer {
         let offset = if self.game == super::game::RenderGame::Rome2 { 1.0 } else { 0.0 };
         let cbs = &mut self.cbs;
         cbs.set_f("river_CB", "g_vertical_offset", &[offset]);
-        // Three Kingdoms' river vertex shader divides x and z by `g_unit_scale` (the game's 2 for a battle tile's model; the mesh here is in
-        // the scene's frame already) and scales z by `g_lf_terrain_z_scale_factor`.
-        cbs.set_f("river_CB", "g_unit_scale", &[1.0]);
-        cbs.set_f("vs_height_map_cb", "g_lf_terrain_z_scale_factor", &[1.0]);
         self.upload();
 
         null_ps_srvs(&self.ctx, 16);
@@ -298,22 +291,12 @@ impl Renderer {
             self.gbuffer.scene_rtvs()[..3].iter().cloned().chain([self.gbuffer.scene_hdr_rtv()]).collect()
         };
         self.ctx.set_render_targets(&rtvs, self.gbuffer.scene_dsv().as_ref());
-        // Rivers are stencil 2 (the fog pass, stencil 1, leaves them: their shader fogs itself), but for Three Kingdoms', whose shader has
-        // no fog (its technique's stencil is 1); the water planes 1.
-        let tk = self.game == super::game::RenderGame::ThreeKingdoms;
-        self.ctx.set_depth_stencil_state(self.water.ds.as_ref(), if rivers && !tk { 2 } else { 1 });
+        // Rivers are stencil 2 (the fog pass, stencil 1, leaves them: their shader fogs itself); the water planes 1.
+        self.ctx.set_depth_stencil_state(self.water.ds.as_ref(), if rivers { 2 } else { 1 });
         self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
         self.ctx.set_rasterizer_state(self.states.rs_none.as_ref());
         self.ctx.set_input_layout(Some(&layout));
         self.ctx.set_topology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-
-        // Three Kingdoms' rivers: their own material and shader, as the game draws them (river_3k.rs).
-        if rivers && tk {
-            let rows = [u, 0.0, 0.0, -o.x * u, 0.0, u, 0.0, -o.y * u, 0.0, 0.0, u, -o.z * u];
-            if self.pass_tk_rivers(scene, &water, &rows) {
-                return;
-            }
-        }
 
         // Three Kingdoms' water reads the environment as a cube array: a plain cube in that slot reads as black.
         let mut environment = None;
@@ -341,14 +324,14 @@ impl Renderer {
         self.bind_tk_sh(&ps);
         bind_srv(ctx, &ps, "s_sky", sky.as_ref());
         bind_srv(ctx, &ps, "s_terrain_refraction", self.water.refr.srv.as_ref());
+        bind_srv(ctx, &ps, "gbuffer_channel_4_sampler", self.gbuffer.depth_srv().as_ref());
+        bind_srv(ctx, &ps, "g_tShadowBuffer_SM50", self.shadow_map.srv.as_ref());
         // Three Kingdoms' water planes, as its sea.
         let cascades = self.tk_shadow_atlas();
         for name in ["t_dynamic_shadows", "t_static_shadows"] {
             bind_srv(ctx, &ps, name, cascades.as_ref());
         }
 
-        bind_srv(ctx, &ps, "gbuffer_channel_4_sampler", self.gbuffer.depth_srv().as_ref());
-        bind_srv(ctx, &ps, "g_tShadowBuffer_SM50", self.shadow_map.srv.as_ref());
         self.bind_baked_shadow(&ps);
         bind_sampler(ctx, &ps, "sShadowBuffer_SM50", self.states.s_shadow_cmp.as_ref());
         // Rome 2's planar reflection (the mirrored sky, as the sea's).

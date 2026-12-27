@@ -62,7 +62,7 @@ impl RenderGame {
     }
 
     /// Whether the game has the G-buffer shader of the meshes blended into the terrain (`MeshKind::TerrainBlend`). Three Kingdoms has
-    /// none: its models with the material (small rocks) name a shader of their own (`xml_material`).
+    /// none: its models with the material are `MeshKind::Standard` (`model_cache`).
     pub(crate) fn has_terrain_blend(self) -> bool {
         self != Self::ThreeKingdoms
     }
