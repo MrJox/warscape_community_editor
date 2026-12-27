@@ -229,7 +229,8 @@ impl UnitTool {
     }
 
     fn pinned(&self) -> usize {
-        self.pins.slots.len() + self.pins.tints.len() + self.pins.decals.len()
+        let p = &self.pins;
+        p.slots.len() + p.tints.len() + p.decals.len() + p.tints_in.len() + p.decals_in.len()
     }
 
     fn preview_ship(&mut self, e: &mut Editor) {

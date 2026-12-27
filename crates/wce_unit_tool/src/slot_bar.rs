@@ -1,4 +1,4 @@
-//! The slot's settings, under the tree in the Structure panel: those of the selected slot, or of the slot the selected node is in. Its name,
+//! The slot's settings, at the top of the Inspector: those of the selected slot, or of the slot the selected node is in. Its name,
 //! what its part hangs from (the body, a weapon bone the animations move, a point of the model above it; picked from a list or typed, with
 //! a warning for one nothing there has), and how often it is filled.
 
@@ -70,16 +70,10 @@ impl UnitTool {
         self.ship.on || slot.attach_point.as_deref().is_some_and(|a| a.contains(','))
     }
 
-    /// The height the bar takes under the tree.
-    pub(super) fn slot_bar_height(&self, tree: &VariantMeshFile) -> f32 {
-        let Some((_, slot)) = self.slot_shown(tree) else { return 0.0 };
-        let rows = if self.many_points(slot) { 4.0 } else { 3.0 };
-        rows * gui::frame_height_with_spacing() + gui::item_spacing().y + 1.0
-    }
-
-    pub(super) fn draw_slot_bar(&mut self, e: &mut Editor, tree: &VariantMeshFile) {
+    pub(super) fn slot_settings(&mut self, e: &mut Editor, tree: &VariantMeshFile) {
         let Some((path, slot)) = self.slot_shown(tree) else { return };
         let slot = slot.clone();
+        gui::separator_text("Slot");
         let three_kingdoms = e.game().key == "three_kingdoms";
         self.slot_name(e, &slot, three_kingdoms);
         self.slot_point(e, tree, &path, &slot, three_kingdoms);
@@ -136,7 +130,7 @@ impl UnitTool {
         } else {
             "What the slot holds: any name. The game looks up shield and weapon_1 to weapon_4, and a ship piece's _dm<state>."
         };
-        let r = styled::row("Slot", tip);
+        let r = styled::row("Name", tip);
         let space = gui::item_spacing().x;
         let note = if said.is_some() { gui::text_line_height() + space } else { 0.0 };
         gui::set_next_item_width(r.width - gui::button_width("...") - space - note);

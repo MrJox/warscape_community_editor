@@ -33,8 +33,8 @@ characters), the animals and mounts in the scope *Fauna*; men stand as far apart
 howdah stand on it. Animals whose models name no skeleton (wargs) take that of the mounts that wear them, and the copies of ships and
 the campaign map's are in *Ships*. The LODs window follows the selection; the card window can shuffle the man; the timeline is heard
 until it is turned off. Last, a pass over how it is to use: only the selected part and the camera on it by a key or a menu, what is
-played picked on the timeline, the unit's name above the tree, the definitions opened last on the start screen, and the Wardrobe in the
-Inspector's place for a slot. With it the tool went into the `release` set.
+played picked on the timeline, the unit's name above the tree, the definitions opened last on the start screen, and in the Inspector a
+slot's settings with the tints and decals of what is worn there. With it the tool went into the `release` set.
 
 ## What it builds on
 

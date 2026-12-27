@@ -253,9 +253,7 @@ tool's mode, brush settings, flip panel, what it places; the Weather tool's envi
 in its dock, its tab is selected (`Editor::raise_inspector`, `gui::select_dock_tab`), without taking the keyboard's focus. Not while
 the focus is in another tab of that same dock (`gui::shares_dock_with_focus`): a click in a Structure or Scene panel docked with the
 Inspector leaves that panel in front. Only on a change: a tab picked over it stays in front while nothing it shows changes; a tool
-switch only takes the new tool's as the start. While the Inspector has nothing to show for what is selected (`Tool::needs_inspector`: a
-slot of the Unit tool), it leaves its place to the panel beside it, and comes back without taking the focus; not where it is alone in
-its dock.
+switch only takes the new tool's as the start.
 
 A plain interactive start opens the tool the last interactive session was in (`last_tool` in the settings, kept on every switch,
 `Editor::restore_last_tool`). `--tool <id>` starts in that tool instead and leaves `last_tool` alone, and so does any scripted run

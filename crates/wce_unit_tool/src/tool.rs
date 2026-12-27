@@ -77,6 +77,8 @@ mod wardrobe_panel;
 mod wear;
 #[path = "weather.rs"]
 mod weather;
+#[path = "worn.rs"]
+mod worn;
 
 use crate::db::{LooksTables, TABLES, project_path};
 use crate::document::{Source, Stage, Structural, VmdDocument, stage_ground};
@@ -280,8 +282,8 @@ struct Crumb {
 
 /// Where to from the open definition.
 enum Way<'a> {
-    /// Into one it references.
-    In(&'a str),
+    /// Into one it references, with a node of it selected.
+    In(&'a str, Option<NodePath>),
 
     /// Back to one it was reached through: its place in the trail.
     Back(usize),
@@ -349,6 +351,10 @@ pub struct UnitTool {
     clock: Option<f64>,
 
     pins: Pins,
+
+    /// The meshes of the open definition's nodes that the first soldier (or the ship) wears, and the other files they are in.
+    worn_parts: Vec<worn::WornPart>,
+    worn_files: HashMap<String, Option<Arc<VariantMeshFile>>>,
 
     /// Pin the slots above the selected node to it.
     show_selection: bool,
@@ -526,6 +532,8 @@ impl Default for UnitTool {
             time: 0.0,
             clock: None,
             pins: Pins::default(),
+            worn_parts: vec![],
+            worn_files: HashMap::new(),
             show_selection: true,
             isolate: false,
             framing: 0,
@@ -1273,16 +1281,7 @@ impl UnitTool {
         }
 
         let pins = self.effective_pins();
-        let key = hash_of(&(
-            version,
-            self.doc,
-            format!("{:?}", pins.slots.iter().collect::<BTreeMap<_, _>>()),
-            format!("{:?}{:?}", pins.tints.iter().collect::<BTreeMap<_, _>>(), pins.decals.iter().collect::<BTreeMap<_, _>>()),
-            format!("{:?}", pins.tries.iter().map(|(p, a)| (p, tried_file(a))).collect::<BTreeMap<_, _>>()),
-            &self.selected,
-            self.isolate,
-            &self.models_for,
-        ));
+        let key = hash_of(&(version, self.doc, pins_key(&pins), &self.selected, self.isolate, &self.models_for));
         if self.parts_key == Some(key) || self.models.is_empty() {
             return;
         }
@@ -1300,6 +1299,7 @@ impl UnitTool {
         let from_tree = parse(&from);
         let focus = Pins { focus: Some(path.clone()), show_focus: true, ..pins.clone() };
         self.missing.clear();
+        let mut first = None;
         let mut how = "";
         for (k, model) in self.models.iter_mut().enumerate() {
             let seed = self.seed.wrapping_add(k as u64);
@@ -1350,11 +1350,16 @@ impl UnitTool {
             }
 
             self.missing.extend(parts.missing.iter().cloned());
+            first.get_or_insert_with(|| parts.clone());
             self.dressed_mount = on_mount && model.mount.is_some();
             match (&mut model.mount, on_mount) {
                 (Some(m), true) => m.set_parts(parts),
                 _ => model.man.set_parts(parts),
             }
+        }
+
+        if let Some(parts) = first {
+            self.keep_worn(&parts);
         }
 
         how.clone_into(&mut self.worn_how);
@@ -1648,7 +1653,7 @@ impl UnitTool {
                     }
                 }
 
-                Action::Enter(path) => self.enter(e, &Way::In(&path)),
+                Action::Enter(path) => self.enter(e, &Way::In(&path, None)),
                 Action::Back(k) => self.enter(e, &Way::Back(k)),
                 Action::Forward => self.enter(e, &Way::Forward),
 
@@ -1968,15 +1973,15 @@ fn leads(read: &dyn Fn(&str) -> Option<Vec<u8>>, from: Vec<String>, to: &str) ->
 /// `None`: there is nothing that way.
 fn step(trail: &mut Vec<Crumb>, ahead: &mut Vec<Crumb>, here: Option<Crumb>, way: &Way) -> Option<Crumb> {
     match way {
-        Way::In(path) if here.as_ref().is_some_and(|h| h.path == *path) => None,
-        Way::In(path) => {
+        Way::In(path, _) if here.as_ref().is_some_and(|h| h.path == *path) => None,
+        Way::In(path, node) => {
             ahead.clear();
             match here {
                 Some(here) => trail.push(here),
                 None => trail.clear(),
             }
 
-            Some(Crumb { path: (*path).to_owned(), selected: None })
+            Some(Crumb { path: (*path).to_owned(), selected: node.clone() })
         }
 
         Way::Back(k) => {
@@ -1995,6 +2000,19 @@ fn step(trail: &mut Vec<Crumb>, ahead: &mut Vec<Crumb>, here: Option<Crumb>, way
             Some(to)
         }
     }
+}
+
+/// The pins as text, the same for the same ones.
+fn pins_key(pins: &Pins) -> String {
+    format!(
+        "{:?}{:?}{:?}{:?}{:?}{:?}",
+        pins.slots.iter().collect::<BTreeMap<_, _>>(),
+        pins.tints.iter().collect::<BTreeMap<_, _>>(),
+        pins.decals.iter().collect::<BTreeMap<_, _>>(),
+        pins.tints_in.iter().collect::<BTreeMap<_, _>>(),
+        pins.decals_in.iter().collect::<BTreeMap<_, _>>(),
+        pins.tries.iter().map(|(p, a)| (p, tried_file(a))).collect::<BTreeMap<_, _>>()
+    )
 }
 
 /// The file a tried part is: its model, or the definition it references.
@@ -2132,13 +2150,6 @@ impl Tool for UnitTool {
 
     fn focus(&mut self, _: &mut Editor) {
         self.frame_selected();
-    }
-
-    /// A slot's settings are under the tree and its parts in the Wardrobe.
-    fn needs_inspector(&self, e: &mut Editor) -> bool {
-        let slot = self.selected.as_ref().filter(|p| p.len() % 2 == 1);
-        let Some((path, d)) = slot.zip(document(e)) else { return true };
-        d.tree().node(path).is_none_or(|n| inspector::slot_has_more(d, n.element()))
     }
 
     fn shortcuts(&self) -> &'static [wce_editor::shortcuts::Action] {
@@ -2325,24 +2336,27 @@ impl Tool for UnitTool {
         };
 
         let Some(d) = document(e) else { return false };
-        let node = d.tree().node(&path).map(|n| match n {
+        let tree = d.tree();
+        let node = tree.node(&path).map(|n| match n {
             Node::Mesh(_) => 0,
             Node::Slot(_) => 1,
             Node::Reference { .. } => 2,
         });
-        match node {
-            Some(0) => {
-                self.inspect_mesh(e, &path);
-            }
+        if node.is_some() {
+            self.slot_settings(e, &tree);
+        }
 
-            Some(1) => Self::inspect_slot(e, &path),
-            Some(2) => {
-                if let Some(file) = self.inspect_reference(e, &path) {
-                    self.enter(e, &Way::In(&file));
-                }
+        let open = match node {
+            Some(0) => self.inspect_mesh(e, &path),
+            Some(1) => self.inspect_slot(e, &path),
+            Some(2) => self.inspect_reference(e, &path),
+            _ => {
+                self.selected = None;
+                None
             }
-
-            _ => self.selected = None,
+        };
+        if let Some((file, node)) = open {
+            self.enter(e, &Way::In(&file, node));
         }
 
         true
@@ -3065,14 +3079,14 @@ mod tests {
         };
         let of =
             |to: Option<(&str, bool)>, trail: &str, ahead: &str| (to.map(|(p, s)| (p.to_owned(), s)), trail.to_owned(), ahead.to_owned());
-        assert_eq!(go("a", Way::In("a")), of(None, "", ""));
-        assert_eq!(go("a", Way::In("bb")), of(Some(("bb", false)), "a", ""));
-        assert_eq!(go("bb", Way::In("ccc")), of(Some(("ccc", false)), "a bb", ""));
+        assert_eq!(go("a", Way::In("a", None)), of(None, "", ""));
+        assert_eq!(go("a", Way::In("bb", None)), of(Some(("bb", false)), "a", ""));
+        assert_eq!(go("bb", Way::In("ccc", None)), of(Some(("ccc", false)), "a bb", ""));
         assert_eq!(go("ccc", Way::Back(0)), of(Some(("a", true)), "", "bb ccc"));
         assert_eq!(go("a", Way::Forward), of(Some(("bb", true)), "a", "ccc"));
         assert_eq!(go("bb", Way::Back(0)), of(Some(("a", true)), "", "bb ccc"));
         assert_eq!(go("a", Way::Back(0)), of(None, "", "bb ccc"));
-        assert_eq!(go("a", Way::In("d")), of(Some(("d", false)), "a", ""));
+        assert_eq!(go("a", Way::In("d", None)), of(Some(("d", false)), "a", ""));
         assert_eq!(go("d", Way::Forward), of(None, "a", ""));
     }
 }

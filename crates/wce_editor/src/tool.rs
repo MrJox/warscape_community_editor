@@ -228,12 +228,6 @@ pub trait Tool: Any {
         let _ = editor;
     }
 
-    /// Whether the Inspector has something to show; where it doesn't, a panel docked by it gets its place.
-    fn needs_inspector(&self, editor: &mut Editor) -> bool {
-        let _ = editor;
-        true
-    }
-
     /// Whether the move gizmo's centre is a handle of the tool's: a drag there moves the selection over the surface under the cursor
     /// (`begin_centre_drag`). The viewport draws the handle only then.
     fn can_centre_drag(&self, editor: &Editor) -> bool {

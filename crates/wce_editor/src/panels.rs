@@ -989,8 +989,7 @@ impl Default for PanelState {
 // ---- inspector
 
 pub fn inspector(e: &mut Editor) {
-    // It comes back while a tree is walked with the arrow keys: the focus stays there.
-    if !gui::begin("Inspector", Some(&mut e.panels.inspector), gui::WINDOW_NO_FOCUS_ON_APPEARING) {
+    if !gui::begin("Inspector", Some(&mut e.panels.inspector), 0) {
         gui::end();
         return;
     }

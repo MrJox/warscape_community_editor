@@ -437,14 +437,13 @@ impl UnitTool {
         }
 
         // ---- the tree
-        let footer = gui::frame_height_with_spacing() + self.slot_bar_height(&tree);
+        let footer = gui::frame_height_with_spacing();
         if gui::begin_child("##structure_tree", v2(0.0, -footer), gui::CHILD_BORDERS, 0) {
             self.draw_rows(&rows, &problems, &below, scroll_to.as_ref(), &mut actions);
             self.keys(&rows, &tree, &mut actions);
         }
 
         gui::end_child();
-        self.draw_slot_bar(e, &tree);
 
         // ---- the counts
         let count = |k: &[Kind]| rows.iter().filter(|r| k.contains(&r.kind)).count();

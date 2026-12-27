@@ -338,6 +338,7 @@ impl UnitTool {
                     attach: Attach::None,
                     weapons: 0,
                     node: None,
+                    origin: Default::default(),
                 }],
                 Thing::Definition(p) => {
                     let vfs = e.vfs().cloned()?;

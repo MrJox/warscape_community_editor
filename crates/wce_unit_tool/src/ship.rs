@@ -232,7 +232,7 @@ impl UnitTool {
         let key = hash_of(&(
             version,
             id,
-            format!("{:?}", pins.slots.iter().collect::<std::collections::BTreeMap<_, _>>()),
+            super::pins_key(&pins),
             &self.selected.as_ref().filter(|_| self.isolate),
             &self.ship.unit,
             &self.faction,
@@ -241,7 +241,7 @@ impl UnitTool {
         if self.ship.key != Some(key) {
             let read = |p: &str| if p == path { Some(edited.clone()) } else { vfs.read(p).ok() };
             // A ship's part on the ship that references it, pinned where it does; else the file itself.
-            let host = self.ship.host.as_deref().and_then(|h| Some((h, VariantMeshFile::parse(vfs.read(h).ok()?).ok()?)));
+            let host = self.ship.host.clone().and_then(|h| VariantMeshFile::parse(vfs.read(&h).ok()?).ok().map(|f| (h, f)));
             let mut parts = match &host {
                 Some((_, ship)) => {
                     let focus = Pins { focus: Some(path.clone()), show_focus: true, ..pins.clone() };
@@ -256,8 +256,9 @@ impl UnitTool {
                 parts.parts.retain(|p| p.node.as_ref().is_some_and(|n| n.starts_with(sel)));
             }
 
+            self.keep_worn(&parts);
             self.missing.clone_from(&parts.missing);
-            let shown = host.as_ref().map_or(self.preview_path.as_str(), |(h, _)| h);
+            let shown = host.as_ref().map_or(self.preview_path.as_str(), |(h, _)| h.as_str());
             let name = shown.rsplit('/').next().unwrap_or_default().trim_end_matches(".variantmeshdefinition").to_owned();
             let model = ShipModel::with_parts(&read, &catalog, self.ship.unit.as_deref(), &self.faction, &name, parts, self.seed);
             let hosted = host.is_some();

@@ -76,17 +76,22 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   *Generate LODs...*: [lods.md](lods.md)), rename in place for a slot (F2, double-click; a new slot starts in it), the arrow keys,
   Delete, Ctrl+D, and drag and drop: a node among its siblings (one undo entry), a definition from Units onto a slot (a reference to
   it). The counts and the problems are at the bottom.
-- **A slot's settings** (`slot_bar.rs`; under the tree, for the selected slot or the one the selected node is in): its name; what its part
-  *hangs from*, a list that is searched or typed into: the body, the weapon bones that the animations move, the points of the model above
-  the slot (a name that none of them has can be used, with a warning beside it); how often it is *filled*, in percent (`probability`; no
-  attribute is always). A ship's slot, and one that names several points, ticks them in the list, and *Another part on each point*
-  (`use_different_attach_point_parts`) picks one of the slot's parts for each point in place of the same for all.
-- **Inspector** (`inspector.rs`): a mesh's model, tints, meta data, decals, imposter and colour mask; a group's or the root's model and meta
-  data; a reference's file; attributes the panel doesn't know as text. **Tints** are swatches: a click has the soldiers wear one and edits
-  it below (colour, *Varies by*: `random_range`, percent of its brightness either way, with the darkest and lightest shown), *Any* lets
-  the seed pick again; + adds one like the last or the chosen, and copy and paste take all of them to another mesh. **Meta data** is a
-  word for the game; its files have only `female`, on groups of women's parts. For a slot it has nothing to show, unless the slot has
-  attributes the tool doesn't know: it then leaves its place to the Wardrobe (`Tool::needs_inspector`).
+- **A slot's settings** (`slot_bar.rs`; at the top of the Inspector, for the selected slot or the one the selected node is in): its
+  name; what its part *hangs from*, a list that is searched or typed into: the body, the weapon bones that the animations move, the
+  points of the model above the slot (a name that none of them has can be used, with a warning beside it); how often it is *filled*, in
+  percent (`probability`; no attribute is always). A ship's slot, and one that names several points, ticks them in the list, and
+  *Another part on each point* (`use_different_attach_point_parts`) picks one of the slot's parts for each point in place of the same
+  for all.
+- **Inspector** (`inspector.rs`), below the slot's settings: a mesh's model, tints, decals, colour mask, imposter and meta data; a
+  group's or the root's model and meta data; a reference's file; attributes the panel doesn't know as text. **Tints** are swatches: a
+  click has the soldiers wear one and edits it below (colour, *Varies by*: `random_range`, percent of its brightness either way, with
+  the darkest and lightest shown), *Any* lets the seed pick again; + adds one like the last or the chosen, and copy and paste take all
+  of them to another mesh. **Meta data** is a word for the game; its files have only `female`, on groups of women's parts.
+- **Tints and decals of what is worn** (`worn.rs`): for a slot, a group or a reference the Inspector has those of the meshes that the
+  first soldier (or the ship) wears there, up to six; with more, a part below is to be picked. Those of the open file are edited there.
+  Most parts are in files of their own: a click tries a tint or a decal on (`Pins::tints_in`, `decals_in`, by the file and the mesh's
+  place in it, `AssembledPart::origin`) and changes no file; *Edit in <file>* opens that file at the mesh, on the same unit, and
+  everything that wears it changes with it.
 - **The viewport**: a click selects the part under the cursor (a ray against the soldiers' parts as posed that frame, on the CPU:
   `wce_render::skinned_geometry`); the selected node's parts are outlined as a selected building is (a `selection_mask` overlay of
   their triangles, made again each frame). A part from another file selects its reference. A right click on a part has *Show only

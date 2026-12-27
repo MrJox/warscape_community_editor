@@ -135,9 +135,6 @@ pub struct Editor {
     /// A window to bring to the front on the next frame (`window_focus`, for scripts).
     pub pending_focus: Option<String>,
 
-    /// The Inspector has nothing to show and leaves its place to the panel docked by it (`Tool::needs_inspector`).
-    inspector_away: bool,
-
     /// What the Inspector showed last frame (the active tool's index and its key, see `raise_inspector`).
     inspector_shown: Option<(usize, u64)>,
     pub clock: Clock,
@@ -311,7 +308,6 @@ impl Editor {
             script_lines: vec![],
             viewport: Viewport::default(),
             pending_focus: None,
-            inspector_away: false,
             inspector_shown: None,
             clock: Clock::live(),
             tools: vec![],
@@ -2442,10 +2438,7 @@ impl Editor {
             crate::viewport::draw(self, textures);
         }
 
-        // One among the tabs of a dock stays: it would come back in front of the tab in use.
-        let needed = self.with_active_tool(|t, e| t.needs_inspector(e)).unwrap_or(true);
-        self.inspector_away = !needed && (self.inspector_away || gui::alone_in_dock("Inspector"));
-        if self.panels.inspector && !self.inspector_away {
+        if self.panels.inspector {
             wce_prof!("panel.inspector");
             crate::panels::inspector(self);
         }
