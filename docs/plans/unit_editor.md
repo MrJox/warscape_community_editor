@@ -18,18 +18,18 @@ found in `empire.retail.dll` (`ImposterSceneNode`, `render_imposters`).
 where the game has none, and *Use for...* on the game's clips too. Not tried in a battle yet.
 
 2026-12-27, branch `feature/unit-panel`: one **Units** panel in place of Units and Unit files (scopes, model pictures, unit cards, a
-list; `library.rs`, `figures.rs`, `panel.rs`), File > New definition, the viewport's chips moved to the top right, and the Preview panel
-folded into a chip there ("The unit's looks (DB)" went to the Inspector). Later, perhaps: an overview of the `.meta` files the project
-changed. Rome 2's and Thrones' unit cards are not checked: their packs aren't on this machine. The near plane
-comes close to the men, so that nothing is cut in a close-up. Then: the Preview chip without unit and faction, with the field of view and
-the mount; and the window for unit cards and campaign portraits (`card.rs`), done and compared with the game's pictures, not seen in the
+list; `library.rs`, `figures.rs`, `panel.rs`), File > New definition, the viewport's chips moved to the top right, and the Preview
+panel folded into a chip there ("The unit's looks (DB)" went to the Inspector, then out). Later, perhaps: an overview of the `.meta`
+files the project changed. Rome 2's and Thrones' unit cards are not checked: their packs aren't on this machine. The near plane comes
+close to the men, so that nothing is cut in a close-up. Then: the Preview chip without unit and faction, with the field of view and the
+mount; and the window for unit cards and campaign portraits (`card.rs`), done and compared with the game's pictures, not seen in the
 game yet. Left there: naming a new character's portrait in `portrait_settings.bin` (there is a reader only).
 
 Then, on the same branch, done and seen in the editor: the *Colours* chip (units of any faction had fallen to white without a faction),
 animation, LOD, sun and ground in *Preview*, the camera's views, the Wardrobe as a panel, a slot's settings under the tree, tints as
 swatches, meta data edited, a definition opened from within another and back, and ships afloat on the sea, with their sails, ropes and
-oars in motion. What no unit wears (animals, horses, characters) stands on its own skeleton; men stand as far apart as `unit_spacings`
-has them.
+oars in motion. What no unit wears (animals, horses, characters) stands on its own skeleton, the animals and mounts in the scope
+*Fauna*; men stand as far apart as `unit_spacings` has them; the men on a Mûmakil's howdah stand on it.
 
 ## What it builds on
 
@@ -113,10 +113,9 @@ has them.
 - **Storage:** the edited rows as rpfm DB files in the project, `<projects>/loose/db/<table>_tables/!wce_unit_tool`, encoded by rpfm. The
   loose folder is mounted first, so the catalog and the preview see them, and they ship as they are. The `!` sorts the file before the
   game's: the catalog keeps a key's first row, and so does the game by modders' practice (**ASSUMPTION**, not checked in the game yet).
-- **Editing:** the "Looks of <the unit>" section (the Inspector's; the Preview panel's until 2026-12-27): the previewed unit's row for its faction (the VMD it wears, Wear the
-  open file, Its own copy..., height scale and variation), its own colours, Revert. Built differently from the first draft: the edits are
-  saved at once and are not in the undo history (Revert takes the project's rows of the unit away), and a faction without a row of its
-  own edits the row it falls back to (no new rows per faction yet).
+- **Editing:** the unit's own colours (the *Colours* chip) and its card's name (the card window), saved at once and not in the undo
+  history. The section that also edited which VMD a unit wears and its height ("Looks of <the unit>") was taken out on 2026-12-27, as
+  of little use; the script command `unit_db` still sets them.
 - **Export > To mod pack:** the project's VMDs and textures the tool wrote, and the DB files, through `write_pack_as` (merged into an
   existing pack as the UI tool does). A Launch in game for a unit (a custom battle with this unit on one side) is a later step:
   `battle_xml` already takes units.

@@ -8,14 +8,14 @@
 use std::any::Any;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
 
 use rpfm_lib::schema::Schema;
 use serde::{Deserialize, Serialize};
 use wce_editor::editor::Editor;
 use wce_editor::gui::{self, v2};
-use wce_editor::pickers::{pick_button, search_combo};
+use wce_editor::pickers::search_combo;
 use wce_editor::tool::{DropPlace, FileMenu, ImportedAsset, ProjectUses, Tool, UseAt};
 use wce_editor::{icons, theme};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
@@ -27,7 +27,7 @@ use wce_foundation::log;
 use wce_foundation::math::{Float3, Float4x4, translation};
 use wce_foundation::settings::rpfm_schema_path;
 use wce_render::skinned_geometry::{PartGeometry, ray_triangle};
-use wce_render::unit_animation::UnitModel;
+use wce_render::unit_animation::{UnitModel, is_animal};
 use wce_render::unit_animation_check::unit_problems;
 use wce_render::unit_assembly::{Pins, SlotPin, assemble_with};
 use wce_render::unit_catalog::{UnitCatalog, variant_path};
@@ -78,7 +78,7 @@ mod wear;
 #[path = "weather.rs"]
 mod weather;
 
-use crate::db::{LooksTables, Row, TABLES, project_path};
+use crate::db::{LooksTables, TABLES, project_path};
 use crate::document::{Source, Stage, Structural, VmdDocument, stage_ground};
 use crate::library::{self, DEFINITIONS, Library, Links, Named, Scope};
 use crate::problems::{Problem, check};
@@ -309,9 +309,6 @@ pub struct UnitTool {
 
     /// The DB rows of the unit's looks (read when the section opens), and the height being dragged.
     looks: Option<LooksTables>,
-    looks_error: String,
-    height_draft: Option<[f32; 2]>,
-    copy_name: String,
     catalog_failed: bool,
     status: String,
 
@@ -456,6 +453,9 @@ pub struct UnitTool {
     names: Arc<Names>,
     library: Option<Arc<Library>>,
     library_rx: Option<Receiver<Library>>,
+
+    /// The skeletons of the models read for the lists, so that a file saved doesn't read them all again.
+    model_skeletons: Arc<Mutex<HashMap<String, Option<String>>>>,
     library_for: Option<(usize, u64)>,
     panel: panel::Panel,
     cards: Option<wce_editor::unit_cards::Cards>,
@@ -486,9 +486,6 @@ impl Default for UnitTool {
             catalog_rx: None,
             schema: None,
             looks: None,
-            looks_error: String::new(),
-            height_draft: None,
-            copy_name: String::new(),
             catalog_failed: false,
             status: String::new(),
             doc: 0,
@@ -566,6 +563,7 @@ impl Default for UnitTool {
             names: Arc::default(),
             library: None,
             library_rx: None,
+            model_skeletons: Arc::default(),
             library_for: None,
             panel: panel::Panel::default(),
             cards: None,
@@ -602,12 +600,6 @@ fn rgb_to_hex(rgb: [f32; 3]) -> String {
 /// The `unit_variants_colours` row of a unit's soldiers for a faction.
 fn colours_key<'a>(unit_variant: &'a str, faction: &'a str) -> [(&'static str, &'a str); 3] {
     [("unit_variant", unit_variant), ("faction", faction), ("soldier_type", "soldier")]
-}
-
-/// A table's number, plainly.
-fn number_text(v: f32) -> String {
-    let s = format!("{v:.4}");
-    s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 fn file_name(path: &str) -> &str {
@@ -706,17 +698,37 @@ impl UnitTool {
         }
 
         self.library_for = Some(of);
-        let (links, names, loose) = (links.clone(), self.names.clone(), e.loose_dir());
+        let Some(vfs) = e.vfs().cloned() else { return };
+        let (links, names, loose, skeletons) = (links.clone(), self.names.clone(), e.loose_dir(), self.model_skeletons.clone());
         let (tx, rx) = channel();
         self.library_rx = Some(rx);
         std::thread::spawn(move || {
-            let _ = tx.send(Library::new(&catalog, links, &names.units, library::project_files(&loose)));
+            let read = |p: &str| vfs.read(p).ok();
+            let animal = |skeleton: &str| is_animal(&read, &catalog, skeleton);
+            let skeleton = |model: &str| {
+                if let Some(known) = skeletons.lock().ok().and_then(|s| s.get(model).cloned()) {
+                    return known;
+                }
+
+                let found = read(model).and_then(|b| wce_formats::rigid_model::skeleton_name(&b));
+                if let Ok(mut s) = skeletons.lock() {
+                    s.insert(model.to_owned(), found.clone());
+                }
+
+                found
+            };
+            let project = library::project_files(&loose);
+            let _ = tx.send(Library::new(&catalog, links, &names.units, project, &animal, &skeleton));
         });
     }
 
     /// Definitions or models written or deleted: what they name now, and whose they are.
     pub(super) fn relink(&mut self, e: &Editor, paths: &[&String]) {
         let (Some(vfs), Some(links)) = (e.vfs(), &mut self.links) else { return };
+        if let Ok(mut s) = self.model_skeletons.lock() {
+            s.retain(|model, _| !paths.contains(&model));
+        }
+
         for path in paths.iter().filter(|p| p.ends_with(library::ENDING)) {
             match vfs.read(path) {
                 Ok(bytes) => _ = links.insert((*path).clone(), VariantMeshFile::parse(bytes).map(|f| Named::of(&f)).unwrap_or_default()),
@@ -1677,195 +1689,6 @@ impl UnitTool {
         }
     }
 
-    /// The DB rows of the previewed unit for its faction: which definition it wears, its height.
-    fn draw_looks(&mut self, e: &mut Editor) {
-        // What no unit wears has no rows of its own.
-        if self.models.first().is_some_and(|m| m.alone) {
-            return;
-        }
-
-        if self.ship.on || !gui::collapsing_header(&format!("Looks of {}###unit_looks", self.unit_name(&self.unit)), 0) {
-            return;
-        }
-
-        if self.looks.is_none() && self.looks_error.is_empty() {
-            if self.schema.is_none() {
-                gui::text_colored(theme::dim(), "reading the unit tables...");
-                return;
-            }
-
-            if let Err(error) = self.ensure_looks(e) {
-                self.looks_error = error;
-            }
-        }
-
-        if !self.looks_error.is_empty() {
-            gui::text_wrapped(&self.looks_error);
-            return;
-        }
-
-        let Some(c) = self.catalog.clone() else { return };
-        let Some(entry) = c.entry(&self.unit, &self.faction).cloned() else {
-            gui::text_colored(theme::dim(), "The unit has no unit_variants row.");
-            return;
-        };
-
-        let definitions: Vec<String> = self
-            .listings(e)
-            .definitions
-            .iter()
-            .filter_map(|p| p.strip_prefix(DEFINITIONS)?.strip_suffix(".variantmeshdefinition").map(str::to_owned))
-            .collect();
-        let faction = self.faction.clone();
-        let this_row = [("unit", entry.unit.as_str()), ("faction", entry.faction.as_str())];
-        let key = colours_key(&entry.name, &faction);
-        let (row, changed, project_rows) = {
-            let Some(looks) = &self.looks else { return };
-            let uv = looks.table("unit_variants");
-            let colours = looks.table("unit_variants_colours");
-            let project_rows = usize::from(uv.changed(&this_row)) + usize::from(colours.changed(&key));
-            (uv.row(&this_row), uv.changed(&this_row), project_rows)
-        };
-
-        let Some(row) = row else {
-            gui::text_colored(theme::dim(), &format!("No unit_variants row named '{}'.", entry.name));
-            return;
-        };
-
-        gui::text_wrapped(&format!(
-            "unit_variants row '{}' ({}){}",
-            entry.name,
-            if entry.faction.is_empty() { "any faction".to_owned() } else { entry.faction.clone() },
-            if changed { ": the project's" } else { "" }
-        ));
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Edits are saved at once into the project's own table files (db/<table>_tables/!wce_unit_tool in its loose folder): \
-                 the editor reads them before the game's, File > Export > To mod pack ships them. Not undoable: Revert takes the \
-                 project's rows of this unit away.",
-            );
-        }
-
-        let mut edits: Vec<(&str, String)> = vec![];
-
-        // The definition.
-        let variant = row.get("variant").cloned().unwrap_or_default();
-        gui::text_colored(theme::dim(), "definition (variant)");
-        gui::text(&variant);
-        gui::same_line();
-        let filter = self.combo_filters.entry("variant#pick".to_owned()).or_default();
-        if let Some(v) = pick_button("variant", "Another definition for the unit.", filter, &variant, &definitions) {
-            edits.push(("variant", v));
-        }
-
-        let open = document(e).map(|d| d.source().vfs_path.clone()).unwrap_or_default();
-        let open_name = open.strip_prefix(DEFINITIONS).and_then(|p| p.strip_suffix(".variantmeshdefinition")).map(str::to_owned);
-        gui::begin_disabled(open_name.as_ref().is_none_or(|n| *n == variant));
-        if gui::small_button("Wear the open file")
-            && let Some(n) = &open_name
-        {
-            edits.push(("variant", n.clone()));
-        }
-
-        gui::end_disabled();
-        if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip("The unit wears the definition open in the tool (one of variantmeshes/variantmeshdefinitions).");
-        }
-
-        gui::same_line();
-        if gui::small_button("Its own copy...") {
-            self.copy_name = format!("{variant}_{}", entry.unit.to_lowercase());
-            gui::open_popup("##own_copy");
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "A copy of the unit's definition under a new name, worn by this unit only: what to edit without changing the others that wear it.",
-            );
-        }
-
-        if gui::begin_popup("##own_copy") {
-            gui::text("The copy's name:");
-            gui::set_next_item_width(360.0);
-            gui::input_text("##copy_name", None, &mut self.copy_name, 128, 0);
-            let name = self.copy_name.trim().to_lowercase();
-            let exists = definitions.contains(&name);
-            if exists {
-                gui::text_colored(theme::warning(), "A definition of that name exists.");
-            }
-
-            gui::begin_disabled(name.is_empty() || exists);
-            if gui::button("Copy and wear it") {
-                gui::close_current_popup();
-                let source = variant_path(&variant);
-                let bytes = e.vfs().and_then(|v| v.read(&source).ok());
-                let to = format!("{DEFINITIONS}{name}.variantmeshdefinition");
-                match bytes.map(|b| wce_foundation::files::write_replacing(e.loose_dir().join(&to), b)) {
-                    Some(Ok(())) => {
-                        e.loose_changed(&to);
-                        self.listings = None;
-                        edits.push(("variant", name.clone()));
-                        self.pending_preview = Some((to.clone(), self.unit.clone(), self.faction.clone()));
-                        if let Err(error) = e.open_path_from(self, &to, true, true) {
-                            e.status(&error, true);
-                        }
-                    }
-
-                    Some(Err(error)) => e.status(&format!("{to}: {error}"), true),
-                    None => e.status(&format!("{source} isn't in the packs"), true),
-                }
-            }
-
-            gui::end_disabled();
-            gui::end_popup();
-        }
-
-        // The height.
-        let number = |r: &Row, c: &str| r.get(c).and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0);
-        let mut height = self.height_draft.unwrap_or([number(&row, "height_scale"), number(&row, "height_variation")]);
-        gui::set_next_item_width(-130.0);
-        if gui::drag_float("height_scale", &mut height[0], 0.005, 0.1, 5.0, "%.3f") {
-            self.height_draft = Some(height);
-        }
-
-        if gui::is_item_deactivated_after_edit() {
-            edits.push(("height_scale", number_text(height[0])));
-            self.height_draft = None;
-        }
-
-        gui::set_next_item_width(-130.0);
-        if gui::drag_float("height_variation", &mut height[1], 0.001, 0.0, 1.0, "%.3f") {
-            self.height_draft = Some(height);
-        }
-
-        if gui::is_item_deactivated_after_edit() {
-            edits.push(("height_variation", number_text(height[1])));
-            self.height_draft = None;
-        }
-
-        // Revert.
-        let mut revert = false;
-        if project_rows > 0 {
-            revert = gui::small_button(&format!("Revert ({project_rows} rows of the project)"));
-        }
-
-        // Applied after the reads above.
-        let mut todo = vec![];
-        if !edits.is_empty() {
-            todo.push(LooksEdit::Set(edits));
-        }
-
-        if revert {
-            todo.push(LooksEdit::Revert);
-        }
-
-        if !todo.is_empty()
-            && let Err(error) = self.edit_looks(e, todo)
-        {
-            e.status(&error, true);
-        }
-    }
-
     /// Reads the looks' tables if they aren't.
     fn ensure_looks(&mut self, e: &Editor) -> Result<(), String> {
         if self.looks.is_some() {
@@ -2418,7 +2241,6 @@ impl Tool for UnitTool {
         let Some(path) = self.selected.clone() else {
             if document(e).is_some() {
                 gui::text_colored(theme::dim(), "Select a node in the Structure panel.");
-                self.draw_looks(e);
                 return true;
             }
 
@@ -2434,9 +2256,6 @@ impl Tool for UnitTool {
         match node {
             Some(0) => {
                 self.inspect_mesh(e, &path);
-                if path.is_empty() {
-                    self.draw_looks(e);
-                }
             }
 
             Some(1) => Self::inspect_slot(e, &path),

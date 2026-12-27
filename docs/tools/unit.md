@@ -8,11 +8,13 @@ Save writes `loose/<its path in the packs>`. A
 file that isn't XML (TDD has 11) opens as the game most likely reads it, with a warning, and Save writes that repaired text.
 
 - **Units** (`panel.rs`; its lists are made by `library.rs` from the unit tables and from what every definition names, on a thread):
-  everything there is to open, in five scopes:
+  everything there is to open, in six scopes:
   - *Units*: a unit once for each definition it wears, by its name on the screen. One whose definition no pack has is marked.
   - *Parts*: what other definitions are put together from.
-  - *Characters*: personalities, uniforms, mounts, and the definitions in `variantmeshdefinitions/` that nothing names (scripts and the
-    game's code may).
+  - *Characters*: personalities, uniforms, and the definitions in `variantmeshdefinitions/` that nothing names (scripts and the game's
+    code may). The trolls, ents and Sauron, which TDD rides as mounts, are here too.
+  - *Fauna*: the mounts, and what nothing names that is made for an animal's skeleton: one named `fauna_...`, with a tail, or without
+    hands (`wce_render::unit_animation::is_animal`).
   - *Ships*: what the ships' rows name with their parts, and the files of the ships' folder.
   - *All*: every definition file.
 
@@ -128,9 +130,6 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   each with the slots it is wrong for: tables, fragments, skeletons, clips and metadata missing or unreadable, hand poses the table
   hasn't, a clip made for a skeleton that isn't there, the files of props and splices. The preview passes over these, so a weapon held
   wrong is looked for here first. The example `unit_animation_problems` (`wce_render`) reports them for every unit's table.
-- **Looks of <the unit>** (in the Inspector, with the root or nothing selected; closed until it is opened): the previewed unit's `unit_variants` row for its faction (the definition it wears, *Wear
-  the open file*, *Its own copy...* of its definition under a new name, its height scale and variation), and Revert. Saved at once (not undoable) as the project's own table files,
-  `loose/db/<table>_tables/!wce_unit_tool`; they sort before the game's, so they are read first.
 - **The viewport's chips** (`view.rs`; at the top right, left of snapping and the camera, as the Tile tool's). None of them changes a
   file of the game's; what isn't as the game would show it is said under them:
   - *Preview*: what the men play (a button with a searchable list of the unit's actions and of every clip in `animations/` made for

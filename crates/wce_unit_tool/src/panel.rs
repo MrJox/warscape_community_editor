@@ -133,9 +133,17 @@ impl UnitTool {
 
         let labels = Scope::EVERY.map(Scope::label);
         let tips = Scope::EVERY.map(Scope::tip);
-        let current = Scope::EVERY.iter().position(|s| *s == self.settings.units_scope);
-        if let Some(k) = styled::segmented_tips("units_scope", &labels, &tips, current, gui::content_region_avail().x) {
-            self.show_units(e, Scope::EVERY[k], self.settings.units_look);
+        let width = gui::content_region_avail().x;
+        let widest = labels.iter().map(|l| gui::calc_text_width(l)).fold(0.0, f32::max) + 12.0;
+        // In two rows where the names don't fit in one.
+        let across = if widest * labels.len() as f32 > width { labels.len().div_ceil(2) } else { labels.len() };
+        for from in (0..labels.len()).step_by(across) {
+            let row = from..(from + across).min(labels.len());
+            let current = Scope::EVERY[row.clone()].iter().position(|s| *s == self.settings.units_scope);
+            let picked = styled::segmented_tips(&format!("units_scope{from}"), &labels[row.clone()], &tips[row], current, width);
+            if let Some(k) = picked {
+                self.show_units(e, Scope::EVERY[from + k], self.settings.units_look);
+            }
         }
     }
 
