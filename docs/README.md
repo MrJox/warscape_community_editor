@@ -113,7 +113,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_cinematic` — cinematic headless layer: movies with audio/subtitles, keyed scene model, evaluation, movie and battle export;
   `src/scene.rs`, `src/eval.rs`, `src/movie_export.rs`
 - `wce_ui_model` — editable UI layout model: round-tripping XML tree, entries with rects, edit ops, draw list; `src/model.rs`,
-  `src/dom.rs`, `src/draw.rs`
+  `src/dom.rs`, `src/draw.rs`, `src/twui.rs`
 
 ### Tools (UI on the shared editor)
 
@@ -130,7 +130,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_audio_tool` — Audio tool: sound banks as named trees, cross-bank search, playback; `src/tool.rs`, `src/tool/`, `src/player.rs`
 - `wce_cinematic_tool` — Cinematic tool: movie viewer, keyed scene editor with timeline, exports and launch; `src/tool.rs`,
   `src/timeline.rs`, `src/scene_doc.rs`
-- `wce_ui_tool` — UI tool: UI layouts as documents, visual canvas, raw XML pane, component fields; `src/tool.rs`, `src/document.rs`
+- `wce_ui_tool` — UI tool: UI layouts as documents, visual canvas, raw XML pane, component fields; `src/tool.rs`, `src/document.rs`,
+  `src/twui_document.rs`
 
 ### App, launch, CLI
 
@@ -213,6 +214,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [tile_ted.md](formats/tile_ted.md) (36 KB): tile.ted (scene graph of a tile)
 - [tile_wce.md](formats/tile_wce.md) (7 KB): tile.wce and terrain_layers.wcl (the editor's tile project)
 - [tile_workflow.md](formats/tile_workflow.md) (5 KB): Opening and saving exported tiles in the editor
+- [twui_layout.md](formats/twui_layout.md) (2 KB): Drawing `.twui.xml` layouts: placement, expressions
+- [twui_xml.md](formats/twui_xml.md) (5 KB): `.twui.xml` layouts (Three Kingdoms, Warhammer III)
 - [ui_three_kingdoms.md](formats/ui_three_kingdoms.md) (3 KB): Three Kingdoms' UI layouts
 - [weather_files.md](formats/weather_files.md) (6 KB): Weather, lighting, VFX and shader files
 - [wem.md](formats/wem.md) (5 KB): Wwise sound files (`.wem`)

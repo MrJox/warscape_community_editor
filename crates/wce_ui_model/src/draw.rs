@@ -168,7 +168,8 @@ pub fn pieces(x: f32, y: f32, w: f32, h: f32, iw: f32, ih: f32, margins: [f32; 4
                 if tiled && xstretch { (dw / sw).ceil().max(1.0) } else { 1.0 },
                 if tiled && ystretch { (dh / sh).ceil().max(1.0) } else { 1.0 },
             );
-            if (nx * ny) as usize + out.len() > MAX_PIECES {
+            // As floats: the count of an absurd size does not fit an integer.
+            if nx * ny + out.len() as f32 > MAX_PIECES as f32 {
                 out.push(Piece { x: x + dx0, y: y + dy0, w: dw, h: dh, u0: sx0 / iw, v0: sy0 / ih, u1: sx1 / iw, v1: sy1 / ih });
                 continue;
             }
@@ -436,6 +437,12 @@ impl UiModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tiled_picture_of_an_absurd_size_is_one_piece() {
+        // Three rows of a left cap and the middle; next to such a width the right caps' 4 pixels are none.
+        assert_eq!(pieces(0.0, 0.0, 1e30, 20.0, 64.0, 64.0, [4.0; 4], true).len(), 6);
+    }
 
     #[test]
     fn plain_picture_is_one_piece() {

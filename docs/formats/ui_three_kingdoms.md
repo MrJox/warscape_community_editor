@@ -1,6 +1,6 @@
 # Three Kingdoms' UI layouts and fonts
 
-Three Kingdoms keeps its layouts as `.twui.xml` text (611 files). 24 files are in the binary `Version0xx`
+Three Kingdoms keeps its layouts as `.twui.xml` text ([twui_xml.md](twui_xml.md): 611 files). 24 files are in the binary `Version0xx`
 format: 7 layouts without an extension (versions 129, 130 and 133), 16 `.twui.images` (129), the pictures of a layout, and
 `fontcategories.fc` (53).
 

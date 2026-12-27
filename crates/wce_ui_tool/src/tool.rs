@@ -14,7 +14,8 @@ use wce_editor::gui::{self, Vec2, col32, v2};
 use wce_editor::theme;
 use wce_editor::tool::Tool;
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
-use wce_editor_core::document::Document;
+use wce_editor_core::document::{Document, SaveTarget};
+use wce_editor_core::document_manager::DocumentManager;
 use wce_foundation::log;
 use wce_scene::render_scene::{DocumentId, SourceRef};
 use wce_ui_model::DrawItem;
@@ -24,10 +25,14 @@ use wce_ui_model::images;
 use wce_ui_model::props::{Control, Prop, PropEdit};
 use wce_ui_model::related::{self, RelKind, Relation, RelationIndex};
 use wce_ui_model::skins::{self, Skin};
+use wce_ui_model::twui_layout::{LayoutInputs, TwuiDraw, UiContext, layout_with, script_ids};
+use wce_ui_model::ui_db::{Perspective, UiDb};
 use wce_ui_model::{Entry, EntryKind, UiModel};
 
 use crate::document::{Source, UiDocument, index_of, item_of};
 use crate::files_panel::FilesPanel;
+use crate::twui_document::TwuiDocument;
+use crate::twui_files::TwuiFiles;
 
 #[derive(Clone, Copy, Debug)]
 struct View {
@@ -35,6 +40,28 @@ struct View {
     /// Layout position at the canvas's top left corner.
     ox: f32,
     oy: f32,
+}
+
+impl View {
+    /// The mouse on the canvas, whose corner is at `p0`: the wheel zooms about the cursor, the middle button (or Space + drag) pans. Returns
+    /// whether it pans.
+    fn pan_and_zoom(&mut self, p0: Vec2, hovered: bool, active: bool) -> bool {
+        let (m, io) = (gui::mouse_pos(), gui::io());
+        if hovered && io.MouseWheel != 0.0 {
+            let before = ((m.x - p0.x) / self.zoom + self.ox, (m.y - p0.y) / self.zoom + self.oy);
+            self.zoom = (self.zoom * 1.12f32.powf(io.MouseWheel)).clamp(0.05, 16.0);
+            self.ox = before.0 - (m.x - p0.x) / self.zoom;
+            self.oy = before.1 - (m.y - p0.y) / self.zoom;
+        }
+
+        let panning = active && (gui::is_mouse_down(2) || (gui::is_key_down(sys::ImGuiKey_Space) && gui::is_mouse_down(0)));
+        if panning {
+            self.ox -= io.MouseDelta.x / self.zoom;
+            self.oy -= io.MouseDelta.y / self.zoom;
+        }
+
+        panning
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,8 +125,10 @@ pub struct UiTool {
     new_skin_msg: String,
     /// What the skin list was built from: the mounted files and the loose skin folders.
     skin_sig: (usize, Vec<String>),
-    /// Pictures read from the project folder, with the file's time: a change reloads them.
+    /// Pictures read from the project folder (or the open layout's own, `data_root`), with the file's time: a change reloads them.
     loose_imgs: HashMap<String, (PathBuf, std::time::SystemTime, [u8; 4])>,
+    /// Pictures read from the packs, by key.
+    packed_imgs: HashSet<String>,
     /// `ui_mark_count`: the component count to compare with.
     count_mark: usize,
     watch_acc: f32,
@@ -118,6 +147,27 @@ pub struct UiTool {
     rel_models: HashMap<String, Option<Rc<UiModel>>>,
     rel_layers: Option<(String, Rc<Layers>)>,
     files: FilesPanel,
+    /// A `.twui.xml` component being renamed in the Layers panel.
+    twui_rename: crate::twui_panel::Rename,
+    /// The data folder of an open `.twui.xml` from disk (the folder above its `ui/`, a mod's working folder): its pictures are read from
+    /// there first.
+    data_root: Option<PathBuf>,
+    /// What the `.twui.xml` canvas reads besides the layout.
+    twui: TwuiFiles,
+    /// The open `.twui.xml` layout as it was last drawn, and what for.
+    twui_laid: Option<(TwuiShown, Rc<TwuiDraw>)>,
+    /// Lists draw nothing without data, as the game (off: their row once, as a preview).
+    twui_no_list_rows: bool,
+    /// The player the `.twui.xml` canvas is drawn for (None: the DB's first campaign and faction).
+    twui_perspective: Option<Perspective>,
+    /// Draw the layout as it is, without evaluating its contexts.
+    twui_static: bool,
+}
+
+/// The data folder of a layout on disk: the one that holds its `ui/` folder (none: it is under no such folder).
+fn data_root_of(file: &std::path::Path) -> Option<PathBuf> {
+    let ui = file.ancestors().skip(1).find(|a| a.file_name().is_some_and(|n| n.eq_ignore_ascii_case("ui")))?;
+    ui.parent().map(PathBuf::from)
 }
 
 /// A layout's draw list, its components, which of them show and their rectangles, for a version of it shown with these options.
@@ -129,6 +179,17 @@ struct Laid {
     entries: Rc<Vec<Entry>>,
     shown: Rc<Vec<bool>>,
     rects: Rc<Vec<wce_ui_model::layout::Rect>>,
+}
+
+/// What the drawing of a `.twui.xml` layout depends on.
+#[derive(PartialEq)]
+struct TwuiShown {
+    /// The document, its history's version, and [`TwuiFiles::generation`].
+    of: (DocumentId, u64, u64),
+    screen: Option<(i32, i32)>,
+    list_rows: bool,
+    /// The player its contexts are evaluated for (None: the layout as written).
+    player: Option<Perspective>,
 }
 
 /// Reference layers: drawn behind the layout (parents) and over it (children).
@@ -170,6 +231,15 @@ fn rgba(c: [u8; 4]) -> u32 {
 /// The UI tool's document (the layout it edits).
 fn active_doc(e: &Editor) -> Option<DocumentId> {
     e.docs.of_tool("ui").filter(|&i| e.docs.find_as::<UiDocument>(i).is_some())
+}
+
+/// What a panel of the binary layouts says without one.
+fn none_open(e: &Editor) -> &'static str {
+    if crate::twui_panel::twui_doc_id(e).is_some() {
+        "Not for .twui.xml layouts: select a component\nin UI Layers and edit it in the Inspector."
+    } else {
+        "No UI layout is open."
+    }
 }
 
 fn selected(e: &Editor, doc: DocumentId) -> Option<usize> {
@@ -242,8 +312,7 @@ impl UiTool {
         self.loads += 1;
         let skin = (!self.skin.is_empty()).then_some(self.skin.clone());
         // the loose folder is read from disk each time, so a picture saved a moment ago shows
-        {
-            let pd = e.loose_dir();
+        for pd in self.picture_roots(e) {
             for cand in skins::candidates(path, skin.as_deref()) {
                 let f = pd.join(&cand);
                 if let Ok(bytes) = std::fs::read(&f)
@@ -269,11 +338,35 @@ impl UiTool {
                 && let Ok(img) = images::decode(&cand, &bytes)
             {
                 e.images.submit(&key, img.w, img.h, img.px);
+                self.packed_imgs.insert(key);
                 return;
             }
         }
 
         self.missing.insert(key);
+    }
+
+    /// The folders pictures are read from before the packs: the open layout's own data folder, the project's.
+    fn picture_roots(&self, e: &Editor) -> Vec<PathBuf> {
+        self.data_root.iter().cloned().chain(std::iter::once(e.loose_dir())).collect()
+    }
+
+    /// Forgets what was read for another layout or other packs. The pictures: when the data folder of the open layout is another one (a mod's
+    /// own pictures are not the next layout's, and the next mod may have its own of those the packs gave).
+    fn forget_stale(&mut self, e: &mut Editor) {
+        let doc = crate::twui_panel::twui_doc_id(e);
+        let root = doc.and_then(|id| e.docs.find_as::<TwuiDocument>(id)).and_then(|d| d.file_path()).and_then(|p| data_root_of(&p));
+        if root != self.data_root {
+            self.data_root = root;
+            for key in self.loose_imgs.drain().map(|(k, _)| k).chain(self.packed_imgs.drain()) {
+                e.images.forget(&key);
+            }
+
+            self.missing.clear();
+            self.twui.forget_folder();
+        }
+
+        self.twui.forget_stale(e.files().map_or(0, |f| f.mount_id()), e.vfs().map(|v| &**v), doc);
     }
 
     /// The skin folders, read once.
@@ -654,7 +747,10 @@ Only the preview: the file is not changed.");
     /// The UI Files panel; a double-click opens the file in this tool (replacing the open layout, asking first when it has changes).
     fn files_panel(&mut self, e: &mut Editor) {
         wce_foundation::wce_prof!("ui.files");
-        let open_doc = active_doc(e).and_then(|id| ui_doc_ref(e, id)).map(|d| d.source.vfs_path.clone());
+        let open_doc = match crate::twui_panel::twui_doc_id(e) {
+            Some(id) => e.docs.find_as::<TwuiDocument>(id).map(|d| d.source().vfs_path.clone()),
+            None => active_doc(e).and_then(|id| ui_doc_ref(e, id)).map(|d| d.source.vfs_path.clone()),
+        };
         let mut files = std::mem::take(&mut self.files);
         let picked = files.draw(e, open_doc.as_deref().filter(|p| !p.is_empty()));
         self.files = files;
@@ -675,7 +771,7 @@ Only the preview: the file is not changed.");
         }
 
         let Some(id) = active_doc(e) else {
-            gui::text_disabled("No UI layout is open.");
+            gui::text_disabled(none_open(e));
             gui::end();
             return;
         };
@@ -790,114 +886,20 @@ linked by the component name '{}'",
         laid
     }
 
-    fn canvas(&mut self, e: &mut Editor) {
-        wce_foundation::wce_prof!("ui.canvas");
-        self.loads = 0;
-        gui::set_next_window_size(v2(960.0, 680.0), gui::COND_FIRST_USE_EVER);
-        if !gui::begin("UI Canvas", None, gui::WINDOW_NO_SCROLLBAR | gui::WINDOW_NO_SCROLL_WITH_MOUSE) {
-            gui::end();
-            return;
-        }
-
-        let Some(id) = active_doc(e) else {
-            gui::text_disabled(
-                "Open a UI layout: double-click one in Assets (files under ui/ without an extension), or use the command ui_open <path>.",
-            );
-            gui::end();
-            return;
-        };
-
-        // toolbar
-        if gui::small_button("-")
-            && let Some(v) = &mut self.view
-        {
-            v.zoom = (v.zoom / 1.25).max(0.05);
-        }
-
-        gui::same_line();
-        if gui::small_button("+")
-            && let Some(v) = &mut self.view
-        {
-            v.zoom = (v.zoom * 1.25).min(16.0);
-        }
-
-        gui::same_line();
-        let fit_now = gui::small_button("Fit");
-        gui::same_line();
-        if gui::small_button("100%")
-            && let Some(v) = &mut self.view
-        {
-            v.zoom = 1.0;
-        }
-
-        gui::same_line();
-        gui::checkbox("Outlines", &mut self.show_outlines);
-        gui::same_line();
-        let mut images_on = !self.hide_images;
-        if gui::checkbox("Pictures", &mut images_on) {
-            self.hide_images = !images_on;
-        }
-
-        gui::same_line();
-        let mut text_on = !self.hide_text;
-        if gui::checkbox("Text", &mut text_on) {
-            self.hide_text = !text_on;
-        }
-
-        self.options_row(e, id);
-
-        let size = gui::content_region_avail();
-        if size.x < 16.0 || size.y < 16.0 {
-            gui::end();
-            return;
-        }
-
-        if self.fitted != id || fit_now || self.view.is_none() {
-            self.fit(e, id, size);
-            self.fitted = id;
-        }
-
-        let mut view = self.view.unwrap();
-        let p0 = gui::cursor_screen_pos();
-        gui::invisible_button("##ui_canvas", size, gui::BUTTON_LEFT | gui::BUTTON_RIGHT | gui::BUTTON_MIDDLE);
-        let hovered = gui::is_item_hovered();
-        let canvas_active = gui::is_item_active();
-        let m = gui::mouse_pos();
-        let io = gui::io();
-
-        // zoom about the cursor, pan
-        if hovered && io.MouseWheel != 0.0 {
-            let before = ((m.x - p0.x) / view.zoom + view.ox, (m.y - p0.y) / view.zoom + view.oy);
-            view.zoom = (view.zoom * 1.12f32.powf(io.MouseWheel)).clamp(0.05, 16.0);
-            view.ox = before.0 - (m.x - p0.x) / view.zoom;
-            view.oy = before.1 - (m.y - p0.y) / view.zoom;
-        }
-
-        let space = gui::is_key_down(sys::ImGuiKey_Space);
-        let panning = (canvas_active && gui::is_mouse_down(2)) || (canvas_active && space && gui::is_mouse_down(0));
-        if panning {
-            view.ox -= io.MouseDelta.x / view.zoom;
-            view.oy -= io.MouseDelta.y / view.zoom;
-        }
-
+    /// Paints a draw list on the canvas (`view` from layout pixels to the window, clipped to `clip`): pictures (loaded on demand) and text in
+    /// the game's fonts.
+    fn paint_items<'a>(
+        &mut self,
+        e: &mut Editor,
+        dl: &gui::DrawList,
+        items: impl Iterator<Item = &'a DrawItem>,
+        view: View,
+        p0: Vec2,
+        clip: (Vec2, Vec2),
+    ) {
+        let (cmin, cmax) = clip;
         let to_screen = |lx: f32, ly: f32| v2(p0.x + (lx - view.ox) * view.zoom, p0.y + (ly - view.oy) * view.zoom);
-        let to_layout = |sx: f32, sy: f32| ((sx - p0.x) / view.zoom + view.ox, (sy - p0.y) / view.zoom + view.oy);
-
-        self.update_pose(e, id);
-        let layers = self.related_layers(e, id);
-        let Laid { items, entries, shown, rects, .. } = self.laid_out(e, id);
-
-        let dl = gui::window_draw_list();
-        let (cmin, cmax) = (p0, v2(p0.x + size.x, p0.y + size.y));
-        dl.push_clip_rect(cmin, cmax);
-        dl.rect_filled(cmin, cmax, col32(30, 31, 36, 255), 0.0);
-        if let Some(root) = rects.first() {
-            dl.rect_filled(to_screen(root.x, root.y), to_screen(root.x + root.w, root.y + root.h), col32(18, 18, 22, 255), 0.0);
-        }
-
-        let empty = Layers::default();
-        let layer = layers.as_deref().unwrap_or(&empty);
-        for it in layer.below.iter().chain(items.iter()).chain(layer.above.iter()) {
+        for it in items {
             let (a, b) = (to_screen(it.x, it.y), to_screen(it.x + it.w, it.y + it.h));
             if b.x < cmin.x || a.x > cmax.x || b.y < cmin.y || a.y > cmax.y {
                 continue;
@@ -984,6 +986,301 @@ linked by the component name '{}'",
                 }
             }
         }
+    }
+
+    /// The open `.twui.xml` layout as the canvas draws it for a player, kept until it is edited, shown another way, or a file it reads
+    /// changes: the biggest take a tenth of a second.
+    fn laid_out_twui(&mut self, e: &Editor, id: DocumentId, db: &Rc<UiDb>, player: &Perspective) -> Option<Rc<TwuiDraw>> {
+        let d = e.docs.find_as::<TwuiDocument>(id)?;
+        let shown = TwuiShown {
+            of: (id, d.history().version(), self.twui.generation()),
+            screen: self.draw_opts.screen,
+            list_rows: !self.twui_no_list_rows,
+            player: (!self.twui_static).then(|| player.clone()),
+        };
+        if let Some((_, draw)) = self.twui_laid.as_ref().filter(|(of, _)| *of == shown) {
+            return Some(draw.clone());
+        }
+
+        wce_foundation::wce_prof!("ui.lay_out");
+        let vfs = e.vfs().map(|v| &**v);
+        let (cats, loc) = (self.twui.cats(vfs), self.twui.loc(vfs));
+        let context = shown.player.clone().map(|perspective| {
+            let ids = script_ids(d.xml());
+            let packs = self.twui.published(&ids, self.data_root.as_deref(), vfs);
+            let mut root = db.players_scope(&perspective, &loc);
+            // The page's script (the first declared) is the whole layout's data.
+            root.data_pack = ids.first().and_then(|i| packs.get(i)).cloned();
+            UiContext { db: db.clone(), perspective, root, packs }
+        });
+        let roots = self.picture_roots(e);
+        let load = |path: &str| self.twui.layout(path, &roots, vfs);
+        let inputs = LayoutInputs {
+            cats: &cats,
+            screen: shown.screen.map(|(w, h)| (w as f32, h as f32)),
+            load: &load,
+            preview_lists: shown.list_rows,
+            loc: &loc,
+            context: context.as_ref(),
+        };
+        let draw = Rc::new(layout_with(d.xml(), &inputs));
+        self.twui_laid = Some((shown, draw.clone()));
+        Some(draw)
+    }
+
+    /// The first row above the canvas, for both kinds of layout: the zoom, and what is drawn. True when *Fit* was clicked.
+    fn view_row(&mut self) -> bool {
+        if gui::small_button("-")
+            && let Some(v) = &mut self.view
+        {
+            v.zoom = (v.zoom / 1.25).max(0.05);
+        }
+
+        gui::same_line();
+        if gui::small_button("+")
+            && let Some(v) = &mut self.view
+        {
+            v.zoom = (v.zoom * 1.25).min(16.0);
+        }
+
+        gui::same_line();
+        let fit = gui::small_button("Fit");
+        gui::same_line();
+        if gui::small_button("100%")
+            && let Some(v) = &mut self.view
+        {
+            v.zoom = 1.0;
+        }
+
+        gui::same_line();
+        gui::checkbox("Outlines", &mut self.show_outlines);
+        gui::same_line();
+        let mut images_on = !self.hide_images;
+        if gui::checkbox("Pictures", &mut images_on) {
+            self.hide_images = !images_on;
+        }
+
+        gui::same_line();
+        let mut text_on = !self.hide_text;
+        if gui::checkbox("Text", &mut text_on) {
+            self.hide_text = !text_on;
+        }
+
+        fit
+    }
+
+    /// The canvas of a `.twui.xml` layout: the layout as it loads (`wce_ui_model::twui_layout`), painted as the binary layouts are; click
+    /// selects (the deepest component under the mouse), the wheel zooms, the middle button (or Space + drag) pans.
+    fn twui_canvas(&mut self, e: &mut Editor, id: DocumentId) {
+        const PLAYER: &str = "The player the layout is drawn for: its contexts read this campaign and faction. The file is not changed.";
+        let vfs = e.vfs().cloned();
+        let vfs = vfs.as_deref();
+        let fit_now = self.view_row();
+        // These layouts' own options, in a second row as the binary layouts' (`options_row`).
+        let mut rows = !self.twui_no_list_rows;
+        if gui::checkbox("List rows", &mut rows) {
+            self.twui_no_list_rows = !rows;
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Draw each list's row once (the game repeats it per row of its data; without data it draws none)");
+        }
+
+        let loc = self.twui.loc(vfs);
+        let (db, read_now) = self.twui.db(vfs, wce_foundation::settings::rpfm_schema_path(e.game()).as_deref());
+        if read_now {
+            // The player picked stays, if these packs have it.
+            let known = |p: &Perspective| db.campaign_factions.get(&p.campaign).is_some_and(|f| f.contains(&p.faction));
+            self.twui_perspective = self.twui_perspective.take().filter(known).map(|p| db.perspective(&p.campaign, &p.faction));
+        }
+
+        let mut perspective = self.twui_perspective.clone().unwrap_or_else(|| db.default_perspective());
+        gui::same_line();
+        gui::checkbox("Static", &mut self.twui_static);
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The layout as written: its contexts (visibility setters, text labels, image setters, states) not evaluated");
+        }
+
+        gui::begin_disabled(self.twui_static);
+        gui::same_line();
+        gui::set_next_item_width(200.0);
+        if gui::begin_combo("Campaign##campaign", &perspective.campaign) {
+            for c in &db.campaigns {
+                if gui::selectable(c, *c == perspective.campaign, 0) {
+                    let f = db.campaign_factions.get(c).and_then(|f| f.first().cloned()).unwrap_or_default();
+                    perspective = db.perspective(c, &f);
+                }
+            }
+
+            gui::end_combo();
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip(PLAYER);
+        }
+
+        gui::same_line();
+        gui::set_next_item_width(200.0);
+        let faction_label =
+            loc.get(&format!("factions_screen_name_{}", perspective.faction)).cloned().unwrap_or_else(|| perspective.faction.clone());
+        if gui::begin_combo("Faction##faction", &faction_label) {
+            let list: Vec<String> = db
+                .campaign_factions
+                .get(&perspective.campaign)
+                .cloned()
+                .unwrap_or_else(|| db.factions.iter().map(|f| f.key.clone()).collect());
+            for f in &list {
+                let label = loc.get(&format!("factions_screen_name_{f}")).cloned().unwrap_or_else(|| f.clone());
+                if gui::selectable(&format!("{label}##{f}"), *f == perspective.faction, 0) {
+                    perspective = db.perspective(&perspective.campaign.clone(), f);
+                }
+            }
+
+            gui::end_combo();
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip(PLAYER);
+        }
+
+        gui::end_disabled();
+        let laid = self.laid_out_twui(e, id, &db, &perspective);
+        self.twui_perspective = Some(perspective);
+        let Some(out) = laid else { return };
+        let size = gui::content_region_avail();
+        if size.x < 16.0 || size.y < 16.0 {
+            return;
+        }
+
+        if self.fitted != id || fit_now || self.view.is_none() {
+            let (w, h) = (out.canvas.w.max(1.0), out.canvas.h.max(1.0));
+            let zoom = ((size.x - 24.0) / w).min((size.y - 24.0) / h).clamp(0.05, 8.0);
+            self.view = Some(View { zoom, ox: -(size.x / zoom - w) / 2.0, oy: -(size.y / zoom - h) / 2.0 });
+            self.fitted = id;
+        }
+
+        let mut view = self.view.unwrap_or(View { zoom: 1.0, ox: 0.0, oy: 0.0 });
+        let p0 = gui::cursor_screen_pos();
+        gui::invisible_button("##twui_canvas", size, gui::BUTTON_LEFT | gui::BUTTON_RIGHT | gui::BUTTON_MIDDLE);
+        let hovered = gui::is_item_hovered();
+        let active = gui::is_item_active();
+        let m = gui::mouse_pos();
+        let space = gui::is_key_down(sys::ImGuiKey_Space);
+        let panning = view.pan_and_zoom(p0, hovered, active);
+        self.view = Some(view);
+        let to_screen = |lx: f32, ly: f32| v2(p0.x + (lx - view.ox) * view.zoom, p0.y + (ly - view.oy) * view.zoom);
+        let dl = gui::window_draw_list();
+        let (cmin, cmax) = (p0, v2(p0.x + size.x, p0.y + size.y));
+        dl.push_clip_rect(cmin, cmax);
+        dl.rect_filled(cmin, cmax, col32(30, 31, 36, 255), 0.0);
+        let c = out.canvas;
+        dl.rect_filled(to_screen(c.x, c.y), to_screen(c.x + c.w, c.y + c.h), col32(18, 18, 22, 255), 0.0);
+        self.paint_items(e, &dl, out.items.iter(), view, p0, (cmin, cmax));
+
+        let (mx, my) = ((m.x - p0.x) / view.zoom + view.ox, (m.y - p0.y) / view.zoom + view.oy);
+        let pick = || {
+            out.rects
+                .iter()
+                .enumerate()
+                .skip(1)
+                .rev()
+                .find(|(_, r)| r.w > 0.0 && r.h > 0.0 && mx >= r.x && my >= r.y && mx < r.x + r.w && my < r.y + r.h)
+                .map(|(i, _)| i)
+        };
+        if self.show_outlines {
+            for r in out.rects.iter().skip(1).filter(|r| r.w > 0.0 && r.h > 0.0) {
+                dl.rect(to_screen(r.x, r.y), to_screen(r.x + r.w, r.y + r.h), col32(80, 160, 255, 70), 0.0, 1.0);
+            }
+        }
+
+        if hovered
+            && !panning
+            && let Some(i) = pick()
+        {
+            let r = out.rects[i];
+            dl.rect(to_screen(r.x, r.y), to_screen(r.x + r.w, r.y + r.h), col32(255, 255, 255, 120), 0.0, 1.0);
+            gui::set_tooltip(&e.docs.find_as::<TwuiDocument>(id).and_then(|d| d.describe_guid(&out.guids[i])).unwrap_or_default());
+        }
+
+        if let Some(sel) = crate::twui_panel::selected_guid(e, id)
+            && let Some(i) = out.guids.iter().position(|g| *g == sel)
+        {
+            let r = out.rects[i];
+            dl.rect(to_screen(r.x, r.y), to_screen(r.x + r.w, r.y + r.h), col32(255, 200, 0, 255), 0.0, 2.0);
+        }
+
+        dl.pop_clip_rect();
+        if hovered && !panning && !space && gui::is_mouse_clicked(0) {
+            match pick() {
+                Some(i) => crate::twui_panel::select_guid(e, id, &out.guids[i]),
+                None => e.selection.clear(),
+            }
+        }
+    }
+
+    fn canvas(&mut self, e: &mut Editor) {
+        wce_foundation::wce_prof!("ui.canvas");
+        self.loads = 0;
+        gui::set_next_window_size(v2(960.0, 680.0), gui::COND_FIRST_USE_EVER);
+        if !gui::begin("UI Canvas", None, gui::WINDOW_NO_SCROLLBAR | gui::WINDOW_NO_SCROLL_WITH_MOUSE) {
+            gui::end();
+            return;
+        }
+
+        if let Some(id) = crate::twui_panel::twui_doc_id(e) {
+            self.twui_canvas(e, id);
+            gui::end();
+            return;
+        }
+
+        let Some(id) = active_doc(e) else {
+            gui::text_disabled(
+                "Open a UI layout: double-click one in Assets (files under ui/ without an extension, or *.twui.xml), or use the command ui_open <path>.",
+            );
+            gui::end();
+            return;
+        };
+
+        let fit_now = self.view_row();
+        self.options_row(e, id);
+
+        let size = gui::content_region_avail();
+        if size.x < 16.0 || size.y < 16.0 {
+            gui::end();
+            return;
+        }
+
+        if self.fitted != id || fit_now || self.view.is_none() {
+            self.fit(e, id, size);
+            self.fitted = id;
+        }
+
+        let mut view = self.view.unwrap();
+        let p0 = gui::cursor_screen_pos();
+        gui::invisible_button("##ui_canvas", size, gui::BUTTON_LEFT | gui::BUTTON_RIGHT | gui::BUTTON_MIDDLE);
+        let hovered = gui::is_item_hovered();
+        let canvas_active = gui::is_item_active();
+        let m = gui::mouse_pos();
+        let space = gui::is_key_down(sys::ImGuiKey_Space);
+        let panning = view.pan_and_zoom(p0, hovered, canvas_active);
+        let to_screen = |lx: f32, ly: f32| v2(p0.x + (lx - view.ox) * view.zoom, p0.y + (ly - view.oy) * view.zoom);
+        let to_layout = |sx: f32, sy: f32| ((sx - p0.x) / view.zoom + view.ox, (sy - p0.y) / view.zoom + view.oy);
+
+        self.update_pose(e, id);
+        let layers = self.related_layers(e, id);
+        let Laid { items, entries, shown, rects, .. } = self.laid_out(e, id);
+
+        let dl = gui::window_draw_list();
+        let (cmin, cmax) = (p0, v2(p0.x + size.x, p0.y + size.y));
+        dl.push_clip_rect(cmin, cmax);
+        dl.rect_filled(cmin, cmax, col32(30, 31, 36, 255), 0.0);
+        if let Some(root) = rects.first() {
+            dl.rect_filled(to_screen(root.x, root.y), to_screen(root.x + root.w, root.y + root.h), col32(18, 18, 22, 255), 0.0);
+        }
+
+        let empty = Layers::default();
+        let layer = layers.as_deref().unwrap_or(&empty);
+        self.paint_items(e, &dl, layer.below.iter().chain(items.iter()).chain(layer.above.iter()), view, p0, (cmin, cmax));
 
         // outlines, hover, selection
         let (mx, my) = to_layout(m.x, m.y);
@@ -1286,7 +1583,7 @@ linked by the component name '{}'",
         }
 
         let Some(id) = active_doc(e) else {
-            gui::text_disabled("No UI layout is open.");
+            gui::text_disabled(none_open(e));
             gui::end();
             return;
         };
@@ -1415,7 +1712,7 @@ linked by the component name '{}'",
         }
 
         let Some(id) = active_doc(e) else {
-            gui::text_disabled("No UI layout is open.");
+            gui::text_disabled(none_open(e));
             gui::end();
             return;
         };
@@ -1618,15 +1915,7 @@ linked by the component name '{}'",
             return Err("the pack file must end in .pack".into());
         }
 
-        let ids: Vec<DocumentId> = e.docs.order().iter().copied().filter(|&i| ui_doc_ref(e, i).is_some()).collect();
-        for id in ids {
-            let Some(d) = ui_doc(e, id) else { continue };
-            if d.modified() && !d.source.vfs_path.is_empty() {
-                let to = project.join(&d.source.vfs_path);
-                d.save(&wce_editor_core::document::SaveTarget { path: to })?;
-            }
-        }
-
+        save_into_project(&mut e.docs, &project)?;
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         collect_files(&project, &project, &mut files)?;
         if files.is_empty() {
@@ -1655,6 +1944,7 @@ linked by the component name '{}'",
             self.missing.clear();
         }
 
+        self.twui.watch();
         let mtime = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
         let changed: Vec<String> = self.loose_imgs.iter().filter(|(_, (p, t, _))| mtime(p) != Some(*t)).map(|(k, _)| k.clone()).collect();
         for k in changed {
@@ -1664,14 +1954,14 @@ linked by the component name '{}'",
         }
 
         {
-            let pd = e.loose_dir();
+            let roots = self.picture_roots(e);
             let appeared: Vec<String> = self
                 .missing
                 .iter()
                 .filter(|k| {
                     let (skin, path) = k.split_once('|').unwrap_or(("", k));
                     let skin = (!skin.is_empty()).then_some(skin);
-                    skins::candidates(path, skin).iter().any(|c| pd.join(c).is_file())
+                    skins::candidates(path, skin).iter().any(|c| roots.iter().any(|r| r.join(c).is_file()))
                 })
                 .cloned()
                 .collect();
@@ -1856,6 +2146,12 @@ linked by the component name '{}'",
         wce_foundation::wce_prof!("ui.layers");
         gui::set_next_window_size(v2(300.0, 480.0), gui::COND_FIRST_USE_EVER);
         if !gui::begin("UI Layers", None, 0) {
+            gui::end();
+            return;
+        }
+
+        if let Some(id) = crate::twui_panel::twui_doc_id(e) {
+            crate::twui_panel::layers(&mut self.twui_rename, e, id);
             gui::end();
             return;
         }
@@ -2171,6 +2467,24 @@ fn prop_control(p: &Prop) -> Option<PropEdit> {
     }
 }
 
+/// Saves the layouts of the packs that have unsaved changes, of both kinds, into the project folder.
+fn save_into_project(docs: &mut DocumentManager, project: &std::path::Path) -> Result<(), String> {
+    for id in docs.order().to_vec() {
+        let binary = docs.find_as::<UiDocument>(id).map(|d| &d.source);
+        let Some(source) = binary.or_else(|| docs.find_as::<TwuiDocument>(id).map(TwuiDocument::source)) else { continue };
+        if source.vfs_path.is_empty() {
+            continue;
+        }
+
+        let path = project.join(&source.vfs_path);
+        if let Some(d) = docs.find_mut(id).filter(|d| d.modified()) {
+            d.save(&SaveTarget { path })?;
+        }
+    }
+
+    Ok(())
+}
+
 /// Every file under `dir` as (path relative to `root`, lower case with `/`, bytes); hidden files and packs are left out.
 fn collect_files(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<(), String> {
     for ent in std::fs::read_dir(dir).map_err(|er| format!("cannot read {}: {er}", dir.display()))? {
@@ -2401,7 +2715,7 @@ impl Tool for UiTool {
 
     /// Layouts have no extension in the packs.
     fn opens(&self) -> Vec<String> {
-        vec![String::new(), ".cml".into(), ".fc".into(), ".uixml".into()]
+        vec![String::new(), ".cml".into(), ".fc".into(), ".uixml".into(), ".twui.xml".into()]
     }
 
     fn shows_viewport(&self) -> bool {
@@ -2427,6 +2741,7 @@ impl Tool for UiTool {
 
     fn draw_panels(&mut self, e: &mut Editor) {
         e.input_origin = Some(v2(0.0, 0.0));
+        self.forget_stale(e);
         self.watch_tick(e);
         self.files_panel(e);
         self.canvas(e);
@@ -2522,6 +2837,7 @@ impl Tool for UiTool {
 
     fn register_commands(&self, c: &mut CommandRegistry<Editor>) {
         crate::commands::register(c);
+        crate::commands::register_twui(c);
     }
 
     fn open(&mut self, e: &mut Editor, path: &str, from_packs: bool) -> Result<Box<dyn Document>, String> {
@@ -2536,6 +2852,12 @@ impl Tool for UiTool {
             let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
             (Source { vfs_path: String::new(), disk: PathBuf::from(path), label: "loose".to_owned() }, bytes)
         };
+
+        if wce_ui_model::twui::looks_like_twui(&bytes) {
+            let doc = TwuiDocument::new(source, bytes, e.loose_dir())?;
+            log::info(format!("UI layout {path}: .twui.xml version {}", doc.version().map_or_else(|| "?".to_owned(), |v| v.to_string())));
+            return Ok(Box::new(doc));
+        }
 
         let model = if wce_ui_format::looks_like_ui(&bytes) {
             UiModel::from_bytes(&bytes)?
@@ -2558,7 +2880,12 @@ impl Tool for UiTool {
         let file = copy.join(&meta.inner);
         let bytes = std::fs::read(&file).map_err(|err| format!("{}: {err}", file.display()))?;
         let mut doc = self.open(e, &meta.open, meta.from_packs)?;
-        doc.as_any_mut().downcast_mut::<UiDocument>().ok_or("not a UI layout")?.restore_from(&bytes)?;
+        let any = doc.as_any_mut();
+        match any.downcast_mut::<TwuiDocument>() {
+            Some(layout) => layout.restore_from(bytes)?,
+            None => any.downcast_mut::<UiDocument>().ok_or("not a UI layout")?.restore_from(&bytes)?,
+        }
+
         Ok(Some(doc))
     }
 
@@ -2729,5 +3056,37 @@ impl UiTool {
 
     pub(crate) fn entries_of(e: &Editor, id: DocumentId) -> Vec<Entry> {
         ui_doc_ref(e, id).map(|d| d.entries().as_ref().clone()).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use wce_scene::render_scene::RenderScene;
+
+    use super::*;
+
+    #[test]
+    fn an_export_saves_a_text_layout_first() {
+        let dir = std::env::temp_dir().join(format!("wce_ui_export_{}", std::process::id()));
+        let source = Source { vfs_path: "ui/x.twui.xml".to_owned(), ..Default::default() };
+        let file = "<layout>\n<hierarchy>\n<root this=\"R\"/>\n</hierarchy>\n<components>\n<root this=\"R\"/>\n</components>\n</layout>\n";
+        let mut d = TwuiDocument::new(source, file.as_bytes().to_vec(), dir.clone()).expect("a layout");
+        d.add_child("R", "new").expect("added");
+        let edited = d.bytes();
+        let mut docs = DocumentManager::default();
+        let id = docs.add(&mut RenderScene::default(), Box::new(d), "ui").expect("opened");
+        save_into_project(&mut docs, &dir).expect("saved");
+        assert_eq!(std::fs::read(dir.join("ui/x.twui.xml")).expect("written"), edited);
+        assert!(docs.find(id).is_some_and(|d| !d.modified()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn data_folder_of_a_layout() {
+        assert_eq!(data_root_of(Path::new("mods/a/UI/campaign ui/x.twui.xml")), Some(PathBuf::from("mods/a")));
+        assert_eq!(data_root_of(Path::new("mods/ui/x/ui/x.twui.xml")), Some(PathBuf::from("mods/ui/x")), "the nearest one");
+        assert_eq!(data_root_of(Path::new("mods/a/x.twui.xml")), None);
     }
 }

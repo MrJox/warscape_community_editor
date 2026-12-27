@@ -1631,8 +1631,13 @@ impl Editor {
     /// No tool opens the file, or the tool can't.
     /// True when a tool opens files like `path` (by its extension).
     pub fn can_open(&self, path: &str) -> bool {
-        let ext = path.rfind('.').map(|d| path[d..].to_lowercase()).unwrap_or_default();
+        let ext = self.extension_of(path);
         self.shown_tools().into_iter().any(|i| self.tool_info[i].opens.contains(&ext))
+    }
+
+    /// [`extension_among`] what the tools shown for the game open.
+    fn extension_of(&self, path: &str) -> String {
+        extension_among(path, self.shown_tools().into_iter().flat_map(|i| self.tool_info[i].opens.iter()))
     }
 
     pub fn open_path(&mut self, path: &str, from_packs: bool, switch_tool: bool) -> Result<String, String> {
@@ -1650,7 +1655,7 @@ impl Editor {
     }
 
     fn open_path_with(&mut self, me: Option<&mut dyn Tool>, path: &str, from_packs: bool, switch_tool: bool) -> Result<String, String> {
-        let ext = path.rfind('.').map(|d| path[d..].to_lowercase()).unwrap_or_default();
+        let ext = self.extension_of(path);
         let claims = |i: usize| self.tool_supported(i) && self.tool_info[i].opens.contains(&ext);
 
         // A tool that takes the file's folder first (the VFX tool's vfx/), then the active tool, then the first that opens the extension.
@@ -3229,6 +3234,14 @@ fn fit_text(text: &str, width: f32) -> String {
     if lo == 0 { String::new() } else { format!("{}...", &text[..ends[lo - 1]]) }
 }
 
+/// The extension the tools are asked about, of those they open: a compound one (`.twui.xml`) the path ends with, else the part from the
+/// last dot (none: "").
+fn extension_among<'a>(path: &str, opens: impl Iterator<Item = &'a String>) -> String {
+    let lower = path.to_lowercase();
+    let compound = opens.filter(|x| x.matches('.').count() > 1 && lower.ends_with(x.as_str())).max_by_key(|x| x.len());
+    compound.cloned().unwrap_or_else(|| lower.rfind('.').map(|d| lower[d..].to_owned()).unwrap_or_default())
+}
+
 #[cfg(test)]
 mod mod_order_tests {
     use super::in_mod_order;
@@ -3254,5 +3267,23 @@ mod mod_order_tests {
             names(&["z.pack", "m.pack", "c.pack", "a.pack"])
         );
         assert_eq!(in_mod_order(&order, names(&["c.pack", "z.pack"])), names(&["z.pack", "c.pack"]));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extension_among;
+
+    #[test]
+    fn a_tool_claims_a_compound_extension() {
+        let opens = ["", ".cml", ".twui.xml", ".xml", ".environment"].map(String::from);
+        let ext = |path: &str| extension_among(path, opens.iter());
+        assert_eq!(ext("ui/campaign ui/court_screen.TWUI.xml"), ".twui.xml");
+        assert_eq!(ext("weather/x.day.xml"), ".xml", "no tool claims .day.xml");
+        assert_eq!(ext("ui/fonts.cml"), ".cml");
+        assert_eq!(ext("ui/frontend ui/custom_battle"), "");
+
+        // Without a tool that claims it, it is an .xml.
+        assert_eq!(extension_among("ui/a.twui.xml", [".xml".to_owned()].iter()), ".xml");
     }
 }
