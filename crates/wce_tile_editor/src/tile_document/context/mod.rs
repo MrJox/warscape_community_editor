@@ -34,6 +34,7 @@ use wce_scene::render_scene::{
     LfMap, LfSamples, Payload, RenderScene, Terrain, TerrainImage, TerrainMaterial, TkGround, Water, WaterVertex,
 };
 use wce_tile::battle_map::context::{Affine2, CELL, LfField, Lift, MapObject, MapPlacement, PlacedMap, PositionType, SEA_LF_HEIGHT, Spot};
+use wce_tile::tile_project::TileProject;
 
 use super::{MATERIAL_IDS, NORMAL_IDS, next_id};
 use crate::terrain_bake::TerrainLook;
@@ -102,6 +103,9 @@ pub struct ContextRequest {
     pub cells: (i32, i32),
     pub unit: f64,
 
+    /// The open tile's mask (`MapPlacement::mask`): the cells it leaves out are drawn from the tiles that lie there.
+    pub mask: Option<Arc<[bool]>>,
+
     /// The open tile's objects are drawn on the LF too (`MapFacts::context_lifts_objects`).
     pub lifts_objects: bool,
 
@@ -142,6 +146,12 @@ pub struct ContextRequest {
     /// The fallback when no root has a placement's tile: makes its folder from the packs (decompiled into the kit's layout) from its
     /// location and variation.
     pub provider: Option<TileProvider>,
+}
+
+/// An open tile's mask for its request ([`ContextRequest::mask`]).
+pub fn open_mask(p: &TileProject) -> Option<Arc<[bool]>> {
+    let extent = (f64::from(p.info.cells_x) * CELL, f64::from(p.info.cells_y) * CELL);
+    template::Mask::of(p.entry.as_ref(), extent).map(|m| m.cells.into())
 }
 
 /// Makes a tile's folder from its location and variation (see [`ContextRequest::provider`]).
@@ -709,11 +719,17 @@ impl MapIndex {
                 owner[row(y)].fill(0);
                 climate[row(y)].fill(NO_CLIMATE);
             }
-            for p in over.into_iter().map(|i| &map.placements[i]) {
+            // As in new(), give each cell to a tile that owns it before filling holes in masks.
+            let placements = over.iter().map(|&i| &map.placements[i]);
+            for (p, whole) in placements.clone().map(|p| (p, false))
+                .chain(placements.filter(|p| p.mask.is_some()).map(|p| (p, true))) {
                 let (r, k) = (p.rect(), chunk_of(p));
                 let known = map.climate_of(p).is_some();
                 for y in r[1].max(own[1])..r[3].min(own[3]) {
                     for x in r[0].max(own[0])..r[2].min(own[2]) {
+                        if !whole && p.mask.is_some() && !p.has(x, y) {
+                            continue;
+                        }
                         let c = (y * w + x) as usize;
                         if owner[c] == 0 {
                             owner[c] = (k.1 * cw + k.0) as u32 + 2;
@@ -729,49 +745,72 @@ impl MapIndex {
         Self { owner, climate, by_chunk, reach, extent }
     }
 
-    fn new(map: &PlacedMap, open: [i32; 4]) -> Self {
-        // The first to cover a cell owns it (the open tile, then the placements in the map's order).
+}
+
+/// A value for each cell of a map, from the first placement that gives it one.
+struct Cells<T> {
+    w: i32,
+    h: i32,
+    none: T,
+    values: Vec<T>,
+}
+
+impl<T: Copy + PartialEq> Cells<T> {
+    fn new(map: &PlacedMap, none: T) -> Self {
         let (w, h) = (map.width as i32, map.height as i32);
-        let cw = (w + CHUNK - 1) / CHUNK;
-        let mut owner = vec![0u32; (w.max(0) * h.max(0)) as usize];
-        let mut mark = |r: [i32; 4], who: u32| {
-            for y in r[1].max(0)..r[3].min(h) {
-                for x in r[0].max(0)..r[2].min(w) {
-                    let o = &mut owner[(y * w + x) as usize];
-                    if *o == 0 {
-                        *o = who;
-                    }
-                }
-            }
-        };
+        Self { w, h, none, values: vec![none; (w.max(0) * h.max(0)) as usize] }
+    }
 
-        mark(open, 1);
-
-        // The climates, the same way (the open tile's own placement gives its cells theirs).
-        let mut climate = vec![NO_CLIMATE; (w.max(0) * h.max(0)) as usize];
-        for p in map.placements.iter().filter(|p| map.climate_of(p).is_some()) {
-            let r = p.rect();
-            for y in r[1].max(0)..r[3].min(h) {
-                for x in r[0].max(0)..r[2].min(w) {
-                    let c = &mut climate[(y * w + x) as usize];
-                    if *c == NO_CLIMATE {
-                        *c = p.climate;
-                    }
+    /// `v` for the cells of a placement that have none yet: those that are its tile's own, or (`whole`) all it covers.
+    fn mark(&mut self, p: &MapPlacement, whole: bool, v: T) {
+        let (r, whole) = (p.rect(), whole || p.mask.is_none());
+        for y in r[1].max(0)..r[3].min(self.h) {
+            for x in r[0].max(0)..r[2].min(self.w) {
+                let c = &mut self.values[(y * self.w + x) as usize];
+                if *c == self.none && (whole || p.has(x, y)) {
+                    *c = v;
                 }
             }
         }
+    }
+}
 
+impl MapIndex {
+    /// `me`: the open tile's placement.
+    fn new(map: &PlacedMap, me: &MapPlacement) -> Self {
+        // The first tile with a cell of its own there owns it (the open tile, then the placements in the map's order): the cells a mask
+        // leaves out are the tiles' that lie there. One where none does stays with the first to cover it.
+        let cw = (map.width as i32 + CHUNK - 1) / CHUNK;
+        let mut owner = Cells::new(map, 0);
+        owner.mark(me, false, 1);
+
+        // The climates, the same way (the open tile's own placement gives its cells theirs).
+        let mut climate = Cells::new(map, NO_CLIMATE);
+        for whole in [false, true] {
+            for p in map.placements.iter().filter(|p| map.climate_of(p).is_some() && (!whole || p.mask.is_some())) {
+                climate.mark(p, whole, p.climate);
+            }
+        }
+
+        let open = me.rect();
+        let mut masked = vec![];
         let mut by_chunk: HashMap<ChunkKey, Vec<usize>> = HashMap::new();
         let (mut reach, mut extent) = (0, HashMap::new());
         for (i, p) in map.placements.iter().enumerate() {
-            // Not under the open tile; no open tile (the Terrain tool's frame: an empty rectangle at the map's centre) hides nothing.
+            // Not under the open tile: none with a cell of its own where the open tile has one (a masked tile leaves some of its rectangle
+            // to others); no open tile (the Terrain tool's frame: an empty rectangle at the map's centre) hides nothing.
             let r = p.rect();
-            if open[0] < open[2] && open[1] < open[3] && r[0] < open[2] && open[0] < r[2] && r[1] < open[3] && open[1] < r[3] {
+            let (x0, x1) = (r[0].max(open[0]), r[2].min(open[2]));
+            if (r[1].max(open[1])..r[3].min(open[3])).any(|y| (x0..x1).any(|x| p.has(x, y) && me.has(x, y))) {
                 continue;
             }
 
             let key = (p.x.div_euclid(CHUNK), p.y.div_euclid(CHUNK));
-            mark(r, (key.1 * cw + key.0) as u32 + 2);
+            let who = (key.1 * cw + key.0) as u32 + 2;
+            owner.mark(p, false, who);
+            if p.mask.is_some() {
+                masked.push((p, who));
+            }
             reach = reach.max(r[2] - r[0]).max(r[3] - r[1]);
             by_chunk.entry(key).or_default().push(i);
             if r[0] < key.0 * CHUNK || r[1] < key.1 * CHUNK || r[2] > (key.0 + 1) * CHUNK || r[3] > (key.1 + 1) * CHUNK {
@@ -780,7 +819,11 @@ impl MapIndex {
             }
         }
 
-        Self { owner, climate, by_chunk, reach, extent }
+        for (p, who) in masked {
+            owner.mark(p, true, who);
+        }
+
+        Self { owner: owner.values, climate: climate.values, by_chunk, reach, extent }
     }
 }
 
@@ -795,8 +838,9 @@ pub struct Frame {
     /// battle map.
     pub z_stretch: f64,
 
-    /// The open tile's cells, its frame -> map cells and back.
+    /// The open tile's cells and its placement, its frame -> map cells and back.
     pub open: [i32; 4],
+    me: MapPlacement,
     pub to_map: Affine2,
     pub from_map: Affine2,
 
@@ -814,7 +858,7 @@ pub struct Frame {
     pub lf_edit: Option<Arc<LfMap>>,
     pub sea_lf_edit: Option<Arc<LfMap>>,
 
-    /// The placements by the chunk of their origin cell (those over the open tile's cells left out); who draws each cell (row by row: 0
+    /// The placements by the chunk of their origin cell (those over the open tile's own cells left out); who draws each cell (row by row: 0
     /// nobody, 1 the open tile, else the chunk of the placement over it: `owner_of`); the cells a tile reaches past its origin at most.
     pub by_chunk: HashMap<ChunkKey, Vec<usize>>,
     owner: Vec<u32>,
@@ -866,6 +910,7 @@ impl Frame {
             flipped: false,
             climate: 0,
             any_variation: false,
+            mask: rq.mask.clone(),
         };
         let open = me.rect();
         // A campaign map's tiles (`terrain/tiles/campaign/...`) take the campaign database's climates and textures, its LF is the game's
@@ -901,7 +946,7 @@ impl Frame {
         };
         wce_foundation::log::info(format!("map context: the frame's LF maps made, {}", wce_foundation::heap::note()));
 
-        let index = MapIndex::new(&map, open);
+        let index = MapIndex::new(&map, &me);
         let kind = if campaign { "campaign" } else { "battle" };
         let kit_climates =
             ClimateList::load(&rq.raw_root.join(format!("terrain/tiles/{kind}/_tile_database/_settings.xml"))).unwrap_or_default();
@@ -912,6 +957,7 @@ impl Frame {
             unit: rq.unit,
             z_stretch: k,
             open,
+            me,
             to_map,
             from_map,
             lf_level,
@@ -943,7 +989,7 @@ impl Frame {
     /// The same frame over other placements of the same map (the Terrain tool's fill run again after an edit): its LF maps, climates
     /// and materials kept, the placements' chunks and cells worked out again (a while on the campaign map: away from the UI thread).
     pub fn with_map(&self, map: Arc<PlacedMap>) -> Self {
-        let index = MapIndex::new(&map, self.open);
+        let index = MapIndex::new(&map, &self.me);
         self.with_index(map, index)
     }
 
@@ -973,6 +1019,7 @@ impl Frame {
             unit: self.unit,
             z_stretch: self.z_stretch,
             open: self.open,
+            me: self.me.clone(),
             to_map: self.to_map,
             from_map: self.from_map,
             lf_level: self.lf_level,
@@ -2371,8 +2418,8 @@ mod index_tests {
         let kept: Vec<&MapPlacement> = (0..map.placements.len()).filter(|i| !added.contains(i)).map(|i| &map.placements[i]).collect();
         assert!(kept.into_iter().eq((0..300).filter(|i| !gone.contains(i)).map(|i| &old.placements[i])));
 
-        let made = MapIndex::new(&old, [0; 4]).changed(&old, &map, &gone, &added);
-        let new = MapIndex::new(&map, [0; 4]);
+        let made = MapIndex::new(&old, &MapPlacement::default()).changed(&old, &map, &gone, &added);
+        let new = MapIndex::new(&map, &MapPlacement::default());
         assert_eq!(made.owner, new.owner);
         assert_eq!(made.climate, new.climate);
         assert_eq!(made.by_chunk, new.by_chunk);
@@ -2404,5 +2451,48 @@ mod tests {
         assert_eq!((&g.blend0, &g.blend1), (&image(&[[100, 50, 0, 0]]), &image(&[[0, 0, 0, 25]])));
         assert!(g.normal_dds.is_none() && g.overlay_dds.is_none(), "nor the tile's own shading and tint");
         assert_eq!((g.slices, g.params), ([3; 8], [4; 8]));
+    }
+
+    #[test]
+    fn cells_a_mask_leaves_out_are_the_tiles_that_lie_there() {
+        let at = |x, y, w, h, climate, mask: &[bool]| MapPlacement {
+            location: "set".to_owned(),
+            variation: "aa".to_owned(),
+            x,
+            y,
+            w,
+            h,
+            rotation: 0x10,
+            flipped: false,
+            climate,
+            any_variation: false,
+            mask: (!mask.is_empty()).then(|| mask.into()),
+        };
+        // A tile of 2 x 2 cells where four chunks meet, without its south-west cell: a tile of one cell lies there, two more beside it.
+        let masked = at(7, 7, 2, 2, 0, &[true, true, false, true]);
+        let map = PlacedMap {
+            width: 16,
+            height: 16,
+            climates: vec!["cold".to_owned(), "arid".to_owned()],
+            placements: vec![masked.clone(), at(7, 8, 1, 1, 1, &[]), at(9, 7, 1, 1, 0, &[]), at(6, 8, 2, 1, 0, &[])],
+            ..Default::default()
+        };
+        // The placements shown, and who owns the masked tile's west cells and its south-east one (2: the first chunk, 4: the one south).
+        let shown = |map: &PlacedMap, me: &MapPlacement| {
+            let index = MapIndex::new(map, me);
+            let mut shown = index.by_chunk.into_values().flatten().collect::<Vec<_>>();
+            shown.sort_unstable();
+            (shown, [(7, 7), (7, 8), (8, 8)].map(|(x, y)| index.owner[y * 16 + x]))
+        };
+        let none = at(8, 8, 0, 0, 0, &[]);
+        assert_eq!(shown(&map, &none), (vec![0, 1, 2, 3], [2, 4, 2]), "no tile open");
+        assert_eq!(shown(&map, &masked), (vec![1, 2, 3], [1, 4, 1]), "the masked tile open");
+        assert_eq!(shown(&map, &map.placements[1]), (vec![0, 2], [2, 1, 2]), "the tile in its corner open");
+        let whole = MapPlacement { mask: None, ..masked.clone() };
+        assert_eq!(shown(&map, &whole), (vec![2], [1, 1, 1]), "without the mask the rectangle is the open tile's");
+        assert_eq!(MapIndex::new(&map, &none).climate[8 * 16 + 7], 1, "its climate too");
+
+        let alone = PlacedMap { placements: vec![masked], ..map.clone() };
+        assert_eq!(shown(&alone, &none), (vec![0], [2, 2, 2]), "no other tile there");
     }
 }

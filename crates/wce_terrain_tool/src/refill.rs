@@ -703,6 +703,7 @@ mod tests {
             flipped: false,
             climate: 0,
             any_variation: false,
+            mask: None,
         }
     }
 

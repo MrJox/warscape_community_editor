@@ -59,22 +59,22 @@ const COARSE_CELLS: i32 = 64;
 const OVERLAP_STEPS: i32 = 4;
 
 /// How fast (metres per metre past the edge) the overlap ring of a tile without heights of its own there goes down (`load_template`).
-const RING_DROP: f64 = 2.0;
+pub(crate) const RING_DROP: f64 = 2.0;
 
 /// A decompiled tile's carried binary files (`wce_tile_io`'s `stage_b::CARRIED_DIR`).
 const TERRAIN_CARRIED_DIR: &str = "decompiled_terrain";
 
 /// A tile entry's mask (`mask='0011…'`): which of its cells (128 m subtiles) are the tile's. Row y counts the cells from the tile's -z
 /// edge in the map's terms (v = h - z / 128 of the tile's frame), x its columns.
-struct Mask {
+pub struct Mask {
     w: i32,
     h: i32,
-    cells: Vec<bool>,
+    pub cells: Vec<bool>,
 }
 
 impl Mask {
     /// The entry's mask when it has one of the tile's size (`extent` in metres) with a cell left out; none otherwise.
-    fn of(entry: Option<&wce_formats::tile_entry::TileEntry>, extent: (f64, f64)) -> Option<Self> {
+    pub fn of(entry: Option<&wce_formats::tile_entry::TileEntry>, extent: (f64, f64)) -> Option<Self> {
         let (w, h) = ((extent.0 / 128.0).round() as i32, (extent.1 / 128.0).round() as i32);
         let cells: Vec<bool> = entry?.mask().bytes().map(|c| c == b'1').collect();
         (w > 0 && h > 0 && cells.len() == (w * h) as usize && cells.iter().any(|v| !v)).then_some(Self { w, h, cells })
@@ -86,7 +86,7 @@ impl Mask {
 
     /// How far (metres) a point of the tile's frame lies inside the cells left out: 0 in the tile's own cells and on their edges, else the
     /// distance to the nearest of the eight cells around that is the tile's (a cell's side, 128, when none is).
-    fn depth(&self, x: f64, z: f64) -> f64 {
+    pub fn depth(&self, x: f64, z: f64) -> f64 {
         let v = f64::from(self.h) * 128.0 - z;
         let (i, j) = (((x / 128.0).floor() as i32).clamp(0, self.w - 1), ((v / 128.0).floor() as i32).clamp(0, self.h - 1));
         if self.valid(i, j) {

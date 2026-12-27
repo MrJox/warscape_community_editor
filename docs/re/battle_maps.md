@@ -147,8 +147,8 @@ Read in Attila's Linux build; the areas of the shipped maps of Attila and Throne
   5 .. 8 under the water. The editor's sand bank was `atlantic_mountains/large_short_30_l` (24 x 20 cells from (395, 210)), drawn
   over its whole rectangle: its entry's `mask` leaves those cells out (row y = the map's row from the tile's origin, v = h - z / 128 of
   the tile's frame), BOB's mesh has no squares there, and the loch's own placements lie under them. The map context now sinks a
-  masked tile's ground over the cells its mask leaves out (`template::Mask`). Left: the coast tiles' beaches show sand in the editor
-  where the game, outside the battle's area, shows grass (its distance material, not traced).
+  masked tile's ground over the cells its mask leaves out (`template::Mask`), the open tile's too. Left: the coast tiles' beaches show
+  sand in the editor where the game, outside the battle's area, shows grass (its distance material, not traced).
 - The game lifts a tile's objects by the LF: once the tiles' lists are merged (each moved by its tile's transform,
   `BATTLEFIELD_BUILDING_LIST::transform_buildings`), Linux `BATTLE_MAP_DEFINITION::adjust_object_heights` adds to each y (x, z in metres
   from the battle's centre):
@@ -182,9 +182,11 @@ Read in Attila's Linux build; the areas of the shipped maps of Attila and Throne
   out of the chunk it starts in; a chunk draws LF ground under the tiles a block holds), so a built chunk goes on only once nothing up
   and left of it by a tile's reach is still coming, and a removed chunk (or block) goes off only once nothing where it and its tiles
   reach is; at most 15 s. Each alone, a fast move from far away left tile-shaped holes down to the sea for a second or more.
-- **Ownership**: a chunk owns the placements whose origin cell it holds; every cell has one owner (the open tile, the first placement over
-  it, or nobody), so the levels never overlap: a far chunk draws LF ground over the cells it owns (its own placements' too, which reach out
-  of it by up to the largest tile), merged into a few rectangles. The placements over the open tile's cells are not drawn.
+- **Ownership**: a chunk owns the placements whose origin cell it holds; every cell has one owner: the first tile that has it as its
+  own (the open tile, then the placements in the map's order; a tile's own cells are those its mask doesn't leave out,
+  `MapPlacement::has`), else the first to cover it, else nobody. So the levels never overlap: a far chunk draws LF ground over the
+  cells it owns (its own placements' too, which reach out of it by up to the largest tile), merged into a few rectangles. A placement
+  with a cell of its own where the open tile has one is not drawn.
 - **Templates** (`context/template.rs`): a distinct tile is opened once (a whole `TileDocument`, published into a scratch scene) for all its
   placements: its own heights every 2 units over the tile and 4 grid steps of its border (neighbours overlap instead of meeting at an edge
   whose two sides differ), a skirt ring 20 units down, a coarse grid of one 64-cell patch (the mid ring), its material with its border and an

@@ -19,7 +19,7 @@ use wce_tile::battle_map::locations::BattleLocations;
 use wce_tile::battle_map::tile_db::TileDatabase;
 use wce_tile_editor::terrain_bake::TerrainLook;
 use wce_tile_editor::tile_document::TileDocument;
-use wce_tile_editor::tile_document::context::{ContextRequest, Streamer, TileProvider, cache};
+use wce_tile_editor::tile_document::context::{ContextRequest, Streamer, TileProvider, cache, open_mask};
 use wce_vfs::files::Files;
 
 use crate::{styled, units};
@@ -296,6 +296,7 @@ impl ContextUi {
             spot: self.spot()?,
             cells: (p.info.cells_x.max(1) as i32, p.info.cells_y.max(1) as i32),
             unit: p.unit_scale,
+            mask: open_mask(p),
             lifts_objects: e.game().map.context_lifts_objects,
             near: self.near,
             mid: self.mid,

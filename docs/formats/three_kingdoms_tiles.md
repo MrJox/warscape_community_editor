@@ -33,6 +33,8 @@ All files of a tile share one frame, x east and z north while the tile is not tu
   m off, nearer in all 414.
 - The cells of the tile's database entry count from the far edge: y 0 is the northern row of `mask`, the links and the link targets
   (the river's bed or the coast meets the tile's edge at the cells linked so in 62 river and coast tiles, in none the other way).
+  181 of the 789 battle tiles have a mask that leaves cells out, where the battle map has other tiles (`resource_han_temple_a`: its two
+  front corners).
 - A battle turns the tile a quarter turn clockwise (seen from above, north up) for each step of its rotation, 0x10 to 0x80, and does
   not mirror it. On the campaign's battle map (`3k_main_map`) the 1,945 edges with relief that river tiles share, in all four
   rotations, meet within 0.3 m so, and 72 to 76 % of them any other way; the heights the game gives at 441 points of a battle in

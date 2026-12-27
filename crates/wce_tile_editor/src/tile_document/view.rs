@@ -19,6 +19,7 @@ use wce_tile::ted_scene::parse_vec3;
 use wce_tile::world_transform::{WorldTransform, euler_matrix, world_transform};
 
 use super::areas::{EDGE_HALF, EdgeColours, edge_strip};
+use super::context::template::{Mask, RING_DROP};
 use super::index::{matrix_of, polygon_colour, style_of};
 use super::{
     GroundInfo, LinkCell, MATERIAL_IDS, NORMAL_IDS, PieceProps, SKIN_IDS, TERRAIN, Tile, elem_of, item_of, next_id, piece_of, scene_key,
@@ -1308,17 +1309,16 @@ impl Tile {
             t.origin_x = (f64::from(px0) * p.mpp_x() - p.border_m()) as f32;
             t.origin_z = (f64::from(pz0) * p.mpp_z() - p.border_m()) as f32 / k;
             let (nx, unit) = (t.nx, p.unit_scale);
+            // Over the cells its mask leaves out the ground goes down out of the way of the tiles there, as a neighbour's does.
+            let mask = Mask::of(p.entry.as_ref().filter(|_| self.clip_to_tile), (self.extent_x(), self.extent_z()));
             let mut heights = vec![0.0; t.nx as usize * t.nz as usize];
             heights.par_chunks_mut(nx as usize).enumerate().for_each(|(j, row)| {
                 for (i, h) in row.iter_mut().enumerate() {
                     let x = (px0 + i as i32 * stride).min(px1) as u32;
                     let y = (pz0 + j as i32 * stride).min(pz1) as u32;
-                    *h = if faded {
-                        let (xm, zm) = (f64::from(x) * p.mpp_x() - p.border_m(), f64::from(y) * p.mpp_z() - p.border_m());
-                        (p.faded_height_at(xm, zm) / unit) as f32
-                    } else {
-                        (hf.metres(x, y) / unit) as f32
-                    };
+                    let (xm, zm) = (f64::from(x) * p.mpp_x() - p.border_m(), f64::from(y) * p.mpp_z() - p.border_m());
+                    let own = if faded { p.faded_height_at(xm, zm) } else { hf.metres(x, y) };
+                    *h = ((own - mask.as_ref().map_or(0.0, |m| RING_DROP * m.depth(xm, zm))) / unit) as f32;
                 }
             });
 
