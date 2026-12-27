@@ -4,9 +4,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use wce_editor_core::command::Command;
 use wce_foundation::files::write_replacing;
+use wce_terrain::MapModel;
 use wce_terrain::campaign_start::CampaignTables;
+use wce_terrain::table_xml::TableXml;
 use wce_terrain_io::attila::start::CampaignStart;
 
 use crate::MapDocument;
@@ -28,6 +32,48 @@ pub struct StartState {
 
     /// Taken in and not saved yet: no edit of the history says so.
     unsaved: bool,
+
+    /// Moves with every change of the tables, undo and redo included.
+    revision: Arc<AtomicU64>,
+}
+
+/// An edit of the start's tables: the ones it changed, before and after (their rows are shared, not copied).
+struct TablesCommand {
+    name: String,
+    before: Vec<(String, Option<TableXml>)>,
+    after: Vec<(String, Option<TableXml>)>,
+    revision: Arc<AtomicU64>,
+}
+
+impl TablesCommand {
+    fn put(&self, model: &mut Option<MapModel>, tables: &[(String, Option<TableXml>)]) {
+        let Some(start) = model.as_mut().and_then(|m| m.start.as_mut()) else { return };
+        for (name, table) in tables {
+            match table {
+                Some(t) => start.tables.insert(name.clone(), t.clone()),
+                None => start.tables.remove(name),
+            };
+        }
+        self.revision.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl Command<Option<MapModel>> for TablesCommand {
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+
+    fn apply(&mut self, model: &mut Option<MapModel>) {
+        self.put(model, &self.after);
+    }
+
+    fn revert(&mut self, model: &mut Option<MapModel>) {
+        self.put(model, &self.before);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl MapDocument {
@@ -46,6 +92,32 @@ impl MapDocument {
         if let Some(model) = self.model_mut() {
             model.start = Some(tables);
         }
+        self.start.revision.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Which state of the tables the document holds: another number after any change of them.
+    pub fn start_revision(&self) -> u64 {
+        self.start.revision.load(Ordering::Relaxed)
+    }
+
+    /// Edits the start's tables, as one step of the history named `name`. An error changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// The start is not edited as tables, or what `edit` says.
+    pub fn edit_start<R>(&mut self, name: &str, edit: impl FnOnce(&mut CampaignTables) -> Result<R, String>) -> Result<R, String> {
+        let was = self.start_tables().ok_or("the campaign's start is not edited as tables")?;
+        let mut now = was.clone();
+        let out = edit(&mut now)?;
+        let names: std::collections::BTreeSet<&String> = was.tables.keys().chain(now.tables.keys()).collect();
+        let changed: Vec<&String> = names.into_iter().filter(|n| was.tables.get(*n) != now.tables.get(*n)).collect();
+        if !changed.is_empty() {
+            let of = |t: &CampaignTables| changed.iter().map(|n| ((*n).clone(), t.tables.get(*n).cloned())).collect();
+            let (before, after) = (of(was), of(&now));
+            let revision = self.start.revision.clone();
+            self.push_command(Box::new(TablesCommand { name: name.to_owned(), before, after, revision }));
+        }
+        Ok(out)
     }
 
     /// The tables are not in the project's folder yet.
@@ -116,8 +188,6 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
 mod tests {
     use super::*;
     use wce_editor_core::document::Document;
-    use wce_terrain::MapModel;
-    use wce_terrain::table_xml::TableXml;
     use wce_tile::battle_map::context::PlacedMap;
 
     fn tables(owner: &str) -> CampaignTables {
@@ -142,6 +212,34 @@ mod tests {
         );
         d.start.raw = Some(raw.to_path_buf());
         d
+    }
+
+    #[test]
+    fn an_edit_is_undone_and_an_error_changes_nothing() {
+        use wce_editor_core::document::Document;
+        let mut d = document(&std::env::temp_dir());
+        d.take_start(tables("7"), None, true);
+        let first = d.start_revision();
+        assert!(
+            d.edit_start::<()>("no", |t| {
+                t.tables.clear();
+                Err("no".to_owned())
+            })
+            .is_err()
+        );
+        assert_eq!((d.start_tables(), d.start_revision(), d.modified()), (Some(&tables("7")), first, false));
+
+        d.edit_start("owner", |t| {
+            t.tables.get_mut("start_pos_regions").unwrap().set(0, "owning_faction", "8");
+            t.tables.insert("start_pos_new".to_owned(), TableXml::new("start_pos_new"));
+            Ok(())
+        })
+        .unwrap();
+        assert!(d.start_revision() > first && d.modified());
+        d.history_mut().undo();
+        assert_eq!((d.start_tables(), d.modified()), (Some(&tables("7")), false));
+        d.history_mut().redo();
+        assert_eq!(d.start_tables().unwrap().tables.len(), 2);
     }
 
     #[test]

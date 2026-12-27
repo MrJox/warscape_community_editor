@@ -98,9 +98,26 @@ impl Movement {
         Self { hex, sea }
     }
 
+    #[cfg(test)]
+    pub(super) fn of(hex: HexMap, sea: Vec<Option<bool>>) -> Self {
+        Self { hex, sea }
+    }
+
+    /// The hexes.
+    #[must_use]
+    pub fn hexes(&self) -> &HexMap {
+        &self.hex
+    }
+
+    /// Whether a cell is in a sea region (none: the db does not know its region).
+    #[must_use]
+    pub fn sea(&self, cell: (u32, u32)) -> Option<bool> {
+        self.sea.get(usize::from(self.hex.region(cell))).copied().flatten()
+    }
+
     fn is(&self, cell: (u32, u32), what: Hex) -> bool {
         // A region the db does not know may be either.
-        let sea = self.sea.get(usize::from(self.hex.region(cell))).copied().flatten();
+        let sea = self.sea(cell);
         match what {
             Hex::Land => sea != Some(true),
             Hex::Sea => sea != Some(false),

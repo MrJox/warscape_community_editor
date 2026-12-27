@@ -114,8 +114,9 @@ pub struct TerrainTool {
     placements: crate::placements::PlacementsPanel,
     props: crate::prop_models::PropModels,
 
-    /// The campaign start's armies, navies and agents (read only).
+    /// The campaign start's armies, navies and agents: their figures, and their edits.
     figures: crate::start_figures::StartFigures,
+    armies: crate::armies::Armies,
 
     /// The last checks of the shown map.
     findings: Vec<crate::validate::Finding>,
@@ -189,6 +190,7 @@ impl Default for TerrainTool {
             placements: Default::default(),
             props: Default::default(),
             figures: Default::default(),
+            armies: Default::default(),
             findings: vec![],
             refill: Default::default(),
             refill_wanted: false,
@@ -430,6 +432,8 @@ impl TerrainTool {
         self.layout.draw_controls(e, self.shown);
         self.draw_roads_control(e);
         self.draw_start(e);
+        let armies_was = self.armies.on;
+        self.armies.draw_section(e, self.shown);
         self.draw_validation(e);
         self.draw_export(e);
 
@@ -451,6 +455,16 @@ impl TerrainTool {
         } else if self.paint.on || self.cells.on || self.explicit.placing {
             self.terry.mode = crate::terry_view::Mode::Select;
             self.placements.mode = crate::placements::Mode::Off;
+        }
+
+        let others = self.paint.on || self.cells.on || self.explicit.placing || self.terry.claims_left_button() || self.placements.claims();
+        if self.armies.on && !armies_was {
+            (self.paint.on, self.cells.on, self.explicit.placing) = (false, false, false);
+            self.terry.mode = crate::terry_view::Mode::Select;
+            self.placements.mode = crate::placements::Mode::Off;
+        } else if self.armies.on && others {
+            self.armies.on = false;
+            self.armies.stop();
         }
 
         gui::end();
@@ -546,6 +560,16 @@ impl TerrainTool {
     fn validate(&mut self, e: &Editor) -> String {
         let roots = kit_roots(e);
         self.findings = e.docs.find_as::<MapDocument>(self.shown).map(|d| crate::validate::check(d, &roots)).unwrap_or_default();
+        let places = self.figures.places();
+        for (error, text, hex) in self.armies.check(e, self.shown, places.as_deref()) {
+            let cell = hex.zip(self.view.frame()).zip(places.as_ref()).map(|((hex, f), p)| {
+                let (grid, at) = (p.grid(), p.grid().centre(hex));
+                let (w, h) = (f64::from(f.map.width), f64::from(f.map.height));
+                ((at.0 / grid.world.0 * w) as i32, ((1.0 - at.1 / grid.world.1) * h) as i32)
+            });
+            let severity = if error { crate::validate::Severity::Error } else { crate::validate::Severity::Warning };
+            self.findings.push(crate::validate::Finding { severity, text, cell });
+        }
         let errors = self.findings.iter().filter(|f| f.severity == crate::validate::Severity::Error).count();
         format!("{errors} errors, {} warnings", self.findings.len() - errors)
     }
@@ -559,6 +583,32 @@ impl TerrainTool {
         e.viewport.controller().set_camera(&wce_scene::camera::Camera { eye: target + Float3::new(0.0, 400.0, -300.0), target, ..cam });
     }
 
+    /// The hex of the campaign map under the cursor.
+    fn cursor_hex(&self) -> Option<(u32, u32)> {
+        let (p, _) = self.cursor?;
+        let (frame, places) = (self.view.frame()?, self.figures.places()?);
+        let (x, y) = frame.cell_of(f64::from(p.x), f64::from(p.z));
+        let (grid, w, h) = (places.grid(), f64::from(frame.map.width), f64::from(frame.map.height));
+        grid.cell_at(x / w * grid.world.0, (1.0 - y / h) * grid.world.1)
+    }
+
+    /// Brings the camera to the character the armies' panels asked for.
+    fn look_at_character(&mut self, e: &mut Editor) {
+        let Some(id) = self.armies.look_at_character.take() else { return };
+        let (Some(shown), Some(places), Some(f)) = (self.armies.shown(e, self.shown), self.figures.places(), self.view.frame()) else {
+            return;
+        };
+        let Some(cell) = shown.character(&id).and_then(|c| shown.cell(c, &places)) else { return };
+        let (world, at) = (places.grid().world, places.grid().centre(cell));
+        let (x, z) = crate::armies::frame_point(&f, world, at);
+        let target = Float3::new(x as f32, self.view.ground_at(x, z), z as f32);
+        let cam = e.viewport.camera();
+        // Ten world units off, whatever the view's units are: a figure is about two tall.
+        let far = crate::armies::frame_point(&f, world, (at.0 + 10.0, at.1));
+        let off = (far.0 - x).hypot(far.1 - z) as f32;
+        e.viewport.controller().set_camera(&wce_scene::camera::Camera { eye: target + Float3::new(0.0, off, -off), target, ..cam });
+    }
+
     fn draw_validation(&mut self, e: &mut Editor) {
         if !gui::collapsing_header("Validation", 0) {
             return;
@@ -570,7 +620,9 @@ impl TerrainTool {
         }
 
         gui::same_line();
-        gui::text_disabled("colours in no database, cells no tile fits, explicit tiles, tiles in no kit, a campaign's land, sea and roads");
+        gui::text_disabled(
+            "colours in no database, cells no tile fits, explicit tiles, tiles in no kit, a campaign's land, sea, roads, armies and navies",
+        );
         let mut go = None;
         for (i, f) in self.findings.iter().enumerate() {
             let col = if f.severity == crate::validate::Severity::Error { [1.0, 0.45, 0.4, 1.0] } else { [1.0, 0.8, 0.3, 1.0] };
@@ -726,6 +778,17 @@ impl Tool for TerrainTool {
             return self.cell_input(e, ev.kind);
         }
 
+        if self.armies.on {
+            let hex = self.cursor_hex();
+            let (taken, said) = self.armies.input(e, self.shown, &mut self.figures, ev, hex);
+            match said {
+                Some(Ok(m)) => e.status(&m, false),
+                Some(Err(err)) => e.status(&err, true),
+                None => {}
+            }
+            return taken;
+        }
+
         // A `.terry` creation click on the ground.
         if self.terry.claims_left_button() && ev.button == 0 {
             if ev.kind == wce_editor::tool::ViewportEventKind::Press {
@@ -826,11 +889,35 @@ impl Tool for TerrainTool {
     }
 
     fn open_gesture(&self) -> Option<&'static str> {
+        if self.armies.dragging() {
+            return Some("the figure's move");
+        }
         (self.painting.is_some() || self.cells.stroke_open()).then_some("the brush stroke")
     }
 
+    fn leave_mode(&mut self, _: &mut Editor) {
+        self.armies.stop();
+    }
+
+    fn inspect(&mut self, e: &mut Editor, _: &mut dyn wce_editor_core::inspector::Inspector) -> bool {
+        self.armies.inspect(e, self.shown, self.figures.places().as_deref())
+    }
+
+    fn inspector_subject(&mut self, _: &Editor) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let id = self.armies.selected.as_ref().filter(|_| self.armies.on)?;
+        let mut h = std::hash::DefaultHasher::new();
+        id.hash(&mut h);
+        Some(h.finish())
+    }
+
     fn claims_left_button(&self, _: &Editor) -> bool {
-        self.paint.on || self.cells.on || self.explicit.placing || self.terry.claims_left_button() || self.placements.claims()
+        self.paint.on
+            || self.cells.on
+            || self.explicit.placing
+            || self.terry.claims_left_button()
+            || self.placements.claims()
+            || self.armies.on && self.armies.claims()
     }
 
     fn update(&mut self, e: &mut Editor) {
@@ -962,7 +1049,9 @@ impl Tool for TerrainTool {
         // The player: the faction the lines are for (the panel's pick, else the map's default).
         self.figures.player = self.lines.shown.as_ref().filter(|(d, f)| *d == self.shown && !f.is_empty()).map(|(_, f)| f.clone());
         self.figures.sight = self.lines.sight.clone();
-        self.figures.update(e, self.shown, frame, &|x, z| view.ground_at(x, z), self.season == "wi");
+        self.figures.update(e, self.shown, frame.clone(), &|x, z| view.ground_at(x, z), self.season == "wi");
+        self.armies.update(e, self.shown, &self.figures, frame.as_deref(), &|x, z| view.ground_at(x, z));
+        self.look_at_character(e);
     }
 
     fn register_commands(&self, c: &mut CommandRegistry<Editor>) {

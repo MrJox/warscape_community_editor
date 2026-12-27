@@ -65,7 +65,7 @@ impl MapDocument {
             return Ok(false);
         };
         drop(field);
-        self.push_lf_command(Box::new(ImportRegion(LfStrokeCommand { role: LfRole::Land, record: Arc::new(record), mirror })));
+        self.push_command(Box::new(ImportRegion(LfStrokeCommand { role: LfRole::Land, record: Arc::new(record), mirror })));
         Ok(true)
     }
 
