@@ -81,7 +81,7 @@ const RENDERS_A_FRAME: u32 = 2;
 /// Where a thumbnail is: its models loading, then its ground, then its final renders (one frame's work at a time).
 enum Phase {
     Loading,
-    Ground { camera: Camera, ground: wce_scene::render_scene::Terrain, waited: u32 },
+    Ground { camera: Camera, ground: Option<wce_scene::render_scene::Terrain>, waited: u32 },
     Settle { camera: Camera, done: u32, renders: u32, effects: bool },
 }
 
@@ -324,7 +324,9 @@ impl Thumbnails {
                 // The ground's GPU side is made on a loading thread.
                 // Skinned parts: the ground of a skin (legacy patches), as Rome 2's: the baked material's terrain pass drew over them.
                 let skin = r.render_game() == wce_render::renderer::game::RenderGame::Rome2 || !job.skinned.is_empty();
-                let ground = add_ground(&mut job.scene, floor, radius, skin);
+                // A sea among what it shows (a ship's): that, and no ground.
+                let sea = job.scene.entities().iter().any(|en| matches!(en.payload, Payload::Water(_)));
+                let ground = (!sea).then(|| add_ground(&mut job.scene, floor, radius, skin));
                 job.phase = Phase::Ground { camera, ground, waited: 0 };
                 return;
             }
@@ -332,7 +334,7 @@ impl Thumbnails {
             // Its ground: renders now and then until it is there.
             Phase::Ground { camera, ground, waited } => {
                 let camera = *camera;
-                if !r.terrain_ready(ground) && *waited < MAX_WAIT_FRAMES {
+                if ground.as_ref().is_some_and(|g| !r.terrain_ready(g)) && *waited < MAX_WAIT_FRAMES {
                     if *waited % LOAD_EVERY == 0 {
                         r.render(&job.scene, &ViewParams { camera, time_s: 0.0 }, &mut self.target);
                     }

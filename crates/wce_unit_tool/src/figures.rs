@@ -15,10 +15,14 @@ use wce_scene::render_scene::{Payload, SkinnedPart};
 use wce_vfs::Vfs;
 
 use super::ship;
+use crate::document::stage_sea;
 use crate::library::Wearer;
 
 /// How many are put together ahead of the renderer: few, so that what has come into view is made before what went out of it.
 const AHEAD: usize = 3;
+
+/// The sea around a ship reaches this many times its length.
+const SEA_REACH: f32 = 6.0;
 
 /// What to put together.
 #[derive(Clone, Debug)]
@@ -130,7 +134,17 @@ impl Maker {
                 let faction = self.catalog.ships.iter().find(|s| path.contains(&s.variant.to_lowercase())).map(|s| s.faction.as_str());
                 let colours = faction.and_then(|f| self.catalog.colours.get(f)).copied().unwrap_or([[0.5; 3]; 4]);
                 let units = self.units;
-                ship::picture(&read, &mut |m| self.geometry_of(m), units, &parts.parts, &ship::at_rest(), colours)
+                let (mut shown, bounds) =
+                    ship::picture(&read, &mut |m| self.geometry_of(m), units, &parts.parts, &ship::at_rest(), colours);
+
+                // Afloat: its origin is its waterline.
+                if let Some((lo, hi)) = bounds {
+                    let d = hi - lo;
+                    let half = d.x.hypot(d.y).hypot(d.z) * units * SEA_REACH;
+                    shown.push((Float4x4::IDENTITY, Payload::Water(stage_sea(units, half))));
+                }
+
+                (shown, bounds)
             }
         }
     }

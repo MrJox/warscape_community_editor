@@ -25,6 +25,10 @@ comes close to the men, so that nothing is cut in a close-up. Then: the Preview 
 the mount; and the window for unit cards and campaign portraits (`card.rs`), done and compared with the game's pictures, not seen in the
 game yet. Left there: naming a new character's portrait in `portrait_settings.bin` (there is a reader only).
 
+Then, on the same branch, done and seen in the editor: the *Colours* chip (units of any faction had fallen to white without a faction),
+animation, LOD, sun and ground in *Preview*, the camera's views, the Wardrobe as a panel, a slot's settings under the tree, tints as
+swatches, meta data edited, a definition opened from within another and back, and ships afloat on the sea.
+
 ## What it builds on
 
 - `wce_formats::variant_mesh` (`VariantMeshFile`: a tree over a lossless `XmlDoc`; attributes outside the tree and unknown children stay

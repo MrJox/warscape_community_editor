@@ -11,7 +11,7 @@ use wce_editor_core::command::{Command, CommandStack, History};
 use wce_editor_core::document::{Document, DocumentCore, SaveTarget};
 use wce_formats::variant_mesh::{VariantMeshFile, edit};
 use wce_formats::xml_doc::{XmlDoc, XmlError, encode_entities};
-use wce_scene::render_scene::{LayerId, Payload, RenderScene, SourceRef, Terrain};
+use wce_scene::render_scene::{LayerId, Payload, RenderScene, SourceRef, Terrain, Water, WaterVertex};
 
 /// Where a definition came from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -113,6 +113,15 @@ pub enum Structural {
         only: bool,
     },
     AddTint,
+
+    /// Tints of these reds, greens, blues and random ranges (copied from another mesh), the last of the mesh.
+    AddTints(Vec<[String; 4]>),
+
+    /// A `META_DATA` of the word, the last of the mesh.
+    AddMeta(String),
+
+    /// The word of a `META_DATA`.
+    SetMeta(String),
     Remove,
     Duplicate,
     MoveUp,
@@ -133,8 +142,46 @@ pub struct VmdDocument {
     /// The tree of the document as of a history version.
     tree: Option<(u64, Arc<VariantMeshFile>)>,
 
-    /// The stage's grass (the weather chips' climate and season).
-    ground: String,
+    /// What it stands on.
+    stage: Stage,
+}
+
+/// What the stage has under the unit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Flat ground of a texture (the weather chips' climate and season).
+    Ground(String),
+
+    /// The game's sea, at the height of a ship's waterline.
+    Sea,
+    Nothing,
+}
+
+impl Stage {
+    pub fn payload(&self, game_units: f32) -> Option<Payload> {
+        match self {
+            Self::Ground(texture) => Some(Payload::Terrain(stage_ground(texture, game_units))),
+            Self::Sea => Some(Payload::Water(stage_sea(game_units, SEA))),
+            Self::Nothing => None,
+        }
+    }
+}
+
+/// How far the stage's sea reaches, metres.
+const SEA: f32 = 4000.0;
+
+/// A square of sea at height 0, `half` metres to each side.
+pub fn stage_sea(game_units: f32, half: f32) -> Water {
+    let half = half / game_units.max(1e-3);
+    let corner =
+        |(x, z): (f32, f32)| WaterVertex { x: x * half, y: 0.0, z: z * half, across: 0.0, u: x * half, v: z * half, flow: 0.0, fade: 1.0 };
+    Water {
+        verts: [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(corner).to_vec(),
+        indices: vec![0, 2, 1, 1, 2, 3],
+        river: false,
+        version: 1,
+        ..Water::default()
+    }
 }
 
 /// The stage's grass until the weather chips pick a climate's.
@@ -147,10 +194,9 @@ pub fn stage_ground(texture: &str, game_units: f32) -> Terrain {
 }
 
 impl VmdDocument {
-    /// The stage's grass: kept for the next publish, and the ground to draw now.
-    pub fn set_ground(&mut self, texture: &str, game_units: f32) -> Terrain {
-        texture.clone_into(&mut self.ground);
-        stage_ground(texture, game_units)
+    /// What it stands on from the next publish on.
+    pub fn set_stage(&mut self, stage: Stage) {
+        self.stage = stage;
     }
 
     /// # Errors
@@ -166,7 +212,7 @@ impl VmdDocument {
             repaired,
             loose_dir,
             tree: None,
-            ground: GROUND.to_owned(),
+            stage: Stage::Ground(GROUND.to_owned()),
         })
     }
 
@@ -317,6 +363,26 @@ impl VmdDocument {
                 (next, Some(e), format!("Add tint to {path}"))
             }
 
+            Structural::AddTints(tints) => {
+                let (mut next, mut added) = (xml.clone(), None);
+                for tint in tints {
+                    let (mut with, e) = edit::add_tint(&next, elem).map_err(err)?;
+                    for (name, value) in ["red", "green", "blue", "random_range"].iter().zip(tint) {
+                        with.set(e, name, value);
+                    }
+
+                    (next, added) = (with, Some(e));
+                }
+
+                (next, added, format!("Add {} tints to {path}", tints.len()))
+            }
+
+            Structural::AddMeta(word) => {
+                let (next, e) = edit::add_meta_data(xml, elem, word).map_err(err)?;
+                (next, Some(e), format!("Add meta data to {path}"))
+            }
+
+            Structural::SetMeta(word) => (edit::set_meta_data(xml, elem, word).map_err(err)?, Some(elem), format!("Edit {path}")),
             Structural::Remove => (xml.removed_element(elem).map_err(err)?, xml.elements()[elem].parent, format!("Delete {path}")),
             Structural::Duplicate => {
                 let (next, e) = xml.duplicated_element(elem).map_err(err)?;
@@ -426,11 +492,12 @@ impl Document for VmdDocument {
         Ok(())
     }
 
-    /// A ground to stand on (the soldiers are the tool's, posed every frame).
+    /// The stage (the soldiers are the tool's, posed every frame).
     fn publish(&mut self, scene: &mut RenderScene, layer: LayerId) {
         scene.clear_layer(layer);
-        let ground = stage_ground(&self.ground, scene.game_units);
-        scene.add(layer, wce_foundation::math::Float4x4::IDENTITY, Payload::Terrain(ground), SourceRef { doc: self.id(), item: 0 });
+        if let Some(stage) = self.stage.payload(scene.game_units) {
+            scene.add(layer, wce_foundation::math::Float4x4::IDENTITY, stage, SourceRef { doc: self.id(), item: 0 });
+        }
     }
 
     fn describe(&self, item: SourceRef) -> String {

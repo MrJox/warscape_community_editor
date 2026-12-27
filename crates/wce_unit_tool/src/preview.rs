@@ -1,5 +1,5 @@
-//! The viewport's Preview chip: the field of view, how many men stand there and who they are, their mount, and what is shown of the
-//! selected part. What they play, their skeleton, the LOD and the light have chips of their own beside it.
+//! The viewport's Preview chip: all of how the unit is shown. What the men play, how many stand there and who they are, their mount, the
+//! field of view, the LOD, the sun, the ground or sea, and what is shown of the selected part.
 
 use wce_editor::chips::{begin_chip_popup, chip, end_chip_popup};
 use wce_editor::editor::Editor;
@@ -15,7 +15,7 @@ use super::{UNIT_TOOL_ID, UnitSettings, UnitTool, file_name};
 pub(super) const MOST_MEN: u64 = 16;
 
 /// The popup's fields.
-const WIDTH: f32 = 340.0;
+pub(super) const WIDTH: f32 = 380.0;
 
 /// Between two men, metres: on foot, and riding.
 const GAP: f32 = 1.1;
@@ -136,7 +136,10 @@ impl UnitTool {
         };
         let how = if self.worn_how.is_empty() || self.ship.on { String::new() } else { format!("\nThe file: {}", self.worn_how) };
         let changed = self.isolate || self.men > 1 || self.pinned() > 0 || self.hide_mount || self.settings.fov.is_some();
-        if chip(changed, icons::USERS, "unitpreview", &format!("Shown on {whom}{how}\nClick: the field of view, more men, the mount")) {
+        let changed = changed || self.settings.lod.is_some() || self.settings.no_ground || self.sun_moved();
+        let changed = changed || (self.settings.skeleton && !self.ship.on);
+        let tip = format!("Shown on {whom}{how}\nClick: animation, men, skeleton, field of view, LOD, sun, ground");
+        if chip(changed, icons::USERS, "unitpreview", &tip) {
             gui::open_popup("unitchippreview");
         }
 
@@ -149,14 +152,17 @@ impl UnitTool {
         if self.ship.on {
             self.preview_ship(e);
         } else {
+            self.preview_animation(e);
             self.preview_men();
-        }
-
-        self.preview_lens(e);
-        if !self.ship.on {
             self.preview_mount();
+            self.preview_skeleton(e);
         }
 
+        gui::separator();
+        self.preview_lens(e);
+        self.preview_lod(e);
+        self.preview_sun();
+        self.preview_ground(e);
         self.preview_selection();
         end_chip_popup();
     }
@@ -182,6 +188,17 @@ impl UnitTool {
             gui::text_disabled(&format!("A part, shown on {}", file_name(host)));
         } else if self.ship.guessed {
             gui::text_disabled("No unit has this file: the ship named most like it");
+        }
+    }
+
+    fn preview_ground(&mut self, e: &mut Editor) {
+        let mut shown = !self.settings.no_ground;
+        if gui::checkbox(if self.ship.on { "Sea" } else { "Ground" }, &mut shown) {
+            self.show_ground(e, shown);
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip(if self.ship.on { "The sea, at the ship's waterline." } else { "The ground the men stand on." });
         }
     }
 

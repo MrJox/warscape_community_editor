@@ -19,8 +19,8 @@ use crate::document::Structural;
 
 const ICON_WIDTH: f32 = 22.0;
 
-/// The icon columns at the right edge: problems, and what the preview shows.
-const ICON_COLUMNS: f32 = 2.0;
+/// The icon columns at the right edge: what opens a reference, problems, and what the preview shows.
+const ICON_COLUMNS: f32 = 3.0;
 
 /// The drag and drop payloads: a node of the tree, a definition of the Units panel.
 pub(super) const NODE_PAYLOAD: &str = "VMD_NODE";
@@ -66,6 +66,9 @@ struct Row {
     depth: usize,
     element: usize,
     kids: usize,
+
+    /// How many words of meta data it has.
+    meta: usize,
     label: String,
     detail: String,
 
@@ -129,6 +132,7 @@ fn mesh_row(mesh: &VariantMesh, path: &NodePath, depth: usize, root: bool) -> Ro
         depth,
         element: mesh.element,
         kids: mesh.slots.len(),
+        meta: mesh.meta_data.len(),
         label,
         detail: detail.join("  "),
         file: String::new(),
@@ -188,6 +192,7 @@ fn rows(tree: &VariantMeshFile, closed: &HashSet<NodePath>, words: &[String]) ->
             depth,
             element: s.element,
             kids: s.alternatives.len(),
+            meta: 0,
             label: if s.name.is_empty() { "(no name)".to_owned() } else { s.name.clone() },
             detail: detail.join("  "),
             file: String::new(),
@@ -208,6 +213,7 @@ fn rows(tree: &VariantMeshFile, closed: &HashSet<NodePath>, words: &[String]) ->
                         depth: depth + 1,
                         element: *element,
                         kids: 0,
+                        meta: 0,
                         label: strip_ci(file_name(definition), ".variantmeshdefinition").to_owned(),
                         detail: String::new(),
                         file: definition.clone(),
@@ -290,7 +296,8 @@ impl UnitTool {
 
         self.tree.snapshot = Some(tree.clone());
 
-        // ---- the file
+        // ---- the file, and the way to it
+        self.draw_way(&mut actions);
         gui::align_text_to_frame_padding();
         gui::text_colored(theme::palette().highlight, icons::FILE);
         gui::same_line();
@@ -408,13 +415,14 @@ impl UnitTool {
         }
 
         // ---- the tree
-        let footer = gui::frame_height_with_spacing();
+        let footer = gui::frame_height_with_spacing() + self.slot_bar_height(&tree);
         if gui::begin_child("##structure_tree", v2(0.0, -footer), gui::CHILD_BORDERS, 0) {
             self.draw_rows(&rows, &problems, &below, scroll_to.as_ref(), &mut actions);
             self.keys(&rows, &tree, &mut actions);
         }
 
         gui::end_child();
+        self.draw_slot_bar(e, &tree);
 
         // ---- the counts
         let count = |k: &[Kind]| rows.iter().filter(|r| k.contains(&r.kind)).count();
@@ -434,6 +442,29 @@ impl UnitTool {
 
         gui::end();
         actions
+    }
+
+    /// The definitions the open one was reached through: a click goes back to one.
+    fn draw_way(&self, actions: &mut Vec<Action>) {
+        let edge = gui::cursor_screen_pos().x + gui::content_region_avail().x;
+        for (k, crumb) in self.trail.iter().enumerate() {
+            let name = strip_ci(file_name(&crumb.path), ".variantmeshdefinition");
+            let label = format!("{} {name}", if k == 0 { icons::UNDO_2 } else { ">" });
+            if k > 0 {
+                gui::same_line();
+                if gui::cursor_screen_pos().x + gui::button_width(&label) > edge {
+                    gui::new_line();
+                }
+            }
+
+            if gui::small_button(&format!("{label}##way{k}")) {
+                actions.push(Action::Back(k));
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip(&format!("Back to {}", crumb.path));
+            }
+        }
     }
 
     fn draw_rows(
@@ -628,6 +659,22 @@ impl UnitTool {
                 dl.pop_clip_rect();
             }
 
+            // A reference's file.
+            if row.kind == Kind::Reference && !row.file.trim().is_empty() {
+                let ox = p0.x + avail - 3.0 * ICON_WIDTH;
+                gui::set_cursor_screen_pos(v2(ox, p0.y));
+                let open = gui::invisible_button("##openfile", v2(ICON_WIDTH, row_h), gui::BUTTON_LEFT);
+                let lit = if gui::is_item_hovered() { theme::u32(theme::palette().highlight) } else { faded(theme::text(), 0.35) };
+                draw_icon(dl, v2(ox + ICON_WIDTH * 0.5, cy), icons::FOLDER_OPEN, lit);
+                if gui::is_item_hovered() {
+                    gui::set_tooltip("Open this definition, on the same unit; the path above leads back.");
+                }
+
+                if open {
+                    actions.push(Action::Open(normalize(&row.file)));
+                }
+            }
+
             // The problems' column.
             let px = p0.x + avail - 2.0 * ICON_WIDTH;
             gui::set_cursor_screen_pos(v2(px, p0.y));
@@ -713,6 +760,10 @@ impl UnitTool {
                 if gui::menu_item(&format!("{} Add a slot", icons::PLUS), None, false, true) {
                     actions.push(Action::Edit(Structural::AddSlot("new_slot".to_owned()), el));
                     self.tree.rename_focus = true;
+                }
+
+                if row.meta == 0 && gui::menu_item(&format!("{} Mark as female", icons::PLUS), None, false, true) {
+                    actions.push(Action::Edit(Structural::AddMeta("female".to_owned()), el));
                 }
 
                 if row.kind != Kind::Group && gui::menu_item(&format!("{} Add a tint", icons::PALETTE), None, false, true) {

@@ -801,10 +801,13 @@ impl UnitTool {
     fn head(&self) -> Option<(usize, Float3)> {
         let model = self.models.first()?;
         let (_, man) = model.skeletons(self.time).into_iter().find(|(mount, _)| !mount)?;
-        let bones = &man.skeleton.bones;
-        let exact = bones.iter().position(|b| b.eq_ignore_ascii_case("head") || b.eq_ignore_ascii_case("bn_head"));
-        let at = exact.or_else(|| bones.iter().position(|b| b.to_lowercase().contains("head")))?;
+        let at = Self::head_bone(&man.skeleton.bones)?;
         Some((at, *man.points.get(at)?))
+    }
+
+    pub(super) fn head_bone(bones: &[String]) -> Option<usize> {
+        let exact = bones.iter().position(|b| b.eq_ignore_ascii_case("head") || b.eq_ignore_ascii_case("bn_head"));
+        exact.or_else(|| bones.iter().position(|b| b.to_lowercase().contains("head")))
     }
 
     fn frame_card(&mut self, e: &Editor, maker: &mut CardMaker, instances: &[UnitInstance], frame: Frame) {

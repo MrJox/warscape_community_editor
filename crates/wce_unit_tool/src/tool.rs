@@ -21,7 +21,7 @@ use wce_editor::{icons, theme};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_editor_core::document::Document;
 use wce_editor_core::inspector::Inspector;
-use wce_formats::variant_mesh::{Alternative, Node, NodePath, VariantMesh, VariantMeshFile};
+use wce_formats::variant_mesh::{Alternative, Node, NodePath, VariantMeshFile};
 use wce_formats::xml_doc::XmlDoc;
 use wce_foundation::log;
 use wce_foundation::math::{Float3, Float4x4, translation};
@@ -29,7 +29,7 @@ use wce_foundation::settings::rpfm_schema_path;
 use wce_render::skinned_geometry::{PartGeometry, ray_triangle};
 use wce_render::unit_animation::UnitModel;
 use wce_render::unit_animation_check::unit_problems;
-use wce_render::unit_assembly::{Pins, SlotPin, assemble_with, attachment_points, decals};
+use wce_render::unit_assembly::{Pins, SlotPin, assemble_with};
 use wce_render::unit_catalog::{UnitCatalog, variant_path};
 use wce_scene::camera::Camera;
 use wce_scene::environment::{EnvironmentParams, read_environment};
@@ -37,12 +37,18 @@ use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, Payload, S
 use wce_vfs::files::Files;
 use wce_vfs::normalize;
 
+#[path = "cameras.rs"]
+mod cameras;
 #[path = "card.rs"]
 mod card;
 #[path = "clips.rs"]
 mod clips;
+#[path = "colours.rs"]
+mod colours;
 #[path = "figures.rs"]
 mod figures;
+#[path = "inspector.rs"]
+mod inspector;
 #[path = "lods.rs"]
 mod lods;
 #[path = "new_definition.rs"]
@@ -55,6 +61,8 @@ mod panel;
 mod preview;
 #[path = "ship.rs"]
 mod ship;
+#[path = "slot_bar.rs"]
+mod slot_bar;
 #[path = "structure.rs"]
 mod structure;
 #[path = "thumbs.rs"]
@@ -63,15 +71,17 @@ mod thumbs;
 mod timeline;
 #[path = "view.rs"]
 mod view;
+#[path = "wardrobe_panel.rs"]
+mod wardrobe_panel;
 #[path = "wear.rs"]
 mod wear;
 #[path = "weather.rs"]
 mod weather;
 
 use crate::db::{LooksTables, Row, TABLES, project_path};
-use crate::document::{Source, Structural, VmdDocument, stage_ground};
+use crate::document::{Source, Stage, Structural, VmdDocument, stage_ground};
 use crate::library::{self, DEFINITIONS, Library, Links, Named, Scope};
-use crate::problems::{Problem, check, weapon_points};
+use crate::problems::{Problem, check};
 use crate::slot_kinds::{Field, SlotKinds};
 use crate::wardrobe::{Kind, Wardrobe};
 
@@ -123,6 +133,15 @@ struct UnitSettings {
 
     /// A change of an animation's events is for all that use the same files, not for the previewed unit only.
     events_for_all: bool,
+
+    /// The stage has no ground, or no sea under a ship.
+    no_ground: bool,
+
+    /// The camera's views saved by name.
+    views: Vec<cameras::SavedView>,
+
+    /// The faction last picked: a unit of any faction is shown in its colours.
+    faction: String,
 
     /// Per definition (its path in the packs), the unit and faction it was last previewed as.
     preview: BTreeMap<String, (String, String)>,
@@ -211,9 +230,26 @@ enum Action {
     Open(String),
     OpenUnit(String, String),
 
+    /// Back to the definition of this place in the path the open one was reached by.
+    Back(usize),
+
     /// The LODs window on a node's models, or on these.
     LodsOf(NodePath),
     Lods(Vec<String>),
+}
+
+/// A definition the open one was reached through, and what was selected there.
+#[derive(Clone, Debug)]
+struct Crumb {
+    path: String,
+    selected: Option<NodePath>,
+}
+
+/// A definition being opened from within another, or gone back to: worn by the unit that stands there.
+struct Entering {
+    path: String,
+    trail: Vec<Crumb>,
+    select: Option<NodePath>,
 }
 
 /// The stage with nothing on it.
@@ -229,8 +265,8 @@ pub struct UnitTool {
     /// The weather chips' database.
     weather: weather::StageWeather,
 
-    /// The grass the stage was last given, and for which document.
-    ground: Option<(DocumentId, String)>,
+    /// What the stage was last given to stand on, and for which document.
+    stage: Option<(DocumentId, Stage)>,
 
     /// The ground while nothing is open.
     bare: Option<BareStage>,
@@ -334,6 +370,26 @@ pub struct UnitTool {
     /// A unit asked for with its file (Units panel), applied when that file is open.
     pending_preview: Option<(String, String, String)>,
 
+    /// The definitions the open one was reached through, the unit's own first; and the one being opened from there.
+    trail: Vec<Crumb>,
+    entering: Option<Entering>,
+
+    /// The Colours chip's.
+    colours: colours::Colours,
+
+    /// The name of a camera view to save, the saved one last gone to, and what the camera was last put on, with where that was.
+    view_name: String,
+    view_picked: String,
+    looked: Option<(cameras::Part, Float3)>,
+
+    /// What the slot shown under the tree can hang from, and what is typed in its list.
+    points: slot_bar::Points,
+    point_typed: String,
+
+    /// The Inspector's: tints copied from a mesh, and a meta data word being typed.
+    copied_tints: Vec<[String; 4]>,
+    meta_typed: Option<(usize, String)>,
+
     /// The Structure panel's view, and the definition dragged from the Units panel.
     tree: structure::TreeState,
     dragging_file: Option<String>,
@@ -433,7 +489,7 @@ impl Default for UnitTool {
             environment: None,
             listings: None,
             weather: weather::StageWeather::default(),
-            ground: None,
+            stage: None,
             bare: None,
             problems: vec![],
             problems_for: None,
@@ -444,6 +500,16 @@ impl Default for UnitTool {
             default_pending: false,
             wearer_rx: None,
             pending_preview: None,
+            trail: vec![],
+            entering: None,
+            colours: colours::Colours::default(),
+            view_name: String::new(),
+            view_picked: String::new(),
+            looked: None,
+            points: slot_bar::Points::default(),
+            point_typed: String::new(),
+            copied_tints: vec![],
+            meta_typed: None,
             tree: structure::TreeState::default(),
             dragging_file: None,
             pics: thumbs::ThumbState::new(),
@@ -788,20 +854,61 @@ impl UnitTool {
         self.posed.clear();
     }
 
-    /// The stage's grass follows the weather chips' climate and season.
-    fn update_ground(&mut self, e: &mut Editor, id: DocumentId) {
-        let texture = self.ground_texture(e);
-        if self.ground.as_ref().is_some_and(|(d, t)| *d == id && *t == texture) {
+    /// What the unit stands on: the grass of the weather chips' climate and season, the sea under a ship, or nothing.
+    fn update_stage(&mut self, e: &mut Editor, id: DocumentId) {
+        let stage = match (self.settings.no_ground, self.ship.on) {
+            (true, _) => Stage::Nothing,
+            (false, true) => Stage::Sea,
+            (false, false) => Stage::Ground(self.ground_texture(e)),
+        };
+        if self.stage.as_ref().is_some_and(|(d, s)| *d == id && *s == stage) {
             return;
         }
 
-        self.ground = Some((id, texture.clone()));
+        self.stage = Some((id, stage.clone()));
         let Some(d) = e.docs.find_as_mut::<VmdDocument>(id) else { return };
-        let ground = d.set_ground(&texture, e.scene.game_units);
-        for entity in e.scene.entities_of(SourceRef { doc: id, item: 0 }) {
-            if e.scene.find(entity).is_some_and(|en| matches!(en.payload, Payload::Terrain(_))) {
-                e.scene.update_payload(entity, Payload::Terrain(ground.clone()));
+        d.set_stage(stage.clone());
+        let source = SourceRef { doc: id, item: 0 };
+        let mut old = e.scene.entities_of(source);
+        old.retain(|&en| e.scene.find(en).is_some_and(|en| matches!(en.payload, Payload::Terrain(_) | Payload::Water(_))));
+        e.scene.remove_ids(&old);
+
+        // The document's own layer: the soldiers' came after it.
+        if let Some(layer) = e.scene.layers().iter().find(|l| l.doc == id).map(|l| l.id)
+            && let Some(payload) = stage.payload(e.scene.game_units)
+        {
+            e.scene.add(layer, Float4x4::IDENTITY, payload, source);
+        }
+    }
+
+    fn show_ground(&mut self, e: &mut Editor, on: bool) {
+        self.settings.no_ground = !on;
+        e.update_tool_settings::<UnitSettings>(UNIT_TOOL_ID, |s| s.no_ground = !on);
+    }
+
+    /// Opens a definition the open one references (or goes back to one, `back`: its place in the trail), worn by the same unit.
+    fn enter(&mut self, e: &mut Editor, path: &str, back: Option<usize>) {
+        let here = document(e).map(|d| d.source().vfs_path.clone()).unwrap_or_default();
+        if here == path {
+            return;
+        }
+
+        let mut trail = self.trail.clone();
+        let mut select = None;
+        match back {
+            Some(k) => {
+                select = trail.get(k).and_then(|c| c.selected.clone());
+                trail.truncate(k);
             }
+            None if here.is_empty() => trail.clear(),
+            None => trail.push(Crumb { path: here, selected: self.selected.clone() }),
+        }
+
+        // It may open later, once the unsaved changes are asked about.
+        self.entering = Some(Entering { path: path.to_owned(), trail, select });
+        if let Err(error) = e.open_path_from(self, path, true, true) {
+            e.status(&error, true);
+            self.entering = None;
         }
     }
 
@@ -913,16 +1020,33 @@ impl UnitTool {
         });
     }
 
-    /// A document opened: its unit (remembered, else one that wears it, else the game's default) and the camera on it.
-    fn document_opened(&mut self, e: &mut Editor, id: DocumentId) {
+    /// A document opened: its unit (remembered, else one that wears it, else the game's default) and the camera on it. One opened from within
+    /// another stays on the unit that stands there, seen as it was: true then.
+    fn document_opened(&mut self, e: &mut Editor, id: DocumentId) -> bool {
         self.doc = id;
         self.selected = None;
         self.pins = Pins::default();
         self.parts_key = None;
         self.problems_for = None;
-        let Some(path) = e.docs.find_as::<VmdDocument>(id).map(|d| d.source().vfs_path.clone()) else { return };
+        let Some(path) = e.docs.find_as::<VmdDocument>(id).map(|d| d.source().vfs_path.clone()) else { return false };
         self.preview_path.clone_from(&path);
         self.wearer_rx = None;
+        self.trail.clear();
+        if let Some(entering) = self.entering.take()
+            && entering.path == path
+            && !self.unit.is_empty()
+        {
+            self.trail = entering.trail;
+            self.selected = entering.select;
+            self.pending_preview = None;
+            self.default_pending = false;
+            self.status.clear();
+            self.aimed = id;
+            return true;
+        }
+
+        self.colours = colours::Colours::default();
+
         if let Some((p, unit, faction)) = self.pending_preview.take()
             && p == path
         {
@@ -938,6 +1062,8 @@ impl UnitTool {
             self.aimed = id;
             aim(e);
         }
+
+        false
     }
 
     /// The first unit that wears the file (or rides it), else the game's default while a unit that wears it below its own definition is
@@ -1049,6 +1175,10 @@ impl UnitTool {
         let read = |p: &str| if p == path { Some(edited.clone()) } else { vfs.read(p).ok() };
         let parse = |p: &Option<String>| p.as_ref().and_then(|p| vfs.read(p).ok()).and_then(|b| VariantMeshFile::parse(b).ok());
         let (man_tree, mount_tree) = (parse(&own), parse(&mount_file));
+        // The definition the way to this one began at: worn as there when the unit's own never leads to it.
+        let from = self.trail.first().map(|c| c.path.clone());
+        let from_mount = from.is_some() && from == mount_file;
+        let from_tree = parse(&from);
         let focus = Pins { focus: Some(path.clone()), show_focus: true, ..pins.clone() };
         self.missing.clear();
         let mut how = "";
@@ -1079,10 +1209,17 @@ impl UnitTool {
                         (parts, true)
                     }
 
-                    (None, None) => {
-                        how = "alone: the unit's definitions never reference it";
-                        (assemble_with(&read, &tree, seed, &pins), false)
-                    }
+                    (None, None) => match from_tree.as_ref().map(|t| assemble_with(&read, t, seed, &focus)).filter(from_focus) {
+                        Some(parts) => {
+                            how = "worn where the definition it was opened from references it";
+                            (parts, from_mount)
+                        }
+
+                        None => {
+                            how = "alone: the unit's definitions never reference it";
+                            (assemble_with(&read, &tree, seed, &pins), false)
+                        }
+                    },
                 }
             };
 
@@ -1323,7 +1460,10 @@ impl UnitTool {
                             let tree = d.tree();
                             let path = select.and_then(|s| tree.path_of(s));
                             // A tint is no node: its mesh stays selected.
-                            if op != Structural::AddTint {
+                            if !matches!(
+                                op,
+                                Structural::AddTint | Structural::AddTints(_) | Structural::AddMeta(_) | Structural::SetMeta(_)
+                            ) {
                                 self.selected = path.or_else(|| self.selected.clone().filter(|p| tree.node(p).is_some()));
                             }
 
@@ -1370,9 +1510,10 @@ impl UnitTool {
                 }
 
                 Action::Lods(models) => e.open_lods(&models),
-                Action::Open(path) => {
-                    if let Err(error) = e.open_path_from(self, &path, true, true) {
-                        e.status(&error, true);
+                Action::Open(path) => self.enter(e, &path, None),
+                Action::Back(k) => {
+                    if let Some(path) = self.trail.get(k).map(|c| c.path.clone()) {
+                        self.enter(e, &path, Some(k));
                     }
                 }
 
@@ -1464,7 +1605,7 @@ impl UnitTool {
         }
     }
 
-    /// The DB rows of the previewed unit for its faction: which definition it wears, its height, its own colours.
+    /// The DB rows of the previewed unit for its faction: which definition it wears, its height.
     fn draw_looks(&mut self, e: &mut Editor) {
         if self.ship.on || !gui::collapsing_header(&format!("Looks of {}###unit_looks", self.unit_name(&self.unit)), 0) {
             return;
@@ -1501,12 +1642,12 @@ impl UnitTool {
         let faction = self.faction.clone();
         let this_row = [("unit", entry.unit.as_str()), ("faction", entry.faction.as_str())];
         let key = colours_key(&entry.name, &faction);
-        let (row, changed, own, own_changed, project_rows) = {
+        let (row, changed, project_rows) = {
             let Some(looks) = &self.looks else { return };
             let uv = looks.table("unit_variants");
             let colours = looks.table("unit_variants_colours");
             let project_rows = usize::from(uv.changed(&this_row)) + usize::from(colours.changed(&key));
-            (uv.row(&this_row), uv.changed(&this_row), colours.row(&key), colours.changed(&key), project_rows)
+            (uv.row(&this_row), uv.changed(&this_row), project_rows)
         };
 
         let Some(row) = row else {
@@ -1625,39 +1766,6 @@ impl UnitTool {
             self.height_draft = None;
         }
 
-        // The unit's own colours for the faction (its soldiers').
-        let mut has_own = own.is_some();
-        let mut colour_edit = None;
-        if gui::checkbox(&format!("Own colours for {faction}"), &mut has_own) {
-            colour_edit = Some(has_own.then(|| {
-                let f = c.colours.get(&faction).copied().unwrap_or([[1.0; 3]; 4]);
-                [f[0], f[1], f[2]]
-            }));
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("unit_variants_colours: the unit's soldiers wear these instead of the faction's colours.");
-        }
-
-        if let Some(own) = &own {
-            let mut rgb: [[f32; 3]; 3] = std::array::from_fn(|k| {
-                hex_to_rgb(own.get(["primary_colour_hex", "secondary_colour_hex", "tertiary_colour_hex"][k]).map_or("", String::as_str))
-            });
-            let mut changed = false;
-            for (k, name) in ["Primary##own", "Secondary##own", "Tertiary##own"].iter().enumerate() {
-                gui::color_edit3(name, &mut rgb[k], 0);
-                changed |= gui::is_item_deactivated_after_edit();
-            }
-
-            if changed {
-                colour_edit = Some(Some(rgb));
-            }
-
-            if !own_changed {
-                gui::text_colored(theme::dim(), "(the game's row)");
-            }
-        }
-
         // Revert.
         let mut revert = false;
         if project_rows > 0 {
@@ -1668,10 +1776,6 @@ impl UnitTool {
         let mut todo = vec![];
         if !edits.is_empty() {
             todo.push(LooksEdit::Set(edits));
-        }
-
-        if let Some(colour) = colour_edit {
-            todo.push(LooksEdit::Colours(colour));
         }
 
         if revert {
@@ -1877,512 +1981,6 @@ impl UnitTool {
 
         gui::end_group();
     }
-
-    fn inspect_mesh(&mut self, e: &mut Editor, path: &NodePath) {
-        let listings = {
-            let l = self.listings(e);
-            (l.models.clone(), l.textures.clone())
-        };
-        let vfs = e.vfs().cloned();
-        let Some(tree) = document(e).map(|d| d.tree()) else { return };
-        let Some(Node::Mesh(mesh)) = tree.node(path) else { return };
-        let elem = mesh.element;
-        let slot = match path.split_last().and_then(|(_, up)| tree.node(up)) {
-            Some(Node::Slot(s)) => Some(s),
-            _ => None,
-        };
-        gui::separator_text(if path.is_empty() { "The file's root" } else { "Mesh" });
-        self.path_field(e, elem, "model", "The part's model (RMV2).", &listings.0, thumbs::Browse::Model, slot);
-        if let Some(model) = mesh.model.as_deref().filter(|m| !m.trim().is_empty())
-            && lods::button()
-        {
-            e.open_lods(&[model.to_owned()]);
-        }
-
-        self.path_field(
-            e,
-            elem,
-            "decal_diffuse",
-            "A decal's colours: a texture, or a .texture_array of them (one picked per soldier).",
-            &listings.1,
-            thumbs::Browse::Texture,
-            slot,
-        );
-        self.path_field(
-            e,
-            elem,
-            "decal_normal",
-            "The decal's normals: a texture, or a .texture_array.",
-            &listings.1,
-            thumbs::Browse::Texture,
-            slot,
-        );
-        self.path_field(e, elem, "imposter_model", "The model drawn far away.", &listings.0, thumbs::Browse::Model, slot);
-        let Some(d) = document(e) else { return };
-
-        gui::separator_text("Colour mask");
-        for k in 0..4 {
-            let name = format!("mask{k}");
-            let value = d.xml().get(elem, &name);
-            let mut current = match value.as_deref().map(str::trim) {
-                Some("0") => 1,
-                Some("1") => 2,
-                Some("2") => 3,
-                Some("3") => 4,
-                _ => 0,
-            };
-            let labels = ["channel's own", "primary (0)", "secondary (1)", "uniform (2)", "fourth (3)"];
-            gui::set_next_item_width(-60.0);
-            if gui::combo(&name, &mut current, &labels) {
-                if current == 0 {
-                    d.remove_value(elem, &name);
-                } else {
-                    d.set_value(elem, &name, &(current - 1).to_string(), 0);
-                }
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(&format!("{name}: the faction colour the colour mask's channel {k} takes."));
-            }
-        }
-
-        gui::separator_text("Tints");
-        let mut remove = None;
-        for (t, tint) in mesh.tints.iter().enumerate() {
-            gui::push_id_int(t as i32);
-            let mut rgb = [tint.red, tint.green, tint.blue];
-            if gui::color_edit3(&format!("Tint {}", t + 1), &mut rgb, 0) {
-                for (c, name) in ["red", "green", "blue"].iter().enumerate() {
-                    d.set_value(tint.element, name, &number(rgb[c]), gesture(tint.element, "rgb"));
-                }
-            }
-
-            if gui::is_item_deactivated_after_edit() {
-                d.break_merge();
-            }
-
-            let mut range = tint.random_range;
-            gui::set_next_item_width(90.0);
-            if gui::drag_float("random range", &mut range, 0.005, 0.0, 1.0, "%.3f") {
-                d.set_value(tint.element, "random_range", &number(range), gesture(tint.element, "random_range"));
-            }
-
-            if gui::is_item_deactivated_after_edit() {
-                d.break_merge();
-            }
-
-            gui::same_line();
-            let shown = self.pins.tints.get(path) == Some(&t);
-            if gui::small_button(if shown { "Shown" } else { "Show" }) {
-                if shown {
-                    self.pins.tints.remove(path);
-                } else {
-                    self.pins.tints.insert(path.clone(), t);
-                }
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("The soldiers wear this tint, whatever the seed picks.");
-            }
-
-            gui::same_line();
-            if gui::small_button("Remove") {
-                remove = Some(tint.element);
-            }
-
-            gui::pop_id();
-        }
-
-        if let Some(t) = remove {
-            let _ = d.structural(&Structural::Remove, t);
-            self.pins.tints.remove(path);
-        }
-
-        if gui::small_button("Add a tint") {
-            let _ = d.structural(&Structural::AddTint, elem);
-        }
-
-        if !mesh.meta_data.is_empty() {
-            gui::separator_text("Meta data");
-            for m in &mesh.meta_data {
-                gui::text(m);
-            }
-        }
-
-        other_attributes(d, elem, &["model", "decal_diffuse", "decal_normal", "imposter_model", "mask0", "mask1", "mask2", "mask3"]);
-
-        // The decals of a texture array: one shown, whatever the seed picks.
-        if let (Some(vfs), Some(name)) = (vfs, mesh.decal_diffuse.as_deref().filter(|n| !n.trim().is_empty())) {
-            let read = |p: &str| vfs.read(p).ok();
-            let all = decals(&read, name);
-            if all.len() > 1 {
-                gui::separator_text("Decal shown");
-                let pinned = self.pins.decals.get(path).copied();
-                if gui::radio_button("The seed's", pinned.is_none()) {
-                    self.pins.decals.remove(path);
-                }
-
-                let cells: Vec<(thumbs::Thing, String, bool)> = all
-                    .iter()
-                    .enumerate()
-                    .map(|(k, t)| (thumbs::Thing::Texture(t.clone()), file_name(t).to_owned(), pinned == Some(k)))
-                    .collect();
-                if let Some(thumbs::Picked::Click(k)) = self.grid(e, &cells, "decal") {
-                    if pinned == Some(k) {
-                        self.pins.decals.remove(path);
-                    } else {
-                        self.pins.decals.insert(path.clone(), k);
-                    }
-                }
-            }
-        }
-    }
-
-    fn inspect_slot(&mut self, e: &mut Editor, path: &NodePath) {
-        let vfs = e.vfs().cloned();
-        let three_kingdoms = e.game().key == "three_kingdoms";
-        let Some(d) = document(e) else { return };
-        let tree = d.tree();
-        let Some(Node::Slot(slot)) = tree.node(path) else { return };
-        let elem = slot.element;
-        gui::separator_text("Slot");
-        let mut name = slot.name.clone();
-        gui::text_colored(theme::dim(), "name");
-        gui::set_next_item_width(-gui::button_width("...") - 8.0);
-        if gui::input_text(&format!("##name{elem}"), None, &mut name, 128, 0) {
-            d.set_value(elem, "name", &name, gesture(elem, "name"));
-        }
-
-        if gui::is_item_deactivated_after_edit() {
-            d.break_merge();
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(if three_kingdoms {
-                "What the slot holds. The game's soldiers have their weapons and shields in the slots weapon_1 to weapon_6, each hanging \
-                 from the bone of the same name."
-            } else {
-                "Any name: the game reads it as a label (docs/re/variant_mesh_slots.md), but for the ones it looks up: a soldier's \
-                 shield and weapon_1 to weapon_4, a ship piece's _dm<state>."
-            });
-        }
-
-        // The names the game's slots have, most used first.
-        gui::same_line();
-        let names: Vec<String> =
-            self.kinds.as_ref().map(|k| k.names().into_iter().map(|(n, c)| format!("{n}  ({c})")).collect()).unwrap_or_default();
-        let filter = self.combo_filters.entry("slot_name#pick".to_owned()).or_default();
-        if let Some(p) =
-            pick_button(&format!("names{elem}"), "The names the game's slots have (how many), most used first.", filter, &slot.name, &names)
-        {
-            let picked = p.rsplit_once("  (").map_or(p.as_str(), |(n, _)| n).to_owned();
-            d.set_value(elem, "name", &picked, 0);
-        }
-
-        gui::push_text_wrap_pos(0.0);
-        if let Some(m) = crate::slot_kinds::meaning(three_kingdoms, &slot.name) {
-            gui::text_colored(theme::palette().highlight, &format!("{} {m}", wce_editor::icons::INFO));
-        } else if let Some(like) = crate::slot_kinds::near_miss(three_kingdoms, &slot.name) {
-            gui::text_colored(
-                theme::warning(),
-                &format!(
-                    "{} Nearly '{like}', which the game looks up by name; this name it won't find. (A slot's name and its attach point's \
-                     bone are numbered apart: weapon_2 hangs from weapon_02.)",
-                    wce_editor::icons::TRIANGLE_ALERT
-                ),
-            );
-        }
-
-        gui::pop_text_wrap_pos();
-
-        // The points: the weapon bones, and the parent model's own.
-        let parent_model = parent_model(&tree, path);
-        let mut points: Vec<String> = weapon_points(three_kingdoms).iter().map(|p| (*p).to_owned()).collect();
-        if let (Some(vfs), Some(model)) = (&vfs, &parent_model) {
-            let read = |p: &str| vfs.read(p).ok();
-            points.extend(attachment_points(&read, model));
-        }
-
-        let mut point = slot.attach_point.clone().unwrap_or_default();
-        gui::text_colored(theme::dim(), "attach_point");
-        gui::set_next_item_width(-gui::button_width("...") - 8.0);
-        if gui::input_text(&format!("##attach_point{elem}"), None, &mut point, 128, 0) {
-            if point.is_empty() {
-                d.remove_value(elem, "attach_point");
-            } else {
-                d.set_value(elem, "attach_point", &point, gesture(elem, "attach_point"));
-            }
-        }
-
-        if gui::is_item_deactivated_after_edit() {
-            d.break_merge();
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(&format!(
-                "What the slot's part hangs from: a weapon bone ({}, moved by the animations), or an attachment point of the model above \
-                 it{}. Empty: skinned to the body.",
-                if three_kingdoms { "weapon_1 to 6" } else { "weapon_01 to 05" },
-                parent_model.as_deref().map(|m| format!(" ({})", file_name(m))).unwrap_or_default()
-            ));
-        }
-
-        gui::same_line();
-        let filter = self.combo_filters.entry("attach_point#pick".to_owned()).or_default();
-        if let Some(p) =
-            pick_button(&format!("points{elem}"), "The weapon bones and the points of the model above.", filter, &point, &points)
-        {
-            d.set_value(elem, "attach_point", &p, 0);
-        }
-
-        let mut always = slot.probability.is_none() && d.xml().get(elem, "probability").is_none();
-        if gui::checkbox("Always filled", &mut always) {
-            if always {
-                d.remove_value(elem, "probability");
-            } else {
-                d.set_value(elem, "probability", "0.5", 0);
-            }
-        }
-
-        if !always {
-            let mut p = slot.probability.unwrap_or(0.0);
-            gui::same_line();
-            gui::set_next_item_width(-1.0);
-            if gui::slider_float("##probability", &mut p, 0.0, 1.0, "probability %.2f") {
-                d.set_value(elem, "probability", &number(p), gesture(elem, "probability"));
-            }
-
-            if gui::is_item_deactivated_after_edit() {
-                d.break_merge();
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("How often the slot is filled at all (the editor's reading of it: not traced in the game).");
-            }
-        }
-
-        other_attributes(d, elem, &["name", "attach_point", "probability"]);
-
-        // The alternatives, pictured: a click shows one whatever the seed picks, a second click lets the seed pick again.
-        gui::separator_text("Alternatives");
-        let pin = self.pins.slots.get(path).copied();
-        if gui::radio_button("The seed's", pin.is_none()) {
-            self.pins.slots.remove(path);
-        }
-
-        gui::same_line();
-        if gui::radio_button("Nothing", pin == Some(SlotPin::Off)) {
-            self.pins.slots.insert(path.clone(), SlotPin::Off);
-        }
-
-        let cells: Vec<(thumbs::Thing, String, bool)> = slot
-            .alternatives
-            .iter()
-            .enumerate()
-            .map(|(k, a)| {
-                let mut at = path.clone();
-                at.push(k);
-                (thumbs::Thing::Alternative(at), alternative_label(a), pin == Some(SlotPin::Alternative(k)))
-            })
-            .collect();
-        match self.grid(e, &cells, "alternative") {
-            Some(thumbs::Picked::Click(k)) if pin == Some(SlotPin::Alternative(k)) => {
-                self.pins.slots.remove(path);
-            }
-
-            Some(thumbs::Picked::Click(k)) => {
-                self.pins.slots.insert(path.clone(), SlotPin::Alternative(k));
-            }
-
-            Some(thumbs::Picked::Lods(k)) => {
-                self.pins.slots.insert(path.clone(), SlotPin::Alternative(k));
-                let models = Self::models_of(e, &cells[k].0);
-                e.open_lods(&models);
-            }
-
-            None => {}
-        }
-
-        self.draw_wardrobe(e, path, &slot.name, elem);
-    }
-
-    /// The wardrobe: every part slots of this name hold in the game's definitions, by kind, most worn first. A click tries one on (the
-    /// preview only); Keep writes it into the slot, Put back shows the slot's own parts again.
-    fn draw_wardrobe(&mut self, e: &mut Editor, path: &NodePath, name: &str, elem: usize) {
-        gui::separator_text("Wardrobe");
-        let Some(wardrobe) = self.wardrobe.clone() else {
-            gui::text_disabled("Reading the game's definitions...");
-            return;
-        };
-
-        let parts = wardrobe.parts(name);
-        if parts.is_empty() {
-            gui::push_text_wrap_pos(0.0);
-            gui::text_disabled(&format!(
-                "No slot named '{name}' holds a part in the game's definitions. A name the game uses (the button by the name lists them) \
-                 shows its parts here."
-            ));
-            gui::pop_text_wrap_pos();
-            return;
-        }
-
-        // The part on trial, and what to do with it.
-        if let Some(tried) = self.pins.tries.get(path).map(|a| tried_file(a).to_owned()) {
-            gui::push_text_wrap_pos(0.0);
-            gui::text_colored(
-                theme::palette().highlight,
-                &format!("{} Trying on {}: the file changes only when you keep it.", wce_editor::icons::EYE, file_name(&tried)),
-            );
-            gui::pop_text_wrap_pos();
-            let raw = parts.iter().find(|p| p.file == normalize(&tried)).map(|p| p.raw.clone());
-            let mut keep = None;
-            if gui::button(&format!("{} Keep", wce_editor::icons::CHECK)) {
-                keep = Some(false);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(
-                    "Add it to the slot's alternatives, as the definition it comes from has it (tints, decals and slots with it).",
-                );
-            }
-
-            gui::same_line();
-            if gui::button("Keep it alone") {
-                keep = Some(true);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("The slot's own alternatives go and every soldier wears this part.");
-            }
-
-            gui::same_line();
-            if gui::button(&format!("{} Put back", wce_editor::icons::UNDO_2)) {
-                self.pins.tries.remove(path);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("The slot shows its own parts again; nothing was changed.");
-            }
-
-            if let (Some(only), Some(raw)) = (keep, raw) {
-                self.keep_tried(e, path, elem, raw, &tried, only);
-            }
-        }
-
-        // By kind, and words.
-        let mut counts: BTreeMap<Kind, usize> = BTreeMap::new();
-        for p in parts {
-            *counts.entry(p.kind).or_default() += 1;
-        }
-
-        let kind = self.wardrobe_kind.filter(|k| counts.contains_key(k));
-        let label = |k: Option<Kind>| match k {
-            None => format!("All ({})", parts.len()),
-            Some(k) => format!("{} ({})", k.label(), counts.get(&k).copied().unwrap_or_default()),
-        };
-        let items: Vec<String> =
-            std::iter::once(label(None)).chain(Kind::ALL.iter().filter(|k| counts.contains_key(k)).map(|k| label(Some(*k)))).collect();
-        gui::set_next_item_width(180.0);
-        if let Some(picked) = self.combo("##wardrobe_kind", "What the parts are, by their file names.", &label(kind), &items) {
-            self.wardrobe_kind = Kind::ALL.iter().copied().find(|k| label(Some(*k)) == picked);
-        }
-
-        gui::same_line();
-        let filter = self.combo_filters.entry("wardrobe#filter".to_owned()).or_default();
-        gui::set_next_item_width(-1.0);
-        gui::input_text("##wardrobe_filter", Some("filter: words in any order"), filter, 128, 0);
-        let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
-        let shown: Vec<&crate::wardrobe::Part> =
-            parts.iter().filter(|p| kind.is_none_or(|k| p.kind == k) && wce_editor::pickers::matches(&p.file, &words)).collect();
-        gui::push_text_wrap_pos(0.0);
-        gui::text_disabled(&format!(
-            "{} of the {} parts slots named '{name}' hold in the game, most worn first. A click tries one on.",
-            shown.len(),
-            parts.len()
-        ));
-        gui::pop_text_wrap_pos();
-
-        let tried = self.pins.tries.get(path).map(|a| normalize(tried_file(a)));
-        let cells: Vec<(thumbs::Thing, String, bool)> = shown
-            .iter()
-            .map(|p| {
-                let thing = match p.alternative {
-                    Alternative::Mesh(_) => thumbs::Thing::Model(p.file.clone()),
-                    Alternative::Reference { .. } => thumbs::Thing::Definition(p.file.clone()),
-                };
-                (thing, format!("{} ({})", file_name(&p.file), p.count), tried.as_deref() == Some(p.file.as_str()))
-            })
-            .collect();
-        match self.grid(e, &cells, "wardrobe") {
-            Some(thumbs::Picked::Click(i)) if tried.as_deref() == Some(shown[i].file.as_str()) => {
-                self.pins.tries.remove(path);
-            }
-
-            Some(thumbs::Picked::Click(i)) => {
-                self.pins.tries.insert(path.clone(), shown[i].alternative.clone());
-            }
-
-            // Tried on too, or there would be nothing to look at.
-            Some(thumbs::Picked::Lods(i)) => {
-                self.pins.tries.insert(path.clone(), shown[i].alternative.clone());
-                let models = Self::models_of(e, &cells[i].0);
-                e.open_lods(&models);
-            }
-
-            None => {}
-        }
-    }
-
-    /// The part on trial written into the slot (with `only`, in place of its own alternatives), and shown there.
-    fn keep_tried(&mut self, e: &mut Editor, path: &NodePath, elem: usize, raw: String, file: &str, only: bool) {
-        let Some(d) = document(e) else { return };
-        match d.structural(&Structural::Wear { raw, name: file_name(file).to_owned(), only }, elem) {
-            Ok(_) => {
-                let tree = d.tree();
-                self.pins.tries.remove(path);
-                // Pins name places, and with `only` the slot's places changed.
-                if only {
-                    self.pins.slots.retain(|p, _| !p.starts_with(path));
-                }
-
-                if let Some(Node::Slot(slot)) = tree.node(path) {
-                    self.pins.slots.insert(path.clone(), SlotPin::Alternative(slot.alternatives.len().saturating_sub(1)));
-                }
-            }
-
-            Err(error) => e.status(&error, true),
-        }
-    }
-
-    fn inspect_reference(&mut self, e: &mut Editor, path: &NodePath) -> Option<String> {
-        let definitions = self.listings(e).definitions.clone();
-        let tree = document(e)?.tree();
-        let Some(Node::Reference { element, definition }) = tree.node(path) else { return None };
-        let slot = match path.split_last().and_then(|(_, up)| tree.node(up)) {
-            Some(Node::Slot(s)) => Some(s),
-            _ => None,
-        };
-        gui::separator_text("Reference");
-        gui::text_wrapped("Another definition file, used whole as this alternative.");
-        self.path_field(e, element, "definition", "The definition file.", &definitions, thumbs::Browse::Definition, slot);
-        let file = normalize(definition);
-        (!file.is_empty() && gui::button("Open it")).then_some(file)
-    }
-}
-
-fn mesh_label(mesh: &VariantMesh, root: bool) -> String {
-    let model = mesh.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
-    let mut label = match (model, root) {
-        (Some(m), _) => file_name(m).to_owned(),
-        (None, true) => "root".to_owned(),
-        (None, false) => "(group)".to_owned(),
-    };
-
-    if !mesh.tints.is_empty() {
-        label.push_str(&format!("  [{} tints]", mesh.tints.len()));
-    }
-
-    label
 }
 
 /// The file a tried part is: its model, or the definition it references.
@@ -2390,13 +1988,6 @@ fn tried_file(a: &Alternative) -> &str {
     match a {
         Alternative::Mesh(m) => m.model.as_deref().unwrap_or_default(),
         Alternative::Reference { definition, .. } => definition,
-    }
-}
-
-fn alternative_label(a: &Alternative) -> String {
-    match a {
-        Alternative::Mesh(m) => mesh_label(m, false),
-        Alternative::Reference { definition, .. } => format!("-> {}", file_name(definition)),
     }
 }
 
@@ -2458,7 +2049,9 @@ impl Tool for UnitTool {
         gui::dock_builder_dock_window("Viewport", center);
         gui::dock_builder_dock_window("Structure", left_top);
         gui::dock_builder_dock_window("Units", left_bottom);
+        let (right_bottom, right) = gui::dock_builder_split(right, gui::DIR_DOWN, 0.5);
         gui::dock_builder_dock_window("Inspector", right);
+        gui::dock_builder_dock_window(wardrobe_panel::TITLE, right_bottom);
         gui::dock_builder_dock_window(timeline::TITLE, bottom);
         gui::dock_builder_dock_window("Problems", bottom);
         gui::dock_builder_dock_window("Assets", bottom);
@@ -2617,13 +2210,13 @@ impl Tool for UnitTool {
         };
 
         self.remove_bare_stage(e);
-        self.update_ground(e, id);
 
         // The catalog arrived after the document: its unit now.
         if id != self.doc {
-            self.document_opened(e, id);
+            let kept = self.document_opened(e, id);
             let path = self.preview_path.clone();
             self.ship_opened(e, &path);
+            self.ship.framed = kept;
         } else if self.default_pending && self.catalog.is_some() {
             let path = self.preview_path.clone();
             self.preview_default(e, &path);
@@ -2635,6 +2228,8 @@ impl Tool for UnitTool {
             self.ship_opened(e, &path);
         }
 
+        self.settle_faction(e);
+        self.update_stage(e, id);
         self.update_problems(e);
         self.update_animation_problems(e);
         let wanted = self.wanted();
@@ -2647,6 +2242,7 @@ impl Tool for UnitTool {
             self.load_models(e, wanted);
         }
 
+        self.update_colours(e);
         if self.ship.on {
             // The soldiers are loaded all the same (their pose and colours make the pictures), not shown.
             self.clear(e);
@@ -2670,6 +2266,7 @@ impl Tool for UnitTool {
     fn draw_panels(&mut self, e: &mut Editor) {
         let mut actions = self.draw_structure(e);
         actions.extend(self.draw_units(e));
+        self.draw_wardrobe_panel(e);
         self.draw_new_definition(e);
         self.draw_card_maker(e);
         actions.extend(self.draw_problems());
@@ -2702,12 +2299,10 @@ impl Tool for UnitTool {
                 }
             }
 
-            Some(1) => self.inspect_slot(e, &path),
+            Some(1) => Self::inspect_slot(e, &path),
             Some(2) => {
-                if let Some(file) = self.inspect_reference(e, &path)
-                    && let Err(error) = e.open_path_from(self, &file, true, true)
-                {
-                    e.status(&error, true);
+                if let Some(file) = self.inspect_reference(e, &path) {
+                    self.enter(e, &file, None);
                 }
             }
 
@@ -2725,6 +2320,12 @@ impl Tool for UnitTool {
             }
 
             self.draw_part_menu(e);
+        }
+    }
+
+    fn camera_chip(&mut self, e: &mut Editor) {
+        if document(e).is_some() {
+            self.draw_cameras(e);
         }
     }
 
@@ -2909,7 +2510,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
     );
     c.add(
         "unit_view",
-        "unit_view [skeleton <on|off> | lod <auto|N> | sun <direction> <height> | sun off | fov <degrees|default> | mount <on|off> | clips]",
+        "unit_view [skeleton <on|off> | lod <auto|N> | sun <direction> <height> | sun off | fov <degrees|default> | mount <on|off> | ground <on|off> | clips]",
         "the viewport's chips: the skeletons, one LOD for everything, the preview's sun, field of view and mount; clips: waits until those of the skeleton are \
          listed; prints them",
         |e, a| {
@@ -2928,6 +2529,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
                     ["fov", "default"] => t.set_fov(e, None),
                     ["fov", degrees] if degrees.parse::<f32>().is_ok() => t.set_fov(e, degrees.parse().ok()),
                     ["mount", on @ ("on" | "off")] => t.hide_mount = *on == "off",
+                    ["ground", on @ ("on" | "off")] => t.show_ground(e, *on == "on"),
                     ["clips"] => {
                         return match t.clip_count(e) {
                             Some(n) => ok(format!("{n} clips for {}", t.skeleton())),
@@ -2935,10 +2537,50 @@ fn register(c: &mut CommandRegistry<Editor>) {
                         };
                     }
 
-                    _ => return fail("usage: unit_view [skeleton | lod | sun | fov | mount | clips] ..."),
+                    _ => return fail("usage: unit_view [skeleton | lod | sun | fov | mount | ground | clips] ..."),
                 }
 
                 ok(t.view_state())
+            })
+        },
+    );
+    c.add(
+        "unit_camera",
+        "unit_camera <whole|upper|head|feet|selected|front|3/4|left|right|back|above>... | save|go|forget <name>",
+        "the camera's views of the unit, one after the other; the user's own saved, gone to, forgotten",
+        |e, a| {
+            let args = a.to_vec();
+            with_unit(e, |t, e| t.camera_command(e, &args).map_or_else(fail, ok))
+        },
+    );
+    c.add("unit_faction", "unit_faction <faction>", "the faction of the Colours chip", |e, a| {
+        let Some(faction) = a.first().cloned() else { return fail("usage: unit_faction <faction>") };
+        with_unit(e, |t, e| {
+            t.set_faction(e, &faction);
+            ok("")
+        })
+    });
+    c.add(
+        "unit_open",
+        "unit_open <path of a reference | back [place]>",
+        "a reference opened on the same unit, or back; prints the way",
+        |e, a| {
+            let what = a.first().cloned().unwrap_or_default();
+            let place = a.get(1).and_then(|p| p.parse().ok());
+            with_unit(e, |t, e| {
+                if what == "back" {
+                    let k = place.unwrap_or(t.trail.len().saturating_sub(1));
+                    t.apply(e, vec![Action::Back(k)]);
+                } else {
+                    let tree = document(e).map(VmdDocument::tree);
+                    let file = match tree.as_ref().zip(parse_path(&what)).and_then(|(tree, p)| tree.node(&p)) {
+                        Some(Node::Reference { definition, .. }) => normalize(definition),
+                        _ => return fail("no reference there"),
+                    };
+                    t.apply(e, vec![Action::Open(file)]);
+                }
+
+                ok("")
             })
         },
     );
@@ -3065,7 +2707,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "unit_edit",
-        "unit_edit <add_slot NAME|add_mesh|add_reference|add_tint|remove|duplicate|up|down>",
+        "unit_edit <add_slot NAME|add_mesh|add_reference|add_tint|add_meta WORD|remove|duplicate|up|down>",
         "a structural edit of the selected node",
         |e, a| {
             let op = match (a.first().map(String::as_str), a.get(1)) {
@@ -3073,6 +2715,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
                 (Some("add_mesh"), model) => Structural::AddMesh(model.cloned().unwrap_or_default()),
                 (Some("add_reference"), file) => Structural::AddReference(file.cloned().unwrap_or_default()),
                 (Some("add_tint"), _) => Structural::AddTint,
+                (Some("add_meta"), word) => Structural::AddMeta(word.cloned().unwrap_or_else(|| "female".to_owned())),
                 (Some("remove"), _) => Structural::Remove,
                 (Some("duplicate"), _) => Structural::Duplicate,
                 (Some("up"), _) => Structural::MoveUp,
@@ -3343,7 +2986,8 @@ fn register(c: &mut CommandRegistry<Editor>) {
                 .unwrap_or_default();
             let entry = t.catalog.as_ref().and_then(|c| c.entry(&t.unit, &t.faction)).map(|u| format!("{u:?}"));
             ok(format!(
-                "unit {} faction {} entry {entry:?} project rows {rows:?} seed {} soldiers {} scale {scale:.3} colours {colours:?} worn '{}' selected {:?} pins {} parts [{}] missing {:?} problems [{}] animation problems [{}] status '{}'",
+                "way {:?} unit {} faction {} entry {entry:?} project rows {rows:?} seed {} soldiers {} scale {scale:.3} colours {colours:?} worn '{}' selected {:?} pins {} parts [{}] missing {:?} problems [{}] animation problems [{}] status '{}'",
+                t.trail.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
                 t.unit,
                 t.faction,
                 t.seed,

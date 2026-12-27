@@ -1,5 +1,5 @@
-//! Pictures of what the Unit tool lets you pick: a model, a definition, a texture, or an alternative of a slot of the open file. Models,
-//! definitions and alternatives are rendered by the editor's thumbnail renderer (`wce_editor::thumbnails`, the Create panel's), the
+//! Pictures of what the Unit tool lets you pick: a model, a definition, a texture, a unit. Models
+//! and definitions are rendered by the editor's thumbnail renderer (`wce_editor::thumbnails`, the Create panel's), the
 //! parts alone in the previewed unit's standing pose and colours (frame 0 of its loop), framed by their triangles' bounds, and kept in the
 //! cache folder: a thumbnail's name is what it shows (models, decals, tints, masks), the skeleton and the colours, so an edit only makes
 //! new ones for what it changed. Textures are their own picture, a small mip decoded on the CPU.
@@ -15,15 +15,15 @@ use wce_editor::gui::{self, v2};
 use wce_editor::images::ImageRef;
 use wce_editor::thumbnails::{Thumbnails, cache_dir};
 use wce_editor::{icons, theme};
-use wce_formats::variant_mesh::NodePath;
 use wce_foundation::math::{Float3, scaling};
-use wce_render::unit_assembly::{AssembledPart, Attach, Pins, SlotPin, assemble, assemble_ship, assemble_with, decals};
+use wce_render::unit_assembly::{AssembledPart, Attach, assemble, assemble_ship, decals};
 use wce_render::unit_catalog::{UnitCatalog, variant_path};
 use wce_scene::render_scene::{Payload, SKINNED_NO_OFFSET, SkinnedInstance, SkinnedPart};
 use wce_vfs::normalize;
 
+use super::colours::usual_faction;
 use super::figures::{Figure, Figures};
-use super::{UnitTool, default_unit, document, file_name};
+use super::{UnitTool, default_unit, file_name};
 use crate::library::{Entry, Library, Scope, Wearer};
 
 /// A cell's picture, pixels.
@@ -55,9 +55,6 @@ pub(super) enum Thing {
 
     /// A texture, or the first of a `.texture_array` (the name without its extension, as decals name them).
     Texture(String),
-
-    /// An alternative of a slot of the open file.
-    Alternative(NodePath),
 }
 
 /// What was done to a cell of a grid.
@@ -94,9 +91,6 @@ pub(super) struct ThumbState {
     /// Pictures on the GPU, by thumbnail id or texture key.
     images: HashMap<String, ImageRef>,
 
-    /// An alternative's thumbnail id as of a document version (assembling it is not free).
-    alternatives: HashMap<NodePath, (u64, Option<String>)>,
-
     /// What the project's own files were when their pictures were asked for: another import of a model is another picture.
     stamps: HashMap<String, String>,
 
@@ -127,7 +121,6 @@ impl ThumbState {
     pub fn files_changed(&mut self) {
         self.stamps.clear();
         self.units_changed();
-        self.alternatives.clear();
         self.no_texture.clear();
         self.images.clear();
     }
@@ -288,24 +281,6 @@ impl UnitTool {
         self.pics.thumbs.request_framed(id, parts, Some((lo, hi)), first);
     }
 
-    /// An alternative of the open file, alone: what its slot shows when it is picked, the slots above it showing the way to it.
-    fn alternative_parts(&self, e: &mut Editor, path: &NodePath) -> Option<Vec<AssembledPart>> {
-        let vfs = e.vfs().cloned()?;
-        let d = document(e)?;
-        let tree = d.tree();
-        let mut pins = Pins::default();
-        for k in (0..path.len()).step_by(2) {
-            if k + 1 < path.len() {
-                pins.slots.insert(path[..=k].to_vec(), SlotPin::Alternative(path[k + 1]));
-            }
-        }
-
-        let read = |p: &str| vfs.read(p).ok();
-        let mut unit = assemble_with(&read, &tree, 1, &pins);
-        unit.parts.retain(|p| p.node.as_ref().is_some_and(|n| n.starts_with(path)));
-        Some(unit.parts)
-    }
-
     /// A thing's picture when it is ready; asked for when it isn't (`first`: before the others).
     pub(super) fn picture(&mut self, e: &mut Editor, thing: &Thing, first: bool) -> Option<ImageRef> {
         match thing {
@@ -321,33 +296,6 @@ impl UnitTool {
                 let stamp = self.definition_stamp(e, p);
                 format!("unit|definition|{}|{p}{stamp}", kit.key)
             }
-            Thing::Alternative(path) => {
-                let version = document(e).map(|d| d.version())?;
-                match self.pics.alternatives.get(path) {
-                    Some((v, id)) if *v == version => id.clone()?,
-                    _ => {
-                        if self.pics.requests >= REQUESTS_A_FRAME {
-                            return None;
-                        }
-
-                        self.pics.requests += 1;
-                        let parts = self.alternative_parts(e, path).unwrap_or_default();
-                        let shown: Vec<String> = parts
-                            .iter()
-                            .map(|p| format!("{:?}{}", AssembledPart { node: None, ..p.clone() }, self.pics.stamp(e, &normalize(&p.model))))
-                            .collect();
-                        let id = (!parts.is_empty()).then(|| format!("unit|alternative|{}|{:016x}", kit.key, hash_of(&shown.join("|"))));
-                        self.pics.alternatives.insert(path.clone(), (version, id.clone()));
-                        let id = id?;
-                        if !self.pics.thumbs.known(&id) {
-                            self.request_parts(e, &id, &parts, &kit, first);
-                        }
-
-                        id
-                    }
-                }
-            }
-
             Thing::Texture(_) | Thing::Unit { .. } | Thing::Shown(_) => return None,
         };
 
@@ -400,6 +348,14 @@ impl UnitTool {
     /// for what was passed.
     fn figure_picture(&mut self, e: &mut Editor, thing: &Thing) -> Option<ImageRef> {
         let (catalog, library) = (self.catalog.clone()?, self.library.clone()?);
+
+        // A unit of any faction in the colours of one: white cloth is no faction's.
+        let thing = &match thing {
+            Thing::Unit { unit, faction } if faction.is_empty() => {
+                Thing::Unit { unit: unit.clone(), faction: usual_faction(&catalog, e.game().key) }
+            }
+            other => other.clone(),
+        };
         let id = match self.pics.figure_ids.get(thing) {
             Some(id) => id.clone(),
             None => {
@@ -436,10 +392,17 @@ impl UnitTool {
 
     /// A unit that wears a definition, else the game's default.
     fn wearer_of(&self, e: &Editor, d: Option<&Entry>) -> Wearer {
-        d.and_then(|d| d.wearer.clone()).unwrap_or_else(|| {
+        let mut on = d.and_then(|d| d.wearer.clone()).unwrap_or_else(|| {
             let (unit, faction) = default_unit(e.game().key);
             Wearer { unit: unit.to_owned(), faction: faction.to_owned(), mount: false }
-        })
+        });
+        if on.faction.is_empty()
+            && let Some(c) = &self.catalog
+        {
+            on.faction = usual_faction(c, e.game().key);
+        }
+
+        on
     }
 
     /// A picture's name: all that it shows.
@@ -464,7 +427,8 @@ impl UnitTool {
                 let stamp = path_stamp(path);
                 let on = self.wearer_of(e, library.definition(path));
                 let colours = catalog.entry(&on.unit, &on.faction).and_then(|u| catalog.colours_of(u, &on.faction));
-                Some(format!("unit|shown|{path}|{:016x}", hash_of(&format!("{on:?}|{colours:?}|{stamp}"))))
+                let look = if library.definition(path).is_some_and(|d| d.scope == Scope::Ships) { "afloat" } else { "shown" };
+                Some(format!("unit|{look}|{path}|{:016x}", hash_of(&format!("{on:?}|{colours:?}|{stamp}"))))
             }
 
             _ => None,
@@ -530,7 +494,6 @@ impl UnitTool {
                     Thing::Model(_) => icons::BOX,
                     Thing::Definition(_) | Thing::Unit { .. } | Thing::Shown(_) => icons::USER,
                     Thing::Texture(_) => icons::IMAGE,
-                    Thing::Alternative(_) => icons::LAYERS,
                 };
                 let size = gui::calc_text_size(icon);
                 dl.text(v2(at.x + (CELL - size.x) * 0.5, at.y + (CELL - size.y) * 0.5), theme::u32(theme::dim()), icon);

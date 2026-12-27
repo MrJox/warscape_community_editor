@@ -1044,7 +1044,11 @@ impl CameraController for OrbitCamera {
 
         let eye = Self::orbit_eye(yaw, pitch, dist, target);
         let back = Self::orbit_eye(yaw, pitch, dist + self.clearance, target);
-        let kept = constrain(back, &CameraOptions { respect_collisions: false, ..*opts }, world);
+
+        // In a close-up as near the ground as the near plane is to the eye: a soldier's boots are not looked at from a metre up.
+        let close_up = self.lens.orbit_closest < Lens::default().orbit_closest;
+        let ground_clearance = if close_up { opts.ground_clearance.min(self.lens.znear) } else { opts.ground_clearance };
+        let kept = constrain(back, &CameraOptions { respect_collisions: false, ground_clearance, ..*opts }, world);
         self.eye_override = (kept != eye).then_some(kept);
     }
 

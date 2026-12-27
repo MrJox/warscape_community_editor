@@ -1,4 +1,4 @@
-//! How the viewport shows the unit, set by the chips at its top right (docs/tools/unit.md, "The viewport's chips"): what the soldiers
+//! How the viewport shows the unit, set in the Preview chip (`preview.rs`; docs/tools/unit.md, "The viewport's chips"): what the soldiers
 //! play (an action of theirs, or any clip made for their skeleton), their skeletons drawn over them, one LOD for every part whatever the
 //! distance, and the sun moved for a look at the unit. None of it is written to a file of the game's: the skeleton and the LOD are the
 //! tool's settings (`[tools.unit] skeleton`, `lod`), the sun is the weather's again when the editor starts.
@@ -6,10 +6,9 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use wce_editor::chips::{begin_chip_popup, chip, end_chip_popup};
 use wce_editor::editor::Editor;
 use wce_editor::shortcuts::{Action, Scope};
-use wce_editor::{gui, icons, shortcuts, theme};
+use wce_editor::{gui, icons, shortcuts, styled, theme};
 use wce_formats::anim::skeleton_name;
 use wce_foundation::math::Float3;
 use wce_render::model_cache::GpuModel;
@@ -41,9 +40,8 @@ const JOINT: f32 = 2.5;
 /// The LODs offered while the soldiers' models aren't there: as many as the game's have at most.
 const USUAL_LODS: usize = 5;
 
-/// The width of the popups' lists and fields.
+/// The width of the animations' list.
 const LIST_WIDTH: f32 = 460.0;
-const FIELD_WIDTH: f32 = 260.0;
 
 /// The packs' clips by the skeleton they are made for (in lower case), each list sorted.
 type ClipsOf = HashMap<String, Vec<String>>;
@@ -127,13 +125,7 @@ impl UnitTool {
         if gui::begin_pill("##unitviewchips") {
             self.preview_chip(e);
             gui::same_line_touching();
-            self.animation_chip(e);
-            gui::same_line_touching();
-            self.skeleton_chip(e);
-            gui::same_line_touching();
-            self.lod_chip(e);
-            gui::same_line_touching();
-            self.sun_chip();
+            self.colours_chip(e);
             if !self.ship.on {
                 gui::same_line_touching();
                 self.card_chip(e);
@@ -166,28 +158,26 @@ impl UnitTool {
 
     // ---- what they play
 
-    fn animation_chip(&mut self, e: &mut Editor) {
-        let shown = self.shown_animation();
-        let there = !self.ship.on && !self.models.is_empty();
-        gui::begin_disabled(!there);
-        let tip = format!("Plays {shown}\nClick: another action of the unit, or any animation made for its skeleton");
-        if chip(false, icons::PERSON_STANDING, "unitanimation", &tip) {
-            gui::open_popup("unitchipanimation");
-        }
-
-        gui::end_disabled();
-        if !there || !begin_chip_popup("unitchipanimation") {
+    /// What they play, in the Preview chip's popup: a button with its name that lists the others. The timeline plays and holds it.
+    pub(super) fn preview_animation(&mut self, e: &mut Editor) {
+        const POPUP: &str = "unitanimations";
+        if self.models.is_empty() {
             return;
         }
 
-        gui::text_disabled("plays");
-        gui::same_line();
-        gui::text(&shown);
-        self.moment(LIST_WIDTH);
+        let r = styled::row("Animation", "What they play: an action of the unit, or any animation made for its skeleton.");
+        let shown = self.shown_animation();
+        if styled::wide_button(&format!("{}##unitanimation", super::thumbs::fit(&shown, r.width - 16.0)), r.width, true, &shown) {
+            gui::open_popup(POPUP);
+        }
+
+        if gui::begin_popup(POPUP) {
+            self.animation_list(e);
+            gui::end_popup();
+        }
+
         self.use_for(e, "unitchipuse");
         self.put_back(e);
-        self.animation_list(e);
-        end_chip_popup();
     }
 
     /// Play or hold, and the moment shown.
@@ -204,7 +194,7 @@ impl UnitTool {
         gui::same_line();
         let round = self.models.first().map_or(0.0, |m| m.round()).max(0.01);
         let mut time = self.time.rem_euclid(round);
-        gui::set_next_item_width(width - gui::frame_height() - gui::item_spacing().x);
+        gui::set_next_item_width(width - gui::button_width(icon) - gui::item_spacing().x);
         if gui::slider_float("##unitplaytime", &mut time, 0.0, round, "%.2f s") {
             self.time = time;
             self.playing = false;
@@ -267,6 +257,7 @@ impl UnitTool {
         if let Some(slot) = pick {
             self.slot = slot;
             (self.time, self.playing) = (0.0, true);
+            gui::close_current_popup();
         }
     }
 
@@ -372,17 +363,14 @@ impl UnitTool {
 
     // ---- the skeleton
 
-    fn skeleton_chip(&mut self, e: &mut Editor) {
-        let there = !self.ship.on;
-        gui::begin_disabled(!there);
-        let tip = "The skeletons over the soldiers, with their names; the cursor on a joint names its bone";
-        if chip(self.settings.skeleton && there, icons::BONE, "unitskeleton", tip) {
-            self.show_skeleton(e, !self.settings.skeleton);
+    pub(super) fn preview_skeleton(&mut self, e: &mut Editor) {
+        let mut on = self.settings.skeleton;
+        if gui::checkbox("Skeleton", &mut on) {
+            self.show_skeleton(e, on);
         }
 
-        gui::end_disabled();
-        if !there && gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip("A ship's definition has no skeleton of its own");
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The skeletons over the soldiers, with their names; the cursor on a joint names its bone.");
         }
     }
 
@@ -502,38 +490,29 @@ impl UnitTool {
         e.update_tool_settings::<UnitSettings>(UNIT_TOOL_ID, |s| s.lod = lod);
     }
 
-    fn lod_chip(&mut self, e: &mut Editor) {
-        let tip = match self.settings.lod {
-            Some(lod) => format!("Everything at LOD {lod}, whatever the distance\nClick: another, or by the distance as in the game"),
-            None => "LODs by the distance, as in the game\nClick: show one LOD whatever the distance".to_owned(),
-        };
-        if chip(self.settings.lod.is_some(), icons::LAYERS, "unitlod", &tip) {
-            gui::open_popup("unitchiplod");
-        }
-
-        if !begin_chip_popup("unitchiplod") {
+    pub(super) fn preview_lod(&mut self, e: &mut Editor) {
+        let r = styled::row("LOD", "Every part at one LOD whatever the distance; a part with fewer shows its last.");
+        gui::set_next_item_width(r.width);
+        let said =
+            |lod: usize, n: Option<u64>| format!("LOD {lod}{}", n.map_or(String::new(), |n| format!(", {} triangles", thousands(n))));
+        let shown = self.settings.lod.map_or("By the distance".to_owned(), |lod| said(lod, self.triangles_at(lod)));
+        if !gui::begin_combo("##unitlod", &shown) {
             return;
         }
 
-        gui::text_disabled("LOD");
         let mut pick = None;
-        if gui::selectable("By the distance", self.settings.lod.is_none(), 0) {
+        if gui::selectable("By the distance, as in the game", self.settings.lod.is_none(), 0) {
             pick = Some(None);
         }
 
         let count = if self.view.triangles.is_empty() { USUAL_LODS } else { self.view.triangles.len() };
         for lod in 0..count.max(self.settings.lod.map_or(0, |l| l + 1)) {
-            let many = self.triangles_at(lod).map_or(String::new(), |n| format!("   {} triangles a soldier", thousands(n)));
-            if gui::selectable(&format!("LOD {lod}{many}"), self.settings.lod == Some(lod), 0) {
+            if gui::selectable(&said(lod, self.triangles_at(lod)), self.settings.lod == Some(lod), 0) {
                 pick = Some(Some(lod));
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Every part at this LOD. A part with fewer LODs shows its last.");
             }
         }
 
-        end_chip_popup();
+        gui::end_combo();
         if let Some(lod) = pick {
             self.show_lod(e, lod);
         }
@@ -570,38 +549,27 @@ impl UnitTool {
         }
     }
 
-    fn sun_chip(&mut self) {
-        let key = shortcuts::label(SUN_DRAG).map_or(String::new(), |k| format!("\nHold {k} and move the mouse to move it"));
-        let tip = if self.view.sun.is_some() {
-            format!("The sun is moved, for this preview only{key}")
-        } else {
-            format!("The sun is where the weather has it{key}")
-        };
-        if chip(self.view.sun.is_some(), icons::SUN, "unitsun", &tip) {
-            gui::open_popup("unitchipsun");
-        }
+    pub(super) fn sun_moved(&self) -> bool {
+        self.view.sun.is_some()
+    }
 
-        if !begin_chip_popup("unitchipsun") {
-            return;
-        }
-
-        gui::text_disabled("sun, for this preview only");
+    pub(super) fn preview_sun(&mut self) {
+        let key = shortcuts::label(SUN_DRAG).map_or(String::new(), |k| format!(" Or hold {k} and move the mouse."));
         let (mut azimuth, mut elevation) = self.sun();
-        gui::set_next_item_width(FIELD_WIDTH);
-        let mut moved = gui::slider_float("direction", &mut azimuth, 0.0, 359.9, "%.1f\u{b0}");
-        gui::set_next_item_width(FIELD_WIDTH);
-        moved |= gui::slider_float("height", &mut elevation, 0.0, 90.0, "%.1f\u{b0}");
-        if moved {
-            self.set_sun(Some((azimuth, elevation)));
-        }
-
-        gui::begin_disabled(self.view.sun.is_none());
-        if gui::button(&format!("{}  Where the weather has it", icons::UNDO_2)) {
+        let r = styled::row("Sun from", &format!("Where the sun is, for this preview only.{key}"));
+        gui::set_next_item_width(r.width - gui::button_width(icons::UNDO_2) - gui::item_spacing().x);
+        let mut moved = gui::slider_float("##unitsunfrom", &mut azimuth, 0.0, 359.9, "%.0f\u{b0}");
+        gui::same_line();
+        if styled::icon_button_enabled(icons::UNDO_2, "unitsunback", self.sun_moved(), "Where the weather has it.") {
             self.view.sun = None;
         }
 
-        gui::end_disabled();
-        end_chip_popup();
+        let r = styled::row("Sun height", &format!("How high it stands, for this preview only.{key}"));
+        gui::set_next_item_width(r.width);
+        moved |= gui::slider_float("##unitsunheight", &mut elevation, 0.0, 90.0, "%.0f\u{b0}");
+        if moved {
+            self.set_sun(Some((azimuth, elevation)));
+        }
     }
 
     /// `unit_view`'s answer.

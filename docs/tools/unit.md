@@ -27,12 +27,16 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
 - **Whom it is shown on** (`preview.rs`): the unit and faction wearing the file give the skeleton, animations, mount, size and colours:
   the one it was opened as in Units (*Open as*; remembered per file, `[games.<id>.tools.unit] preview`), else a unit that wears it
   (searched on a thread for a part's file), else the game's default. The unit's own definition (or its mount's) is replaced by the document; a part's file (a
-  helmet's, a shield's) is worn where the unit's definitions reference it, at any depth (`Pins::focus`), and alone when they never do,
-  which is said under the chips.
+  helmet's, a shield's) is worn where the unit's definitions reference it, at any depth (`Pins::focus`), else where the definition it was
+  opened from does, and alone when neither does, which is said under the chips. The faction is the one last picked in the *Colours* chip
+  (the game's default at first) unless the file has its own: most `unit_variants` rows are any faction's and have no colours to show.
+- **A definition in another** (`UnitTool::enter`): the folder at the right of a reference's row, a double-click on it, or *Open it* in the
+  Inspector opens the file on the same soldiers, seen as they were. The way to it stands above the tree; a click on a part of it goes
+  back there, with what was selected.
 - **Men** (the *Preview* chip): 1 to 16, in one rank up to five and in ranks behind it from six on; the camera moves so that all are seen and
   keeps its direction. The button beside it puts other men there (the next seeds, of the editor's generator, not the game's).
 - **Close up** (`come_close`; `Viewport::set_close_up`): the game's battle camera cuts what is nearer than 1 m. In this tool the near
-  plane comes as near as 5 cm while the eye is by the men or the ship, and goes back to the game's a few metres off, so that far depth
+  plane comes as near as 5 cm while the eye is by the men or the ship (and the orbit camera as near the ground), and goes back to the game's a few metres off, so that far depth
   keeps its precision; the orbit camera goes to 15 cm of its target.
 - **The stage's weather** (`weather.rs`) is set as a tile's: chips at the top left of the viewport (climate, season, precipitation,
   time of day, climate change; the cloud lists the files they let through, with the campaign and snow attrition filters, or every
@@ -52,15 +56,22 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   models, files), a toolbar (+ Slot, + Mesh, + Reference, Duplicate, Move up, Move down, Delete), a context menu per row (with Expand /
   Collapse all below; *Generate LODs...*: [lods.md](lods.md)), rename in place for a slot (F2, double-click; a new slot starts
   in it), the arrow keys, Delete, Ctrl+D, and drag and drop: a node among its siblings (one undo entry), a definition from Units
-  onto a slot (a reference to it). A double-click on a reference opens it. The counts and the problems are at the bottom. The
-  **Inspector** edits the selected node: a mesh's model, decals and imposter (with a filtered list of the packs' files), its colour
-  mask, tints; a slot's name, attach point (the weapon bones and the points of the model above), probability; a reference's file;
-  attributes the panel doesn't know as text.
+  onto a slot (a reference to it). The counts and the problems are at the bottom. The
+- **A slot's settings** (`slot_bar.rs`; under the tree, for the selected slot or the one the selected node is in): its name; what its part
+  *hangs from*, a list that is searched or typed into: the body, the weapon bones that the animations move, the points of the model above
+  the slot (a name that none of them has can be used, with a warning beside it); how often it is *filled*, in percent (`probability`; no
+  attribute is always). A ship's slot, and one that names several points, ticks them in the list, and *Another part on each point*
+  (`use_different_attach_point_parts`) picks one of the slot's parts for each point in place of the same for all.
+- **Inspector** (`inspector.rs`): a mesh's model, tints, meta data, decals, imposter and colour mask; a group's or the root's model and meta
+  data; a reference's file; attributes the panel doesn't know as text. **Tints** are swatches: a click has the soldiers wear one and edits
+  it below (colour, *Varies by*: `random_range`, percent of its brightness either way, with the darkest and lightest shown), *Any* lets
+  the seed pick again; + adds one like the last or the chosen, and copy and paste take all of them to another mesh. **Meta data** is a
+  word for the game; its files have only `female`, on groups of women's parts.
 - **The viewport**: a click selects the part under the cursor (a ray against the soldiers' parts as posed that frame, on the CPU:
   `wce_render::skinned_geometry`); the selected node's parts are outlined as a selected building is (a `selection_mask` overlay of
   their triangles, made again each frame). A part from another file selects its reference.
 - **Pictures** (`thumbs.rs`, on the editor's thumbnail renderer, `wce_editor::thumbnails`, which the Create panel uses too): a slot's
-  alternatives in the Inspector are pictures (a click shows one, a second lets the seed pick), as are a texture array's decals; each
+  wardrobe is pictures, as are a texture array's decals (a click shows one, a second lets the seed pick); each
   file field shows a picture of what it names and a browse button (a grid of pictures or a list, filtered). Parts are
   rendered alone in the previewed unit's standing pose and colours, from the front; textures are a small mip decoded on the CPU. Those
   of the Units panel (`figures.rs`, put together on a thread) do not depend on what is previewed: a unit stands as in the game, mounted
@@ -71,12 +82,16 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   name, and the slot's own alternatives' folders; models and definitions apart from decals): a `helmets` slot's model lists helmets.
   *Only what '<slot>' takes* lifts it; a slot name the game never uses, without alternatives, lists everything. `unit_takes <slot
   path>` tells the folders; the example `slot_kinds` reports them for every slot name.
-- **Wardrobe** (`wardrobe.rs`, below a slot's alternatives in the Inspector): lists every part slots of that name hold in the game's definitions (a model or a referenced definition), most worn first, as pictures filtered by kind and words. Click a part to try it on (`Pins::tries`): it uses the part's tints, decals and slots, whatever the slot's probability, without changing the file. *Keep* writes its element after the slot's alternatives (`Structural::Wear`, one undo entry); *Keep it alone* replaces them; *Put back* ends the trial. A kept part stays pinned in view. The `unit_try` and `unit_keep` script commands control trials and keeps.
+- **Wardrobe** (`wardrobe.rs`, `wardrobe_panel.rs`; a panel of its own, below the Inspector): every part that slots of the selected slot's
+  name hold in the game's definitions (a model or a referenced definition), most worn first, as pictures filtered by kind and words; the
+  slot can be picked in the panel too. A click tries a part on (`Pins::tries`), with its tints, decals and slots, whatever the slot's
+  probability, without changing the file. *Keep* writes its element after the slot's alternatives (`Structural::Wear`, one undo entry);
+  *Keep it alone* replaces them; *Put back* ends the trial. A kept part stays pinned in view. Script commands: `unit_try`, `unit_keep`.
 - **A ship's definition** (`ship.rs`: one a `unit_variants_ships` row names, or whose root has `_dm1` slots) is drawn as the ship, not
   worn by a soldier: assembled as the game assembles a ship (its pieces intact, a part on every point of a list), with the oars and
   weapons of its naval unit's logic (the row's; with none naming the file, the unit whose ship's definition is named most like it;
   chosen in the *Preview* chip), as rigid meshes, its decal and weighted parts (the shields along the sides) and sails at rest by the
-  skinned path, its ropes as the file has them, lifted onto its keel and framed. A click picks the nearest part from the parts'
+  skinned path, its ropes as the file has them, and framed. Its origin is its waterline: it floats on the game's sea, in the pictures too. A click picks the nearest part from the parts'
   triangles at rest (the renderer picks only rigid meshes); the selection outlines the rigid parts by their entities and the sails and
   skinned parts by a mask of their triangles. In ship mode the pictures show parts at rest, as the ship draws them (a sail on a
   soldier's palette came out empty). A ship's part file (`variantmeshes/_variantmodels/ships/<ship>/att_sas_01.variantmeshdefinition`:
@@ -92,7 +107,7 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   at once.
 - **Imported animations** (`clips.rs`; [importing.md](../importing.md), "Animations and skeletons"): an animation's `.cs2` dropped on
   the soldier plays at once; **Use for...** gives it to one of the unit's actions, for this unit only (its own animation table,
-  fragments and `land_units` row), and **Put back the game's** in the *Animation* chip removes them, and the events made for the unit only
+  fragments and `land_units` row), and **Put back the game's** in the *Preview* chip removes them, and the events made for the unit only
   (it asks first). "Plays" shows the clip's file while an
   imported one plays.
 - **Problems**: files the packs don't have (models, decals and the textures of their arrays, references), masks and probabilities out
@@ -102,24 +117,27 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   hasn't, a clip made for a skeleton that isn't there, the files of props and splices. The preview passes over these, so a weapon held
   wrong is looked for here first. The example `unit_animation_problems` (`wce_render`) reports them for every unit's table.
 - **Looks of <the unit>** (in the Inspector, with the root or nothing selected; closed until it is opened): the previewed unit's `unit_variants` row for its faction (the definition it wears, *Wear
-  the open file*, *Its own copy...* of its definition under a new name, its height scale and variation), its own colours
-  (`unit_variants_colours`), and Revert. Saved at once (not undoable) as the project's own table files,
+  the open file*, *Its own copy...* of its definition under a new name, its height scale and variation), and Revert. Saved at once (not undoable) as the project's own table files,
   `loose/db/<table>_tables/!wce_unit_tool`; they sort before the game's, so they are read first.
 - **The viewport's chips** (`view.rs`; at the top right, left of snapping and the camera, as the Tile tool's). None of them changes a
   file of the game's; what isn't as the game would show it is said under them:
-  - *Preview*: how many men, what is shown of the selection (above), the **field of view** (10° to 120°; 60°, the Assembly Kit's Variant
-    Editor's, until it is changed; [re/variant_editor.md](../re/variant_editor.md)), and, while the animation is a rider's, the **mount**
-    shown or hidden. An animation on foot of a mounted unit shows none.
-  - *Animation*: play or hold, the time, and a searchable list of the unit's actions and of every clip in `animations/` made for the
-    soldiers' skeleton (the clips' headers are read on a thread when the list is first opened).
-  - *Skeleton*: the soldiers' skeletons over them as they are posed, with their names: his own, his mount's, and that of what he holds
-    when it has a clip of its own (a bow). The cursor on a joint names the bone.
-  - *LOD*: everything at one LOD whatever the distance (`RenderSettings::lods`, its `all`), a ship too; a part with fewer LODs shows
-    its last. The list says how many triangles one soldier has at each. The LODs window's *Show* goes before it for its own model.
-  - *Sun*: its direction and height, for the preview only; so does **Ctrl+L** held over the viewport with the mouse moved
-    (`unit.sun_drag`). It stays when another weather is picked, until it is put back or the editor closes. Only the sun moves: the
-    file's ambient light and sky stay.
+  - *Preview*: what the men play (a button with a searchable list of the unit's actions and of every clip in `animations/` made for their
+    skeleton, whose headers are read on a thread when it is first opened; the timeline below plays and holds it); how many men; the
+    **skeleton** of each over him as he is posed, with its name, his mount's, and that of what he holds when it has a clip of its own (a
+    bow), the cursor on a joint naming the bone; the **mount** shown
+    or hidden while the animation is a rider's (one on foot shows none); the **field of view** (10° to 120°; 60°, the Assembly Kit's
+    Variant Editor's, until it is changed; [re/variant_editor.md](../re/variant_editor.md)); the **LOD** (`RenderSettings::lods`, its
+    `all`: everything at one whatever the distance, a part with fewer at its last; the list has one soldier's triangles at each, and the
+    LODs window's *Show* goes before it for its own model); the **sun**'s direction and height, for the preview only, as **Ctrl+L** held
+    over the viewport with the mouse moved (`unit.sun_drag`): it stays when another weather is picked, until it is put back or the editor
+    closes, and the file's ambient light and sky stay; the **ground**, or a ship's **sea**, shown or not; what is shown of the selection.
+  - *Colours* (`colours.rs`): the faction whose colours are worn, and *The unit's own colours* in their place
+    (`unit_variants_colours`): ticked, the three colours can be changed, show at once, and are written to the project's table when the
+    picker is let go; unticked, the project's row goes. A row of the game's can be changed but not taken away.
   - *Card and portraits*: the window below.
+- **The camera's views** (`cameras.rs`; in the viewport's camera chip): *Look at* fits the whole man, his upper body, head, feet or the
+  selected part into the picture, as he stands at that moment; *From* goes to a side of him; both are lists. *My views* saves where the camera is under a
+  name (`[tools.unit] views`, in metres), for any unit. Script command: `unit_camera`.
 - **Unit cards and portraits** (`card.rs`; the last chip): a window that draws the previewed soldier alone on a clear ground, in the size
   the game has: a **unit card** (64 x 152), a **porthole** (180 x 240) or a **unit portrait** (64 x 152, or that of the picture it
   replaces). Its camera and sun are its own, remembered for each kind; the ambient light is that of the stage's weather. Drag turns,

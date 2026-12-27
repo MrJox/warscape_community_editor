@@ -1,7 +1,7 @@
 //! A ship's definition, drawn as the ship it is: not worn by a soldier (its pieces are static meshes on bones of its own, which a soldier's
 //! skeleton scattered) but assembled as the game assembles a ship (`assemble_ship_with`: its pieces intact, a part on every point of a
 //! list), with what its naval unit's logic adds (oars, weapons: `ShipModel::with_parts`), as rigid meshes, its sails at rest, its ropes as
-//! the file has them. It stands on the stage on its keel; the camera frames it once its models are in.
+//! the file has them. It floats on the stage's sea: its origin is its waterline. The camera frames it once its models are in.
 //!
 //! A click picks the nearest part under the cursor from the parts' triangles (the renderer picks only rigid meshes, not the sails or the
 //! skinned shields); the selection outlines the selected node's rigid parts as a building's (their entities' items name the parts) and its
@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use wce_editor::editor::Editor;
 use wce_formats::variant_mesh::{Alternative, NodePath, VariantMesh, VariantMeshFile};
-use wce_foundation::math::{Float3, Float4x4, scaling, translation};
+use wce_foundation::math::{Float3, Float4x4, scaling};
 use wce_render::cloth_sim::FLAG_CLIP_DISTANCE;
 use wce_render::model_cache::State;
 use wce_render::ship_flags::FlagCloth;
@@ -61,12 +61,9 @@ pub(super) struct ShipState {
     key: Option<u64>,
     entities: Vec<EntityId>,
 
-    /// How far the ship is lifted to stand on its keel (scene units), found once its models are in.
-    lift: Option<f32>,
-
-    /// What it spans where it stands, found with the lift.
+    /// What it spans (scene units), found once its models are in.
     pub(super) span: Option<(Float3, Float3)>,
-    framed: bool,
+    pub(super) framed: bool,
     rest: Option<Arc<Vec<[f32; 12]>>>,
 
     /// The outline's selection as last set.
@@ -150,7 +147,11 @@ impl UnitTool {
                 let (vfs, c) = (e.vfs()?, self.catalog.as_ref()?);
                 let read = |p: &str| vfs.read(p).ok();
                 let ships: Vec<String> = c.ships.iter().map(|s| variant_path(&s.variant)).collect();
-                ships_referencing(&read, &ships, path).into_iter().next()
+                let found = ships_referencing(&read, &ships, path);
+
+                // The ship it was opened from, when it was.
+                let from = found.iter().find(|s| self.trail.iter().any(|c| c.path == **s)).cloned();
+                from.or_else(|| found.into_iter().next())
             })
             .flatten();
         let on = is_ship(self, path, &tree) || host.is_some() || in_ships_folder(path);
@@ -172,10 +173,19 @@ impl UnitTool {
             };
             let mut units: Vec<&String> = c.naval_units.iter().filter(|(_, n)| n.naval_unit == entry.unit).map(|(k, _)| k).collect();
             units.sort();
-            units.first().map(|u| ((*u).clone(), guessed))
+            units.first().map(|u| ((*u).clone(), guessed, entry.faction.clone()))
         });
         let checked = self.catalog.is_some();
-        let (unit, guessed) = found.map_or((None, false), |(u, g)| (Some(u), g));
+        let (unit, guessed) = match found {
+            Some((unit, guessed, faction)) => {
+                if on && !faction.is_empty() && self.trail.is_empty() && !self.settings.preview.contains_key(path) {
+                    self.faction = faction;
+                }
+
+                (Some(unit), guessed)
+            }
+            None => (None, false),
+        };
         self.ship = ShipState { on, unit, guessed, host, checked, ..ShipState::default() };
     }
 
@@ -203,7 +213,7 @@ impl UnitTool {
         self.ship.model.as_ref()?.parts.get(k)?.node.clone()
     }
 
-    /// Per frame: the ship made again when its definition or pins changed, placed, lifted, framed and outlined.
+    /// Per frame: the ship made again when its definition or pins changed, placed, framed and outlined.
     pub(super) fn update_ship(&mut self, e: &mut Editor) {
         let Some(id) = (self.doc != 0).then_some(self.doc) else { return };
         let (Some(vfs), Some(catalog)) = (e.vfs().cloned(), self.catalog.clone()) else { return };
@@ -267,16 +277,11 @@ impl UnitTool {
         };
 
         let units = e.scene.game_units.max(1e-3);
-        if self.ship.lift.is_none()
-            && let Some((lo, hi)) = self.ship_bounds(e, units)
-        {
-            // Its keel on the stage: its origin is its waterline.
-            let up = Float3::new(0.0, (-lo.y).max(0.0), 0.0);
-            self.ship.lift = Some(up.y);
-            self.ship.span = Some((lo + up, hi + up));
+        if self.ship.span.is_none() {
+            self.ship.span = self.ship_bounds(e, units);
         }
 
-        let place = self.ship_place(e);
+        let place = scaling(1.0 / units);
         if self.ship.entities.is_empty()
             && let Some(model) = &self.ship.model
         {
@@ -296,8 +301,7 @@ impl UnitTool {
             && let Some(radius) = self.ship_radius(e, units)
         {
             self.ship.framed = true;
-            let y = self.ship.lift.unwrap_or(0.0) + radius * 0.25;
-            e.viewport.controller().set_orbit(std::f32::consts::PI + 0.7, 0.3, radius * 1.7, Float3::new(0.0, y, 0.0));
+            e.viewport.controller().set_orbit(std::f32::consts::PI + 0.7, 0.3, radius * 1.7, Float3::new(0.0, radius * 0.25, 0.0));
         }
 
         self.outline_ship(e, id, layer);
@@ -357,11 +361,6 @@ impl UnitTool {
         Some(model.faction_colours)
     }
 
-    /// Where the ship stands: lifted onto its keel, in scene units.
-    fn ship_place(&self, e: &Editor) -> Float4x4 {
-        translation(Float3::new(0.0, self.ship.lift.unwrap_or(0.0), 0.0)) * scaling(1.0 / e.scene.game_units.max(1e-3))
-    }
-
     /// A ship part's triangles in the world, as drawn: its model at rest where the part is.
     fn ship_triangles(&mut self, e: &Editor, k: usize) -> Vec<[Float3; 3]> {
         let Some(p) = self.ship.model.as_ref().and_then(|m| m.parts.get(k)).cloned() else { return vec![] };
@@ -371,7 +370,7 @@ impl UnitTool {
 
         let Some(g) = self.geometry_of(e, &p.model) else { return vec![] };
         let rest = self.ship.rest.get_or_insert_with(at_rest).clone();
-        let world = self.ship_place(e) * ShipModel::part_at(&p, 0.0, false);
+        let world = scaling(1.0 / e.scene.game_units.max(1e-3)) * ShipModel::part_at(&p, 0.0, false);
         g.triangles(&ShipModel::rest_part(&p), &world, &rest, &rest)
     }
 
@@ -440,7 +439,7 @@ impl UnitTool {
         }
     }
 
-    /// The bounds of the parts whose models are in (scene units, the ship unlifted); `None` until one is.
+    /// The bounds of the parts whose models are in (scene units); `None` until one is.
     fn ship_bounds(&self, e: &mut Editor, units: f32) -> Option<(Float3, Float3)> {
         let model = self.ship.model.as_ref()?;
         let r = e.renderer()?;
@@ -472,6 +471,24 @@ impl UnitTool {
         (lo.x <= hi.x).then_some((lo, hi))
     }
 
+    /// What the parts of a node span, as drawn (scene units).
+    pub(super) fn ship_node_span(&mut self, e: &Editor, node: &NodePath) -> Option<(Float3, Float3)> {
+        let parts = &self.ship.model.as_ref()?.parts;
+        let of_node: Vec<usize> = (0..parts.len()).filter(|&k| parts[k].node.as_ref().is_some_and(|n| n.starts_with(node))).collect();
+        let mut span: Option<(Float3, Float3)> = None;
+        for k in of_node {
+            for p in self.ship_triangles(e, k).into_iter().flatten() {
+                let (lo, hi) = span.unwrap_or((p, p));
+                span = Some((
+                    Float3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
+                    Float3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
+                ));
+            }
+        }
+
+        span
+    }
+
     fn ship_radius(&self, e: &mut Editor, units: f32) -> Option<f32> {
         self.ship_bounds(e, units).map(|(lo, hi)| {
             let d = hi - lo;
@@ -484,12 +501,11 @@ impl UnitTool {
         self.clear_ship(e);
         self.ship.unit = unit;
         self.ship.guessed = false;
-        self.ship.lift = None;
         self.ship.span = None;
         self.ship.framed = false;
     }
 
-    /// For the scripts: the lift, whether framed, the parts and those whose models aren't in.
+    /// For the scripts: whether framed, the parts and those whose models aren't in.
     pub(super) fn ship_state(&self, e: &mut Editor) -> String {
         let mut waiting = vec![];
         if let (Some(r), Some(m)) = (e.renderer(), &self.ship.model) {
@@ -502,8 +518,8 @@ impl UnitTool {
         }
 
         format!(
-            "lift {:?} framed {} parts {} not ready {waiting:?}",
-            self.ship.lift,
+            "span {:?} framed {} parts {} not ready {waiting:?}",
+            self.ship.span,
             self.ship.framed,
             self.ship.model.as_ref().map_or(0, |m| m.parts.len())
         )
