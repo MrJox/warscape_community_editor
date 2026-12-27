@@ -48,10 +48,12 @@ fn lf_normal(v: &[u16], w: i64, h: i64, x: i64, y: i64, step: f64) -> [u8; 4] {
 }
 
 /// The chunks an LF edit reaches: (`normals/normal_N.dds`, bytes). `original`: the LF as the map's file has it; `base`: `normal.dds`;
-/// `cells`: the map's size in cells. None when the LF is as it was.
+/// `cells`: the map's size in cells. None when the LF is as it was. A base smaller than the LF is not the map's (the kit's settlement
+/// maps all carry one leftover 256 x 256 image over a 512 x 512 LF) and is not used.
 pub fn chunks(lf: &PagedU16, original: &[u16], base: Option<&NormalImage>, cells: (u32, u32)) -> Vec<(String, Vec<u8>)> {
+    let base = base.filter(|b| b.w >= lf.width() && b.h >= lf.height());
     let pixel = |_: i64, x: i64, y: i64, _: i64, _: i64| -> Option<[u8; 4]> {
-        let b = base.filter(|b| x < i64::from(b.w) && y < i64::from(b.h))?;
+        let b = base.filter(|b| (0..i64::from(b.w)).contains(&x) && (0..i64::from(b.h)).contains(&y))?;
         let q = b.px[(y * i64::from(b.w) + x) as usize];
         Some([255, q[1], 0, q[0]])
     };
@@ -190,4 +192,47 @@ pub fn edited_shipped_chunks(
 /// The LF's samples as a 16-bit TIFF holds them (the map file's, before the edits).
 pub fn tiff_samples(bytes: &[u8]) -> Option<Vec<u16>> {
     TiffFile::parse(bytes).ok()?.samples_u16()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const N: u32 = 512;
+
+    /// A flat 512 x 512 LF with a bump on its corner, and the chunks its edit gives over `base`.
+    fn bumped(base: Option<&NormalImage>) -> Vec<(String, Vec<u8>)> {
+        let flat = vec![1000u16; (N * N) as usize];
+        let mut lf = flat.clone();
+        for (y, x) in (0..8).flat_map(|y| (0..8).map(move |x| (y, x))) {
+            lf[y * N as usize + x] = 1000 + 50 * (8 - x as u16);
+        }
+
+        let rows: Vec<u8> = lf.iter().flat_map(|v| v.to_le_bytes()).collect();
+        chunks(&PagedU16::from_le_rows(N, N, &rows), &flat, base, (64, 64))
+    }
+
+    fn image(side: u32) -> NormalImage {
+        NormalImage { w: side, h: side, px: vec![[30, 200, 0, 255]; (side * side) as usize] }
+    }
+
+    #[test]
+    fn a_corner_edit_with_a_base_keeps_the_margin_outside() {
+        let made = bumped(Some(&image(N)));
+        assert_eq!(made.len(), 1);
+        let dds = wce_formats::dds_decode::dds_decode_mip(&made[0].1, 0).expect("the chunk");
+        let near = |p: [u8; 4], q: [u8; 4]| p.iter().zip(q).all(|(a, b)| a.abs_diff(b) <= 8);
+        let at = |x, y| {
+            let p = dds.at(x, y);
+            [p[0], p[1], p[2], p[3]]
+        };
+        assert!(near(at(4, 4), OUTSIDE), "{:?}", at(4, 4));
+        // Past the edit, the base's own pixel (its x in alpha, y in green).
+        assert!(near(at(300, 300), [255, 200, 0, 30]), "{:?}", at(300, 300));
+    }
+
+    #[test]
+    fn a_base_smaller_than_the_lf_is_not_used() {
+        assert_eq!(bumped(Some(&image(N / 2))), bumped(None));
+    }
 }

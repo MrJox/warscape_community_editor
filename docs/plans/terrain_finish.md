@@ -1,10 +1,11 @@
 # Terrain tool: finishing it for Attila
 
-**Status (2026-12-27, branch `feature/terrain-editor-finish`):** Phase 0 under way. Done: the campaign readers' digest gate
-(`campaign_check`), `attila::esf`, `attila::hex::HexGrid`, `attila::start::CampaignSource` (one source of files, schema and startpos
-for every campaign worker), `wce_foundation::worker` (an export, fill, read or view that dies no longer leaves the tool busy), the
-launch preflight and Proton folder shared with the Tile tool, the shroud's faction keys. Next: the bytes / DDS duplicates, the UI
-helpers, then splitting `tool.rs`. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`),
+**Status (2026-12-27, branch `feature/terrain-editor-finish`):** Phase 0 done: the campaign readers' digest gate (`campaign_check`),
+`attila::esf`, `attila::hex::HexGrid`, `attila::start::CampaignSource` (one source of files, schema and startpos for every campaign
+worker), `wce_foundation::worker` (an export, fill, read or view that dies no longer leaves the tool busy), the launch preflight and
+Proton folder shared with the Tile tool, one byte reader / DDS / TIFF decoder, `picker` and `tool.rs` split by job. The tool was run
+unattended on a battle and the campaign map afterwards; that found, and fixed, an export that panicked on every kit settlement map with
+an edited LF (its leftover 256 x 256 `normal.dds`). Next: Phase 1. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`),
 `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab
 notebook is `~/startpos_research/NOTES.md`.
 
