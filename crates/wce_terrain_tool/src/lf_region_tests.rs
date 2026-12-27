@@ -75,6 +75,7 @@ fn lf_region_production_loader_save_reopen_retains_f1_metadata_and_project_overr
             built: None,
             game: &wce_foundation::game::GameProfile::ATTILA,
             install: None,
+            start: Default::default(),
             restored_from: None,
         };
         let mut doc = open_map(&inputs(kit.clone())).unwrap().document();

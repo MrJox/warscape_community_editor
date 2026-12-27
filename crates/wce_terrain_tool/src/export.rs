@@ -11,7 +11,7 @@
 //! packs' (an LF edit: its DDS and CHMF).
 //!
 //! A campaign map with edited heights also gets its `lf_normal.dds`, tree list and camera heights (`attila::campaign_heights`), the last
-//! two under `campaign_maps/<map>/`.
+//! two under `campaign_maps/<map>/`. One whose start is edited gets the startpos of its tables, `campaigns/<campaign>/startpos.esf`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,6 +23,7 @@ use wce_foundation::worker::{Poll, Worker};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain_editor::MapDocument;
 use wce_terrain_io::attila::build::{BuildInputs, build};
+use wce_terrain_io::attila::start::CampaignSource;
 use wce_tile::battle_map::tile_db::TileDatabase;
 
 /// An export done.
@@ -170,6 +171,8 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
         kit_file(kit_roots, "terrain/tiles/battle/tile_upgrades.xml", e.files().as_deref(), "terrain/tiles/battle/tile_upgrades.xml");
     let profile = e.game();
     let packs = e.files();
+    let start = d.start_tables().cloned();
+    let (install, layouts) = (e.settings_ref().game_dir(), crate::tool::layouts_dir(e));
     let (metres, cells_wide) = (d.placed.lf_height, d.placed.width);
     let name = map.clone();
     let worker = Worker::spawn("terrain export", move || {
@@ -179,7 +182,9 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
         let pack = format!("terrain_{bare}.pack");
         let campaign = model.kind == wce_terrain::MapKind::Campaign;
         let display = format!("campaign_maps/{bare}");
+        let startpos = start.as_ref().map(|t| format!("campaigns/{}/startpos.esf", t.campaign));
         let mut scope = vec![folder.as_str(), pack.as_str()];
+        scope.extend(startpos.as_deref());
         if campaign {
             scope.push(&display);
         }
@@ -192,8 +197,14 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
                     build(&model, &BuildInputs { db: &db, environment_map: &env, tile_upgrades: &upgrades }).map_err(|err| err.to_string())
                 })
                 .and_then(|mut b| {
-                    let elsewhere =
+                    let mut elsewhere =
                         if campaign { campaign_heights(&mut b, &model, bare, metres, cells_wide, packs.as_deref()) } else { vec![] };
+                    if let Some((tables, path)) = start.as_ref().zip(startpos.clone()) {
+                        let source = CampaignSource::open(packs.clone().ok_or("no game files")?, profile, install)?;
+                        let made = crate::tool::make_start(&source, &source.start(bare)?, tables, &layouts)?;
+                        elsewhere.push((path, made.startpos));
+                    }
+
                     let (folder, pack) = write(&out, &name, &b.files, &elsewhere, profile, &model, &normals, &changes, attempt)?;
                     Ok(Exported {
                         map: name.clone(),

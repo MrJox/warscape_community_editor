@@ -35,12 +35,15 @@ use wce_tile_editor::tile_document::context::{ContextRequest, Streamer, TileProv
 use wce_vfs::files::Files;
 
 mod campaign;
+mod campaign_start;
 mod commands;
 mod open;
 mod output;
 mod paint;
 
 use campaign::{CampaignCamera, campaign_camera_limits, campaign_roads, campaign_sea, campaign_snow};
+use campaign_start::{StartPlaces, StartRead, read_start};
+pub(crate) use campaign_start::{layouts_dir, make_start};
 use commands::with_terrain;
 use open::*;
 pub(crate) use open::{kit_roots, map_kind};
@@ -426,6 +429,7 @@ impl TerrainTool {
         self.terry.draw_section(e, self.shown);
         self.layout.draw_controls(e, self.shown);
         self.draw_roads_control(e);
+        self.draw_start(e);
         self.draw_validation(e);
         self.draw_export(e);
 

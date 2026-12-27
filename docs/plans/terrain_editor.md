@@ -43,9 +43,9 @@ history to the view. Save writes the authoring files (the kit layout, or a built
 | Layer | Where | Does |
 |---|---|---|
 | Sources, game facts | `wce_tile::sources`, `wce_vfs`, `wce_map_view::maps`, the open inputs in `wce_terrain_tool::tool`; `wce_foundation::game::MapFacts` | projects, ordered kits and packs; the map list; the profile and the tile database |
-| Model (no GPU, no UI) | `wce_terrain`: `map` (`MapModel`, `Item<T>`: origin bytes and edit state; carried opaque files), `paged`, `pyramid`, `lf_edit`, `lf_patch`, `lf_region`, `cells`, `cell_edit`, `explicit`, `terry`, `bca`, `deployment`, `locations`, `campaign_props`; `wce_formats` | the game-neutral map, its edits and undo records, the BCA generator, the deployment and blm builders |
-| Files and builders | `wce_terrain_io`: `attila` (kit maps; `build`, `heights`, `normals`, and the campaign start's `cities`, `roads`, `start`, `characters`, `borders`, `shroud` ...), `built` (maps in their built form; `built::scene`) | readers and writers per game and form, minimal edits, the built files |
-| Document, history | `wce_terrain_editor`: `document` (`MapDocument`, `TerryFrame`), `lf`, `cells`, `terry`, `lf_region`, `save_validation`; `wce_editor_core::{command, document}` | commands, undo / redo, saved state, the LF mirror, the Save destination |
+| Model (no GPU, no UI) | `wce_terrain`: `map` (`MapModel`, `Item<T>`: origin bytes and edit state; carried opaque files), `paged`, `pyramid`, `lf_edit`, `lf_patch`, `lf_region`, `cells`, `cell_edit`, `explicit`, `terry`, `bca`, `deployment`, `locations`, `campaign_props`, `campaign_start`, `table_xml`; `wce_formats` | the game-neutral map, its edits and undo records, the BCA generator, the deployment and blm builders |
+| Files and builders | `wce_terrain_io`: `attila` (kit maps; `build`, `heights`, `normals`, and the campaign start's `cities`, `roads`, `start`, `tables`, `characters`, `borders`, `shroud` ...), `built` (maps in their built form; `built::scene`) | readers and writers per game and form, minimal edits, the built files |
+| Document, history | `wce_terrain_editor`: `document` (`MapDocument`, `TerryFrame`), `lf`, `cells`, `terry`, `lf_region`, `start`, `save_validation`; `wce_editor_core::{command, document}` | commands, undo / redo, saved state, the LF mirror, the Save destination |
 | Tool, UI, jobs | `wce_terrain_tool`: `tool`, `map_panel`, `cell_paint`, `explicit_tiles`, `placements`, `refill`, `terry_view`, `prop_models`, `validate`, `export`, `launch`, `lf_region`, `lighting`, `skybox`, `start_figures` | panels, worker refill and export, picking, overlays, checks |
 | View, stream, render | `wce_map_view` (`MapView`, `Rings`, `maps`), `wce_tile_editor::tile_document::context::{Frame, stream, template, cache}`, `wce_render::renderer::terrain` | map coordinates, cached tile templates, chunk streaming, the LF's dirty regions, the game's shaders |
 
@@ -158,6 +158,16 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
   (`built::scene`); saved under the projects' `assembly_kit/working_data/terrain/{battles,campaigns}/<map>` (read first next time),
   exported as the files that differ from the packs.
 
+- **A campaign's start** (armies, characters, regions, settlements; `terrain_campaign_start`, the panel's "Campaign start"): edited as
+  the kit's `start_pos_*` tables, never in the startpos. "Edit the campaign's start" takes them in once: the rows of the first Assembly
+  Kit that has the campaign (`raw_data/db`, the rows naming another campaign dropped, then the ones that refer to a dropped row), or for
+  a mod's campaign the ones read out of its `startpos.esf` (RPFM's `rpfm_startpos`; the past events and the kit's own columns are not in
+  one). Save writes them to the projects' `raw_data/EmpireDesignData/campaigns/<campaign>/` with `victory_objectives.txt`, as
+  `BOB_Campaign` lays them out, text kept as it is (`wce_terrain::table_xml`); a map whose project has them opens with them. The view
+  reads the startpos made of the tables (`CampaignSource::with_start`), the one Export writes to `campaigns/<campaign>/startpos.esf`.
+  It is the generator's, not the game's with a change: the AI's beliefs and influence maps, which the game makes again, are left out.
+  Garrisons are computed from the buildings, not edited.
+
 ## Saving, building and checking
 
 - Raw files: written only when edited, byte-identical otherwise; a TIFF edit rewrites its pixel data only. Save, Save As and the
@@ -179,7 +189,8 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
   every built map of the packs, Rome 2's too, through the model and back), and with a BOB scratch kit (`WCE_BOB_KIT`) per map
   `heights_build_check`, `tile_map_check`, `built_check`, `build_check` (battle and campaign); `bca_check` (`WCE_BCA_ORACLE`); Rome 2's
   `built_lf_check`, `built_scene_check`, `built_normals_check`, `tile_map_rebuild_check` (`WCE_ROME2_DB`). Other checks run by hand:
-  `cities_check`, `roads_check`, `normals_check`, `campaign_prop_check`. Unit and integration tests of Save, Export and the LF region:
+  `cities_check`, `roads_check`, `normals_check`, `campaign_prop_check`. A campaign's start: `startpos_check` (startpos, tables, files
+  and startpos again: the same tables, the same view; `WCE_CAMPAIGN_MODS` for a mod's). Unit and integration tests of Save, Export and the LF region:
   terrain_save_export.md and lf_region_png.md.
 
 ## Phases (as built)
