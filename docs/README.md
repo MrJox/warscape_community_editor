@@ -43,7 +43,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_foundation` — math, simulation clock, log, machine settings, jobs, profiler, game ids; no wce deps; `src/lib.rs`, `src/math.rs`,
   `src/settings/`, `src/log.rs`, `src/jobs.rs`
 - `wce_formats` — editor's own formats: lossless XmlDoc, PNG/DDS, anims, rigid models, tile entry/index, formats rpfm_lib lacks;
-  textures from TGA (`src/texture_convert.rs`, `src/dxt_encode.rs`); `src/xml_doc/`, `src/tile_entry.rs`, `src/rigid_model.rs`
+  textures from TGA (`src/texture_convert.rs`, `src/dxt_encode.rs`); `src/xml_doc/`, `src/tile_entry.rs`, `src/rigid_model.rs`,
+  `src/wsmodel.rs`
 - `wce_vfs` — the game's file system: packs in priority order plus loose overlay folders, mod packs, Steam detection; `src/lib.rs`,
   `src/files.rs`, `src/mod_pack.rs`, `src/uses.rs` (what files name, followed)
 - `wce_d3d11` — generated D3D11/DXGI/D3DCompiler bindings; Windows native, DXVK-native + vkd3d-utils on Linux; `src/bindings.rs`,
@@ -271,7 +272,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [terrain_editor.md](plans/terrain_editor.md) (31 KB): Terrain tool: Terry's replacement
 - [terrain_finish.md](plans/terrain_finish.md) (14 KB): Terrain tool: finishing it for Attila (heights, tiles, start, provinces)
 - [terrain_save_export.md](plans/terrain_save_export.md) (12 KB): Reliable Terrain Save and Export
-- [three_kingdoms.md](plans/three_kingdoms.md) (2 KB): Three Kingdoms support
+- [three_kingdoms.md](plans/three_kingdoms.md) (3 KB): Three Kingdoms support
 - [tile_editor_tools.md](plans/tile_editor_tools.md) (8 KB): Tile editor tools
 - [tile_generator.md](plans/tile_generator.md) (50 KB): Tile generator: alternative battle tiles with features (plan)
 - [tile_roundtrip.md](plans/tile_roundtrip.md) (6 KB): Tile round trip: a game-neutral tile model with per-game readers and writers
