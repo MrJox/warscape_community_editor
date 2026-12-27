@@ -293,7 +293,7 @@ impl Tile {
 
             let band = wce_tile::texture_rules::WaterBand::new(w.water, biome.edge.max(0.0), border);
             let fade = (biome.edge * 0.5).clamp(0.0, 4.0);
-            out.push((wce_tile::texture_rules::AreaMask { points: vec![], edge: fade, water: Some(band) }, biome.rules));
+            out.push((wce_tile::texture_rules::AreaMask { points: vec![], edge: fade, water: Some(band), painted: None }, biome.rules));
         }
 
         out

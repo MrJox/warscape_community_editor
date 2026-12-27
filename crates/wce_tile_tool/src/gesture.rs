@@ -171,7 +171,8 @@ impl TileTool {
             }
 
             Some(Gesture::AreaStroke) => {
-                self.status = self.end_area_stroke(e).unwrap_or_else(|err| err);
+                let done = if end == End::Cancel { self.cancel_area_stroke(e, id) } else { self.end_area_stroke(e) };
+                self.status = done.unwrap_or_else(|err| err);
                 return;
             }
 

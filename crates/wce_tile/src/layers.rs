@@ -392,6 +392,11 @@ pub trait Region {
     /// A place against it.
     fn here(&self, x: f32, z: f32) -> Here;
 
+    /// How much of the layers' density a place has (0 .. 1; a painted area's fringe).
+    fn fade(&self, _x: f32, _z: f32) -> f32 {
+        1.0
+    }
+
     /// The walk along its edge every `step` metres (none: no walk).
     fn stations(&self, _step: f32) -> Vec<Station> {
         vec![]
@@ -449,6 +454,7 @@ pub struct Cell {
     pub x: f32,
     pub z: f32,
     pub here: Here,
+    pub fade: f32,
 }
 
 /// What is not a layer: the region's own things (a river's fords, cliffs).
@@ -535,7 +541,7 @@ pub fn lay(region: &dyn Region, features: &dyn Features, l: &Lay) -> Vec<Item> {
                     let n = cell_numbers(l.seed, i, j);
                     let (x, z) = ((i as f32 + n[1]) * CELL, (j as f32 + n[2]) * CELL);
                     let here = region.here(x, z);
-                    let c = Cell { i, j, n, x, z, here };
+                    let c = Cell { i, j, n, x, z, here, fade: region.fade(x, z) };
                     if let Some(flags) = features.cell(&c) {
                         let g = (l.height)(x, z);
                         if !features.take(&c, g, &flags, &mut out) {
@@ -570,7 +576,7 @@ pub fn lay(region: &dyn Region, features: &dyn Features, l: &Lay) -> Vec<Item> {
 
                     let (x, z) = ((i as f32 + n[1]) * CELL, (j as f32 + n[2]) * CELL);
                     let here = region.here(x, z);
-                    let c = Cell { i, j, n, x, z, here };
+                    let c = Cell { i, j, n, x, z, here, fade: region.fade(x, z) };
                     let Some(flags) = features.cell(&c) else { continue };
                     let g = (l.height)(x, z);
                     let amounts = (l.amounts)(here.along);
@@ -672,6 +678,11 @@ fn grid_at(
 
     if let (Some(b), Some(t)) = (gr.band, t) {
         p *= lerp(b.density, 1.0, t);
+    }
+
+    // What grows denser at the boundary (bushes) holds out past the rest.
+    if c.fade < 1.0 {
+        p *= if gr.band.is_some_and(|b| b.density > 1.0) { c.fade.sqrt() } else { c.fade * c.fade };
     }
 
     let a = c.n[0];

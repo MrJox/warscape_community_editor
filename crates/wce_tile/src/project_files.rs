@@ -447,7 +447,7 @@ pub fn expand_prefabs(mut text: Vec<u8>, contents: &dyn Fn(&str) -> Option<Vec<u
 }
 
 /// The editor's attributes a polyfill turns into what TEd holds (reported as polyfilled, not as dropped).
-const POLYFILLED_ATTRS: [&str; 7] = [
+const POLYFILLED_ATTRS: [&str; 9] = [
     PREFAB_ATTR,
     SURFACE_ATTR,
     ROTATION_ATTR,
@@ -455,6 +455,8 @@ const POLYFILLED_ATTRS: [&str; 7] = [
     crate::river_files::RIVER_SHADER_ATTR,
     crate::biomes::BIOME_ATTR,
     crate::biomes::SEED_ATTR,
+    crate::biome_mask::MASK_ATTR,
+    crate::biome_mask::OBJECTS_ATTR,
 ];
 
 /// An item placed on another thing ("Entity: Above"): `wce_surface="entity"`, kept as freeform at the height it was put at.

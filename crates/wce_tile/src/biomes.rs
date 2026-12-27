@@ -530,6 +530,17 @@ pub struct Items {
 }
 
 impl Biome {
+    /// How far around a block of a painted area what it holds depends on, metres: a tree there is one that found room among those before
+    /// it, which hardly ever matters past a few spacings.
+    #[must_use]
+    pub fn block_margin(&self) -> f32 {
+        let of = |l: &Layer| match &l.place {
+            Place::Grid(g) => (4.0 * g.spacing).max(g.clear_of.as_ref().map_or(0.0, |c| c.1)),
+            Place::Edge(_) => 0.0,
+        };
+        self.standard_layers().iter().map(of).fold(0.0, f32::max).min(16.0)
+    }
+
     /// Its trees, undergrowth and rocks as layers (`crate::layers`), each drawing on its own: the trees sparser and smaller through the
     /// edge band and `tree_spacing` apart, the undergrowth denser there and clear of the trees, the rocks even, 2 m apart and
     /// `rock_scale` in size.
@@ -615,19 +626,57 @@ pub fn generate(
     keep_off: &dyn Fn(f32, f32) -> bool,
     seed: u64,
 ) -> Items {
-    let mut out = Items::default();
     if poly.len() < 3 {
-        return out;
+        return Items::default();
     }
 
+    generate_over(biome, sets, &Area(poly), height, keep_off, seed)
+}
+
+/// [`generate`] over any region (a painted area: `biome_mask::Painted`).
+pub fn generate_over(
+    biome: &Biome,
+    sets: &Resolved,
+    region: &dyn crate::layers::Region,
+    height: &dyn Fn(f32, f32) -> f32,
+    keep_off: &dyn Fn(f32, f32) -> bool,
+    seed: u64,
+) -> Items {
+    let mut out = Items::default();
     let layers = biome.standard_layers();
     let keys = [sets.trees.clone(), sets.undergrowth.clone(), sets.rocks.clone()].map(Keys::of_set);
     let l = Lay { layers: &layers, keys: &keys, seed, height, blocked: keep_off, amounts: &|_| FULL, reach: 0.0, step: 4.0 };
-    for item in lay(&Area(poly), &Plain { outer: 0.0, inner: f32::NEG_INFINITY }, &l) {
+    for item in lay(region, &Plain { outer: 0.0, inner: f32::NEG_INFINITY }, &l) {
         match item.bucket.as_str() {
             "trees" => out.trees.push(item.placed),
             "undergrowth" => out.undergrowth.push(item.placed),
             _ => out.rocks.push(item.placed),
+        }
+    }
+
+    out
+}
+
+/// What a painted area holds: `block` of it ([`StrengthMask::blocks`]) or all of it. A block's contents are those the whole has there, but
+/// for a tree now and then at its rim.
+///
+/// [`StrengthMask::blocks`]: crate::biome_mask::StrengthMask::blocks
+pub fn generate_painted(
+    biome: &Biome,
+    sets: &Resolved,
+    mask: &crate::biome_mask::StrengthMask,
+    block: Option<[i32; 2]>,
+    height: &dyn Fn(f32, f32) -> f32,
+    keep_off: &dyn Fn(f32, f32) -> bool,
+    seed: u64,
+) -> Items {
+    let rect = block.map(crate::biome_mask::StrengthMask::block_rect);
+    let m = biome.block_margin();
+    let within = rect.map(|r| [r[0] - m, r[1] - m, r[2] + m, r[3] + m]);
+    let mut out = generate_over(biome, sets, &crate::biome_mask::Painted { mask, edge: biome.edge, within }, height, keep_off, seed);
+    if let Some(r) = rect {
+        for list in [&mut out.trees, &mut out.undergrowth, &mut out.rocks] {
+            list.retain(|p| p.x >= r[0] && p.z >= r[1] && p.x < r[2] && p.z < r[3]);
         }
     }
 
@@ -751,12 +800,19 @@ pub struct StrokeCells {
 /// more than about a cell). Holes are left out (an area is one polygon), and so are pieces under four cells.
 #[must_use]
 pub fn stroke_outline(area: &[(f32, f32)], dabs: &[(f32, f32)], radius: f32, erase: bool, cell: f32) -> Vec<Vec<(f32, f32)>> {
-    let Some(StrokeCells { x0: ox, z0: oz, cell, nx, nz, filled }) = stroke_cells(area, dabs, radius, erase, cell) else { return vec![] };
+    stroke_cells(area, dabs, radius, erase, cell).map_or_else(Vec::new, |c| cells_outline(&c))
+}
+
+/// The outlines of a grid's filled cells, as [`stroke_outline`]'s.
+#[must_use]
+pub fn cells_outline(cells: &StrokeCells) -> Vec<Vec<(f32, f32)>> {
+    let &StrokeCells { x0: ox, z0: oz, cell, nx, nz, ref filled } = cells;
 
     // The cells' boundary as directed edges between grid corners, the filled cell on their left (counter-clockwise round a filled region
     // seen from above with x right and z up): outer outlines run counter-clockwise, holes clockwise.
     let at = |i: isize, j: isize| i >= 0 && j >= 0 && (i as usize) < nx && (j as usize) < nz && filled[j as usize * nx + i as usize];
-    let mut next: std::collections::HashMap<(isize, isize), Vec<(isize, isize)>> = std::collections::HashMap::new();
+    // In order: the same cells give the same outline, its first point too.
+    let mut next: std::collections::BTreeMap<(isize, isize), Vec<(isize, isize)>> = std::collections::BTreeMap::new();
     for j in 0..nz as isize {
         for i in 0..nx as isize {
             if !at(i, j) {

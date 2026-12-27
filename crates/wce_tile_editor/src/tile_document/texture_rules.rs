@@ -123,13 +123,14 @@ impl Tile {
         let mut rules = self.project.texture_rules.as_ref().map(|r| r.rules.clone()).unwrap_or_default();
         let border = self.project.border_m() as f32;
         let mut masks = vec![];
-        for a in self.biome_areas() {
+        for a in self.biome_areas_now() {
             let Some(b) = self.biome_named(&a.biome).filter(|b| !b.rules.is_empty()) else { continue };
             let i = masks.len();
             masks.push(texture_rules::AreaMask {
                 points: a.points.iter().map(|&(x, z)| (x + border, z + border)).collect(),
                 edge: b.edge,
                 water: None,
+                painted: a.strength.map(|s| texture_rules::PaintedMask { mask: s.mask, border, seed: a.seed as u32, hash: s.hash }),
             });
             rules.extend(b.rules.into_iter().map(|r| texture_rules::Rule { area: Some(i), seed: r.seed ^ (a.seed as u32), ..r }));
         }
@@ -301,6 +302,13 @@ impl Tile {
                 eat(format!("{w:?}").as_bytes());
             }
 
+            // A painted one by its strength alone: its outline is made from it.
+            if let Some(p) = &m.painted {
+                eat(&p.hash.to_le_bytes());
+                eat(&p.seed.to_le_bytes());
+                continue;
+            }
+
             for &(x, z) in &m.points {
                 eat(&x.to_le_bytes());
                 eat(&z.to_le_bytes());
@@ -348,6 +356,16 @@ impl Tile {
         }
 
         self.take_texture_rules(wait);
+        let live = self.biome_live.is_some();
+        if !live && std::mem::take(&mut self.grass_waits) {
+            self.reload_grass();
+        }
+
+        // A biome being painted: what is being made is let finish, then the stroke as it is by then.
+        if live && !wait && self.texture_rules_job.is_some() {
+            return;
+        }
+
         let made = self
             .project
             .layers
@@ -371,7 +389,7 @@ impl Tile {
         }
 
         // Still changing (a drag, an undo after another): the next look.
-        if signature != self.texture_rules_seen && !wait {
+        if signature != self.texture_rules_seen && !wait && !live {
             self.texture_rules_seen = signature;
             return;
         }
@@ -436,6 +454,12 @@ impl Tile {
     fn start_texture_rules(&mut self, signature: u64) -> Result<(), String> {
         let (rules, masks) = self.all_texture_rules();
         let mut prepared = self.prepare_texture_rules(rules)?;
+        let mut reach = texture_rules::reach(&prepared.rules, prepared.mpp);
+        if masks.iter().any(|m| m.painted.is_some()) {
+            // Their edges follow the hollows, whatever the rules read.
+            reach = reach.max(texture_rules::PAINTED_HOLLOW + 2.0 * prepared.mpp.0.max(prepared.mpp.1));
+        }
+
         prepared.fields = prepared.fields.with_areas(masks);
         let key = rules_key(&prepared.rules, &prepared.groups, prepared.size, prepared.ground.as_ref().map(|g| g.1));
 
@@ -458,11 +482,11 @@ impl Tile {
         let job = super::jobs::spawn("texture rules", move || {
             wce_foundation::wce_prof!("tile.texture_rules");
             let (fields, mut blend) = prepared.fields();
-            let Prepared { rules, groups, ground, size: (bw, bh), ppm, mpp, .. } = prepared;
+            let Prepared { rules, groups, ground, size: (bw, bh), ppm, .. } = prepared;
             let owner = owner_of(signature);
 
             // A part: where the fields changed, the rules' reach around a changed height.
-            let part = old.map(|o| fields.changed_area(&o, texture_rules::reach(&rules, mpp)));
+            let part = old.map(|o| fields.changed_area(&o, reach));
             let (rect, ground) = match part {
                 Some(changed) => {
                     let rect = changed.map(|m| pixel_rect(m, ppm, bw, bh));
@@ -589,7 +613,11 @@ impl Tile {
         // The textures only: the terrain follows, nothing laid on the heights (every polygon and wall was rebuilt after each stroke).
         self.layers_painted = true;
         if rect.is_some() {
-            self.reload_grass();
+            if self.biome_live.is_some() {
+                self.grass_waits = true;
+            } else {
+                self.reload_grass();
+            }
         }
     }
 
