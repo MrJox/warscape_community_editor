@@ -14,7 +14,8 @@ startpos, tables, files, startpos with the same tables and the same view (`start
 works in game (step 5). Phase 4's code is done and checked unattended on both maps (below), not in game yet (with the rest, at the
 end). Phase 5, settlements: steps 1 (controls) and 2 (what the start's tables hold of the settlements) done, and names and provinces
 (taken out of step 6), not in game yet. Its steps 3 to 6 waited for CAIME's authors, who gave their permission on 2026-12-27 ("CAIME"
-below): **step 3 can start.** Meanwhile, asked for by the user: the cell brush tells of the big tiles it breaks, names and provinces,
+below): **step 3 is under way** (`attila::map_source`: `map.hex` read, written and imported; `map_data.esf`, `pathfinding.ppd` and
+`trade_routes.ptd` built from it as the game's own, `map_source_check`). Meanwhile, asked for by the user: the cell brush tells of the big tiles it breaks, names and provinces,
 and the factions at the start (Phase 6), and the props and trees (Phase 6b), all done and checked unattended on both maps, not in game
 yet. An edit now updates only what it touched (Phase 6c: no more "something changed, make it all again"), and the scene and what is
 added to it have the Tile tool's panels (Phase 6d). **Next: the in-game tests, together, with the user**, then Phase 7. TDD's start had
@@ -316,6 +317,17 @@ What it does is in [terrain.md](../tools/terrain.md), "The Scene and Create pane
 - **Hide and lock** are the session's: the files have no such flags, and a flag of ours would have to be kept out of the export.
 - **Cost** on `main_attila_map` (137,673 rows, debug build): 3 ms a frame idle, 0.2 ms more for a brush stroke, 0.1 ms to hide a type.
 - Left out: named sets of trees (a forest's mix is an entry), and armies and settlements in the tree (the Campaign page has them).
+
+### 6e. The Tiles page and the minimap (asked for on 2026-12-27, after the CAIME port)
+
+- **The Tiles page:** what the tool will take (brush, rectangle, fill, the tile placed) shown in the viewport before the click; the page
+  itself in the style of the others.
+- **The Map panel:** chips instead of the text lines and the checkbox.
+- **The refill:** two tiles replaced take seconds (2.8 s on `rom_third_age_map`, 534 967 placements, 14 chunks changed). Measure its parts
+  first; it should cost what the edited cells cost.
+- **Rock on the hills:** tile sets of light to heavy rock (`climate`, `rock`, `rock_b`, `mud_a`, over the flat shared geometry; a cell's
+  ground is only its tile's four texture groups and blend map), and "paint by slope": a set on the cells steeper than an angle, in an
+  area, over the sets allowed.
 
 ### 7. Release
 

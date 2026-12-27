@@ -1,0 +1,351 @@
+//! The campaign maps' source: `map.hex` read and written byte for byte, and what is built from it against the game's own files.
+//!
+//!   cargo run -p wce_terrain_io --example map_source_check -- hex <map.hex>...
+//!   cargo run -p wce_terrain_io --example map_source_check -- data <map.hex> <map_data.esf>
+//!   cargo run -p wce_terrain_io --example map_source_check -- import <map_data.esf> [<map.hex to compare>]
+//!   cargo run -p wce_terrain_io --example map_source_check -- ppd <map.hex> <pathfinding.ppd> <db xml folder> <campaign>
+//!   cargo run -p wce_terrain_io --example map_source_check -- ptd <map.hex> <trade_routes.ptd>
+//!
+//! `ptd` compares the stretches by their ends and the routes by their pairs: the game's file repeats its land routes, in an order of
+//! its own, which decides the end a stretch is fitted from. `ppd` compares `pathfinding.ppd` section by section (the bridges as a set: their order says nothing), its costs from an Assembly
+//! Kit's `raw_data/db` tables. `data` and `import` build `map_data.esf` with the reference's date and theatre and compare all its bytes; a difference prints the
+//! first nodes that differ. Exits with 1 on any.
+
+use std::time::Instant;
+
+use rpfm_lib::files::esf::{ESF, NodeType};
+use rpfm_lib::files::{Decodeable, Encodeable};
+use wce_terrain_io::attila::map_source::import::import;
+use wce_terrain_io::attila::map_source::map_data::{Contents, MapModel};
+use wce_terrain_io::attila::map_source::map_hex::MapHex;
+use wce_terrain_io::attila::map_source::movement_costs::Costs;
+use wce_terrain_io::attila::map_source::{pathfinding, trade_curves};
+use wce_terrain_io::attila::trade_routes::{Ptd, PtdSegment, decode_ptd};
+
+fn read(p: &str) -> Vec<u8> {
+    std::fs::read(p).unwrap_or_else(|e| panic!("{p}: {e}"))
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let mut ok = true;
+    match a[0].as_str() {
+        "hex" => {
+            for p in &a[1..] {
+                let bytes = read(p);
+                let same = MapHex::read(&bytes).map(|mut m| {
+                    let same = m.write() == bytes;
+                    let before = m.cells.clone();
+                    m.update_borders();
+                    let borders = m.cells.iter().zip(&before).filter(|(a, b)| a.borders() != b.borders()).count();
+                    let unknown = before.iter().filter(|c| c.0[8] & 0xF8 != 0 || c.0[9..15].iter().any(|&b| b != 0)).count();
+                    (same, format!("major {}, borders that would change {borders}, cells with unknown bits {unknown}", m.major))
+                });
+                println!("{p}: {same:?}");
+                ok &= matches!(same, Ok((true, _)));
+            }
+        }
+        "data" => {
+            let m = MapHex::read(&read(&a[1])).expect("map.hex");
+            ok = compare(&m, &read(&a[2]));
+        }
+        "ppd" => ok = compare_ppd(&MapHex::read(&read(&a[1])).expect("map.hex"), &read(&a[2]), &costs(&a[3], &a[4])),
+        "ptd" => {
+            let bytes = read(&a[2]);
+            let reference = decode_ptd(&bytes).expect("trade_routes.ptd");
+            assert!(reference.encode() == bytes, "the reference doesn't round-trip");
+            let t = Instant::now();
+            let built = trade_curves::build(&MapHex::read(&read(&a[1])).expect("map.hex")).expect("build");
+            println!("{:.2?}, segments {} / {}", t.elapsed(), built.segments.len(), reference.segments.len());
+            if let Some(caime) = a.get(3) {
+                ok = built.encode() == read(caime);
+                println!("byte for byte CAIME's: {ok}");
+            }
+            let (same, backwards, other) = stretches(&built, &reference);
+            println!("{same} stretches the same, {backwards} fitted from their other end, {other} otherwise");
+            ok = built.segments.len() == reference.segments.len() && other <= 1;
+            for i in 0..2 {
+                let pairs = |p: &Ptd| p.tables[i].iter().map(|r| (r.a, r.b, r.refs.len())).collect::<std::collections::BTreeSet<_>>();
+                let (x, y) = (pairs(&built), pairs(&reference));
+                println!("table {i}: {} pairs, the game's {} (in {} rows)", x.len(), y.len(), reference.tables[i].len());
+                ok &= x == y;
+            }
+        }
+        "settlements" => {
+            let c = Contents::read(&read(&a[1])).expect("map_data.esf");
+            let mut shapes = std::collections::BTreeMap::<String, Vec<&str>>::new();
+            for r in c.regions.iter().filter(|r| !r.slots.is_empty()) {
+                let same = r.slots.iter().filter(|s| **s == r.slots[0]).count();
+                let sizes: Vec<usize> = r.slots.iter().map(Vec::len).collect();
+                let rest: Vec<_> = r.footprint.iter().filter(|h| !r.slots.iter().flatten().chain(&r.port).any(|s| s == *h)).collect();
+                let port_in = r.port.iter().filter(|h| r.slots[0].contains(h)).count();
+                let elsewhere = r.footprint.iter().filter(|&&h| c.regions[c.hexes[h].region].name != r.name).count();
+                shapes
+                    .entry(format!(
+                        "footprint {} slots {} ({same} as the main, sizes {sizes:?}) port {} ({port_in} in the main) no slot {} other regions {elsewhere}",
+                        r.footprint.len(),
+                        r.slots.len(),
+                        r.port.len(),
+                        rest.len()
+                    ))
+                    .or_default()
+                    .push(&r.name);
+            }
+            for (s, names) in &shapes {
+                println!("{:4} {s}: {}", names.len(), names[0]);
+            }
+        }
+        "import" => {
+            let bytes = read(&a[1]);
+            let m = import(&Contents::read(&bytes).expect("map_data.esf"), "map");
+            ok = compare(&m, &bytes);
+            if let Some(source) = a.get(2) {
+                against(&m, &MapHex::read(&read(source)).expect("map.hex"));
+            }
+        }
+        "esf" => {
+            for p in &a[1..] {
+                let bytes = read(p);
+                let out = encoded(&bytes);
+                let at = out.iter().zip(&bytes).position(|(a, b)| a != b);
+                println!("{p}: same {}, {} / {}, first at {at:?}", out == bytes, out.len(), bytes.len());
+                ok &= out == bytes;
+            }
+        }
+        other => panic!("{other}?"),
+    }
+    std::process::exit(i32::from(!ok));
+}
+
+/// A file as RPFM writes it.
+fn encoded(bytes: &[u8]) -> Vec<u8> {
+    let mut e = ESF::decode(&mut std::io::Cursor::new(bytes), &None).expect("esf");
+    let mut out = std::io::Cursor::new(Vec::new());
+    e.encode(&mut out, &None).expect("encode");
+    out.into_inner()
+}
+
+/// What an imported map differs in from its real source.
+fn against(m: &MapHex, s: &MapHex) {
+    println!(
+        "regions {} + {} (source {} + {}), ground types {} + {} (source {} + {})",
+        m.land_regions.len(),
+        m.sea_regions.len(),
+        s.land_regions.len(),
+        s.sea_regions.len(),
+        m.land_grounds.len(),
+        m.sea_grounds.len(),
+        s.land_grounds.len(),
+        s.sea_grounds.len()
+    );
+    let count = |f: &dyn Fn(&wce_terrain_io::attila::map_source::map_hex::Cell) -> u32| {
+        m.cells.iter().zip(&s.cells).filter(|(a, b)| f(a) != f(b)).count()
+    };
+    println!(
+        "cells that differ: terrain {}, region {}, passable {}, slot {}, sprawl {}, roads {}, bridge {}, rivers {}, trade {}, ground {}, \
+         climate {}, attrition {}, restriction {}, borders {}",
+        count(&|c| c.terrain() as u32),
+        count(&|c| c.region().unwrap_or(9999)),
+        count(&|c| c.is_passable().into()),
+        count(&|c| c.slot().map_or(99, u32::from)),
+        count(&|c| c.is_sprawl().into()),
+        count(&|c| c.roads().into()),
+        count(&|c| c.is_bridge().into()),
+        count(&|c| c.rivers().into()),
+        count(&|c| c.trade_routes().into()),
+        count(&|c| c.ground().map_or(999, u32::from)),
+        count(&|c| c.climate().map_or(999, u32::from)),
+        count(&|c| c.attrition().map_or(999, u32::from)),
+        count(&|c| c.restriction().into()),
+        count(&|c| c.borders().into()),
+    );
+}
+
+fn compare(m: &MapHex, reference: &[u8]) -> bool {
+    let c = Contents::read(reference).expect("map_data.esf");
+    let t = Instant::now();
+    let model = MapModel::new(m, c.theatre.max_x, &c.earlier()).expect("model");
+    let modelled = t.elapsed();
+    let built = model.build(&c.theatre, c.date).expect("build");
+    println!("{} x {}: model {modelled:.2?}, all {:.2?}", m.width, m.height, t.elapsed());
+    // RPFM pads other sizes than the game past an array as big as the game's 1 MB buffer (PLAN.md, "Fixes to port to rpfm_lib"), so the
+    // reference goes through its encoder too.
+    let reference = encoded(reference);
+    if built == reference {
+        println!("the same {} bytes", built.len());
+        return true;
+    }
+
+    let at = built.iter().zip(&reference).position(|(a, b)| a != b);
+    println!("DIFFERENT: {} bytes, reference {}, first at {at:?}", built.len(), reference.len());
+    let decode = |b: &[u8]| ESF::decode(&mut std::io::Cursor::new(b), &None).expect("esf");
+    let mut left = 12;
+    nodes("", decode(&built).root_node(), decode(&reference).root_node(), &mut left);
+    false
+}
+
+fn nodes(path: &str, a: &NodeType, b: &NodeType, left: &mut usize) {
+    if a == b || *left == 0 {
+        return;
+    }
+
+    if let (NodeType::Record(x), NodeType::Record(y)) = (a, b)
+        && x.name() == y.name()
+        && x.children().len() == y.children().len()
+        && x.children().iter().zip(y.children()).all(|(a, b)| a.len() == b.len())
+    {
+        if x.record_flags() != y.record_flags() || x.version() != y.version() {
+            println!("{path}/{}: flags {:?} v{} / {:?} v{}", x.name(), x.record_flags(), x.version(), y.record_flags(), y.version());
+            *left -= 1;
+        }
+        for (g, (p, q)) in x.children().iter().zip(y.children()).enumerate() {
+            let name = p.first().and_then(|n| if let NodeType::Ascii(t) = n { Some(t.as_str()) } else { None }).unwrap_or("");
+            for (i, (p, q)) in p.iter().zip(q).enumerate() {
+                nodes(&format!("{path}/{}[{g} {name}]{i}", x.name()), p, q, left);
+            }
+        }
+        return;
+    }
+
+    *left -= 1;
+    let short = |n: &NodeType| match n {
+        NodeType::Record(r) => format!("{} of {:?} nodes", r.name(), r.children().iter().map(Vec::len).take(12).collect::<Vec<_>>()),
+        n => format!("{n:?}").chars().take(160).collect(),
+    };
+    println!("{path}: {} / {}", short(a), short(b));
+}
+
+/// The costs in an Assembly Kit's tables.
+fn costs(folder: &str, campaign: &str) -> Costs {
+    let rows = |table: &str| -> Vec<std::collections::HashMap<String, String>> {
+        let text = std::fs::read_to_string(format!("{folder}/{table}.xml")).unwrap_or_else(|e| panic!("{table}: {e}"));
+        text.split(&format!("<{table} "))
+            .skip(1)
+            .map(|row| {
+                let field = |l: &str| {
+                    l.trim().strip_prefix('<')?.split_once('>').map(|(k, v)| (k.to_owned(), v.split('<').next().unwrap_or("").to_owned()))
+                };
+                row.lines().skip(1).filter_map(field).collect()
+            })
+            .collect()
+    };
+    let cost = |r: &std::collections::HashMap<String, String>| r["movement_cost"].parse().expect("movement_cost");
+    Costs {
+        grounds: rows("campaign_ground_types").iter().map(|r| (r["type"].clone(), cost(r))).collect(),
+        best_road: rows("campaign_map_roads").iter().rfind(|r| r["campaign"] == campaign).map(cost),
+    }
+}
+
+/// A `pathfinding.ppd` cut into its sections, the bridges sorted.
+fn ppd_sections(b: &[u8]) -> Vec<(&'static str, Vec<Vec<u8>>)> {
+    let mut at = 0;
+    let u16_at = |at: usize| usize::from(u16::from_le_bytes([b[at], b[at + 1]]));
+    let u32_at = |at: usize| u16_at(at) | u16_at(at + 2) << 16;
+    let mut out = Vec::new();
+    let mut take = |name: &'static str, lens: Vec<usize>| {
+        let items: Vec<Vec<u8>> = lens.iter().map(|&n| (b[at..at + n].to_vec(), at += n).0).collect();
+        out.push((name, items));
+        at
+    };
+    let regions = u32_at(12);
+    let mut len = 16;
+    for _ in 0..regions {
+        len += 4 + u32_at(len);
+    }
+    let p = take("names", vec![len, 4]);
+    let hexes = u16_at(p - 4) * u16_at(p - 2);
+    let p = take("hexes", vec![8; hexes]);
+    let p = take("cost table", vec![4 + 2 * u32_at(p)]);
+    let groups = u16_at(p);
+    let p = take("tile groups", vec![2 + 4 * groups]);
+    let mut q = p;
+    let mut list = |head: usize, count: usize, wide: usize, size: usize| {
+        let mut n = head;
+        for _ in 0..count {
+            n += if wide == 2 { 2 + size * u16_at(q + n) } else { 4 + size * u32_at(q + n) };
+        }
+        q += n;
+        n
+    };
+    let lens = (0..regions).map(|_| list(0, 1, 2, 5)).collect();
+    let p = take("region entries", lens);
+    list(2, 0, 2, 0);
+    let mut lens = vec![2];
+    lens.extend((0..u16_at(p)).map(|_| list(4, 2, 2, 5)));
+    let p = take("beaches", lens);
+    let p = take("coasts", vec![2 + 4 * u16_at(p)]);
+    q = p + 2;
+    let mut list = |head: usize, count: usize, size: usize| {
+        let mut n = head;
+        for _ in 0..count {
+            n += 2 + size * u16_at(q + n);
+        }
+        q += n;
+        n
+    };
+    let mut lens = vec![2];
+    lens.extend((0..u16_at(p)).map(|_| list(0, 2, 4)));
+    take("bridges", lens);
+    let p = take("distances", vec![4; groups * groups]);
+    let p = take("rims", vec![4 + 4 * u32_at(p), 4 * groups]);
+    q = p + 2;
+    let mut lens = vec![2];
+    lens.extend((0..u16_at(p)).map(|_| {
+        let head = 4 + 4 * u32_at(q);
+        let n = head + 2 + 5 * u16_at(q + head);
+        q += n;
+        n
+    }));
+    let p = take("roads", lens);
+    q = p + 1;
+    let mut lens = vec![1];
+    lens.extend((0..b[p]).map(|_| {
+        let n = 4 + 5 * u32_at(q);
+        q += n;
+        n
+    }));
+    let p = take("restrictions", lens);
+    assert_eq!(p + 4, b.len(), "bytes left");
+    out[7].1[1..].sort();
+    out
+}
+
+fn compare_ppd(m: &MapHex, reference: &[u8], costs: &Costs) -> bool {
+    let t = Instant::now();
+    let built = pathfinding::build(m, costs).expect("build");
+    println!("{} x {}: {:.2?}, {} bytes, reference {}", m.width, m.height, t.elapsed(), built.len(), reference.len());
+    let mut ok = built.len() == reference.len();
+    for ((name, a), (_, b)) in ppd_sections(&built).iter().zip(&ppd_sections(reference)) {
+        let differ = a.iter().zip(b).filter(|(a, b)| a != b).count();
+        if a.len() == b.len() && differ == 0 {
+            println!("{name}: the same {}", a.len());
+            continue;
+        }
+
+        ok = false;
+        println!("{name}: DIFFERENT, {} / {}, {differ} differ", a.len(), b.len());
+        for (i, (a, b)) in a.iter().zip(b).enumerate().filter(|(_, (a, b))| a != b).take(3) {
+            println!("  {i}: {:?} / {:?}", &a[..a.len().min(24)], &b[..b.len().min(24)]);
+        }
+    }
+    ok
+}
+
+/// How many of the game's stretches of trade route are the same, how many fitted from their other end, and how many neither.
+fn stretches(built: &Ptd, game: &Ptd) -> (usize, usize, usize) {
+    let end = |c: &[i32]| (c[0], c[1]);
+    let ends = |s: &PtdSegment| {
+        let (a, b) = (end(&s.curves[0]), end(&s.curves[s.curves.len() - 1][6..]));
+        (a.min(b), a.max(b))
+    };
+    let by_ends: std::collections::HashMap<_, _> = built.segments.iter().map(|s| (ends(s), s)).collect();
+    let (mut same, mut backwards, mut other) = (0, 0, 0);
+    for s in &game.segments {
+        *match by_ends.get(&ends(s)) {
+            Some(x) if x.curves == s.curves => &mut same,
+            Some(x) if x.curves[0][..2] != s.curves[0][..2] => &mut backwards,
+            _ => &mut other,
+        } += 1;
+    }
+    (same, backwards, other)
+}

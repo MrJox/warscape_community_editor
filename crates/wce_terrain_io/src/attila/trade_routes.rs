@@ -101,6 +101,37 @@ pub fn decode_ptd(d: &[u8]) -> Result<Ptd, String> {
 }
 
 impl Ptd {
+    /// The file's bytes, the checksum worked out.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = MAGIC.to_vec();
+        let u32_to = |out: &mut Vec<u8>, v: u32| out.extend(v.to_le_bytes());
+        u32_to(&mut out, self.version);
+        u32_to(&mut out, self.keys.len() as u32);
+        for k in &self.keys {
+            u32_to(&mut out, k.len() as u32);
+            out.extend(k.as_bytes());
+        }
+        u32_to(&mut out, self.segments.len() as u32);
+        for s in &self.segments {
+            out.extend(s.flags);
+            u32_to(&mut out, s.curves.len() as u32);
+            s.curves.iter().flatten().for_each(|&v| out.extend((v as u16).to_le_bytes()));
+        }
+        for table in &self.tables {
+            u32_to(&mut out, table.len() as u32);
+            for r in table {
+                u32_to(&mut out, r.a);
+                u32_to(&mut out, r.b);
+                u32_to(&mut out, r.refs.len() as u32);
+                r.refs.iter().for_each(|&v| u32_to(&mut out, v));
+            }
+        }
+        let crc = crc32(&out);
+        u32_to(&mut out, crc);
+        out
+    }
+
     /// A segment's curves in the world, as the game decodes them (`a`, `b`: the grid's [`Grid::trade_x`], [`Grid::trade_z`]).
     #[must_use]
     pub fn curves(&self, segment: usize, a: f64, b: f64) -> Vec<Cubic> {

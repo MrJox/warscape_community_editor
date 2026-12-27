@@ -122,6 +122,9 @@ live in [docs/re/](docs/re/) and [docs/formats/](docs/formats/).
     `platform_id`; `action_vfx` / `action_vfx_attachments` `incendiary_points`, `action_vfx_triangles` / `bin_data_2` `influence_map`.
     Also check `docking_points` / `docking_lines` (docs/plans/re_audit_followups.md). `PipeType` refuses 12, 15, 16, 28, 29 and 31,
     which buildings of the kit have: `wce_formats::building_logic` reads any.
+  - `esf` (`stream.rs`, `EsfStream::write`): a write as big as the game's 1 MB buffer doesn't bypass it. It tops the buffer up, then goes out
+    a full buffer (0xFFFFF bytes) at a time and leaves the rest in it, so other sizes are padded after a campaign map's hex bytes
+    (`map_data.esf` of `main_attila_map`: 36 bytes shorter than the game's, the same values; found by CAIME, `EsfWriter.Advance`).
   - `anim`: only the header is decoded; `wce_formats::anim` reads versions 4 and 5 whole, and the bones without a track take the skeleton's
     pose. Also `anim_meta`, the variant mesh parser and the fragments, if they should live there.
 - **After the final baseline, not before** (user 2026-11-07: accuracy to the game first, improvements on top of it once everything important renders properly):
