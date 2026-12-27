@@ -31,6 +31,7 @@ use wce_render::unit_animation::UnitModel;
 use wce_render::unit_animation_check::unit_problems;
 use wce_render::unit_assembly::{Pins, SlotPin, assemble_with, attachment_points, decals};
 use wce_render::unit_catalog::{UnitCatalog, variant_path};
+use wce_scene::camera::Camera;
 use wce_scene::environment::{EnvironmentParams, read_environment};
 use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, Payload, SourceRef};
 use wce_vfs::files::Files;
@@ -66,7 +67,7 @@ mod wear;
 mod weather;
 
 use crate::db::{LooksTables, Row, TABLES, project_path};
-use crate::document::{Source, Structural, VmdDocument};
+use crate::document::{Source, Structural, VmdDocument, stage_ground};
 use crate::library::{self, DEFINITIONS, Library, Links, Named, Scope};
 use crate::problems::{Problem, check, weapon_points};
 use crate::slot_kinds::{Field, SlotKinds};
@@ -74,6 +75,12 @@ use crate::wardrobe::{Kind, Wardrobe};
 
 /// The Unit tool's id: the owner of its documents, its settings' table.
 pub const UNIT_TOOL_ID: &str = "unit";
+
+/// The camera in front of the soldiers (they face +z), a little to their right.
+fn aim(e: &mut Editor) {
+    let units = e.scene.game_units.max(1e-3);
+    e.viewport.controller().set_orbit(std::f32::consts::PI + 0.6, 0.2, 4.5 / units, Float3::new(0.0, 1.0 / units, 0.0));
+}
 
 /// Each game's default unit and faction, for a definition no unit wears.
 fn default_unit(game: &str) -> (&'static str, &'static str) {
@@ -199,12 +206,24 @@ enum Action {
     Lods(Vec<String>),
 }
 
+/// The stage with nothing on it.
+struct BareStage {
+    layer: LayerId,
+    texture: String,
+
+    /// The view before it, given back to the tool that is switched to.
+    from: Camera,
+}
+
 pub struct UnitTool {
     /// The weather chips' database.
     weather: weather::StageWeather,
 
     /// The grass the stage was last given, and for which document.
     ground: Option<(DocumentId, String)>,
+
+    /// The ground while nothing is open.
+    bare: Option<BareStage>,
 
     settings: UnitSettings,
     catalog: Option<Arc<UnitCatalog>>,
@@ -399,6 +418,7 @@ impl Default for UnitTool {
             listings: None,
             weather: weather::StageWeather::default(),
             ground: None,
+            bare: None,
             problems: vec![],
             problems_for: None,
             animation_problems: vec![],
@@ -769,6 +789,36 @@ impl UnitTool {
         }
     }
 
+    /// The ground with nothing open, seen from where a soldier would be.
+    fn show_bare_stage(&mut self, e: &mut Editor) {
+        let texture = self.ground_texture(e);
+        if self.bare.as_ref().is_some_and(|b| b.texture == texture) {
+            return;
+        }
+
+        let from = match self.bare.take() {
+            Some(old) => {
+                e.scene.remove_layer(old.layer);
+                old.from
+            }
+            None => {
+                let from = e.viewport.camera();
+                aim(e);
+                from
+            }
+        };
+        let layer = e.scene.add_layer(0, "Stage");
+        let ground = Payload::Terrain(stage_ground(&texture, e.scene.game_units));
+        e.scene.add(layer, Float4x4::IDENTITY, ground, SourceRef { doc: 0, item: 0 });
+        self.bare = Some(BareStage { layer, texture, from });
+    }
+
+    fn remove_bare_stage(&mut self, e: &mut Editor) -> Option<Camera> {
+        let bare = self.bare.take()?;
+        e.scene.remove_layer(bare.layer);
+        Some(bare.from)
+    }
+
     /// The stage's light: the chosen weather, else the game's default.
     fn light(&mut self, e: &mut Editor) {
         let path = if self.settings.weather.is_empty() { e.game().default_environment.to_owned() } else { self.settings.weather.clone() };
@@ -870,9 +920,7 @@ impl UnitTool {
 
         if self.aimed != id {
             self.aimed = id;
-            let units = e.scene.game_units.max(1e-3);
-            // In front of the soldiers (they face +z), a little to their right.
-            e.viewport.controller().set_orbit(std::f32::consts::PI + 0.6, 0.2, 4.5 / units, Float3::new(0.0, 1.0 / units, 0.0));
+            aim(e);
         }
     }
 
@@ -2464,6 +2512,10 @@ impl Tool for UnitTool {
         self.show_others(e);
         self.hush(e);
         e.viewport.set_close_up(None);
+        if let Some(from) = self.remove_bare_stage(e) {
+            e.viewport.controller().set_camera(&from);
+        }
+
         if let Some(r) = e.renderer() {
             r.settings.lods.all = None;
         }
@@ -2521,6 +2573,7 @@ impl Tool for UnitTool {
     }
 
     fn game_changed(&mut self, e: &mut Editor) {
+        self.remove_bare_stage(e);
         self.clear(e);
         self.clear_ship(e);
         *self = Self::default();
@@ -2537,9 +2590,12 @@ impl Tool for UnitTool {
             self.clear(e);
             self.clear_ship(e);
             self.doc = 0;
+            self.show_bare_stage(e);
+            self.update_thumbs(e);
             return;
         };
 
+        self.remove_bare_stage(e);
         self.update_ground(e, id);
 
         // The catalog arrived after the document: its unit now.

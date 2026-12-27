@@ -119,6 +119,7 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
     file's ambient light and sky stay.
 - **LODs** (`lods.rs`): *Generate LODs...* in the right-click menu of a part in the viewport, of a picture and of a row, and in a
   mesh's Inspector ([lods.md](lods.md)).
+- With nothing open the stage's ground is there already, under the stage's weather; another tool gets its own view back.
 - While the tool is active the other tools' layers are hidden (`Tool::deactivated` shows them again).
 - **Animation events** (`timeline.rs`, `speaker.rs`; a panel below the 3D view): the clip the first soldier plays, on a timeline, with
   a lane for each group of events: sounds, hands and face, weapons, hits and shots, effects and props, other animations. A mark is

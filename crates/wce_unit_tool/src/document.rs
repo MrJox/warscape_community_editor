@@ -140,12 +140,17 @@ pub struct VmdDocument {
 /// The stage's grass until the weather chips pick a climate's.
 const GROUND: &str = "terrain/textures/battle/default/grass/0_su_diffuse.dds";
 
+/// The plain ground of the stage.
+pub fn stage_ground(texture: &str, game_units: f32) -> Terrain {
+    let units = game_units.max(1e-3);
+    Terrain::flat(400.0 / units, texture, 8.0 / units)
+}
+
 impl VmdDocument {
     /// The stage's grass: kept for the next publish, and the ground to draw now.
     pub fn set_ground(&mut self, texture: &str, game_units: f32) -> Terrain {
         texture.clone_into(&mut self.ground);
-        let units = game_units.max(1e-3);
-        Terrain::flat(400.0 / units, &self.ground, 8.0 / units)
+        stage_ground(texture, game_units)
     }
 
     /// # Errors
@@ -424,8 +429,7 @@ impl Document for VmdDocument {
     /// A ground to stand on (the soldiers are the tool's, posed every frame).
     fn publish(&mut self, scene: &mut RenderScene, layer: LayerId) {
         scene.clear_layer(layer);
-        let units = scene.game_units.max(1e-3);
-        let ground = Terrain::flat(400.0 / units, &self.ground, 8.0 / units);
+        let ground = stage_ground(&self.ground, scene.game_units);
         scene.add(layer, wce_foundation::math::Float4x4::IDENTITY, Payload::Terrain(ground), SourceRef { doc: self.id(), item: 0 });
     }
 
