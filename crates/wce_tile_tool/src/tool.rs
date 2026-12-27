@@ -639,7 +639,7 @@ pub struct TileTool {
     pub(crate) view_name: String,
 
     /// The box select, the selections saved for the session and the name typed for one.
-    pub(crate) box_select: crate::selection_tools::BoxSelect,
+    pub(crate) box_select: wce_editor::box_select::BoxSelect,
     pub(crate) saved_selections: Vec<crate::selection_tools::SavedSelection>,
     pub(crate) selection_name: String,
 
@@ -3853,7 +3853,7 @@ impl TileTool {
         // Box select (the next drag draws the rectangle).
         if pressed("tile.box_select", false) && !self.grabbing() && self.mode == TileMode::Select && !self.drawing && self.placing.is_none()
         {
-            self.box_select = crate::selection_tools::BoxSelect { armed: true, ..Default::default() };
+            self.box_select.arm();
             self.status = "box select: drag a rectangle (Shift adds, Ctrl takes away; Esc cancels)".to_owned();
         }
 
@@ -7101,7 +7101,7 @@ impl Tool for TileTool {
         );
         self.draw_measure_labels(e, origin);
         self.draw_brush_turn(e, origin);
-        self.draw_box_select(origin);
+        self.box_select.draw(origin);
         self.draw_context_menu(e);
         self.context.draw_minimap(e, origin, size);
     }

@@ -135,6 +135,9 @@ pub struct NewCampaignEntity {
 }
 
 pub struct TerryView {
+    /// A click picks the marks of a campaign map (the Entities page's); a battle map's always.
+    pub pickable: bool,
+
     /// Which kinds are drawn: battle catchment areas, their catchment regions, deployment zones' regions, the others.
     pub show: [bool; 4],
 
@@ -170,6 +173,7 @@ pub struct TerryView {
 impl Default for TerryView {
     fn default() -> Self {
         Self {
+            pickable: false,
             show: [true, true, true, true],
             radius_m: 40_000.0,
             season: 0,
@@ -342,6 +346,10 @@ impl TerryView {
             self.layer = e.scene.add_layer(doc, "terry entities");
             self.shown.clear();
             (self.draft, self.built) = (0, None);
+        }
+        let locked = d.terry_frame.y_from_lf && !self.pickable;
+        if let Some(l) = e.scene.layer_mut(self.layer) {
+            l.locked = locked;
         }
 
         let filters = (self.show, self.season, radius);

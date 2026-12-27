@@ -319,8 +319,8 @@ pub struct PropModels {
     /// Props within this many cells of the camera's target get their model.
     pub radius_cells: f64,
 
-    /// The trees are what a click picks (the Entities page's trees), not the props.
-    pub pick_trees: bool,
+    /// A click picks the props and the trees (the Entities page's).
+    pub pickable: bool,
 
     /// With the fog of war on, the faction's shroud: no tree where it has not explored (RenderDoc: Rome 2's captures of unexplored land
     /// only, E, G, L2 and M, draw no tree; A, C, F1, S and W, over explored land, 500 to 1 400).
@@ -350,7 +350,7 @@ impl Default for PropModels {
         Self {
             on: true,
             radius_cells: 96.0,
-            pick_trees: false,
+            pickable: false,
             sight: None,
             season_bit: 2,
             doc: None,
@@ -425,7 +425,7 @@ impl PropModels {
             *self = Self {
                 on: was.on,
                 radius_cells: was.radius_cells,
-                pick_trees: was.pick_trees,
+                pickable: was.pickable,
                 sight: was.sight,
                 season_bit: was.season_bit,
                 doc: Some(doc),
@@ -455,7 +455,7 @@ impl PropModels {
             return self.clear(e);
         }
         // Without a `.terry` there is nothing of the document's to pick.
-        let props_locked = self.pick_trees || d.project().is_none();
+        let props_locked = !self.pickable || d.project().is_none();
         if self.settlements.take_asked() {
             let cell = settlements::read_settlements(e, d);
             self.settlements.read(cell);
@@ -480,8 +480,8 @@ impl PropModels {
             });
         }
         let Some(layers) = self.layers else { return };
-        // The trees are picked on their own page, and the props on theirs.
-        for (id, locked) in [(layers.props, props_locked), (layers.trees, !self.pick_trees), (layers.rest, true)] {
+        // Picked on the Entities page alone, whichever of its parts is shown.
+        for (id, locked) in [(layers.props, props_locked), (layers.trees, !self.pickable), (layers.rest, true)] {
             if let Some(l) = e.scene.layer_mut(id) {
                 l.locked = locked;
             }

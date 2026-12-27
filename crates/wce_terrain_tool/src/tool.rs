@@ -18,12 +18,13 @@ use wce_foundation::worker::{Poll, Worker};
 use wce_map_view::maps::{GAME_FAR_PLANE, PacksTree, game_map_folder, game_maps, load_map};
 use wce_map_view::{MapView, Rings};
 use wce_scene::lf_derive::LfDerive;
-use wce_scene::render_scene::DocumentId;
+use wce_scene::render_scene::{DocumentId, SourceRef};
 use wce_terrain::LfRole;
 use wce_terrain::MapKind;
 use wce_terrain::lf_edit::{LfBrush, LfOp, LfStroke};
 use wce_terrain::lf_patch;
 use wce_terrain::pyramid::HeightPyramid;
+use wce_terrain_editor::forest::item_tree;
 use wce_terrain_editor::lf::{LfMirror, LfStrokeCommand};
 use wce_terrain_editor::{MapDocument, MapSource};
 use wce_terrain_io::attila::start::CampaignSource;
@@ -117,6 +118,7 @@ pub struct TerrainTool {
     /// The `.terry` scene drawn and its creation modes.
     terry: crate::terry_view::TerryView,
     trees: crate::trees::Trees,
+    box_select: wce_editor::box_select::BoxSelect,
     layout: crate::layout_view::LayoutView,
     placements: crate::placements::PlacementsPanel,
     props: crate::prop_models::PropModels,
@@ -212,6 +214,7 @@ impl Default for TerrainTool {
             explicit: Default::default(),
             terry: Default::default(),
             trees: Default::default(),
+            box_select: Default::default(),
             layout: Default::default(),
             placements: Default::default(),
             props: Default::default(),
@@ -522,6 +525,45 @@ impl TerrainTool {
         self.page == Page::Entities && self.trees.on
     }
 
+    /// The part of the Entities page that something clicked on the map is in: the trees' for a tree, else the props'.
+    fn show_part_of(&mut self, hit: SourceRef) {
+        if hit.doc != self.shown || hit.item == 0 || self.claims_entities() {
+            return;
+        }
+        let tree = item_tree(hit.item).is_some();
+        if tree && !self.trees.on {
+            self.trees.act = crate::trees::Act::Select;
+        }
+        self.trees.on = tree;
+    }
+
+    /// A click on the Entities page places or paints something.
+    fn claims_entities(&self) -> bool {
+        self.terry.claims_left_button() || self.trees_shown() && self.trees.claims()
+    }
+
+    /// Selects what a box took in, of what the Entities page shows: trees, or props, effects and the rest.
+    fn select_boxed(&mut self, e: &mut Editor, area: wce_editor::box_select::Area) {
+        let (doc, trees) = (self.shown, self.trees.on);
+        let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
+        // An entity may have several things in the scene.
+        let mut seen = std::collections::HashSet::new();
+        let inside: Vec<SourceRef> = (e.scene.entities().iter())
+            .filter(|x| x.source.doc == doc && x.source.item != 0 && item_tree(x.source.item).is_some() == trees && e.scene.pickable(x))
+            .filter(|x| seen.insert(x.source.item))
+            .filter(|x| {
+                let m = if trees { Some(x.world) } else { wce_editor_core::document::Document::item_transform(d, x.source) };
+                let at = m.and_then(|m| e.viewport.project(Float3::new(m.m[0][3], m.m[1][3], m.m[2][3])));
+                at.is_some_and(|at| area.contains(at))
+            })
+            .map(|x| x.source)
+            .collect();
+        let io = gui::io();
+        let now = wce_editor::box_select::boxed(e.selection.items().to_vec(), inside, io.KeyShift, io.KeyCtrl);
+        e.status(&format!("{} selected", now.len()), false);
+        e.selection.replace(now);
+    }
+
     /// The `.terry` height of the ground drawn at a point of a campaign map's scene.
     fn scene_height(&self, d: &MapDocument, x: f64, z: f64) -> Option<f64> {
         let t = d.terry_frame;
@@ -761,7 +803,19 @@ impl Tool for TerrainTool {
     }
 
     fn viewport_input(&mut self, e: &mut Editor, ev: &wce_editor::tool::ViewportEvent) -> bool {
+        use wce_editor::box_select::Step;
         use wce_editor::tool::ViewportEventKind as K;
+        match self.box_select.input(ev.kind, ev.x, ev.y) {
+            Step::Passed => {}
+            Step::Taken => return true,
+            Step::Done(area) => {
+                self.select_boxed(e, area);
+                return true;
+            }
+        }
+        if ev.kind == K::Click && ev.button == 0 && self.page == Page::Entities {
+            self.show_part_of(ev.hit_source);
+        }
         self.cursor = self.pick_at(e, ev.x, ev.y);
         if self.cells.on && ev.button == 0 {
             return self.cell_input(e, ev.kind);
@@ -936,7 +990,8 @@ impl Tool for TerrainTool {
         self.draw_page_chips(e)
     }
 
-    fn viewport_overlay(&mut self, e: &mut Editor, _: gui::Vec2, _: gui::Vec2) {
+    fn viewport_overlay(&mut self, e: &mut Editor, origin: gui::Vec2, _: gui::Vec2) {
+        self.box_select.draw(origin);
         if self.armies.on {
             let places = self.figures.places();
             self.armies.draw_context_menu(e, self.shown, places.as_deref());
@@ -995,8 +1050,23 @@ impl Tool for TerrainTool {
         Some(h.finish())
     }
 
+    /// The camera has the right button; what a drag may select is on the Entities page.
+    fn left_drag_selects(&self, _: &Editor) -> bool {
+        true
+    }
+
+    fn box_drag(&mut self, e: &mut Editor, from: (i32, i32), to: (i32, i32), done: bool) {
+        if self.page != Page::Entities {
+            return;
+        }
+        if let Some(area) = self.box_select.drag(from, to, done) {
+            self.select_boxed(e, area);
+        }
+    }
+
     fn claims_left_button(&self, _: &Editor) -> bool {
         self.paint.on
+            || self.box_select.armed
             || self.cells.on
             || self.explicit.placing
             || self.terry.claims_left_button()
@@ -1081,6 +1151,7 @@ impl Tool for TerrainTool {
         let frame = self.view.frame().filter(|_| self.shown != 0);
         {
             wce_foundation::wce_prof!("terrain_tool.terry");
+            self.terry.pickable = self.page == Page::Entities;
             self.terry.update(e, self.shown, frame.clone());
         }
 
@@ -1137,7 +1208,7 @@ impl Tool for TerrainTool {
         let view = &self.view;
         self.props.sight = self.lines.sight.clone();
         self.props.follow_land(e, self.shown, false);
-        self.props.pick_trees = self.trees_shown();
+        self.props.pickable = self.page == Page::Entities;
         self.props.update(e, self.shown, frame.clone(), &|x, z| view.ground_so_far(x, z), view.tiles_loaded());
         self.props.pose_animated(e, self.shown);
         wce_foundation::wce_prof!("terrain_tool.figures");

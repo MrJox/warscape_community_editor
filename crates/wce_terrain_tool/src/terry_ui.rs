@@ -8,7 +8,7 @@ use wce_editor::{gui, icons, styled};
 use wce_scene::render_scene::{DocumentId, SourceRef};
 use wce_terrain::terry::{EntityKind, TerryEntity, TerryProject};
 use wce_terrain_editor::MapDocument;
-use wce_terrain_editor::forest::{item_tree, tree_item};
+use wce_terrain_editor::forest::item_tree;
 
 use crate::armies_ui::{LIST_HEIGHT, picker};
 use crate::rows;
@@ -381,13 +381,9 @@ pub fn delete_selected(e: &mut Editor, doc: DocumentId) -> Result<String, String
 ///
 /// They can't be copied.
 pub fn duplicate_selected(e: &mut Editor, doc: DocumentId) -> Result<String, String> {
-    let (trees, ids) = (selected_trees(e, doc), selected_entities(e, doc));
-    let copies: Vec<u64> = if trees.is_empty() {
-        crate::terry_view::duplicate(e, doc, &ids)?
-    } else {
-        let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
-        d.copy_trees(&trees, d.terry_frame.cell as f32)?.into_iter().map(tree_item).collect()
-    };
+    let items: Vec<u64> = e.selection.items().iter().filter(|s| s.doc == doc).map(|s| s.item).collect();
+    let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
+    let copies = d.copy_items(&items, d.terry_frame.cell)?;
     select(e, doc, &copies);
     Ok(format!("{} copied", copies.len()))
 }

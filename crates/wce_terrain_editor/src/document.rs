@@ -991,10 +991,7 @@ impl Document for MapDocument {
     /// Copies of the entities where they are.
     fn duplicate_items(&mut self, items: &[wce_scene::render_scene::SourceRef]) -> Vec<wce_scene::render_scene::SourceRef> {
         let doc = items.first().map_or(0, |i| i.doc);
-        let copies = match trees_of(items) {
-            Some(trees) => self.copy_trees(&trees, 0.0).unwrap_or_default().into_iter().map(tree_item).collect(),
-            None => self.copy_entities(&items.iter().map(|i| i.item).collect::<Vec<_>>(), 0.0).unwrap_or_default(),
-        };
+        let copies = self.copy_items(&items.iter().map(|i| i.item).collect::<Vec<_>>(), 0.0).unwrap_or_default();
         copies.into_iter().map(|item| wce_scene::render_scene::SourceRef { doc, item }).collect()
     }
 
@@ -1111,6 +1108,27 @@ impl MapDocument {
         self.set_transforms(sets, 0);
         wce_editor_core::document::Document::history_mut(self).break_merge();
         n
+    }
+
+    /// Copies of entities and trees, `east` frame units to the east of them: one undo step.
+    ///
+    /// # Errors
+    ///
+    /// They can't be copied.
+    pub fn copy_items(&mut self, items: &[u64], east: f64) -> Result<Vec<u64>, String> {
+        let trees: Vec<_> = items.iter().filter_map(|&i| item_tree(i)).collect();
+        let ids: Vec<u64> = items.iter().copied().filter(|&i| item_tree(i).is_none()).collect();
+        let mut copies = vec![];
+        if !trees.is_empty() {
+            copies.extend(self.copy_trees(&trees, east as f32)?.into_iter().map(tree_item));
+        }
+        if !ids.is_empty() {
+            copies.extend(self.copy_entities(&ids, east)?);
+            if !trees.is_empty() {
+                wce_editor_core::document::Document::history_mut(self).join_last(2, "Duplicate");
+            }
+        }
+        Ok(copies)
     }
 
     /// Copies entities with their descendants (new ids, the references among them renamed), `east` further east: one step on the history.

@@ -821,7 +821,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             let (p0, p1) = (Float3::new(x0, d.tile().terrain_height(x0, z0), z0), Float3::new(x1, d.tile().terrain_height(x1, z1), z1));
             let (Some((sx0, sy0)), Some((sx1, sy1))) = (e.viewport.project(p0), e.viewport.project(p1)) else { return fail("not in view") };
             with_tile(e, |t, _| {
-                t.box_select = crate::selection_tools::BoxSelect { armed: true, ..Default::default() };
+                t.box_select.arm();
                 ok("")
             });
             let args =

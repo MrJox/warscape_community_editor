@@ -1,21 +1,14 @@
 //! Selection tools (Phase 5g of docs/plans/tile_ted_parity.md): box select (TEd's Frustum selection: a left drag in Select mode, or B then a
 //! drag in any mode; Shift adds, Ctrl takes away), selecting by the primary's type or key, everything, the inverse, and selections saved by name for the session.
 
+use wce_editor::box_select::{Area, Step, boxed};
 use wce_editor::editor::Editor;
-use wce_editor::{gui, icons, theme};
+use wce_editor::{gui, icons};
 use wce_editor_core::document::Document;
 use wce_scene::render_scene::{DocumentId, SourceRef};
 use wce_tile_editor::tile_document::{TileDocument, item_of};
 
 use crate::tool::{TileTool, document, document_id, primary, selected};
-
-/// The box select: armed by B, the rectangle once the drag started (image pixels: the press and where the mouse is).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct BoxSelect {
-    pub armed: bool,
-    pub from: Option<(i32, i32)>,
-    pub to: (i32, i32),
-}
 
 /// A selection saved by name: the tile's elements as they were numbered then (an edit of the tile's structure since makes it stale).
 #[derive(Clone, Debug)]
@@ -110,7 +103,7 @@ impl TileTool {
         }
 
         if gui::menu_item("Box select", wce_editor::shortcuts::label("tile.box_select").as_deref(), false, true) {
-            self.box_select = BoxSelect { armed: true, ..Default::default() };
+            self.box_select.arm();
             self.status = "box select: drag a rectangle (Shift adds, Ctrl takes away; Esc cancels)".to_owned();
         }
 
@@ -186,79 +179,30 @@ impl TileTool {
         gui::end_menu();
     }
 
-    /// The box select's mouse: the press starts the rectangle, the drag stretches it, the release selects what is inside. True while it
-    /// has the mouse.
+    /// The box select's mouse (armed by B). True while it has the mouse.
     pub(crate) fn box_select_input(&mut self, e: &mut Editor, kind: wce_editor::tool::ViewportEventKind, x: i32, y: i32) -> bool {
-        use wce_editor::tool::ViewportEventKind as K;
-        if !self.box_select.armed {
-            return false;
+        match self.box_select.input(kind, x, y) {
+            Step::Passed => false,
+            Step::Taken => true,
+            Step::Done(area) => {
+                self.select_boxed(e, area);
+                true
+            }
         }
+    }
 
-        match kind {
-            K::Press => {
-                if self.box_select.from.is_none() {
-                    self.box_select.from = Some((x, y));
-                }
-
-                self.box_select.to = (x, y);
-                true
-            }
-
-            K::Drag => {
-                self.box_select.to = (x, y);
-                true
-            }
-
-            K::Release => {
-                let Some(from) = self.box_select.from else { return false };
-                let to = (x, y);
-                self.box_select = BoxSelect::default();
-                let (lo, hi) = ((from.0.min(to.0) as f32, from.1.min(to.1) as f32), (from.0.max(to.0) as f32, from.1.max(to.1) as f32));
-                let io = gui::io();
-                let inside = Self::instances_where(e, |d, el| {
-                    e.viewport
-                        .project(d.tile().world_position(el))
-                        .is_some_and(|(px, py)| px >= lo.0 && px <= hi.0 && py >= lo.1 && py <= hi.1)
-                });
-
-                let mut now = if io.KeyShift || io.KeyCtrl { selected(e) } else { vec![] };
-                if io.KeyCtrl {
-                    now.retain(|el| !inside.contains(el));
-                } else {
-                    for el in inside {
-                        if !now.contains(&el) {
-                            now.push(el);
-                        }
-                    }
-                }
-
-                set_selection(e, &now);
-                self.status = format!("{} selected", now.len());
-                true
-            }
-
-            _ => false,
-        }
+    fn select_boxed(&mut self, e: &mut Editor, area: Area) {
+        let inside = Self::instances_where(e, |d, el| e.viewport.project(d.tile().world_position(el)).is_some_and(|at| area.contains(at)));
+        let io = gui::io();
+        let now = boxed(selected(e), inside, io.KeyShift, io.KeyCtrl);
+        set_selection(e, &now);
+        self.status = format!("{} selected", now.len());
     }
 
     /// A left drag's selection box (`Tool::box_drag`, Select mode): drawn as the B box is, selecting on the release.
     pub(crate) fn drag_box(&mut self, e: &mut Editor, from: (i32, i32), to: (i32, i32), done: bool) {
-        self.box_select = BoxSelect { armed: true, from: Some(from), to };
-        if done {
-            self.box_select_input(e, wce_editor::tool::ViewportEventKind::Release, to.0, to.1);
+        if let Some(area) = self.box_select.drag(from, to, done) {
+            self.select_boxed(e, area);
         }
-    }
-
-    /// The box select's rectangle over the viewport image.
-    pub(crate) fn draw_box_select(&self, origin: gui::Vec2) {
-        let Some(from) = self.box_select.from.filter(|_| self.box_select.armed) else { return };
-        let density = gui::io().DisplayFramebufferScale.x.max(1e-3);
-        let at = |p: (i32, i32)| gui::v2(origin.x + p.0 as f32 / density, origin.y + p.1 as f32 / density);
-        let (a, b) = (at(from), at(self.box_select.to));
-        let (lo, hi) = (gui::v2(a.x.min(b.x), a.y.min(b.y)), gui::v2(a.x.max(b.x), a.y.max(b.y)));
-        let dl = gui::window_draw_list();
-        let h = theme::palette().highlight;
-        dl.rect_filled(lo, hi, gui::col32((h[0] * 255.0) as u8, (h[1] * 255.0) as u8, (h[2] * 255.0) as u8, 40), 0.0);
-        dl.rect(lo, hi, theme::u32(h), 0.0, 1.0);
     }
 }
