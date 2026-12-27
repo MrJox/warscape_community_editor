@@ -32,6 +32,30 @@ const MAIN_PS: &str = "dx11_sm_4_0_particle_vfx_main.hlsl_ps_ps_main";
 const DISTORTION_PS: &str = "dx11_sm_4_0_particle_vfx_main.hlsl_ps_ps_distortion";
 const OVERLAY_PS: &str = "dx11_sm_4_0_particle_vfx_main.hlsl_ps_ps_overlay";
 
+/// The editor's own pass over the particle state, as an effect it moves takes its living particles along ([`Particles::carry`]):
+/// each is moved by what its emitter's slot says.
+const CARRY_HLSL: &str = r#"
+Texture2DArray<float4> particles : register(t0);
+Texture2D<float4> offsets : register(t1);
+float4 carry_vs(uint v : SV_VertexID) : SV_Position {
+    float2 uv = float2((v << 1) & 2, v & 2);
+    return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
+}
+struct State { float4 id : SV_Target0; float4 pos : SV_Target1; float4 vel : SV_Target2; };
+State carry_ps(float4 at : SV_Position) {
+    int2 p = int2(at.xy);
+    State s;
+    s.id = particles.Load(int4(p, 0, 0));
+    s.pos = particles.Load(int4(p, 1, 0));
+    s.vel = particles.Load(int4(p, 2, 0));
+    if (s.id.x >= 0) {
+        uint slot = (uint)(s.id.x + 0.5);
+        s.pos.xyz += offsets.Load(int3(slot % 256, slot / 256, 0)).xyz;
+    }
+    return s;
+}
+"#;
+
 /// Particle state and sorted-data textures: WIDTH^2 slots.
 const WIDTH: u32 = 512;
 
@@ -272,6 +296,14 @@ impl WorldEffect {
     fn cache_name(&self) -> std::borrow::Cow<'_, str> {
         if self.started { format!("{STARTED_PREFIX}{}", self.effect).into() } else { self.effect.as_str().into() }
     }
+}
+
+/// An effect a rigid of another started, the clock when it did, and the other's key.
+#[derive(Clone, Debug)]
+struct Child {
+    effect: WorldEffect,
+    born: f32,
+    parent: u64,
 }
 
 /// One emitter of a placed effect: an emitter instance after the weather's.
@@ -688,9 +720,13 @@ pub struct ParticleSystem {
     /// camera left) and ends when its emitters and their particles have (ASSUMPTION: the game's removal not traced; the instances
     /// outlive their emitters). Children of these effect names keep their emitters' LifeTime ([`Self::child_names`]).
     placed: Vec<WorldEffect>,
-    children: Vec<(WorldEffect, f32)>,
+    children: Vec<Child>,
     child_names: std::collections::BTreeSet<String>,
     child_seq: u64,
+
+    /// By instance slot, how far its living particles are to be moved before the next step ([`Self::carry`]).
+    carried: BTreeMap<usize, Float3>,
+    carry_shaders: Option<(ID3D11VertexShader, ID3D11PixelShader)>,
 
     /// The weather's rigid lights (at the camera) and their bursts.
     weather_lights: Vec<RigidBursts>,
@@ -817,6 +853,8 @@ impl ParticleSystem {
             world_rigids: vec![],
             placed: vec![],
             children: vec![],
+            carried: BTreeMap::new(),
+            carry_shaders: None,
             child_names: std::collections::BTreeSet::new(),
             child_seq: 0,
             weather_lights: vec![],
@@ -1186,10 +1224,86 @@ impl ParticleSystem {
         self.apply_world_effects();
     }
 
+    /// Takes along what the placed effect `key` has in the air, its particles, its rigids and the effects they started, as an editor
+    /// moves it by `by` (its own new place comes with [`Self::set_world_effects`]).
+    pub fn carry(&mut self, key: u64, by: Float3) {
+        let mut keys = std::collections::BTreeSet::from([key]);
+        // A child's own children come after it.
+        for c in &mut self.children {
+            if keys.contains(&c.parent) {
+                keys.insert(c.effect.key);
+                for (row, by) in c.effect.world.m.iter_mut().zip([by.x, by.y, by.z]) {
+                    row[3] += by;
+                }
+            }
+        }
+
+        for inst in self.world.iter_mut().chain(self.retired.iter_mut()).filter(|i| keys.contains(&i.key)) {
+            inst.pos = inst.pos + by;
+            // Those that follow their emitter are moved with the rest, not by the simulation too.
+            inst.st.last_pos = inst.st.last_pos + by;
+            let sum = self.carried.entry(inst.slot).or_default();
+            *sum = *sum + by;
+        }
+
+        for r in self.world_rigids.iter_mut().filter(|r| keys.contains(&r.key)) {
+            for live in &mut r.live {
+                live.pos = live.pos + by;
+            }
+        }
+    }
+
+    /// Moves the carried particles: particles[cur] -> particles[1 - cur].
+    fn move_carried(&mut self) {
+        let carried = std::mem::take(&mut self.carried);
+        let Some(last) = carried.keys().next_back() else { return };
+        if self.carry_shaders.is_none() {
+            let make = || {
+                let vs = crate::renderer::compile(CARRY_HLSL, "particle_carry", "carry_vs", "vs_5_0")?;
+                let ps = crate::renderer::compile(CARRY_HLSL, "particle_carry", "carry_ps", "ps_5_0")?;
+                Ok::<_, crate::RenderError>(self.dev.create_vertex_shader(&vs).ok().zip(self.dev.create_pixel_shader(&ps).ok()))
+            };
+            match make() {
+                Ok(shaders) => self.carry_shaders = shaders,
+                Err(error) => self.error(error.0),
+            }
+        }
+
+        let Some((vs, ps)) = self.carry_shaders.clone() else { return };
+        let rows = last / EMITTER_WIDTH + 1;
+        let mut offsets = vec![[0.0f32; 4]; rows * EMITTER_WIDTH];
+        for (slot, by) in &carried {
+            offsets[*slot] = [by.x, by.y, by.z, 0.0];
+        }
+
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: EMITTER_WIDTH as u32,
+            Height: rows as u32,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let Ok(tex) = self.dev.create_texture_2d(&desc, None) else { return };
+        let _ = self.ctx.update_subresource(&tex, 0, None, bytemuck::cast_slice(&offsets), (EMITTER_WIDTH * 16) as u32, 0);
+        let Ok(srv) = self.dev.create_shader_resource_view(&tex, None) else { return };
+        let (src, dst) = (self.cur, 1 - self.cur);
+        self.ctx.vs_set_shader(Some(&vs));
+        self.ctx.ps_set_shader(Some(&ps));
+        self.ctx.ps_set_shader_resources(0, &[self.particles[src].srv.clone(), Some(srv)]);
+        self.fullscreen(&self.particles[dst].rtv.clone(), WIDTH, WIDTH);
+        self.unbind();
+        self.cur = dst;
+    }
+
     /// The placed effects and their children into the instances.
     fn apply_world_effects(&mut self) {
         let mut all = self.placed.clone();
-        all.extend(self.children.iter().map(|(c, _)| c.clone()));
+        all.extend(self.children.iter().map(|c| c.effect.clone()));
         self.load_world_effects(&all);
     }
 
@@ -1458,7 +1572,7 @@ impl ParticleSystem {
         let clock = self.clock;
         let mut out = vec![];
         // The effects rigids start (`property_event OnRigidSpawn`, fn 0x1187aed0 -> 0x11863820): (parent key, effect, position).
-        let mut started: Vec<(String, Float3)> = vec![];
+        let mut started: Vec<(u64, String, Float3)> = vec![];
         for wr in &mut self.world_rigids {
             let def = &self.world_effects[wr.effect].rigids[wr.rigid];
             let d = &def.def;
@@ -1497,7 +1611,7 @@ impl ParticleSystem {
                     let mut sp = [0.0f32; 3];
                     d.vec("SpawnPosition", &mut sp);
                     let local = rotate(&emitter_rot, area * wr.scale) + Float3::new(sp[0], sp[1], sp[2]) * wr.scale;
-                    started.push((ev.vfx_name.clone(), wr.pos + rotate(&wr.rot, local)));
+                    started.push((wr.key, ev.vfx_name.clone(), wr.pos + rotate(&wr.rot, local)));
                     // Marks the rigid as handled.
                     wr.live.push(RigidParticle {
                         birth,
@@ -1627,12 +1741,12 @@ impl ParticleSystem {
             clock > born + life
         };
         let before = self.children.len();
-        let kept: Vec<(WorldEffect, f32)> = self.children.iter().filter(|(c, born)| !ended(c, *born)).cloned().collect();
+        let kept: Vec<Child> = self.children.iter().filter(|c| !ended(&c.effect, c.born)).cloned().collect();
         let gone = kept.len() != before;
         self.children = kept;
 
         if !started.is_empty() || gone {
-            for (effect, at) in started {
+            for (parent, effect, at) in started {
                 if effect.is_empty() {
                     continue;
                 }
@@ -1642,7 +1756,8 @@ impl ParticleSystem {
                 (world.m[0][3], world.m[1][3], world.m[2][3]) = (at.x, at.y, at.z);
                 self.child_names.insert(effect.clone());
                 let key = (1 << 63) | self.child_seq;
-                self.children.push((WorldEffect { key, effect, world, scale: 1.0, mesh: None, started: false }, clock));
+                let effect = WorldEffect { key, effect, world, scale: 1.0, mesh: None, started: false };
+                self.children.push(Child { effect, born: clock, parent });
             }
 
             self.apply_world_effects();
@@ -2472,6 +2587,8 @@ impl ParticleSystem {
 
             self.clear = false;
         }
+
+        self.move_carried();
 
         // 1. The simulation: particles[cur] -> particles[1 - cur].
         let (src, dst) = (self.cur, 1 - self.cur);

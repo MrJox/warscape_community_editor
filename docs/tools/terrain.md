@@ -42,6 +42,9 @@ Ctrl+D duplicates it, Delete takes it away, and the Inspector has its values. On
   circle and has no size of its own: another size is another model. The Inspector has its model, its turn, its seasons and whether
   farmland clears it.
 
+An effect moved takes what it has in the air along (`Particles::carry`), the bursts it started too: a cloud lives for 40 s, and the next
+bursts come up to a minute later.
+
 Moved things keep their height over the ground, and trees follow the land when its heights are edited. The trees are the game's until
 the first edit, then the project's: `working_data/campaign_maps/<map>/display/trees/trees.campaign_tree_list`. Export writes the props'
 and the trees' files when they are edited (the trees' also when the land is).

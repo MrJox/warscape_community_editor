@@ -1119,6 +1119,9 @@ pub struct Renderer {
     /// The scene (address, revision) the particles' placed effects were gathered from.
     pub(crate) vfx_scene: (usize, u64, u32, u32, u32, u32),
 
+    /// How far the scene's carried effects were followed (`RenderScene::carried_since`).
+    pub(crate) vfx_carried: u64,
+
     /// `RenderSettings::vfx_revision` the placed effects were read at.
     pub(crate) vfx_world_revision: u64,
     pub(crate) editor: editor::EditorGpu,
@@ -1312,6 +1315,7 @@ impl Renderer {
             particles,
             vfx_rome2,
             vfx_scene: (0, u64::MAX, 0, 0, 0, 0),
+            vfx_carried: 0,
             vfx_world_revision: 0,
             editor: editor::EditorGpu::default(),
             water: water::WaterGpu::default(),
@@ -2336,6 +2340,14 @@ impl Renderer {
         let revision = scene.content_revision() + scene.emitter_revision();
         let scene_key = (scene.uid(), revision, units.to_bits(), o.x.to_bits(), o.y.to_bits(), o.z.to_bits());
         if self.vfx_scene != scene_key {
+            // The effects an editor moved take their particles with them (another scene's log starts at its end).
+            let carried = scene.carried_since(&mut self.vfx_carried);
+            if self.vfx_scene.0 == scene_key.0 {
+                for &(id, by) in carried {
+                    self.particles.carry(u64::from(id), by * units);
+                }
+            }
+
             // A new origin moves the effects (the particles alive keep where they were).
             self.vfx_scene = scene_key;
             let effects = scene
