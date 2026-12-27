@@ -413,7 +413,47 @@ pub struct TerrainMaterial {
     /// A campaign tile: the terrain resolve runs with `g_is_campaign` (the campaign map has no snow on the ground from the weather).
     pub campaign: bool,
 
+    /// Three Kingdoms' ground as its own blend pass (`ps40_blend8_battle`) takes it; the fields above have it in Attila's form, for a
+    /// renderer without that pass.
+    pub three_kingdoms: Option<Arc<TkGround>>,
+
     /// Changes with the content.
+    pub id: u64,
+}
+
+/// A 3K tile's ground as its blend pass (`rigidterrain`'s `ps40_blend8_battle`) reads it in a RenderDoc capture of a battle: its blend maps
+/// (the eight textures' weights, r g b a of each) and per texture its slice of the battle's arrays and its row of
+/// `g_blend_pixel_scale_array` (the instance's TEXCOORD0/1 and TEXCOORD5/6).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TkGround {
+    pub blend0: TerrainImage,
+    pub blend1: TerrainImage,
+    pub slices: [u32; 8],
+    pub params: [u32; 8],
+
+    /// The tile's own `normal.dds` and `overlay_color.dds` (the blend's `t_normal_map` / `t_overlay_color_map`), as the files are. Without
+    /// the first the material's `normal` is taken (a tile whose heights were edited).
+    pub normal_dds: Option<Arc<Vec<u8>>>,
+    pub overlay_dds: Option<Arc<Vec<u8>>>,
+
+    /// The climate's mid-distance detail maps (pack paths; empty: none): `t_mid_distance_detail_map_colour` /
+    /// `t_mid_distance_normal_roughness_occlusion`.
+    pub detail_colour: String,
+    pub detail_normal: String,
+
+    /// The battle's arrays as they were when this tile was added (they only grow: the newest any tile holds has every slice).
+    pub array: Arc<TkArray>,
+}
+
+/// The battle's texture arrays and its rows of blend parameters. `id`: this snapshot's own in the process, higher than an older one's.
+#[derive(Debug, Default, PartialEq)]
+pub struct TkArray {
+    /// Per slice a base colour and a normal / roughness / occlusion file.
+    pub slices: Vec<(String, String)>,
+
+    /// Per row `g_blend_pixel_scale_array`'s four floats (near repeat m, far repeat m, mid-distance strength, 0), then
+    /// `g_near_and_mid_distance_params`' four.
+    pub params: Vec<[f32; 8]>,
     pub id: u64,
 }
 
@@ -434,6 +474,7 @@ impl Default for TerrainMaterial {
             normal_id: 0,
             normal_dirty: None,
             blend_id: 0,
+            three_kingdoms: None,
             blend_dirty: None,
             diffuse: Default::default(),
             normal_tex: Default::default(),
@@ -505,6 +546,10 @@ pub struct Terrain {
     /// drawn by both, the tile's layers weighed twice against the cliff's own albedo, and the ground's colour came through on the cliff
     /// faces; capture F, the game's one box a tile).
     pub no_blend_box: bool,
+
+    /// Triangles under which Three Kingdoms' ground is left out, so that what is lower than it is seen: a city's canals. In world
+    /// coordinates, as a [`Water`]'s vertices; they lie a little over the ground, which still covers them where it is in front.
+    pub cuts: Arc<Vec<[Float3; 3]>>,
 
     /// Change it when the heights or the texture change: the renderer rebuilds the mesh.
     pub version: u64,
@@ -598,6 +643,7 @@ impl Default for Terrain {
             custom: None,
             sea_floor: false,
             no_blend_box: false,
+            cuts: Arc::default(),
             version: 0,
         }
     }
@@ -1123,7 +1169,7 @@ pub struct WaterVertex {
 
 /// A water surface as a triangle mesh in world coordinates (the renderer draws the vertices as they are: the entity's world matrix is not
 /// applied, keep it the identity), drawn with the game's
-/// shaders (rigidriver for a river, waterplane for the sea or lake plane).
+/// shaders (rigidriver for a river, waterplane for the sea or lake plane; Three Kingdoms' with its material's).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Water {
     pub verts: Vec<WaterVertex>,
@@ -1137,13 +1183,17 @@ pub struct Water {
     /// The river points' foam_amount, averaged (kept for the editor; the game's river shader has no foam).
     pub foam: f32,
 
+    /// The `.xml.material` of a flat surface of Three Kingdoms' (`river` true): standing water, the dark in a mine's pit. None for a
+    /// river: the renderer draws them all with the battle rivers' material.
+    pub material: Option<String>,
+
     /// Change it when the mesh changes.
     pub version: u64,
 }
 
 impl Default for Water {
     fn default() -> Self {
-        Self { verts: vec![], indices: vec![], river: true, foam: 0.1, version: 0 }
+        Self { verts: vec![], indices: vec![], river: true, foam: 0.1, material: None, version: 0 }
     }
 }
 
@@ -1450,7 +1500,8 @@ pub struct RenderScene {
     /// the plain ones.
     pub vegetation_season: String,
 
-    /// The ground's climate (`ROME_Med` ...): Rome 2's buildings draw its texture variants (`<name>_<climate>_diffuse...`) where there are.
+    /// The ground's climate (`ROME_Med` ...): Rome 2's buildings draw its texture variants (`<name>_<climate>_diffuse...`) where there are,
+    /// Three Kingdoms' rocks the textures its asset variation database has for it.
     pub climate: String,
 
     /// How the battle's frame is turned in this scene (degrees about the vertical; the battle's +z, its north, is the scene's (sin, cos) of

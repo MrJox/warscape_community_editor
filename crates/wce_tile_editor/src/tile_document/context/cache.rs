@@ -227,6 +227,8 @@ fn write_material(w: &mut W, m: &TerrainMaterial) {
         detail_colour,
         detail_normal,
         campaign,
+        // Cached templates never contain Three Kingdoms terrain.
+        three_kingdoms: _,
         id: _,
     } = m;
     for v in [x0, z0, x1, z1, y0, y1] {
@@ -311,7 +313,8 @@ fn write_payload(w: &mut W, p: &Payload) -> bool {
             }
         }
 
-        Payload::Water(Water { verts, indices, river, foam, version }) => {
+        // The cache only stores water without a Three Kingdoms material.
+        Payload::Water(Water { verts, indices, river, foam, material: _, version }) => {
             w.u8(5);
             w.u32(verts.len() as u32);
             for WaterVertex { x, y, z, across, u, v, flow, fade } in verts {
@@ -549,7 +552,7 @@ fn read_payload(r: &mut R) -> Result<Payload, String> {
 
             let n = r.u32()? as usize;
             let indices = (0..n).map(|_| r.u32()).collect::<Result<Vec<_>, _>>()?;
-            Payload::Water(Water { verts, indices, river: r.bool()?, foam: r.f32()?, version: r.u64()? })
+            Payload::Water(Water { verts, indices, river: r.bool()?, foam: r.f32()?, material: None, version: r.u64()? })
         }
 
         6 => {
