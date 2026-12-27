@@ -261,6 +261,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [siege_ai.md](plans/siege_ai.md) (6 KB): Generate SiegeAI (one click)
 - [startpos_editing.md](plans/startpos_editing.md) (9 KB): Startpos editing: armies, agents and settlements on the campaign map
 - [terrain_editor.md](plans/terrain_editor.md) (31 KB): Terrain tool: Terry's replacement
+- [terrain_finish.md](plans/terrain_finish.md) (14 KB): Terrain tool: finishing it for Attila (heights, tiles, start, provinces)
 - [terrain_save_export.md](plans/terrain_save_export.md) (12 KB): Reliable Terrain Save and Export
 - [three_kingdoms.md](plans/three_kingdoms.md) (2 KB): Three Kingdoms support
 - [tile_editor_tools.md](plans/tile_editor_tools.md) (8 KB): Tile editor tools
