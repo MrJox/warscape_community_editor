@@ -6,6 +6,7 @@ mod armies;
 mod campaign;
 mod edit;
 mod probe;
+mod settlements;
 mod show;
 
 /// The tool made active, for a command.
@@ -19,4 +20,5 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     edit::register(c);
     campaign::register(c);
     armies::register(c);
+    settlements::register(c);
 }

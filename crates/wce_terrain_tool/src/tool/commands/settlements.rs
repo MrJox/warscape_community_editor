@@ -1,0 +1,127 @@
+//! The settlements of a campaign's start.
+
+use wce_terrain::campaign_settlements::{Number, Slot, TableSettlement};
+
+use super::*;
+
+const USAGE: &str = "usage: terrain_settlement [refused] [list [words] | show <region> | choices <region> <main|port|slot n> | select <region> | look <region> | owner <region> <faction|nobody> | capital <region> | building <region> <main|port|slot n> [building] | convert <region> | number <region> <order|growth|fertility|wealth|slaves> <value> | religion <region> <religion> <percent> | template <region> <secondary|port> <template> | click <pixel x> <y> | wait]";
+
+pub(super) fn register(c: &mut CommandRegistry<Editor>) {
+    c.add(
+        "terrain_settlement",
+        USAGE.trim_start_matches("usage: "),
+        "the Terrain tool: the settlements of a campaign's start edited as tables, as its panels do (slot: from 1; wait: until the view shows the edits; refused: fails unless the edit is refused)",
+        |e, a| with_terrain(e, |t, e| run(t, e, a).map_or_else(|err| CommandResult::fail(&err), CommandResult::success)),
+    );
+}
+
+fn slot_of(name: &str) -> Result<Slot, String> {
+    match name {
+        "main" => Ok(Slot::Main),
+        "port" => Ok(Slot::Port),
+        n => n.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|n| *n < 5).map(Slot::Other).ok_or_else(|| USAGE.to_owned()),
+    }
+}
+
+fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, String> {
+    if let [first, rest @ ..] = a
+        && first == "refused"
+    {
+        return match run(t, e, rest) {
+            Ok(said) => Err(format!("it was not refused: {said}")),
+            Err(why) => Ok(format!("refused: {why}")),
+        };
+    }
+
+    let doc = t.shown;
+    t.settlements.poll_estates(e, true);
+    if !t.figures.wait(std::time::Duration::from_secs(60)) {
+        return Err("the campaign's start is still being read".to_owned());
+    }
+    let shown = t.armies.shown(e, doc).ok_or("the campaign's start is not edited as tables")?;
+    let places = t.figures.places().ok_or("the map's places are not read")?;
+    let table = t.settlements.table(e, doc).ok_or("the campaign's start is not read")?;
+    let args: Vec<&str> = a.iter().map(String::as_str).collect();
+    let known = |region: &str| table.of(region).ok_or_else(|| format!("no settlement of {region}"));
+    let line = |t: &TerrainTool, s: &TableSettlement| {
+        let owner = shown.factions.get(&s.owner).map_or("nobody", String::as_str);
+        let province = t.settlements.estates.province(&s.region).map_or("no province", |(_, n)| n);
+        let capital = if s.capital { ", its capital" } else { "" };
+        format!("{} {} ({province}) of {owner}{capital}", s.region, t.settlements.estates.region(&s.region))
+    };
+
+    match args[..] {
+        [] | ["list", ..] => {
+            let words: Vec<String> = args.iter().skip(1).map(|w| w.to_lowercase()).collect();
+            let found: Vec<String> = table.all.iter().map(|s| line(t, s)).filter(|l| wce_editor::pickers::matches(l, &words)).collect();
+            Ok(format!("{} found\n{}", found.len(), found.join("\n")))
+        }
+        ["show", region] => {
+            let s = known(region)?;
+            let (port, others) = places.slot_counts(region);
+            let numbers: Vec<String> =
+                Number::ALL.iter().zip(s.numbers).map(|(n, v)| format!("{} {v}", crate::settlements_ui::number_name(*n))).collect();
+            let religions: Vec<String> = s.religions.iter().map(|(r, p)| format!("{r} {p} %")).collect();
+            let others_built: Vec<&str> = s.others.iter().take(others).map(String::as_str).collect();
+            let mut templates: Vec<String> = s.templates.iter().map(|(k, v)| format!("{k} {v}")).collect();
+            templates.sort();
+            Ok(format!(
+                "{}; main {}; port {}; slots {others_built:?}; {} its owner can't have; {}; {}; {}",
+                line(t, s),
+                s.main,
+                if port { s.port.as_str() } else { "none on the map" },
+                t.settlements.foreign(&table, &shown, s).len(),
+                numbers.join(", "),
+                religions.join(", "),
+                templates.join(", ")
+            ))
+        }
+        ["choices", region, slot] => {
+            let s = known(region)?;
+            let template = s.templates.get(slot_of(slot)?.kind()).map_or("", String::as_str);
+            let found = t.settlements.estates.for_slot(table.builder(&shown, s), template);
+            Ok(format!("{} found\n{}", found.len(), found.iter().map(|b| b.key.as_str()).collect::<Vec<_>>().join("\n")))
+        }
+        ["select", region] => {
+            known(region)?;
+            t.set_page(Page::Campaign);
+            (t.settlements.selected, t.armies.selected) = (Some(region.to_owned()), None);
+            t.armies.ui.settlements = true;
+            Ok(format!("{region} selected"))
+        }
+        ["look", region] => {
+            known(region)?;
+            t.settlements.look_at = Some(region.to_owned());
+            t.look_at_character(e);
+            Ok(String::new())
+        }
+        ["owner", region, "nobody"] => t.settlements.give(e, doc, &shown, &places, region, ""),
+        ["owner", region, key] => {
+            let id = shown.factions.iter().find(|(_, k)| *k == key).map(|(id, _)| id.clone());
+            t.settlements.give(e, doc, &shown, &places, region, &id.ok_or_else(|| format!("no faction {key} in the start"))?)
+        }
+        ["capital", region] => t.settlements.make_capital(e, doc, region),
+        ["building", region, slot] => t.settlements.build(e, doc, &shown, &places, region, slot_of(slot)?, ""),
+        ["building", region, slot, key] => t.settlements.build(e, doc, &shown, &places, region, slot_of(slot)?, key),
+        ["convert", region] => t.settlements.convert(e, doc, &shown, region),
+        ["number", region, number, value] => {
+            let names = ["order", "growth", "fertility", "wealth", "slaves"];
+            let all = [Number::PublicOrder, Number::Growth, Number::Fertility, Number::Wealth, Number::Slaves];
+            let n = names.iter().position(|n| *n == number).ok_or(USAGE)?;
+            t.settlements.set_number(e, doc, region, all[n], value.parse().map_err(|_| USAGE)?)
+        }
+        ["religion", region, religion, percent] => {
+            t.settlements.set_religion(e, doc, region, religion, percent.parse().map_err(|_| USAGE)?)
+        }
+        ["template", region, kind, template] => t.settlements.set_template(e, doc, &shown, region, kind, template),
+        ["click", x, y] => {
+            use wce_editor::tool::{ViewportEvent, ViewportEventKind as K};
+            let (x, y) = x.parse().ok().zip(y.parse().ok()).ok_or(USAGE)?;
+            t.set_page(Page::Campaign);
+            t.viewport_input(e, &ViewportEvent { kind: K::Click, x, y, ..Default::default() });
+            Ok(t.settlements.selected.clone().unwrap_or_else(|| "no settlement there".to_owned()))
+        }
+        ["wait"] => t.settle_settlements(e, std::time::Duration::from_secs(60)),
+        _ => Err(USAGE.to_owned()),
+    }
+}

@@ -130,6 +130,10 @@ impl Drag {
 pub struct Menu {
     pub cell: Cell,
     pub figure: Option<String>,
+
+    /// The region of the settlement there, and whether it is a capital.
+    pub settlement: Option<String>,
+    pub capital: bool,
 }
 
 #[derive(Default)]
@@ -267,7 +271,12 @@ impl Armies {
         (self.placing, self.drag, self.hover) = (false, None, None);
     }
 
-    fn edit<R>(e: &mut Editor, doc: DocumentId, name: &str, f: impl FnOnce(&mut CampaignTables) -> Result<R, String>) -> Result<R, String> {
+    pub fn edit<R>(
+        e: &mut Editor,
+        doc: DocumentId,
+        name: &str,
+        f: impl FnOnce(&mut CampaignTables) -> Result<R, String>,
+    ) -> Result<R, String> {
         e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?.edit_start(name, f)
     }
 
@@ -540,7 +549,7 @@ impl Armies {
             if figure.is_some() {
                 self.selected.clone_from(&figure);
             }
-            (self.menu, self.menu_opens) = (Some(Menu { cell, figure }), true);
+            (self.menu, self.menu_opens) = (Some(Menu { cell, figure, settlement: None, capital: false }), true);
             return (true, None);
         }
         if ev.button != 0 {
@@ -581,7 +590,7 @@ impl Armies {
         }
     }
 
-    /// The marks on the ground: the hex of the selected character, and the one something would be put on.
+    /// The marks on the ground: the hexes of the selected character or `settlement`, and the one something would be put on.
     pub fn update(
         &mut self,
         e: &mut Editor,
@@ -589,6 +598,7 @@ impl Armies {
         figures: &StartFigures,
         frame: Option<&Frame>,
         ground: &dyn Fn(f64, f64) -> f32,
+        settlement: &[Cell],
     ) {
         let marks = (|| {
             let (frame, places) = (frame.filter(|_| self.on)?, figures.places()?);
@@ -598,6 +608,9 @@ impl Armies {
             let selected = self.selected.as_ref().and_then(|id| shown.cell(shown.character(id)?, &places));
             if let Some(cell) = selected {
                 hexagon(&mut out, &places, frame, ground, cell, SELECTED);
+            }
+            for cell in settlement {
+                hexagon(&mut out, &places, frame, ground, *cell, SELECTED);
             }
             if let Some((cell, place)) = over {
                 hexagon(&mut out, &places, frame, ground, *cell, if place.is_ok() { FITS } else { DOES_NOT_FIT });

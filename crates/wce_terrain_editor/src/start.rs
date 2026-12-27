@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use wce_editor_core::command::Command;
 use wce_foundation::files::write_replacing;
 use wce_terrain::MapModel;
+use wce_terrain::campaign_settlements::SETTLEMENT_TABLES;
 use wce_terrain::campaign_start::CampaignTables;
 use wce_terrain::table_xml::TableXml;
 use wce_terrain_io::attila::start::CampaignStart;
@@ -26,6 +27,9 @@ pub struct StartState {
 
     /// The startpos made of the tables, for the view's readers; none: the game's.
     pub made: Option<Arc<CampaignStart>>,
+
+    /// The settlements' tables `made` is of (the game's own when it is none).
+    made_of: Vec<Option<TableXml>>,
 
     /// The files as last read or saved: another program's changes to them are asked about.
     files: BTreeMap<String, Vec<u8>>,
@@ -107,10 +111,22 @@ impl MapDocument {
         self.start.unsaved = taken == Taken::Keep;
         self.start.game = (taken == Taken::Game).then(|| tables.clone());
         self.start.made = made;
+        self.start.made_of = settlement_tables(&tables);
         if let Some(model) = self.model_mut() {
             model.start = Some(tables);
         }
         self.start.revision.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Whether the settlements' tables are not those the startpos the view reads was made of.
+    pub fn view_is_behind(&self) -> bool {
+        self.start_tables().is_some_and(|t| settlement_tables(t) != self.start.made_of)
+    }
+
+    /// Takes in the startpos made of `tables`, the document's as they were.
+    pub fn put_made(&mut self, made: Arc<CampaignStart>, tables: &CampaignTables) {
+        self.start.made = Some(made);
+        self.start.made_of = settlement_tables(tables);
     }
 
     /// The start's tables when they are the project's: not while they are the game's, only looked at.
@@ -204,6 +220,10 @@ impl MapDocument {
         }
         Ok(())
     }
+}
+
+fn settlement_tables(tables: &CampaignTables) -> Vec<Option<TableXml>> {
+    SETTLEMENT_TABLES.iter().map(|n| tables.tables.get(*n).cloned()).collect()
 }
 
 fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {

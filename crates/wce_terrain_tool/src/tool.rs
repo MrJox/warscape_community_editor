@@ -119,6 +119,12 @@ pub struct TerrainTool {
     /// The campaign start's armies, navies and agents: their figures, and their edits.
     figures: crate::start_figures::StartFigures,
     armies: crate::armies::Armies,
+    settlements: crate::settlements::Settlements,
+
+    /// The startpos being made again of tables whose settlements changed, and when they last did (`follow_settlements`).
+    remake: Option<Worker<Result<campaign_start::Remade, String>>>,
+    remake_seen: (DocumentId, u64),
+    remake_from: Option<std::time::Instant>,
 
     /// The last checks of the shown map.
     findings: Vec<crate::validate::Finding>,
@@ -202,6 +208,10 @@ impl Default for TerrainTool {
             props: Default::default(),
             figures: Default::default(),
             armies: Default::default(),
+            settlements: Default::default(),
+            remake: None,
+            remake_seen: (0, 0),
+            remake_from: None,
             findings: vec![],
             refill: Default::default(),
             refill_wanted: false,
@@ -469,7 +479,12 @@ impl TerrainTool {
         let roots = kit_roots(e);
         self.findings = e.docs.find_as::<MapDocument>(self.shown).map(|d| crate::validate::check(d, &roots)).unwrap_or_default();
         let places = self.figures.places();
-        for (error, text, hex) in self.armies.check(e, self.shown, places.as_deref()) {
+        let shown = self.armies.shown(e, self.shown);
+        let found = [
+            self.armies.check(e, self.shown, places.as_deref()),
+            self.settlements.check(e, self.shown, shown.as_deref(), places.as_deref()),
+        ];
+        for (error, text, hex) in found.into_iter().flatten() {
             let cell = hex.zip(self.view.frame()).zip(places.as_ref()).map(|((hex, f), p)| {
                 let (grid, at) = (p.grid(), p.grid().centre(hex));
                 let (w, h) = (f64::from(f.map.width), f64::from(f.map.height));
@@ -507,12 +522,25 @@ impl TerrainTool {
 
     /// Brings the camera to the character the armies' panels asked for.
     fn look_at_character(&mut self, e: &mut Editor) {
-        let Some(id) = self.armies.look_at_character.take() else { return };
+        let (id, region) = (self.armies.look_at_character.take(), self.settlements.look_at.take());
+        if id.is_none() && region.is_none() {
+            return;
+        }
+        // One of the two is selected, not both.
+        if id.is_some() {
+            self.settlements.selected = None;
+        } else {
+            self.armies.selected = None;
+        }
         e.pending_focus = Some("Inspector".to_owned());
         let (Some(shown), Some(places), Some(f)) = (self.armies.shown(e, self.shown), self.figures.places(), self.view.frame()) else {
             return;
         };
-        let Some(cell) = shown.character(&id).and_then(|c| shown.cell(c, &places)) else { return };
+        let cell = match (&id, &region) {
+            (Some(id), _) => shown.character(id).and_then(|c| shown.cell(c, &places)),
+            (None, region) => region.as_ref().and_then(|r| places.settlement_cell(r)),
+        };
+        let Some(cell) = cell else { return };
         let (world, at) = (places.grid().world, places.grid().centre(cell));
         let (x, z) = crate::armies::frame_point(&f, world, at);
         let target = Float3::new(x as f32, self.view.ground_at(x, z), z as f32);
@@ -695,7 +723,31 @@ impl Tool for TerrainTool {
             let was = self.armies.selected.clone();
             let (taken, said) = self.armies.input(e, self.shown, &mut self.figures, ev, hex);
             if self.armies.selected.is_some() && self.armies.selected != was {
+                self.settlements.selected = None;
                 e.pending_focus = Some("Inspector".to_owned());
+            }
+            let there = || hex.zip(self.figures.places()).and_then(|(hex, p)| crate::settlements::at(&p, hex));
+            match ev.kind {
+                // No figure was there.
+                K::Click if ev.button == 0 && !taken => {
+                    self.settlements.selected = there();
+                    if self.settlements.selected.is_some() {
+                        e.pending_focus = Some("Inspector".to_owned());
+                        return true;
+                    }
+                }
+                K::ContextMenu if taken => {
+                    let region = there();
+                    let table = self.settlements.table(e, self.shown);
+                    if let Some(menu) = self.armies.menu.as_mut().filter(|m| m.figure.is_none()) {
+                        menu.capital = table.is_some_and(|t| region.as_ref().and_then(|r| t.of(r)).is_some_and(|s| s.capital));
+                        menu.settlement.clone_from(&region);
+                        if region.is_some() {
+                            (self.settlements.selected, self.armies.selected) = (region, None);
+                        }
+                    }
+                }
+                _ => {}
             }
             match said {
                 Some(Ok(m)) => e.status(&m, false),
@@ -851,13 +903,19 @@ impl Tool for TerrainTool {
     }
 
     fn inspect(&mut self, e: &mut Editor, _: &mut dyn wce_editor_core::inspector::Inspector) -> bool {
-        self.armies.inspect(e, self.shown, self.figures.places().as_deref())
+        let places = self.figures.places();
+        if self.armies.inspect(e, self.shown, places.as_deref()) {
+            return true;
+        }
+        let Some(shown) = self.armies.shown(e, self.shown).filter(|_| self.armies.on) else { return false };
+        self.armies.poll_lists(e, false);
+        self.settlements.inspect(e, self.shown, &shown, &self.armies.lists.clone(), places.as_deref())
     }
 
     fn inspector_subject(&mut self, _: &Editor) -> Option<u64> {
         use std::hash::{Hash, Hasher};
         // Whatever the page: going back to the figures' is no new selection, which would bring the Inspector over the page.
-        let id = self.armies.selected.as_ref()?;
+        let id = self.armies.selected.as_ref().or(self.settlements.selected.as_ref())?;
         let mut h = std::hash::DefaultHasher::new();
         id.hash(&mut h);
         Some(h.finish())
@@ -1009,8 +1067,13 @@ impl Tool for TerrainTool {
         self.figures.player = self.lines.shown.as_ref().filter(|(d, f)| *d == self.shown && !f.is_empty()).map(|(_, f)| f.clone());
         self.figures.sight = self.lines.sight.clone();
         self.figures.update(e, self.shown, frame.clone(), &|x, z| view.ground_at(x, z), self.season == "wi");
-        self.armies.update(e, self.shown, &self.figures, frame.as_deref(), &|x, z| view.ground_at(x, z));
+        let marked: Vec<crate::armies::Cell> = match (&self.settlements.selected, self.figures.places()) {
+            (Some(region), Some(p)) => p.slots().filter(|(_, r)| r == region).map(|(c, _)| c).collect(),
+            _ => vec![],
+        };
+        self.armies.update(e, self.shown, &self.figures, frame.as_deref(), &|x, z| view.ground_at(x, z), &marked);
         self.look_at_character(e);
+        self.follow_settlements(e);
     }
 
     fn register_commands(&self, c: &mut CommandRegistry<Editor>) {

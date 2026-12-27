@@ -19,6 +19,7 @@ pub mod cities;
 pub mod custom_map;
 pub mod diplomacy;
 mod esf;
+pub mod estates;
 pub mod heights;
 pub mod hex;
 pub mod movement;

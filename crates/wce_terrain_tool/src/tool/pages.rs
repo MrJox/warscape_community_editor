@@ -21,7 +21,7 @@ pub(crate) enum Page {
 }
 
 const PAGES: [(Page, &str, &str, &str); 6] = [
-    (Page::Campaign, icons::SWORDS, "Campaign", "How the campaign starts: its armies, navies and agents"),
+    (Page::Campaign, icons::SWORDS, "Campaign", "How the campaign starts: its armies, navies, agents and settlements"),
     (Page::Heights, icons::MOUNTAIN, "Heights", "The brush on the land's and the sea bed's heights"),
     (Page::Tiles, icons::GRID_3X3, "Tiles", "The map's tiles: painted by kind, or placed one by one"),
     (Page::Entities, icons::BOX, "Entities", "Props, battle areas and the rest of the map's Terry project"),
@@ -102,7 +102,7 @@ impl TerrainTool {
         } else if self.in_mode() {
             self.go_home(e);
         } else {
-            self.armies.selected = None;
+            (self.armies.selected, self.settlements.selected) = (None, None);
         }
     }
 
@@ -194,7 +194,10 @@ impl TerrainTool {
         self.draw_page_buttons(e);
         gui::separator();
         match self.page {
-            Page::Campaign => self.armies.draw_section(e, self.shown, !self.busy.is_empty()),
+            Page::Campaign => {
+                let busy = !self.busy.is_empty();
+                self.armies.draw_section(e, self.shown, &mut self.settlements, busy);
+            }
             Page::Heights => self.draw_heights(e),
             Page::Tiles => self.draw_tiles(e),
             Page::Entities => self.terry.draw_section(e, self.shown),

@@ -417,7 +417,11 @@ pub struct PropModels {
 
     /// The shown campaign's settlements at its start (`wce_terrain_io::attila::cities`), read on a thread (the startpos and the db
     /// tables take seconds): none until they are, or when they can't be.
-    cities: Option<(DocumentId, Arc<std::sync::OnceLock<Option<Arc<Settlements>>>>)>,
+    cities: Option<(DocumentId, SettlementsCell)>,
+
+    /// The ones of the start made again, asked for (none yet) or being read.
+    cities_next: Option<Option<(DocumentId, SettlementsCell)>>,
+    cities_reads: u64,
     pub city_count: usize,
     pub tree_count: usize,
 
@@ -487,6 +491,8 @@ impl Default for PropModels {
             effect_names: std::collections::BTreeMap::new(),
             effect_near: None,
             cities: None,
+            cities_next: None,
+            cities_reads: 0,
             city_count: 0,
             heights: vec![],
             animated: vec![],
@@ -498,6 +504,33 @@ impl Default for PropModels {
     }
 }
 
+type SettlementsCell = Arc<std::sync::OnceLock<Option<Arc<Settlements>>>>;
+
+/// Starts the read of a map's settlements at its start, away from the UI.
+fn read_settlements(e: &Editor, d: &MapDocument) -> SettlementsCell {
+    let cell = Arc::new(std::sync::OnceLock::new());
+    let (_, name) = crate::tool::map_kind(&d.name);
+    let name = name.to_owned();
+    let game = e.game();
+    let (files, dir) = (e.files(), e.settings_ref().game_dir());
+    let out = cell.clone();
+    let made = d.start.made.clone();
+    std::thread::spawn(move || {
+        let cities = (|| {
+            let source = CampaignSource::open(files?, game, dir).ok()?.with_start(made);
+            let tables = wce_terrain_io::attila::cities::DisplayTables::read(&source);
+            let map_data = source.map_file(&name, "map_data.esf").ok()?;
+            let start = source.start(&name).ok()?;
+            let cities = wce_terrain_io::attila::cities::read(&map_data, &start.startpos, &tables).ok()?;
+            let thrones = game.key == wce_foundation::game::GameProfile::THRONES_OF_BRITANNIA.key;
+            let flags = flag_colours(&source, thrones);
+            Some(Arc::new(Settlements { cities, flags }))
+        })();
+        let _ = out.set(cities);
+    });
+    cell
+}
+
 impl PropModels {
     /// The start changed: its settlements are read again at the next update.
     pub fn forget_start(&mut self) {
@@ -505,9 +538,15 @@ impl PropModels {
         self.built = None;
     }
 
+    /// The start was made again: its settlements are read beside the ones drawn, which stay until then.
+    pub fn follow_start(&mut self) {
+        self.cities_next = Some(None);
+    }
+
     /// Waits up to `max` for the settlements' read (scripts: `terrain_settle`). False: still reading.
     pub fn wait_cities(&self, max: std::time::Duration) -> bool {
-        let Some((_, cell)) = &self.cities else { return true };
+        let next = self.cities_next.as_ref().and_then(Option::as_ref);
+        let Some((_, cell)) = next.or(self.cities.as_ref()) else { return true };
         let t0 = std::time::Instant::now();
         while cell.get().is_none() {
             if t0.elapsed() >= max {
@@ -534,6 +573,16 @@ impl PropModels {
         let cam = e.viewport.camera();
         let (tx, tz) = tf.from_frame(f64::from(cam.target.x), f64::from(cam.target.z));
         let quarter = (self.radius_cells / 4.0).max(1.0) * tf.cell;
+        // The start made again: its settlements take the place of the drawn ones once read.
+        match &self.cities_next {
+            Some(None) => self.cities_next = Some(Some((doc, read_settlements(e, d)))),
+            Some(Some((_, cell))) if cell.get().is_some() => {
+                self.cities = self.cities_next.take().flatten();
+                self.cities_reads += 1;
+            }
+            _ => {}
+        }
+
         // The settlements arriving (read on a thread) build the models again.
         let cities_ready = self.cities.as_ref().is_some_and(|(id, c)| *id == doc && c.get().is_some());
         // The season's snow mask too: it decides which trees are in deep snow.
@@ -547,7 +596,8 @@ impl PropModels {
         // The settlements' buildings again as tiles come (in steps: each brings the ground they stand on).
         // The props' model sizes arriving too (the large props far from the target).
         let sizes_ready = self.sizes.as_ref().is_some_and(|(id, _, s)| *id == doc && s.get().is_some());
-        let ground_rev = ((loaded / LOADED_STEP) as u64 * 2 + u64::from(cities_ready)) * 2 + u64::from(sizes_ready);
+        let ground_rev =
+            ((loaded / LOADED_STEP) as u64 * 2 + u64::from(cities_ready)) * 2 + u64::from(sizes_ready) + self.cities_reads * 10_007;
         let revision = full * 1_000_003 + ground_rev;
         // The season's snow mask (the scene's), which decides the effects' snow zone and the trees' snow.
         let mask = e.scene.campaign_snow.as_ref().map(|s| s.mask.clone());
@@ -571,27 +621,7 @@ impl PropModels {
 
         // The settlements: read once a map, away from the UI (its campaign's startpos: `wce_terrain_io::attila::start`).
         if self.cities.as_ref().is_none_or(|(id, _)| *id != doc) {
-            let cell = Arc::new(std::sync::OnceLock::new());
-            let (_, name) = crate::tool::map_kind(&d.name);
-            let name = name.to_owned();
-            let game = e.game();
-            let (files, dir) = (e.files(), e.settings_ref().game_dir());
-            let out = cell.clone();
-            let made = d.start.made.clone();
-            std::thread::spawn(move || {
-                let cities = (|| {
-                    let source = CampaignSource::open(files?, game, dir).ok()?.with_start(made);
-                    let tables = wce_terrain_io::attila::cities::DisplayTables::read(&source);
-                    let map_data = source.map_file(&name, "map_data.esf").ok()?;
-                    let start = source.start(&name).ok()?;
-                    let cities = wce_terrain_io::attila::cities::read(&map_data, &start.startpos, &tables).ok()?;
-                    let thrones = game.key == wce_foundation::game::GameProfile::THRONES_OF_BRITANNIA.key;
-                    let flags = flag_colours(&source, thrones);
-                    Some(Arc::new(Settlements { cities, flags }))
-                })();
-                let _ = out.set(cities);
-            });
-            self.cities = Some((doc, cell));
+            self.cities = Some((doc, read_settlements(e, d)));
         }
 
         let cities = self.cities.as_ref().and_then(|(_, c)| c.get().cloned().flatten());

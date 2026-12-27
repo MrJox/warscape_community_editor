@@ -15,6 +15,8 @@ mod placements;
 mod prop_models;
 mod refill;
 mod rows;
+mod settlements;
+mod settlements_ui;
 mod skybox;
 mod start_figures;
 mod terry_view;
