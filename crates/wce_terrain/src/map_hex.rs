@@ -22,13 +22,13 @@
 //! 15    2-7 region border edges
 //! ```
 //!
-//! An edge mask's bit `i` is the neighbour in [`super::super::hex::neighbour`]'s direction `i`. The other bits are kept as they are.
+//! An edge mask's bit `i` is the neighbour in `wce_terrain_io::attila::hex::neighbour`'s direction `i`. The other bits are kept as they are.
 //!
 //! Ported from CAIME's `MapHexFile` (see THIRD_PARTY.md).
 
 use wce_formats::bytes::crc32;
 
-use super::grid::Grid;
+use crate::hex_grid::Grid;
 
 /// The minor version Attila's maps have; 0x0D has 8 bytes a cell instead of 16.
 pub const ATTILA_VERSION: u32 = 0x0F;

@@ -3,6 +3,7 @@
 pub mod cells;
 pub mod document;
 pub mod forest;
+pub mod hexes;
 pub mod lf;
 pub mod lf_region;
 mod save_validation;

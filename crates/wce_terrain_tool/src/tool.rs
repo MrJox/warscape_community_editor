@@ -36,6 +36,7 @@ use wce_tile_editor::tile_document::context::{ContextRequest, Streamer, TileProv
 use wce_vfs::files::Files;
 
 mod campaign;
+mod campaign_map;
 mod campaign_start;
 mod commands;
 mod open;
@@ -155,6 +156,10 @@ pub struct TerrainTool {
     remake_seen: (DocumentId, u64),
     remake_from: Option<std::time::Instant>,
 
+    /// The campaign map's hexes being read, and the document they were last read for (`read_hexes`).
+    hex_reading: Option<campaign_map::HexReading>,
+    hexes_read: DocumentId,
+
     /// The last checks of the shown map.
     findings: Vec<crate::validate::Finding>,
     refill: crate::refill::Refill,
@@ -253,6 +258,8 @@ impl Default for TerrainTool {
             remake: None,
             remake_seen: (0, 0),
             remake_from: None,
+            hex_reading: None,
+            hexes_read: 0,
             findings: vec![],
             refill: Default::default(),
             refill_wanted: false,
@@ -685,6 +692,15 @@ impl TerrainTool {
         grid.cell_at(x / w * grid.world.0, (1.0 - y / h) * grid.world.1)
     }
 
+    /// The gizmo's drag is over: the figure or the town is where it was left. What was done, when one was dragged.
+    fn gizmo_let_go(&mut self, e: &mut Editor) -> Option<Result<String, String>> {
+        if self.settlements.towns.dragging() {
+            let (shown, places) = (self.armies.shown(e, self.shown)?, self.figures.places()?);
+            return self.settlements.gizmo_let_go(e, self.shown, &shown, &places);
+        }
+        self.armies.gizmo_let_go(e, self.shown, &mut self.figures)
+    }
+
     /// Brings the camera to the character the armies' panels asked for.
     fn look_at_character(&mut self, e: &mut Editor) {
         let (id, region) = (self.armies.look_at_character.take(), self.settlements.look_at.take());
@@ -939,6 +955,7 @@ impl Tool for TerrainTool {
                 // No figure was there.
                 K::Click if ev.button == 0 && !taken => {
                     self.settlements.selected = there();
+                    self.settlements.towns.clicked = hex;
                     if self.settlements.selected.is_some() {
                         e.pending_focus = Some("Inspector".to_owned());
                     } else if !ev.ctrl && !ev.shift {
@@ -954,6 +971,7 @@ impl Tool for TerrainTool {
                         menu.settlement.clone_from(&region);
                         if region.is_some() {
                             (self.settlements.selected, self.armies.selected) = (region, None);
+                            self.settlements.towns.clicked = hex;
                         }
                     }
                 }
@@ -1051,6 +1069,9 @@ impl Tool for TerrainTool {
         if self.armies.dragging() {
             return Some("the figure's move");
         }
+        if self.settlements.towns.dragging() {
+            return Some("the town's move");
+        }
         (self.painting.is_some() || self.cells.stroke_open() || self.trees.painting()).then_some("the brush stroke")
     }
 
@@ -1078,12 +1099,12 @@ impl Tool for TerrainTool {
         pages::SHORTCUTS
     }
 
-    /// The selected figure's: it moves from hex to hex, and does not turn.
+    /// The selected figure's or town's: it moves from hex to hex, and does not turn.
     fn tool_gizmo(&self, e: &Editor, _: bool) -> Option<wce_foundation::math::Float4x4> {
         if !self.armies.on || self.armies.placing || e.viewport.gizmo != wce_editor::viewport::GizmoMode::Translate {
             return None;
         }
-        self.armies.gizmo(&self.figures)
+        self.armies.gizmo(&self.figures).or_else(|| self.settlements.towns.gizmo())
     }
 
     fn tool_gizmo_turns(&self) -> bool {
@@ -1092,7 +1113,10 @@ impl Tool for TerrainTool {
 
     fn tool_gizmo_moved(&mut self, e: &mut Editor, frame: &wce_foundation::math::Float4x4) {
         let hex = self.hex_at(frame.m[0][3], frame.m[2][3]);
-        self.armies.gizmo_moved(e, self.shown, &mut self.figures, frame, hex);
+        match self.settlements.selected.clone().filter(|_| self.armies.selected.is_none()) {
+            Some(region) => self.settlements.towns.gizmo_moved(e, self.shown, &region, frame, hex),
+            None => self.armies.gizmo_moved(e, self.shown, &mut self.figures, frame, hex),
+        }
     }
 
     fn inspect(&mut self, e: &mut Editor, _: &mut dyn wce_editor_core::inspector::Inspector) -> bool {
@@ -1159,8 +1183,9 @@ impl Tool for TerrainTool {
             self.stop_making(e);
         }
         self.read_game_start(e);
+        self.read_hexes(e);
         if !e.viewport.dragging()
-            && let Some(said) = self.armies.gizmo_let_go(e, self.shown, &mut self.figures)
+            && let Some(said) = self.gizmo_let_go(e)
         {
             crate::armies::Armies::say(e, said);
         }
@@ -1300,11 +1325,11 @@ impl Tool for TerrainTool {
         self.figures.player = self.lines.shown.as_ref().filter(|(d, f)| *d == self.shown && !f.is_empty()).map(|(_, f)| f.clone());
         self.figures.sight = self.lines.sight.clone();
         self.figures.update(e, self.shown, frame.clone(), &|x, z| view.ground_at(x, z), self.season == "wi");
-        let marked: Vec<crate::armies::Cell> = match (&self.settlements.selected, self.figures.places()) {
-            (Some(region), Some(p)) => p.slots().filter(|(_, r)| r == region).map(|(c, _)| c).collect(),
-            _ => vec![],
-        };
-        self.armies.update(e, self.shown, &self.figures, frame.as_deref(), &|x, z| view.ground_at(x, z), &marked);
+        let (places, region) = (self.figures.places(), self.settlements.selected.clone());
+        let region = region.as_deref().filter(|_| self.armies.on);
+        self.settlements.towns.follow(e, self.shown, region, places.as_deref(), frame.as_deref(), &|x, z| view.ground_at(x, z));
+        let town = self.settlements.towns.marks();
+        self.armies.update(e, self.shown, &self.figures, frame.as_deref(), &|x, z| view.ground_at(x, z), &town);
         self.look_at_character(e);
         self.follow_scene(e);
         self.follow_settlements(e);

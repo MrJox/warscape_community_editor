@@ -133,6 +133,9 @@ pub struct MapModel {
     /// A campaign map's start as tables, once it is edited so: files of their own, beside the map's folder
     /// ([`CampaignTables::folder`](crate::campaign_start::CampaignTables::folder)).
     pub start: Option<crate::campaign_start::CampaignTables>,
+
+    /// A campaign map's hexes: its regions, towns and roads (a `map.hex` of its own, beside the map's folder).
+    pub hexes: Option<Arc<crate::map_hex::MapHex>>,
 }
 
 impl MapModel {

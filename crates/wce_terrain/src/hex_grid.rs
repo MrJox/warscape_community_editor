@@ -68,6 +68,18 @@ impl Grid {
         columns + height(a).abs_diff(height(b)).saturating_sub(columns) / 2
     }
 
+    /// Where `hex` is once the hexes are shifted so that `from` is at `to`; none off the map.
+    #[must_use]
+    pub fn shifted(&self, hex: usize, from: usize, to: usize) -> Option<usize> {
+        // By the columns and the rows that go up to the east, both straight lines of hexes.
+        let place = |h: usize| (i64::from(self.column(h)), i64::from(self.row(h)) - i64::from(self.column(h) / 2));
+        let (h, a, b) = (place(hex), place(from), place(to));
+        let c = h.0 + b.0 - a.0;
+        let r = h.1 + b.1 - a.1 + c.div_euclid(2);
+        let (c, r) = (u32::try_from(c).ok()?, u32::try_from(r).ok()?);
+        (c < self.width && r < self.height).then(|| self.at(c, r))
+    }
+
     /// Every hex column by column, each from the south.
     pub fn by_column(self) -> impl Iterator<Item = usize> {
         (0..self.width).flat_map(move |c| (0..self.height).map(move |r| self.at(c, r)))
@@ -130,5 +142,21 @@ impl Geometry {
             ),
             (r.max.0 as f32 * self.column + self.radius, if odd { top + self.half_row + self.half_row } else { top + self.half_row }),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shape_shifted_keeps_its_neighbours() {
+        let g = Grid { width: 20, height: 20 };
+        let from = g.at(5, 5);
+        for to in [g.at(8, 9), g.at(7, 3), g.at(12, 12), g.at(5, 6)] {
+            let moved = g.around(from).map(|n| g.shifted(n.unwrap(), from, to));
+            assert_eq!(moved, g.around(to));
+        }
+        assert_eq!(g.shifted(g.at(0, 0), from, g.at(4, 5)), None);
     }
 }

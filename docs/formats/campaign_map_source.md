@@ -14,7 +14,7 @@ modules' headers. `map_source_check` compares all of it with the game's files, o
 | `trade_routes.ptd` | `trade_curves`, `trade_network` | the same stretches and routes; the land routes' rows, which the game's repeats, once each |
 | `display/borders/borders.pbd` | `border_lines` | 98.6% to 99.9% of the lines; the rest end a hex earlier in the game's |
 | `*_lookup.tga`, `*_lookup_minimap.tga` | `lookup` | drawn by hand: only the changed hexes' pixels are painted again |
-| `hlp_data.esf` | `game_files` | left to the game, below |
+| `hlp_data.esf` | | the game's is kept, below |
 
 The movement costs are the db's: `campaign_ground_types` and the campaign's last row of `campaign_map_roads`.
 
@@ -32,11 +32,16 @@ keep the game's own bytes; `rebuild` finds them by building the map before the c
 `CAI_HLP_ROOT/CAI_HIGH_LEVEL_PATHFINDER`: the AI's ways between the regions' areas and the regions' distances, found by the engine's own
 pathfinder. From the symbolised Linux build:
 
-- `CAI_HIGH_LEVEL_PATHFINDER::load_hlp_data` reads it when a campaign starts. If that fails it calls `reprocess_hlp_data`, which works
-  it all out from the map and writes the file under the working directory.
-- A file made for another map isn't noticed: the check for it (`it_s_going_to_be_okay`) has no callers. So the old file can't stay.
-- An ESF with an empty root is not safe: the loader reserves a count it failed to read. A file whose first four bytes aren't an ESF's
-  (0xABCA, 0xABCD, 0xABCE, 0xABCF) is refused before anything else is read.
+- `CAI_HIGH_LEVEL_PATHFINDER::load_hlp_data` reads it only while a campaign is made from the db's tables, that is, while a startpos is
+  built (`CAI_INTERFACE`'s constructor, `standard_startup_process`, `do_real_world_get`). A startpos holds a copy of the record, and
+  that copy is what a campaign plays with. So a file the game can't read is not made again in play: the startpos needs a right one.
+- `reprocess_hlp_data` makes it again when the file is refused, or for the CLI command `cai_process_map_data`:
+  `CAI_REGION_BORDER_ANALYSER::determine_region_transitions`, then `compute_distances`.
+- A file made for another map isn't noticed: the check for it (`it_s_going_to_be_okay`) has no callers.
 
-So a changed map ships an `hlp_data.esf` of a line of text. **Not tried in the game yet**: that the Windows build does the same, and how
-long the first load takes.
+How the engine makes it: a node per walkable area of a region, at the settlement's position when it is in the area, else at the area's
+central cell. A flood over the area's hexes finds the stretches of border with each neighbour area. Each stretch gets a transition
+point, where the way between the two nodes crosses it. The costs between an area's transition points are the cheapest ways over the
+area alone, round its settlements.
+
+Moving towns, slots, ports or roads leaves the areas and their borders as they are, so the game's file is kept.

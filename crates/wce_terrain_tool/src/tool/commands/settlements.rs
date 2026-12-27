@@ -2,16 +2,18 @@
 
 use wce_terrain::campaign_settlements::{Number, Slot, TableSettlement};
 
+use wce_terrain_io::attila::map_source::edits::Part;
+
 use super::*;
 use crate::provinces::Named;
 
-const USAGE: &str = "usage: terrain_settlement [refused] [list [words] | show <region> | choices <region> <main|port|slot n> | select <region> | look <region> | owner <region> <faction|nobody> | capital <region> | building <region> <main|port|slot n> [building] | convert <region> | number <region> <order|growth|fertility|wealth|slaves> <value> | religion <region> <religion> <percent> | template <region> <secondary|port> <template> | rename <region> <settlement|region|province> [name] | province <region> <province> | new_province <region> [name] | provinces [words] | click <pixel x> <y> | wait]";
+const USAGE: &str = "usage: terrain_settlement [refused] [list [words] | show <region> | choices <region> <main|port|slot n> | select <region> | look <region> | owner <region> <faction|nobody> | capital <region> | building <region> <main|port|slot n> [building] | convert <region> | number <region> <order|growth|fertility|wealth|slaves> <value> | religion <region> <religion> <percent> | template <region> <secondary|port> <template> | rename <region> <settlement|region|province> [name] | province <region> <province> | new_province <region> [name] | provinces [words] | click <pixel x> <y> | where <region> | move <region> <town|port|slot n> <column> <row> | drag <region> <town|port|slot n> <column> <row> | wait]";
 
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "terrain_settlement",
         USAGE.trim_start_matches("usage: "),
-        "the Terrain tool: the settlements of a campaign's start edited as tables, as its panels do (slot: from 1; wait: until the view shows the edits; refused: fails unless the edit is refused)",
+        "the Terrain tool: the settlements of a campaign's start edited as tables, as its panels do (slot: from 1; wait: until the view shows the edits; move: on the map; drag: as with the gizmo; refused: fails unless the edit is refused)",
         |e, a| with_terrain(e, |t, e| run(t, e, a).map_or_else(|err| CommandResult::fail(&err), CommandResult::success)),
     );
 }
@@ -21,6 +23,14 @@ fn slot_of(name: &str) -> Result<Slot, String> {
         "main" => Ok(Slot::Main),
         "port" => Ok(Slot::Port),
         n => n.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|n| *n < 5).map(Slot::Other).ok_or_else(|| USAGE.to_owned()),
+    }
+}
+
+fn part_of(name: &str) -> Result<Part, String> {
+    match slot_of(if name == "town" { "main" } else { name })? {
+        Slot::Main => Ok(Part::Town),
+        Slot::Port => Ok(Part::Port),
+        Slot::Other(i) => Ok(Part::Slot(i)),
     }
 }
 
@@ -147,6 +157,20 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
             t.set_page(Page::Campaign);
             t.viewport_input(e, &ViewportEvent { kind: K::Click, x, y, ..Default::default() });
             Ok(t.settlements.selected.clone().unwrap_or_else(|| "no settlement there".to_owned()))
+        }
+        ["where", region] => {
+            t.settle_hexes(e, std::time::Duration::from_secs(100))?;
+            let parts = crate::settlements::Settlements::parts_on_map(e, doc, region);
+            let said = parts.iter().map(|(p, at)| format!("{} {}, {}", crate::towns::part_name(*p), at.0, at.1));
+            Ok(said.collect::<Vec<_>>().join("; "))
+        }
+        [how @ ("move" | "drag"), region, part, x, y] => {
+            t.settle_hexes(e, std::time::Duration::from_secs(100))?;
+            let to = x.parse().ok().zip(y.parse().ok()).ok_or(USAGE)?;
+            if how == "move" {
+                return t.settlements.move_part(e, doc, &shown, &places, region, part_of(part)?, to);
+            }
+            t.drag_town(e, region, part_of(part)?, to)
         }
         ["wait"] => t.settle_settlements(e, std::time::Duration::from_secs(60)),
         _ => Err(USAGE.to_owned()),

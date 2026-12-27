@@ -13,6 +13,7 @@ use wce_terrain::campaign_factions::DIPLOMACY;
 use wce_terrain::campaign_provinces::JUNCTIONS;
 use wce_terrain::campaign_settlements::SETTLEMENT_TABLES;
 use wce_terrain::campaign_start::{CampaignTables, OBJECTIVES};
+use wce_terrain::map_hex::MapHex;
 use wce_terrain::table_xml::TableXml;
 use wce_terrain_io::attila::start::CampaignStart;
 
@@ -32,6 +33,9 @@ pub struct StartState {
 
     /// The settlements' tables `made` is of, with the regions' provinces and the trade agreements (the game's own when it is none).
     made_of: Vec<Option<TableXml>>,
+
+    /// The map's hexes `made` is of, the game's when it is none.
+    pub(crate) made_hexes: Option<Arc<MapHex>>,
 
     /// The files as last read or saved: another program's changes to them are asked about.
     files: BTreeMap<String, Vec<u8>>,
@@ -88,7 +92,7 @@ pub enum Taken {
 }
 
 /// An edit of the start's tables: the ones it changed, before and after (their rows are shared, not copied).
-struct TablesCommand {
+pub(crate) struct TablesCommand {
     name: String,
     before: Vec<(String, Option<TableXml>)>,
     after: Vec<(String, Option<TableXml>)>,
@@ -147,14 +151,23 @@ impl MapDocument {
         self.start.revision.next(None::<std::iter::Empty<&String>>);
     }
 
-    /// Whether the settlements' tables are not those the startpos the view reads was made of.
+    /// Whether the settlements' tables or the map's hexes are not those the startpos the view reads was made of.
     pub fn view_is_behind(&self) -> bool {
-        self.start_tables().is_some_and(|t| settlement_tables(t) != self.start.made_of)
+        self.start_tables().is_some_and(|t| settlement_tables(t) != self.start.made_of || self.hexes_are_behind())
     }
 
-    /// Takes in the startpos made of `tables`, the document's as they were.
-    pub fn put_made(&mut self, made: Arc<CampaignStart>, tables: &CampaignTables) {
+    /// Whether the map's hexes are not those the view reads.
+    pub fn hexes_are_behind(&self) -> bool {
+        match (self.hexes(), &self.start.made_hexes) {
+            (Some(a), Some(b)) => !Arc::ptr_eq(a, b) && a != b,
+            _ => false,
+        }
+    }
+
+    /// Takes in the startpos made of `tables` and `hexes`, the document's as they were.
+    pub fn put_made(&mut self, made: Arc<CampaignStart>, tables: &CampaignTables, hexes: Option<Arc<MapHex>>) {
         self.start.made = Some(made);
+        self.start.made_hexes = hexes.or(self.start.made_hexes.take());
         self.start.made_of = settlement_tables(tables);
     }
 
@@ -186,19 +199,23 @@ impl MapDocument {
     ///
     /// The start is not edited as tables, or what `edit` says.
     pub fn edit_start<R>(&mut self, name: &str, edit: impl FnOnce(&mut CampaignTables) -> Result<R, String>) -> Result<R, String> {
-        let was = self.start_tables().ok_or("the campaign's start is not edited as tables")?;
+        let mut now = self.start_tables().ok_or("the campaign's start is not edited as tables")?.clone();
         wce_foundation::wce_prof!("start.edit");
-        let mut now = was.clone();
         let out = edit(&mut now)?;
-        let names: std::collections::BTreeSet<&String> = was.tables.keys().chain(now.tables.keys()).collect();
-        let changed: Vec<&String> = names.into_iter().filter(|n| was.tables.get(*n) != now.tables.get(*n)).collect();
-        if !changed.is_empty() {
-            let of = |t: &CampaignTables| changed.iter().map(|n| ((*n).clone(), t.tables.get(*n).cloned())).collect();
-            let (before, after) = (of(was), of(&now));
-            let revision = self.start.revision.clone();
-            self.push_command(Box::new(TablesCommand { name: name.to_owned(), before, after, revision }));
+        if let Some(c) = self.tables_command(name, &now) {
+            self.push_command(Box::new(c));
         }
         Ok(out)
+    }
+
+    /// What makes the start's tables `now`; none when they are.
+    pub(crate) fn tables_command(&self, name: &str, now: &CampaignTables) -> Option<TablesCommand> {
+        let was = self.start_tables()?;
+        let names: std::collections::BTreeSet<&String> = was.tables.keys().chain(now.tables.keys()).collect();
+        let changed: Vec<&String> = names.into_iter().filter(|n| was.tables.get(*n) != now.tables.get(*n)).collect();
+        let of = |t: &CampaignTables| changed.iter().map(|n| ((*n).clone(), t.tables.get(*n).cloned())).collect();
+        let revision = self.start.revision.clone();
+        (!changed.is_empty()).then(|| TablesCommand { name: name.to_owned(), before: of(was), after: of(now), revision })
     }
 
     /// The tables are not in the project's folder yet.
@@ -354,7 +371,7 @@ mod tests {
     #[test]
     fn a_start_is_saved_once_and_another_programs_change_is_asked_about() {
         let raw = std::env::temp_dir().join(format!("wce_start_save_{}", std::process::id()));
-        let made = Arc::new(CampaignStart { campaign: "test".to_owned(), startpos: vec![], modded: false, moved: Default::default() });
+        let made = Arc::new(CampaignStart { campaign: "test".to_owned(), startpos: vec![], ..Default::default() });
         let mut d = document(&raw);
         assert!(!d.modified());
         d.take_start(tables("7"), Some(made), Taken::Keep);

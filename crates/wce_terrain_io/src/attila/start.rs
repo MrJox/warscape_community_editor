@@ -23,7 +23,7 @@ use wce_vfs::files::Files;
 use super::esf::{self, STARTPOS, child, leaf, str_of};
 
 /// A campaign's start: its key (the db's `campaign`, as `campaign_map_roads` names it) and its startpos.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct CampaignStart {
     pub campaign: String,
     pub startpos: Vec<u8>,
@@ -33,6 +33,52 @@ pub struct CampaignStart {
 
     /// The regions its tables have in another province than the game's.
     pub moved: HashMap<String, String>,
+
+    /// The files of its map in place of the game's, by their paths in the packs: those of a map that was edited.
+    pub files: Arc<Vec<(String, Vec<u8>)>>,
+}
+
+/// Files over others: read in their place.
+struct Over {
+    under: Arc<dyn Files>,
+    start: Arc<CampaignStart>,
+}
+
+impl Over {
+    fn get(&self, path: &str) -> Option<&Vec<u8>> {
+        self.start.files.iter().find(|(p, _)| p.eq_ignore_ascii_case(path)).map(|f| &f.1)
+    }
+}
+
+impl Files for Over {
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.get(path).map_or_else(|| self.under.read(path), |b| Ok(b.clone()))
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.get(path).is_some() || self.under.exists(path)
+    }
+
+    fn list(&self, prefix: &str, extension: &str) -> Vec<String> {
+        let mut out = self.under.list(prefix, extension);
+        let more = self.start.files.iter().map(|f| f.0.to_lowercase()).filter(|p| p.starts_with(prefix) && p.ends_with(extension));
+        out.extend(more);
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn game(&self) -> Option<&GameProfile> {
+        self.under.game()
+    }
+
+    fn mount_id(&self) -> u64 {
+        self.under.mount_id()
+    }
+
+    fn source(&self, path: &str) -> Option<(usize, String)> {
+        self.under.source(path)
+    }
 }
 
 /// Where a campaign's files are read from: the packs (a mod's among them), the db's tables with the game's schema, and the game's `data`
@@ -59,9 +105,13 @@ impl CampaignSource {
         Ok(Self { files, schema, install, made: None })
     }
 
-    /// The source with a map's start made of its tables in place of the game's, for every reader of it.
+    /// The source with a map's start made of its tables in place of the game's, and the map's files that come with it, for every reader of
+    /// it.
     #[must_use]
     pub fn with_start(mut self, made: Option<Arc<CampaignStart>>) -> Self {
+        if let Some(start) = made.as_ref().filter(|m| !m.files.is_empty()) {
+            self.files = Arc::new(Over { under: self.files, start: start.clone() });
+        }
         self.made = made;
         self
     }
@@ -133,7 +183,7 @@ impl CampaignSource {
                         campaign: campaign.clone(),
                         startpos: bytes,
                         modded: self.files.exists(&path),
-                        moved: HashMap::new(),
+                        ..CampaignStart::default()
                     });
                 }
                 Some((_, on)) => tried.push(format!("{path}: on {on}")),
