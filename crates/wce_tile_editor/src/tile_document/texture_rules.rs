@@ -455,7 +455,7 @@ impl Tile {
         let ground_id = self.project.layers.get_or_insert_with(TerrainLayers::default).new_id();
         let before = prepared.blend.clone();
         let before_ground = prepared.ground.as_ref().map(|g| g.0.clone());
-        let job = super::jobs::Job::spawn("texture rules", move || {
+        let job = super::jobs::spawn("texture rules", move || {
             wce_foundation::wce_prof!("tile.texture_rules");
             let (fields, mut blend) = prepared.fields();
             let Prepared { rules, groups, ground, size: (bw, bh), ppm, mpp, .. } = prepared;

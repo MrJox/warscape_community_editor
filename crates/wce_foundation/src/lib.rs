@@ -20,3 +20,4 @@ pub mod sandbox;
 pub mod save_path;
 pub mod settings;
 pub mod std_random;
+pub mod worker;

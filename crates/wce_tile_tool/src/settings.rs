@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 pub use wce_launch::{LaunchArmy, TileWeather};
 
 /// The table's name.
-pub const SETTINGS_ID: &str = "tile";
+pub const SETTINGS_ID: &str = wce_launch::launch::PROTON_SETTINGS;
 
 /// The fields about the game's files, kept per game: tiles, weathers and Create entries are one game's (the same tile path can be in two
 /// games), and so are the sea states (keys of the game's wind table), the packs written and Launch in game's armies (keys of its tables).

@@ -39,7 +39,7 @@ impl TerrainTool {
             || self.explicit.placing
             || self.terry.claims_left_button()
             || self.placements.claims()
-            || self.rx.is_some()
+            || self.worker.is_some()
             || self.refill.busy()
             || self.export.is_some()
     }

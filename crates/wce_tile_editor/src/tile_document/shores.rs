@@ -469,7 +469,7 @@ impl Tile {
         let keep_off = self.keep_off_with(false);
         // What they are made of: the tables' (`tables/<game>/shores.toml`).
         let keys = wce_tile::shores::keys().clone();
-        super::jobs::Job::spawn("shores", move || {
+        super::jobs::spawn("shores", move || {
             wce_foundation::wce_prof!("tile.shores");
             let height = |x: f32, z: f32| fields.as_ref().map_or(0.0, |f| f.height(f64::from(x) + border, f64::from(z) + border) as f32);
             let mut made = vec![];

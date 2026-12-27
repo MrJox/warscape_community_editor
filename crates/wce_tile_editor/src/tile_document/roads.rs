@@ -663,7 +663,7 @@ impl Tile {
             dims,
             frame: (unit, border, ex, ez, mx, mz),
         };
-        let job = super::jobs::Job::spawn("road terrain", move || road_terrain(input));
+        let job = super::jobs::spawn("road terrain", move || road_terrain(input));
         self.road_terrain_job = Some(RoadTerrainJob { job, all, before });
         Ok(())
     }
@@ -849,7 +849,7 @@ impl Tile {
         let variation = self.road_variation();
         let input =
             ItemsInput { roads, variation, water, height, hdims, frame, ground, pieces, bases, levels, extents, making: self.road_making };
-        self.road_items_job = Some(super::jobs::Job::spawn("road items", move || road_items(input)));
+        self.road_items_job = Some(super::jobs::spawn("road items", move || road_items(input)));
     }
 
     /// The instances along the roads made off the editor's thread, put in place of the last ones (their bridges' files among the generated

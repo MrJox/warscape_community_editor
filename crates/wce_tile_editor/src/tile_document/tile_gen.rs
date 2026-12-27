@@ -80,7 +80,7 @@ impl TileDocument {
         let Prepared { grid, base, claims, held, known } = prepared;
         let version = self.history().version();
         let run_record = record.clone();
-        let job = super::jobs::Job::spawn("tile_gen", move || {
+        let job = super::jobs::spawn("tile_gen", move || {
             let known = |key: &str| known.contains(key);
             tile_gen::run(&profile, &grid, &base, claims, &run_record, &known)
         });

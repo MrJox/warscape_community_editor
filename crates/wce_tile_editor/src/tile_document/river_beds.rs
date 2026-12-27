@@ -702,7 +702,7 @@ impl Tile {
         let ground = gf.map(|gf| layers.ground.get_or_insert_with(|| Stack::new(gf)).clone());
         let before = (height.clone(), blend.clone(), ground.clone());
         let input = RiverInput { rivers, variation, new_ids, height, blend, ground, dims, frame: (unit, border, mx, mz, ex, ez) };
-        let job = super::jobs::Job::spawn("river terrain", move || river_terrain(input));
+        let job = super::jobs::spawn("river terrain", move || river_terrain(input));
         self.river_terrain_job = Some(RiverTerrainJob { job, all, before });
         Ok(())
     }

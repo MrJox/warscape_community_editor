@@ -12,11 +12,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
 use wce_editor::editor::Editor;
 use wce_foundation::log;
+use wce_foundation::worker::{Poll, Worker};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain_editor::MapDocument;
 use wce_terrain_io::attila::build::{BuildInputs, build};
@@ -42,13 +42,17 @@ pub struct Exported {
 pub struct ExportJob {
     pub map: String,
     pub started: Instant,
-    rx: Receiver<Result<Exported, String>>,
+    worker: Worker<Result<Exported, String>>,
 }
 
 impl ExportJob {
     /// The export, once done.
     pub fn poll(&self) -> Option<Result<Exported, String>> {
-        self.rx.try_recv().ok()
+        match self.worker.poll() {
+            Poll::Running => None,
+            Poll::Done(r) => Some(r),
+            Poll::Failed => Some(Err("the export stopped (the log has why)".to_owned())),
+        }
     }
 }
 
@@ -155,15 +159,14 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
         kit_file(kit_roots, "terrain/tiles/battle/tile_upgrades.xml", e.files().as_deref(), "terrain/tiles/battle/tile_upgrades.xml");
     let profile = e.game();
     let packs = e.files();
-    let (tx, rx) = channel();
     let name = map.clone();
-    std::thread::spawn(move || {
+    let worker = Worker::spawn("terrain export", move || {
         let _lease = lease;
         let t0 = Instant::now();
         let (folder, bare) = game_folder(&name);
         let pack = format!("terrain_{bare}.pack");
         let attempt = changes.lock().map_err(|e| e.to_string()).and_then(|changes| changes.begin_export_scoped(&out, &[&folder, &pack]));
-        let r = attempt.and_then(|attempt| {
+        attempt.and_then(|attempt| {
             let built = if model.built { Some(built_changes(&model, &db, &name, packs.as_deref())) } else { None };
             built
                 .unwrap_or_else(|| {
@@ -181,11 +184,10 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
                         secs: t0.elapsed().as_secs_f64(),
                     })
                 })
-        });
-        let _ = tx.send(r);
+        })
     });
 
-    Ok(ExportJob { map, started: Instant::now(), rx })
+    Ok(ExportJob { map, started: Instant::now(), worker })
 }
 
 /// A built map's files that differ from the packs' (or the packs lack), as a build's.

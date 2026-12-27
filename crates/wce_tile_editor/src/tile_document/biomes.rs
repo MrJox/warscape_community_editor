@@ -289,7 +289,7 @@ impl Tile {
         let fields = p.height.as_ref().map(|hf| wce_tile::texture_rules::Fields::from_height_field(hf, (mx, mz), unit));
         let border = p.border_m();
         let keep_off = self.keep_off();
-        super::jobs::Job::spawn("biomes", move || {
+        super::jobs::spawn("biomes", move || {
             wce_foundation::wce_prof!("tile.biomes");
             let height = |x: f32, z: f32| fields.as_ref().map_or(0.0, |f| f.height(f64::from(x) + border, f64::from(z) + border) as f32);
             let mut out = vec![];
