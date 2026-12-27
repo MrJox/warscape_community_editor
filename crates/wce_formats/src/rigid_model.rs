@@ -16,6 +16,17 @@ pub fn placeholder_version(version: u32) -> bool {
     matches!(version, 1 | 3)
 }
 
+/// The skeleton a model names in its header, after its version and LOD count (versions 6 to 8), in lower case; `None` for a static model or another file.
+pub fn skeleton_name(bytes: &[u8]) -> Option<String> {
+    let version = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?);
+    if !bytes.starts_with(b"RMV2") || !(6..=8).contains(&version) {
+        return None;
+    }
+
+    let name = bytes.get(12..140)?.split(|&b| b == 0).next()?;
+    (!name.is_empty()).then(|| String::from_utf8_lossy(name).to_lowercase())
+}
+
 /// Reads a rigid model with rpfm_lib. rpfm_lib reads every material type Attila's engine loads (checked against its
 /// `RIGID_MODEL_LOADER_V2::load_mesh`), `NonRenderable` (26) blocks included: they have indices but no vertices, and readers of a
 /// model's geometry skip them.

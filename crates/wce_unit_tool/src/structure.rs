@@ -520,7 +520,7 @@ impl UnitTool {
                             self.tree.rename_focus = true;
                         }
 
-                        Kind::Reference => actions.push(Action::Open(normalize(&row.file))),
+                        Kind::Reference => actions.push(Action::Enter(normalize(&row.file))),
                         _ => {}
                     }
                 }
@@ -672,7 +672,7 @@ impl UnitTool {
                 }
 
                 if open {
-                    actions.push(Action::Open(normalize(&row.file)));
+                    actions.push(Action::Enter(normalize(&row.file)));
                 }
             }
 
@@ -799,7 +799,7 @@ impl UnitTool {
 
             Kind::Reference => {
                 if gui::menu_item(&format!("{} Open it", icons::FOLDER_OPEN), None, false, true) {
-                    actions.push(Action::Open(normalize(&row.file)));
+                    actions.push(Action::Enter(normalize(&row.file)));
                 }
             }
         }

@@ -18,12 +18,12 @@ pub(super) const MOST_MEN: u64 = 16;
 /// The popup's fields.
 pub(super) const WIDTH: f32 = 380.0;
 
-/// Between two men, metres: on foot, and riding.
+/// Between two men, metres, where the tables have no spacing.
 const GAP: f32 = 1.1;
-const RIDING_GAP: f32 = 2.2;
 
-/// How far the camera is from one man, metres, at the default field of view.
+/// How far the camera is from one man, metres, at the default field of view: a man or a rider, up to this high or long.
 pub(super) const ONE_MAN: f32 = 4.5;
+const MAN_SIZE: f32 = 2.4;
 
 /// What a man and what he holds or rides reach around the spot he stands on, metres: to a side, and up.
 const REACH: f32 = 2.5;
@@ -76,24 +76,54 @@ fn per_rank(men: usize) -> usize {
     if men <= 5 { men.max(1) } else { (men as f32 * 2.0).sqrt().ceil() as usize }
 }
 
-/// Where man `k` of `men` stands (x, z), in gaps: the ranks centred, each behind the one before and seen between its men.
+/// Where man `k` of `men` stands (x, z), in files and ranks: the ranks centred, each behind the one before and seen between its men.
 fn stand(k: usize, men: usize) -> (f32, f32) {
     let across = per_rank(men);
     let (rank, file) = (k / across, k % across);
     let there = across.min(men - rank * across);
     let aside = if rank % 2 == 1 && there == across { 0.5 } else { 0.0 };
-    (file as f32 - (there as f32 - 1.0) * 0.5 + aside, -1.4 * rank as f32)
+    (file as f32 - (there as f32 - 1.0) * 0.5 + aside, -(rank as f32))
 }
 
 impl UnitTool {
-    fn gap(&self) -> f32 {
-        if self.models.first().is_some_and(|m| m.mount.is_some()) { RIDING_GAP } else { GAP }
+    /// Between two men side by side, and between two ranks, metres: the unit's own in close formation (`unit_spacings`); what no unit wears
+    /// stands clear of the next by its size.
+    pub(super) fn gap(&self) -> [f32; 2] {
+        if self.models.first().is_some_and(|m| m.alone) {
+            let [wide, _, long] = self.size;
+            return [(wide * 1.6).max(GAP), (long * 1.4).max(GAP)];
+        }
+
+        let own = self.catalog.as_ref().and_then(|c| c.land_units.get(&self.unit)).map_or([0.0; 2], |l| l.spacing);
+        own.map(|v| if v > 0.01 { v } else { GAP })
+    }
+
+    /// How many times a man's size one of those shown is: a Mûmak is seen from farther.
+    fn grown(&self) -> f32 {
+        (self.size[1].max(self.size[2]) / MAN_SIZE).max(1.0)
+    }
+
+    /// Other men were loaded: how big they are; the camera goes back or near when that is another size.
+    pub(super) fn measure_men(&mut self) {
+        let was = self.grown();
+        let points = self.models.first().map(|m| m.skeletons(0.0)).unwrap_or_default().into_iter().flat_map(|(_, s)| s.points);
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for p in points {
+            for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {
+                (lo[k], hi[k]) = (lo[k].min(v), hi[k].max(v));
+            }
+        }
+
+        // Its height is over the ground.
+        self.size = if lo[0] <= hi[0] { [hi[0] - lo[0], hi[1], hi[2] - lo[2]] } else { [0.0; 3] };
+        self.reframe |= (self.grown() / was - 1.0).abs() > 0.05;
     }
 
     /// Where soldier `k` stands (the scene's x and z).
     pub(super) fn place_of(&self, k: usize, units: f32) -> Float3 {
         let (x, z) = stand(k, self.models.len().max(1));
-        Float3::new(x, 0.0, z) * (self.gap() / units)
+        let [across, deep] = self.gap();
+        Float3::new(x * across, 0.0, z * deep) * (1.0 / units)
     }
 
     pub(super) fn set_men(&mut self, men: u64) {
@@ -119,13 +149,18 @@ impl UnitTool {
         let units = e.scene.game_units.max(1e-3);
         let men = self.models.len().max(1);
         let ranks = men.div_ceil(per_rank(men)) as f32;
-        let (wide, deep) = ((per_rank(men) - 1) as f32 * self.gap(), (ranks - 1.0) * 1.4 * self.gap());
+        let (wide, deep) = ((per_rank(men) - 1) as f32 * self.gap()[0], (ranks - 1.0) * self.gap()[1]);
         let camera = e.viewport.camera();
         let d = camera.eye - camera.target;
         let away = d.x.hypot(d.y).hypot(d.z).max(1e-3);
         let (yaw, pitch) = (d.x.atan2(-d.z), (d.y / away).clamp(-1.0, 1.0).asin());
-        let target = Float3::new(0.0, 1.0, -deep * 0.5) * (1.0 / units);
-        e.viewport.controller().set_orbit(yaw, pitch, (ONE_MAN + wide * 0.8 + deep * 0.6) * farther(camera.fov_y) / units, target);
+        let target = Float3::new(0.0, self.grown(), -deep * 0.5) * (1.0 / units);
+        e.viewport.controller().set_orbit(
+            yaw,
+            pitch,
+            (ONE_MAN * self.grown() + wide * 0.8 + deep * 0.6) * farther(camera.fov_y) / units,
+            target,
+        );
     }
 
     /// The near plane kept in front of what is looked at: the game's battle camera has it 1 m from the eye on this stage, which cuts into a man seen from
@@ -135,7 +170,8 @@ impl UnitTool {
         let span = if self.ship.on {
             self.ship.span
         } else {
-            let (side, up) = (REACH / units, TALL / units);
+            let grown = self.grown();
+            let (side, up) = (REACH * grown / units, TALL * grown / units);
             (0..self.models.len()).map(|k| self.place_of(k, units)).fold(None, |s: Option<(Float3, Float3)>, p| {
                 let (lo, hi) = (p - Float3::new(side, 0.0, side), p + Float3::new(side, up, side));
                 Some(s.map_or((lo, hi), |(a, b)| {
@@ -150,6 +186,8 @@ impl UnitTool {
     pub(super) fn preview_chip(&mut self, e: &mut Editor) {
         let whom = if self.ship.on {
             self.ship.unit.clone().unwrap_or_else(|| "its pieces alone".to_owned())
+        } else if self.models.first().is_some_and(|m| m.alone) {
+            format!("its own skeleton, {}", self.skeleton())
         } else {
             format!("{}, {}", self.unit_name(&self.unit), self.faction_name(&self.faction))
         };
@@ -182,6 +220,7 @@ impl UnitTool {
         self.preview_lod(e);
         self.preview_sun();
         self.preview_ground(e);
+        self.preview_motion(e);
         self.preview_selection();
         end_chip_popup();
     }
@@ -191,6 +230,11 @@ impl UnitTool {
     }
 
     fn preview_ship(&mut self, e: &mut Editor) {
+        if !self.ship.afloat {
+            gui::text_disabled("A ship's part, on its own");
+            return;
+        }
+
         let Some(c) = self.catalog.clone() else { return };
         let none = "None: the pieces alone";
         let r = styled::row("Ship of", "The naval unit whose oars and weapons are on it.");
@@ -222,6 +266,33 @@ impl UnitTool {
 
         if gui::is_item_hovered() {
             gui::set_tooltip(if self.ship.on { "The sea, at the ship's waterline." } else { "The ground the men stand on." });
+        }
+    }
+
+    /// A ship's motion, and its oars' while it moves.
+    fn preview_motion(&mut self, e: &mut Editor) {
+        if !self.ship.on || !self.ship_can_move() {
+            return;
+        }
+
+        let (mut moving, mut rowing) = (!self.settings.ship_still, !self.settings.oars_still);
+        let mut changed = gui::checkbox("Motion", &mut moving);
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The ship rides the waves, its sails, ropes and flags in the wind; off: all held still.");
+        }
+
+        if self.ship_has_oars() {
+            gui::same_line();
+            gui::begin_disabled(!moving);
+            changed |= gui::checkbox("Oars", &mut rowing);
+            gui::end_disabled();
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The oars row; off: they are held still.");
+            }
+        }
+
+        if changed {
+            self.move_ships(e, moving, rowing);
         }
     }
 

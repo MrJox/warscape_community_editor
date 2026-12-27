@@ -380,7 +380,10 @@ impl UnitTool {
                 Thing::Unit { unit, faction } => Figure::Unit { unit: unit.clone(), faction: faction.clone() },
                 Thing::Shown(path) => match library.definition(path) {
                     Some(d) if d.scope == Scope::Ships => Figure::Ship { path: path.clone() },
-                    d => Figure::Definition { path: path.clone(), on: self.wearer_of(e, d) },
+                    d => {
+                        let alone = d.is_none_or(|d| d.wearer.is_none());
+                        Figure::Definition { path: path.clone(), on: self.wearer_of(e, d), alone }
+                    }
                 },
                 _ => return None,
             };
@@ -428,7 +431,11 @@ impl UnitTool {
                 let stamp = path_stamp(path);
                 let on = self.wearer_of(e, library.definition(path));
                 let colours = catalog.entry(&on.unit, &on.faction).and_then(|u| catalog.colours_of(u, &on.faction));
-                let look = if library.definition(path).is_some_and(|d| d.scope == Scope::Ships) { "abeam" } else { "shown" };
+                let look = match library.definition(path) {
+                    Some(d) if d.scope == Scope::Ships => "abeam",
+                    Some(d) if d.wearer.is_some() => "shown",
+                    _ => "alone",
+                };
                 Some(format!("unit|{look}|{path}|{:016x}", hash_of(&format!("{on:?}|{colours:?}|{stamp}"))))
             }
 

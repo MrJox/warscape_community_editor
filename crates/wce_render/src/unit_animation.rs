@@ -29,7 +29,7 @@
 //!
 //! Not here yet: face poses, the `DOCK_EQPT_*` entries (no vanilla unit's clip has one).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use wce_formats::anim::{Animation, BoneLocal};
@@ -573,6 +573,16 @@ impl Rig {
             .collect();
         let regions = splice_regions(&skeleton);
         Some(Self { skeleton, binds, hands, regions })
+    }
+
+    /// Whether models made for the skeleton `name` move with this one: it is this one, or one begins with the other's bones (`rome_man`
+    /// is the soldiers' `rome_man_game` and a face's bones after it: units wear its parts).
+    pub fn carries(&self, read: &Reader, name: &str) -> bool {
+        let own = &self.skeleton.bones;
+        name.eq_ignore_ascii_case(&self.skeleton.skeleton)
+            || read(&format!("animations/skeletons/{name}.anim"))
+                .and_then(|b| Animation::decode(&b, 1))
+                .is_some_and(|other| own.starts_with(&other.bones) || other.bones.starts_with(own))
     }
 
     pub fn bone(&self, name: &str) -> Option<u32> {
@@ -1397,6 +1407,21 @@ pub struct UnitModel {
     /// Where in its schedule the unit is at time 0: soldiers aren't in step.
     pub phase: f32,
     seed: u64,
+
+    /// A definition no unit wears stands here in the unit's place, on its own skeleton ([`Self::stand_as`]).
+    pub alone: bool,
+}
+
+/// The skeleton a definition's models are made for: the one most of their files name (a static model names none).
+pub fn skeleton_of(read: &Reader, parts: &AssembledUnit) -> Option<String> {
+    let mut named: BTreeMap<String, usize> = BTreeMap::new();
+    for p in parts.parts.iter().filter(|p| p.attach == Attach::None) {
+        if let Some(name) = read(&p.model).and_then(|b| wce_formats::rigid_model::skeleton_name(&b)) {
+            *named.entry(name).or_default() += 1;
+        }
+    }
+
+    named.into_iter().max_by_key(|(_, n)| *n).map(|(name, _)| name)
 }
 
 impl UnitModel {
@@ -1440,7 +1465,7 @@ impl UnitModel {
         let white = [[1.0; 3], [1.0; 3], [1.0; 3], [0.0; 3]];
         let colours = catalog.colours_as(entry, faction, kind).unwrap_or(white);
         let mount_colours = catalog.colours.get(faction).copied().unwrap_or(white);
-        let mut model = Self { man, mount: figure, scale, faction_colours: colours, mount_colours, phase: 0.0, seed };
+        let mut model = Self { man, mount: figure, scale, faction_colours: colours, mount_colours, phase: 0.0, seed, alone: false };
         model.arm(read);
         let slots: &[&str] = if model.mount.is_some() {
             &["RIDER_STAND", "STAND", "MISSING_ANIM"]
@@ -1454,6 +1479,54 @@ impl UnitModel {
         }
 
         Ok(model)
+    }
+
+    /// Stands the definition `path`, which no unit wears, in the man's place on the skeleton it is made for: a boar isn't a soldier. The
+    /// character's own animation table when a `battle_personalities` row has the definition, else the table of the skeleton its models
+    /// name that most units use; a skeleton without a table stands as it is bound. False, and nothing changed, when the man's own
+    /// skeleton is the one, or it doesn't load.
+    pub fn stand_as(&mut self, read: &Reader, catalog: &UnitCatalog, path: &str) -> bool {
+        let Some(parts) = assemble(read, path, self.seed) else { return false };
+        let Some(skeleton) = skeleton_of(read, &parts) else { return false };
+        let own = catalog.personalities.values().filter(|p| variant_path(&p.variant) == path).map(|p| &p.animation).min();
+        if own.is_none() && self.man.rig.carries(read, &skeleton) {
+            return false;
+        }
+
+        let mut tables: Vec<&String> =
+            catalog.tables.iter().filter(|(_, t)| t.skeleton.eq_ignore_ascii_case(&skeleton)).map(|(k, _)| k).collect();
+        let users = |table: &String| {
+            catalog.land_units.values().filter(|l| l.man_animation == *table).count()
+                + catalog.mounts.values().filter(|m| m.animation == *table).count()
+                + catalog.personalities.values().filter(|p| p.animation == *table).count()
+        };
+        tables.sort_by_cached_key(|t| (own != Some(*t), std::cmp::Reverse(users(t)), (*t).clone()));
+
+        let was = (std::mem::take(&mut self.man), self.mount.take(), self.scale);
+        self.scale = 1.0;
+        for table in tables {
+            let set = AnimationSet::load(read, &catalog.tables[table]);
+            let Some(rig) = Rig::load(read, &set) else { continue };
+            self.man = Figure::new(parts.clone(), rig, set);
+            self.arm(read);
+            if ["STAND", "MISSING_ANIM"].iter().any(|s| self.play(read, s)) {
+                self.alone = true;
+                return true;
+            }
+        }
+
+        let set = AnimationSet { skeleton, ..AnimationSet::default() };
+        if let Some(rig) = Rig::load(read, &set) {
+            let bound = format!("{FILE_SLOT}animations/skeletons/{}.anim", set.skeleton);
+            self.man = Figure::new(parts, rig, set);
+            if self.play(read, &bound) {
+                self.alone = true;
+                return true;
+            }
+        }
+
+        (self.man, self.mount, self.scale) = was;
+        false
     }
 
     /// Dismounts him, as the game swaps a mounted unit to its men on foot: the mount gone, the man standing on his own (his table

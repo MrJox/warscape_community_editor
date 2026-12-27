@@ -18,6 +18,10 @@ struct Block {
     weights: Vec<[f32; 4]>,
     indices: Vec<u16>,
 
+    /// A sail's first bone in its model's palette: the WeightedCloth meshes share one, each after the ones before it
+    /// (`GpuMesh::palette_base`).
+    base: usize,
+
     /// The material's matrix index (a static mesh's bone when its part has none), -1 for none.
     bone: i32,
     pivot: Float3,
@@ -44,9 +48,10 @@ impl PartGeometry {
         let model = wce_formats::rigid_model::decode(bytes).ok()?;
         let lod = model.lods().first()?;
         let mut blocks = vec![];
+        let mut cloth_bones = 0;
         for block in lod.mesh_blocks() {
-            // A NonRenderable block (26) has indices but no vertices: nothing the game draws.
-            if *block.mesh().material_type() == MaterialType::NonRenderable {
+            // A NonRenderable block (26) has indices but no vertices, a Cloth one is a sail's simulation: nothing the game draws.
+            if matches!(block.mesh().material_type(), MaterialType::NonRenderable | MaterialType::Cloth) {
                 continue;
             }
 
@@ -65,6 +70,11 @@ impl PartGeometry {
                 indices: mesh.indices().clone(),
                 ..Block::default()
             };
+            if *mesh.material_type() == MaterialType::WeightedCloth && !mesh.vertices().is_empty() && !b.indices.is_empty() {
+                b.base = cloth_bones;
+                cloth_bones += material.cloth_bones().len();
+            }
+
             for v in mesh.vertices() {
                 let p = v.position();
                 b.positions.push(Float3::new(p.x, p.y, p.z));
@@ -101,7 +111,7 @@ impl PartGeometry {
                         let mut q = Float3::new(0.0, 0.0, 0.0);
                         for k in 0..4 {
                             if w[k] > 0.0
-                                && let Some(m) = skin.get(usize::from(idx[k]))
+                                && let Some(m) = skin.get(b.base + usize::from(idx[k]))
                             {
                                 q = q + m.transform_point(*p) * w[k];
                             }
@@ -158,9 +168,37 @@ pub fn ray_triangle(origin: Float3, dir: Float3, t: &[Float3; 3]) -> Option<f32>
 
 #[cfg(test)]
 mod tests {
-    use wce_foundation::math::{Float3, normalize};
+    use wce_foundation::math::{Float3, Float4x4, normalize};
 
-    use super::ray_triangle;
+    use super::{Block, PartGeometry, SkinnedPart, ray_triangle};
+
+    #[test]
+    fn a_models_second_sail_takes_its_own_bones() {
+        let p = Float3::new(0.0, 0.0, 0.0);
+        let sail = |base| Block {
+            skinned: true,
+            positions: vec![p; 3],
+            bones: vec![[0; 4]; 3],
+            weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
+            indices: vec![0, 1, 2],
+            base,
+            ..Block::default()
+        };
+        let moved = |x: f32| [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let palette = [moved(5.0), moved(7.0)];
+        let part = SkinnedPart {
+            model: String::new(),
+            tint: [0.0; 4],
+            dirt_offset: [0.0; 2],
+            decal_diffuse: None,
+            decal_normal: None,
+            masks: [0; 4],
+            bone: None,
+            offset: moved(0.0),
+        };
+        let at = |base| PartGeometry { blocks: vec![sail(base)] }.triangles(&part, &Float4x4::IDENTITY, &palette, &palette)[0][0].x;
+        assert_eq!((at(0), at(1)), (5.0, 7.0));
+    }
 
     #[test]
     fn a_ray_meets_a_triangle_in_front_only() {

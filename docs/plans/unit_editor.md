@@ -27,7 +27,9 @@ game yet. Left there: naming a new character's portrait in `portrait_settings.bi
 
 Then, on the same branch, done and seen in the editor: the *Colours* chip (units of any faction had fallen to white without a faction),
 animation, LOD, sun and ground in *Preview*, the camera's views, the Wardrobe as a panel, a slot's settings under the tree, tints as
-swatches, meta data edited, a definition opened from within another and back, and ships afloat on the sea.
+swatches, meta data edited, a definition opened from within another and back, and ships afloat on the sea, with their sails, ropes and
+oars in motion. What no unit wears (animals, horses, characters) stands on its own skeleton; men stand as far apart as `unit_spacings`
+has them.
 
 ## What it builds on
 

@@ -28,9 +28,21 @@ const SEA_REACH: f32 = 6.0;
 /// What to put together.
 #[derive(Clone, Debug)]
 pub(super) enum Figure {
-    Unit { unit: String, faction: String },
-    Definition { path: String, on: Wearer },
-    Ship { path: String },
+    Unit {
+        unit: String,
+        faction: String,
+    },
+
+    /// `alone`: no unit wears it, it stands on its own skeleton.
+    Definition {
+        path: String,
+        on: Wearer,
+        alone: bool,
+    },
+
+    Ship {
+        path: String,
+    },
 }
 
 /// The parts of a picture and what they span.
@@ -117,9 +129,13 @@ impl Maker {
                 Err(_) => (vec![], None),
             },
 
-            Figure::Definition { path, on } => {
+            Figure::Definition { path, on, alone } => {
                 let Some(parts) = assemble(&read, path, 1) else { return (vec![], None) };
                 let Ok(mut model) = UnitModel::load(&read, &self.catalog, &on.unit, &on.faction, 1) else { return (vec![], None) };
+                if *alone {
+                    model.stand_as(&read, &self.catalog, path);
+                }
+
                 match &mut model.mount {
                     Some(mount) if on.mount => mount.set_parts(parts),
                     _ => model.man.set_parts(parts),

@@ -26,19 +26,25 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   the open file*, below) or another definition references it.
 - **Whom it is shown on** (`preview.rs`): the unit and faction wearing the file give the skeleton, animations, mount, size and colours:
   the one it was opened as in Units (*Open as*; remembered per file, `[games.<id>.tools.unit] preview`), else a unit that wears it
-  (searched on a thread for a part's file), else the game's default. The unit's own definition (or its mount's) is replaced by the document; a part's file (a
-  helmet's, a shield's) is worn where the unit's definitions reference it, at any depth (`Pins::focus`), else where the definition it was
-  opened from does, and alone when neither does, which is said under the chips. The faction is the one last picked in the *Colours* chip
-  (the game's default at first) unless the file has its own: most `unit_variants` rows are any faction's and have no colours to show.
-- **A definition in another** (`UnitTool::enter`): the folder at the right of a reference's row, a double-click on it, or *Open it* in the
-  Inspector opens the file on the same soldiers, seen as they were. The way to it stands above the tree; a click on a part of it goes
-  back there, with what was selected. The mouse's side buttons go back and forward as a browser's do (Alt+Left and Alt+Right too; Settings
-  > Shortcuts), wherever the mouse is.
-- **Men** (the *Preview* chip): 1 to 16, in one rank up to five and in ranks behind it from six on; the camera moves so that all are seen and
-  keeps its direction. The button beside it puts other men there (the next seeds, of the editor's generator, not the game's).
+  (searched on a thread for a part's file), else the game's default. The unit's own definition (or its mount's) is replaced by the
+  document; a part's file (a helmet's, a shield's) is worn where the unit's definitions reference it, at any depth (`Pins::focus`),
+  else where the definition it was opened from does, and alone when neither does, which is said under the chips. One made for another
+  skeleton than the soldier's (a boar, a horse, a character of `battle_personalities`) then stands on its own (`UnitModel::stand_as`):
+  the character's animation table, else the table most units use of the skeleton its models name, else the skeleton as it is bound; the
+  example `unworn_skeletons_check` (`wce_render`) goes over them all. The faction is the one last picked in the *Colours* chip (the
+  game's default at first) unless the file has its own: most `unit_variants` rows are any faction's and have no colours to show.
+- **A definition in another** (`UnitTool::enter`): the folder at the right of a reference's row, a double-click on it, or *Open it* in
+  the Inspector opens the file on the same soldiers, seen as they were. The way to it stands above the tree; a click on a part of it
+  goes back there, with what was selected. The mouse's side buttons go back to the outer definition and into the inner one again
+  (Alt+Left and Alt+Right too; Settings > Shortcuts), wherever the mouse is. A definition picked in Units is under none: nothing leads
+  back from it.
+- **Men** (the *Preview* chip): 1 to 16, in one rank up to five and in ranks behind it from six on; the camera moves so that all are
+  seen and keeps its direction. They stand as far apart as the unit does in close formation (`unit_spacings`), what no unit wears by
+  its size; the camera is farther from what is bigger than a rider. The button beside it puts other men there (the next seeds, of the
+  editor's generator, not the game's).
 - **Close up** (`come_close`; `Viewport::set_close_up`): the game's battle camera cuts what is nearer than 1 m. In this tool the near
-  plane comes as near as 5 cm while the eye is by the men or the ship (and the orbit camera as near the ground), and goes back to the game's a few metres off, so that far depth
-  keeps its precision; the orbit camera goes to 15 cm of its target.
+  plane comes as near as 5 cm while the eye is by the men or the ship (and the orbit camera as near the ground), and goes back to the
+  game's a few metres off, so that far depth keeps its precision; the orbit camera goes to 15 cm of its target.
 - **The stage's weather** (`weather.rs`) is set as a tile's: chips at the top left of the viewport (climate, season, precipitation,
   time of day, climate change; the cloud lists the files they let through, with the campaign and snow attrition filters, or every
   `.environment` of the packs, and a click lights the stage with one; the pencil opens the file that lights the stage in the Weather
@@ -92,14 +98,17 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
 - **A ship's definition** (`ship.rs`: one a `unit_variants_ships` row names, or whose root has `_dm1` slots) is drawn as the ship, not
   worn by a soldier: assembled as the game assembles a ship (its pieces intact, a part on every point of a list), with the oars and
   weapons of its naval unit's logic (the row's; with none naming the file, the unit whose ship's definition is named most like it;
-  chosen in the *Preview* chip), as rigid meshes, its decal and weighted parts (the shields along the sides) and sails at rest by the
-  skinned path, its ropes as the file has them, and framed. Its origin is its waterline: it floats on the game's sea, in the pictures too
-  (a part that no ship references has no sea). A click picks the nearest part from the parts'
-  triangles at rest (the renderer picks only rigid meshes); the selection outlines the rigid parts by their entities and the sails and
-  skinned parts by a mask of their triangles. In ship mode the pictures show parts at rest, as the ship draws them (a sail on a
-  soldier's palette came out empty). A ship's part file (`variantmeshes/_variantmodels/ships/<ship>/att_sas_01.variantmeshdefinition`:
-  its sails) is shown on the first ship row's definition that references it, pinned where it does, with its edits; one no ship
-  references, but in the ships' folder, is drawn alone as a ship's pieces, never on a soldier.
+  chosen in the *Preview* chip), as rigid meshes, its decal and weighted parts (the shields along the sides) and sails by the skinned
+  path, and framed. Its origin is its waterline: it floats on the game's sea, in the pictures too. It moves as the tile's ships do
+  (`move_ship`; `wce_render::cloth_sim`, [re/cloth.md](../re/cloth.md)): it rides the waves under its buoyancy spheres, its sails and
+  ropes are the game's cloth in the game's one wind (30 along the ship's heading, whatever the weather), its oars row. *Motion* and
+  *Oars* in the *Preview* chip hold it, or its oars, still; still, it is level and its sails are as the file has them. A click picks
+  the nearest part from the parts' triangles as they are drawn (the renderer picks only rigid meshes); the selection outlines the rigid
+  parts by their entities and the sails and skinned parts by a mask of their triangles, which follows them. In ship mode the pictures
+  show parts at rest, as the ship draws them (a sail on a soldier's palette came out empty). A ship's part file
+  (`variantmeshes/_variantmodels/ships/<ship>/att_sas_01.variantmeshdefinition`: its sails) opened from within a ship stays on it,
+  pinned where it is, with its edits; picked on its own it is drawn alone, without sea, oars or weapons, its sails in the wind, never
+  on a soldier.
 - **Slot names** are free labels but for the ones the engine looks up ([re/variant_mesh_slots.md](../re/variant_mesh_slots.md)): a
   soldier's `shield` and `weapon_1` to `weapon_4`, a ship piece's `<piece>_dm<state>`, `misc_99_dm1`, `night_lights_dm1`. The slot's
   name field lists the names the game uses (most used first) and says what the engine makes of one; a name that is nearly one of the
@@ -124,17 +133,17 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   `loose/db/<table>_tables/!wce_unit_tool`; they sort before the game's, so they are read first.
 - **The viewport's chips** (`view.rs`; at the top right, left of snapping and the camera, as the Tile tool's). None of them changes a
   file of the game's; what isn't as the game would show it is said under them:
-  - *Preview*: what the men play (a button with a searchable list of the unit's actions and of every clip in `animations/` made for their
-    skeleton, whose headers are read on a thread when it is first opened; the timeline below plays and holds it); how many men; the
-    **skeleton** of each over him as he is posed, with its name, his mount's, and that of what he holds when it has a clip of its own (a
-    bow), the cursor on a joint naming the bone; the **mount** shown
-    or hidden while the animation is a rider's (one on foot shows none); the **field of view** (10° to 120°; 60°, the Assembly Kit's
-    Variant Editor's, until it is changed; [re/variant_editor.md](../re/variant_editor.md);
-    the orbit camera moves with it, so that the man keeps his size and only the perspective widens or narrows); the **LOD** (`RenderSettings::lods`, its
-    `all`: everything at one whatever the distance, a part with fewer at its last; the list has one soldier's triangles at each, and the
-    LODs window's *Show* goes before it for its own model); the **sun**'s direction and height, for the preview only, as **Ctrl+L** held
-    over the viewport with the mouse moved (`unit.sun_drag`): it stays when another weather is picked, until it is put back or the editor
-    closes, and the file's ambient light and sky stay; the **ground**, or a ship's **sea**, shown or not; what is shown of the selection.
+  - *Preview*: what the men play (a button with a searchable list of the unit's actions and of every clip in `animations/` made for
+    their skeleton, whose headers are read on a thread when it is first opened; the timeline below plays and holds it); how many men;
+    the **skeleton** of each over him as he is posed, with its name, his mount's, and that of what he holds when it has a clip of its
+    own (a bow), the cursor on a joint naming the bone; the **mount** shown or hidden while the animation is a rider's (one on foot
+    shows none); the **field of view** (10° to 120°; 60°, the Assembly Kit's Variant Editor's, until it is changed;
+    [re/variant_editor.md](../re/variant_editor.md); the orbit camera moves with it, so that the man keeps his size and only the
+    perspective widens or narrows); the **LOD** (`RenderSettings::lods`, its `all`: everything at one whatever the distance, a part
+    with fewer at its last; the list has one soldier's triangles at each, and the LODs window's *Show* goes before it for its own
+    model); the **sun**'s direction and height, for the preview only, as **Ctrl+L** held over the viewport with the mouse moved
+    (`unit.sun_drag`): it stays when another weather is picked, until it is put back or the editor closes, and the file's ambient light
+    and sky stay; the **ground**, or a ship's **sea**, shown or not; a ship's **motion**; what is shown of the selection.
   - *Colours* (`colours.rs`): the faction whose colours are worn, and *The unit's own colours* in their place
     (`unit_variants_colours`): ticked, the three colours can be changed, show at once, and are written to the project's table when the
     picker is let go; unticked, the project's row goes. A row of the game's can be changed but not taken away.

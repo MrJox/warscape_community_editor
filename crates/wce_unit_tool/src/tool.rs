@@ -137,6 +137,12 @@ struct UnitSettings {
     /// The stage has no ground, or no sea under a ship.
     no_ground: bool,
 
+    /// A ship is held still: level, its sails as the file has them. Else it rides the waves, its sails and ropes in the wind.
+    ship_still: bool,
+
+    /// Its oars are held while the rest moves.
+    oars_still: bool,
+
     /// The camera's views saved by name.
     views: Vec<cameras::SavedView>,
 
@@ -159,6 +165,10 @@ struct Wanted {
     seed: u64,
     count: u64,
     slot: String,
+
+    /// The definition shown when it isn't the unit's own nor its mount's (the one the way to it began at): it stands alone, on its own
+    /// skeleton, when they don't lead to it either. Empty: none.
+    file: String,
 }
 
 type Loaded = (Wanted, Result<Vec<UnitModel>, String>);
@@ -227,8 +237,13 @@ enum Action {
 
     /// What a slot shows in the preview (`None`: the seed's pick).
     Pin(NodePath, Option<SlotPin>),
+
+    /// A definition picked on its own: it is under none.
     Open(String),
     OpenUnit(String, String),
+
+    /// Into a definition the open one references: the way back leads to this one.
+    Enter(String),
 
     /// Back to the definition of this place in the path the open one was reached by.
     Back(usize),
@@ -313,6 +328,9 @@ pub struct UnitTool {
     /// How many men stand there; the camera is to be moved so that they are all seen.
     men: u64,
     reframe: bool,
+
+    /// How wide, high and long one of those shown is, metres, by its skeletons.
+    size: [f32; 3],
     slot: String,
     playing: bool,
     time: f32,
@@ -481,6 +499,7 @@ impl Default for UnitTool {
             seed: 1,
             men: 1,
             reframe: false,
+            size: [0.0; 3],
             slot: String::new(),
             playing: true,
             time: 0.0,
@@ -750,7 +769,7 @@ impl UnitTool {
                         (self.unit, self.faction) = (unit, faction);
                         self.status.clear();
                     } else if self.preview_path == path {
-                        "no unit wears this file: the game's default unit shows it alone".clone_into(&mut self.status);
+                        "no unit wears this file: it is shown alone".clone_into(&mut self.status);
                     }
                 }
 
@@ -765,6 +784,7 @@ impl UnitTool {
                     self.status.clear();
                     self.models = models;
                     self.models_for = Some(wanted);
+                    self.measure_men();
                     self.parts_key = None;
                     self.loading = None;
                 }
@@ -788,7 +808,15 @@ impl UnitTool {
             seed: self.seed,
             count: self.men.clamp(1, preview::MOST_MEN),
             slot: self.slot.clone(),
+            file: self.file_of_none(),
         }
+    }
+
+    /// [`Wanted::file`] of what is open.
+    fn file_of_none(&self) -> String {
+        let path = self.trail.first().map_or(&self.preview_path, |c| &c.path);
+        let (own, mount) = self.unit_files();
+        if self.ship.on || own.as_ref() == Some(path) || mount.as_ref() == Some(path) { String::new() } else { path.clone() }
     }
 
     fn load_models(&mut self, e: &Editor, wanted: Wanted) {
@@ -798,9 +826,17 @@ impl UnitTool {
         format!("loading {}...", wanted.unit).clone_into(&mut self.status);
         std::thread::spawn(move || {
             let read = |p: &str| vfs.read(p).ok();
+            let mut worn = vec![];
+            worn.extend(catalog.entry(&wanted.unit, &wanted.faction).map(|u| variant_path(&u.variant)));
+            worn.extend(catalog.land_units.get(&wanted.unit).and_then(|l| catalog.mounts.get(&l.mount)).map(|m| variant_path(&m.variant)));
+            let alone = !wanted.file.is_empty() && !leads(&read, worn, &wanted.file);
             let models = (0..wanted.count)
                 .map(|k| {
                     let mut model = UnitModel::load(&read, &catalog, &wanted.unit, &wanted.faction, wanted.seed.wrapping_add(k))?;
+                    if alone {
+                        model.stand_as(&read, &catalog, &wanted.file);
+                    }
+
                     if !wanted.slot.is_empty() {
                         model.play(&read, &wanted.slot);
                     }
@@ -915,6 +951,12 @@ impl UnitTool {
     fn show_ground(&mut self, e: &mut Editor, on: bool) {
         self.settings.no_ground = !on;
         e.update_tool_settings::<UnitSettings>(UNIT_TOOL_ID, |s| s.no_ground = !on);
+    }
+
+    /// A ship moves, or is held still; its oars row, or are held.
+    fn move_ships(&mut self, e: &mut Editor, moving: bool, rowing: bool) {
+        (self.settings.ship_still, self.settings.oars_still) = (!moving, !rowing);
+        e.update_tool_settings::<UnitSettings>(UNIT_TOOL_ID, |s| (s.ship_still, s.oars_still) = (!moving, !rowing));
     }
 
     /// Opens a definition the open one references, or goes back to one it was reached through or forward again, worn by the same unit.
@@ -1069,6 +1111,8 @@ impl UnitTool {
 
         self.colours = colours::Colours::default();
 
+        // What another one played may be of another skeleton.
+        self.slot.clear();
         if let Some((p, unit, faction)) = self.pending_preview.take()
             && p == path
         {
@@ -1238,7 +1282,8 @@ impl UnitTool {
                         }
 
                         None => {
-                            how = "alone: the unit's definitions never reference it";
+                            how =
+                                if model.alone { "alone, on its own skeleton" } else { "alone: the unit's definitions never reference it" };
                             (assemble_with(&read, &tree, seed, &pins), false)
                         }
                     },
@@ -1532,7 +1577,14 @@ impl UnitTool {
                 }
 
                 Action::Lods(models) => e.open_lods(&models),
-                Action::Open(path) => self.enter(e, &Way::In(&path)),
+                Action::Open(path) => {
+                    self.entering = None;
+                    if let Err(error) = e.open_path_from(self, &path, true, true) {
+                        e.status(&error, true);
+                    }
+                }
+
+                Action::Enter(path) => self.enter(e, &Way::In(&path)),
                 Action::Back(k) => self.enter(e, &Way::Back(k)),
                 Action::Forward => self.enter(e, &Way::Forward),
 
@@ -1547,6 +1599,7 @@ impl UnitTool {
                         continue;
                     }
 
+                    self.entering = None;
                     self.pending_preview = Some((path.clone(), unit, faction));
                     if let Err(error) = e.open_path_from(self, &path, true, true) {
                         e.status(&error, true);
@@ -1626,6 +1679,11 @@ impl UnitTool {
 
     /// The DB rows of the previewed unit for its faction: which definition it wears, its height.
     fn draw_looks(&mut self, e: &mut Editor) {
+        // What no unit wears has no rows of its own.
+        if self.models.first().is_some_and(|m| m.alone) {
+            return;
+        }
+
         if self.ship.on || !gui::collapsing_header(&format!("Looks of {}###unit_looks", self.unit_name(&self.unit)), 0) {
             return;
         }
@@ -2000,6 +2058,35 @@ impl UnitTool {
 
         gui::end_group();
     }
+}
+
+/// Whether one of `from` references `to`, at any depth.
+fn leads(read: &dyn Fn(&str) -> Option<Vec<u8>>, from: Vec<String>, to: &str) -> bool {
+    fn references(mesh: &wce_formats::variant_mesh::VariantMesh, out: &mut Vec<String>) {
+        for a in mesh.slots.iter().flat_map(|s| &s.alternatives) {
+            match a {
+                Alternative::Mesh(m) => references(m, out),
+                Alternative::Reference { definition, .. } => out.push(normalize(definition.as_str())),
+            }
+        }
+    }
+
+    let (mut seen, mut pending) = (HashSet::new(), from);
+    while let Some(f) = pending.pop() {
+        if f == to {
+            return true;
+        }
+
+        if let Some(tree) = read(&f).and_then(|b| VariantMeshFile::parse(b).ok())
+            && seen.insert(f)
+        {
+            let mut names = vec![];
+            references(&tree.root, &mut names);
+            pending.extend(names.into_iter().filter(|n| !seen.contains(n)));
+        }
+    }
+
+    false
 }
 
 /// A step from the definition `here`: the trail and those ahead as they are after it, and what to open with what was selected in it.
@@ -2563,8 +2650,8 @@ fn register(c: &mut CommandRegistry<Editor>) {
     );
     c.add(
         "unit_view",
-        "unit_view [skeleton <on|off> | lod <auto|N> | sun <direction> <height> | sun off | fov <degrees|default> | mount <on|off> | ground <on|off> | clips]",
-        "the viewport's chips: the skeletons, one LOD for everything, the preview's sun, field of view and mount; clips: waits until those of the skeleton are \
+        "unit_view [skeleton <on|off> | lod <auto|N> | sun <direction> <height> | sun off | fov <degrees|default> | mount <on|off> | ground <on|off> | motion <on|off> | oars <on|off> | clips]",
+        "the viewport's chips: the skeletons, one LOD for everything, the preview's sun, field of view and mount, a ship's motion and its oars'; clips: waits until those of the skeleton are \
          listed; prints them",
         |e, a| {
             let args: Vec<String> = a.to_vec();
@@ -2583,6 +2670,8 @@ fn register(c: &mut CommandRegistry<Editor>) {
                     ["fov", degrees] if degrees.parse::<f32>().is_ok() => t.set_fov(e, degrees.parse().ok()),
                     ["mount", on @ ("on" | "off")] => t.hide_mount = *on == "off",
                     ["ground", on @ ("on" | "off")] => t.show_ground(e, *on == "on"),
+                    ["motion", on @ ("on" | "off")] => t.move_ships(e, *on == "on", !t.settings.oars_still),
+                    ["oars", on @ ("on" | "off")] => t.move_ships(e, !t.settings.ship_still, *on == "on"),
                     ["clips"] => {
                         return match t.clip_count(e) {
                             Some(n) => ok(format!("{n} clips for {}", t.skeleton())),
@@ -2615,8 +2704,8 @@ fn register(c: &mut CommandRegistry<Editor>) {
     });
     c.add(
         "unit_open",
-        "unit_open <path of a reference | back [place] | forward>",
-        "a reference opened on the same unit, back from one, or into it again",
+        "unit_open <path of a reference | back [place] | forward | file>",
+        "a reference opened on the same unit, back from one, or into it again; a definition's file as the Units panel opens it",
         |e, a| {
             let what = a.first().cloned().unwrap_or_default();
             let place = a.get(1).and_then(|p| p.parse().ok());
@@ -2626,13 +2715,15 @@ fn register(c: &mut CommandRegistry<Editor>) {
                     t.apply(e, vec![Action::Back(k)]);
                 } else if what == "forward" {
                     t.apply(e, vec![Action::Forward]);
+                } else if what.contains('.') {
+                    t.apply(e, vec![Action::Open(normalize(&what))]);
                 } else {
                     let tree = document(e).map(VmdDocument::tree);
                     let file = match tree.as_ref().zip(parse_path(&what)).and_then(|(tree, p)| tree.node(&p)) {
                         Some(Node::Reference { definition, .. }) => normalize(definition),
                         _ => return fail("no reference there"),
                     };
-                    t.apply(e, vec![Action::Open(file)]);
+                    t.apply(e, vec![Action::Enter(file)]);
                 }
 
                 ok("")
