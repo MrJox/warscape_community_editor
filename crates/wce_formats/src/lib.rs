@@ -6,7 +6,7 @@ pub mod anim_meta;
 pub mod anim_tables;
 pub mod building_lines;
 pub mod building_logic;
-pub(crate) mod bytes;
+pub mod bytes;
 pub mod c_num;
 pub mod cas2;
 pub mod chmf;

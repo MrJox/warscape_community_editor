@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use wce_formats::bytes::{ByteReader, crc32};
+
 use super::border_fit::{self, Cell, Cubic, Grid, hexdist};
 use super::diplomacy::{ColourClass, Diplomacy};
 
@@ -37,64 +39,16 @@ pub struct Pbd {
     pub crc_ok: bool,
 }
 
-/// CRC-32 (IEEE, reflected, as zlib's).
-pub(crate) fn crc32(bytes: &[u8]) -> u32 {
-    let mut c = !0u32;
-    for &b in bytes {
-        c ^= u32::from(b);
-        for _ in 0..8 {
-            c = if c & 1 != 0 { (c >> 1) ^ 0xedb8_8320 } else { c >> 1 };
-        }
-    }
-    !c
-}
-
-/// A little-endian reader of the overlay files.
-pub(crate) struct Reader<'a> {
-    pub(crate) d: &'a [u8],
-    pub(crate) o: usize,
-}
-
-impl<'a> Reader<'a> {
-    pub(crate) fn bytes(&mut self, n: usize) -> Result<&'a [u8], String> {
-        let s = self.d.get(self.o..self.o + n).ok_or_else(|| format!("truncated at {}", self.o))?;
-        self.o += n;
-        Ok(s)
-    }
-
-    pub(crate) fn u16(&mut self) -> Result<u16, String> {
-        Ok(u16::from_le_bytes(self.bytes(2)?.try_into().unwrap_or_default()))
-    }
-
-    pub(crate) fn u32(&mut self) -> Result<u32, String> {
-        Ok(u32::from_le_bytes(self.bytes(4)?.try_into().unwrap_or_default()))
-    }
-
-    /// A count, checked against what is left (`each` bytes an item at least).
-    pub(crate) fn count(&mut self, each: usize) -> Result<usize, String> {
-        let n = self.u32()? as usize;
-        if n.saturating_mul(each) > self.d.len() - self.o {
-            return Err(format!("count {n} at {} past the end", self.o - 4));
-        }
-        Ok(n)
-    }
-
-    pub(crate) fn string(&mut self) -> Result<String, String> {
-        let n = self.count(1)?;
-        Ok(String::from_utf8_lossy(self.bytes(n)?).into_owned())
-    }
-}
-
 /// Decodes a `borders.pbd`.
 ///
 /// # Errors
 ///
 /// The file is truncated or has bytes past its trailer.
 pub fn decode_pbd(d: &[u8]) -> Result<Pbd, String> {
-    let mut r = Reader { d, o: 0 };
+    let mut r = ByteReader::new(d);
     let version = (r.u16()?, r.u16()?);
     let n = r.count(4)?;
-    let keys = (0..n).map(|_| r.string()).collect::<Result<Vec<_>, _>>()?;
+    let keys = (0..n).map(|_| r.text32()).collect::<Result<Vec<_>, _>>()?;
     let n = r.count(8)?;
     let mut entries = Vec::with_capacity(n);
     for _ in 0..n {
@@ -114,10 +68,10 @@ pub fn decode_pbd(d: &[u8]) -> Result<Pbd, String> {
         entries.push(PbdEntry { region, segments });
     }
 
-    let end = r.o;
+    let end = r.p;
     let crc = r.u32()?;
-    if r.o != d.len() {
-        return Err(format!("{} bytes past the trailer", d.len() - r.o));
+    if r.p != d.len() {
+        return Err(format!("{} bytes past the trailer", d.len() - r.p));
     }
 
     Ok(Pbd { version, keys, entries, crc, crc_ok: crc == crc32(&d[..end]) })

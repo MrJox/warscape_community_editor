@@ -57,18 +57,6 @@ fn rgba(l: &wce_terrain::cells::CellLayer) -> (u32, u32, Vec<[u8; 4]>) {
     (l.width(), l.height(), px)
 }
 
-/// An uncompressed 32-bit DDS (`nogo.dds`) as RGBA.
-fn dds32(b: &[u8]) -> Option<(u32, u32, Vec<[u8; 4]>)> {
-    let u = |o: usize| b.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
-    if b.get(..4) != Some(b"DDS ") || u(88)? != 32 {
-        return None;
-    }
-
-    let (h, w) = (u(12)?, u(16)?);
-    let px = b.get(128..128 + (w * h * 4) as usize)?;
-    Some((w, h, px.as_chunks::<4>().0.iter().map(|c| [c[2], c[1], c[0], c[3]]).collect()))
-}
-
 /// BOB's `Tilemap` of a map's images: `tile_map.index`, `tile_map.tiles` and `terrain.tile_list`, the final tile map (the masks read it)
 /// and BOB's messages.
 pub fn tile_map_files(db: &TileDatabase, images: &MapImages) -> (Vec<(String, Vec<u8>)>, TileMap, Vec<String>) {
@@ -135,8 +123,7 @@ pub fn build(m: &MapModel, inputs: &BuildInputs) -> crate::Result<Built> {
     let climate = m.layer(&LayerRole::Climate).map(|l| l.get()).filter(|l| l.width() == w && l.height() == h).map(rgb);
     let explicit: Option<String> = m.explicit.as_ref().map(|x| x.get().write().iter().map(|&c| char::from(c)).collect());
     let land = m.lf(LfRole::Land).map(|f| f.get());
-    let lf: Option<(Vec<u16>, u32, u32)> =
-        land.map(|f| (f.to_le_rows().as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect(), f.width(), f.height()));
+    let lf: Option<(Vec<u16>, u32, u32)> = land.map(|f| (f.to_vec(), f.width(), f.height()));
     let images = MapImages {
         width: w,
         height: h,
@@ -213,8 +200,12 @@ pub fn build(m: &MapModel, inputs: &BuildInputs) -> crate::Result<Built> {
         let snow = layer(LayerRole::Snow(String::new()));
         let seasons: Vec<_> = ["sp", "su", "au", "wi"].iter().map(|s| layer(LayerRole::Snow((*s).to_owned()))).collect();
         let culture = layer(LayerRole::Culture);
-        let nogo =
-            m.carried.iter().find(|(k, _)| k.eq_ignore_ascii_case("nogo.dds")).and_then(|(_, b)| b.bytes().ok()).and_then(|b| dds32(&b));
+        let nogo = m
+            .carried
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("nogo.dds"))
+            .and_then(|(_, b)| b.bytes().ok())
+            .and_then(|b| wce_formats::dds_decode::rgba32(&b));
         fn img(i: &Option<(u32, u32, Vec<[u8; 4]>)>) -> Option<Image<'_>> {
             i.as_ref().map(|(w, h, px)| Image { width: *w, height: *h, pixels: px })
         }

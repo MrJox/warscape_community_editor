@@ -33,12 +33,10 @@ fn png_rgb(bytes: &[u8]) -> Result<(u32, u32, Vec<[u8; 3]>), String> {
 /// The heights of a 16-bit single-channel TIFF, as 0..1 (`* (1 / 65535)`).
 fn tiff_heights(bytes: &[u8]) -> Result<(Vec<f32>, u32, u32), String> {
     let t = TiffFile::parse(bytes).map_err(|e| e.0)?;
-    if t.bits_per_sample != 16 || t.samples_per_pixel != 1 {
-        return Err(format!("tiff: unsupported format ({} x {} bits)", t.samples_per_pixel, t.bits_per_sample));
-    }
-
+    let samples =
+        t.samples_u16().ok_or_else(|| format!("tiff: unsupported format ({} x {} bits)", t.samples_per_pixel, t.bits_per_sample))?;
     let scale = 1.0f32 / 65535.0;
-    let v = t.pixels.as_chunks::<2>().0.iter().map(|c| f32::from(u16::from_le_bytes(*c)) * scale).collect();
+    let v = samples.iter().map(|&s| f32::from(s) * scale).collect();
     Ok((v, t.width, t.height))
 }
 
@@ -216,22 +214,15 @@ pub fn load_kit_map(db: &TileDatabase, map: &Path) -> Result<context::PlacedMap,
     let lf = std::fs::read(map.join("lf_heights.tif"))
         .ok()
         .and_then(|b| TiffFile::parse(&b).ok())
-        .filter(|t| t.bits_per_sample == 16 && t.samples_per_pixel == 1)
-        .map(|t| context::LfField::new(t.width, t.height, t.pixels.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect()));
+        .and_then(|t| Some(context::LfField::new(t.width, t.height, t.samples_u16()?)));
     let name = map.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(context::PlacedMap::from_tile_list(&name, &list, db, lf))
 }
 
 /// A 16-bit single-channel DDS (BOB's `lf_height_map.dds`: a 128-byte header, then the rows).
 pub fn l16_dds_heights(b: &[u8]) -> Option<context::LfField> {
-    let u32_at = |p: usize| b.get(p..p + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
-    if b.get(..4)? != b"DDS " {
-        return None;
-    }
-
-    let (h, w) = (u32_at(12)?, u32_at(16)?);
-    let data = b.get(128..128 + w as usize * h as usize * 2)?;
-    Some(context::LfField::new(w, h, data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect()))
+    let (w, h, rows) = wce_formats::dds_decode::l16_rows(b)?;
+    Some(context::LfField::new(w, h, rows.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect()))
 }
 
 /// A built map's low-frequency heights (`lf_height_map`, or the sea's `lf_sea_height_map`) out of its files, which `read` gives by their

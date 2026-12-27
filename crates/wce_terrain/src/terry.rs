@@ -511,20 +511,6 @@ impl TerryProject {
     pub fn with_component<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a TerryEntity> + 'a {
         self.entities.iter().filter(move |e| e.components.iter().any(|(n, _)| n == name))
     }
-
-    /// The count of each component, by name (sorted).
-    pub fn component_counts(&self) -> Vec<(String, usize)> {
-        let mut n: HashMap<&str, usize> = HashMap::new();
-        for e in &self.entities {
-            for (c, _) in &e.components {
-                *n.entry(c.as_str()).or_default() += 1;
-            }
-        }
-
-        let mut v: Vec<(String, usize)> = n.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
-        v.sort();
-        v
-    }
 }
 
 #[cfg(test)]

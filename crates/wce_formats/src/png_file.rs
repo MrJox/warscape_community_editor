@@ -7,6 +7,7 @@
 //! this links libz-sys' bundled zlib statically. Files with ancillary chunks (Photoshop output) or from another encoder are not
 //! reproduced by `encode`; [`PngFile::write`] gives their original bytes unless the pixels were edited.
 
+use crate::bytes::crc32;
 use std::mem::MaybeUninit;
 use std::os::raw::c_int;
 
@@ -49,11 +50,6 @@ pub struct PngFile {
 
 fn be32(b: &[u8]) -> u32 {
     u32::from_be_bytes([b[0], b[1], b[2], b[3]])
-}
-
-pub(crate) fn crc32(data: &[u8]) -> u32 {
-    // SAFETY: zlib reads `len` bytes from a valid slice.
-    unsafe { z::crc32(0, data.as_ptr(), data.len() as z::uInt) as u32 }
 }
 
 fn put_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {

@@ -22,6 +22,8 @@
 //!
 //! `main_attila_map` reads to its last byte this way.
 
+use wce_formats::bytes::{ByteReader, Short};
+
 /// The file's magic.
 const MAGIC: &[u8; 8] = b"\x89PPD\r\n\x1a\n";
 
@@ -55,37 +57,10 @@ pub struct Pathfinding {
     tail: Vec<u8>,
 }
 
-struct Reader<'a> {
-    b: &'a [u8],
-    at: usize,
-}
-
-impl Reader<'_> {
-    fn take(&mut self, n: usize) -> Result<&[u8], String> {
-        let s = self.b.get(self.at..self.at + n).ok_or_else(|| format!("pathfinding.ppd: ends at {} reading {n} bytes", self.at))?;
-        self.at += n;
-        Ok(s)
-    }
-
-    fn u8(&mut self) -> Result<u8, String> {
-        Ok(self.take(1)?[0])
-    }
-
-    fn u16(&mut self) -> Result<u16, String> {
-        let s = self.take(2)?;
-        Ok(u16::from_le_bytes([s[0], s[1]]))
-    }
-
-    fn u32(&mut self) -> Result<u32, String> {
-        let s = self.take(4)?;
-        Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-    }
-
-    /// A u16 count of `size`-byte items, skipped.
-    fn skip_list16(&mut self, size: usize) -> Result<(), String> {
-        let n = usize::from(self.u16()?);
-        self.take(n * size).map(|_| ())
-    }
+/// A u16 count of `size`-byte items, skipped.
+fn skip_list16(r: &mut ByteReader, size: usize) -> Result<(), Short> {
+    let n = usize::from(r.u16()?);
+    r.take(n * size).map(|_| ())
 }
 
 impl Pathfinding {
@@ -95,22 +70,21 @@ impl Pathfinding {
     ///
     /// Not a ppd, a version other than 1 or 2, a section running past the end, or bytes left after the last section.
     pub fn read(b: &[u8]) -> Result<Self, String> {
-        let mut r = Reader { b, at: 0 };
+        Self::parse(b).map_err(|e| format!("pathfinding.ppd: {e}"))
+    }
+
+    fn parse(b: &[u8]) -> Result<Self, String> {
+        let mut r = ByteReader::new(b);
         if r.take(8)? != MAGIC {
-            return Err("pathfinding.ppd: not a PPD file".to_owned());
+            return Err("not a PPD file".to_owned());
         }
 
         let version = r.u32()?;
         if !(1..=2).contains(&version) {
-            return Err(format!("pathfinding.ppd: version {version}"));
+            return Err(format!("version {version}"));
         }
 
-        let regions = (0..r.u32()?)
-            .map(|_| {
-                let n = r.u32()? as usize;
-                Ok(String::from_utf8_lossy(r.take(n)?).into_owned())
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+        let regions = (0..r.u32()?).map(|_| r.text32()).collect::<Result<Vec<_>, _>>()?;
         let (width, height) = (r.u16()?, r.u16()?);
         r.take(usize::from(width) * usize::from(height) * 8)?;
         let costs = r.u32()? as usize;
@@ -118,33 +92,33 @@ impl Pathfinding {
         let tile_groups = usize::from(r.u16()?);
         r.take(tile_groups * 4)?;
         for _ in &regions {
-            r.skip_list16(5)?;
+            skip_list16(&mut r, 5)?;
         }
 
         for _ in 0..r.u16()? {
             r.take(4)?;
-            r.skip_list16(5)?;
-            r.skip_list16(5)?;
+            skip_list16(&mut r, 5)?;
+            skip_list16(&mut r, 5)?;
         }
 
-        r.skip_list16(4)?;
+        skip_list16(&mut r, 4)?;
         for _ in 0..r.u16()? {
-            r.skip_list16(4)?;
-            r.skip_list16(4)?;
+            skip_list16(&mut r, 4)?;
+            skip_list16(&mut r, 4)?;
         }
 
         r.take(tile_groups * tile_groups * 4)?;
         let n = r.u32()? as usize;
         r.take((n + tile_groups) * 4)?;
-        let head = b[..r.at].to_vec();
+        let head = b[..r.p].to_vec();
         let mut roads = vec![];
         for _ in 0..r.u16()? {
-            let pairs = (0..r.u32()?).map(|_| Ok((r.u16()?, r.u16()?))).collect::<Result<Vec<_>, String>>()?;
-            let edges = (0..r.u16()?).map(|_| Ok((r.u16()?, r.u16()?, r.u8()?))).collect::<Result<Vec<_>, String>>()?;
+            let pairs = (0..r.u32()?).map(|_| Ok((r.u16()?, r.u16()?))).collect::<Result<Vec<_>, Short>>()?;
+            let edges = (0..r.u16()?).map(|_| Ok((r.u16()?, r.u16()?, r.u8()?))).collect::<Result<Vec<_>, Short>>()?;
             roads.push(Road { pairs, edges });
         }
 
-        let tail_at = r.at;
+        let tail_at = r.p;
         let mut restrictions = 0;
         if version > 1 {
             for _ in 0..r.u8()? {
@@ -155,8 +129,8 @@ impl Pathfinding {
         }
 
         // The last 4 bytes: read by none of the pathfinder's loaders (a checksum?), kept.
-        if b.len() - r.at != TRAILER {
-            return Err(format!("pathfinding.ppd: {} bytes after the last section, not {TRAILER}", b.len() - r.at));
+        if b.len() - r.p != TRAILER {
+            return Err(format!("{} bytes after the last section, not {TRAILER}", b.len() - r.p));
         }
 
         Ok(Self { version, regions, width, height, roads, restrictions, head, tail: b[tail_at..].to_vec() })

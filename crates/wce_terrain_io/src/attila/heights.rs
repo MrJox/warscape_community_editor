@@ -43,15 +43,10 @@ fn l16_header(w: u32, h: u32, mips: Option<u32>) -> Vec<u8> {
     out
 }
 
-/// The field's samples row by row (row 0 the file's first).
-fn rows(field: &PagedU16) -> Vec<u16> {
-    field.to_le_rows().as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect()
-}
-
 /// `lf_height_map.dds`.
 pub fn lf_height_dds(field: &PagedU16) -> Vec<u8> {
     let mut out = l16_header(field.width(), field.height(), None);
-    out.extend(rows(field).into_iter().flat_map(|a| convert(a).to_le_bytes()));
+    out.extend(field.to_vec().into_iter().flat_map(|a| convert(a).to_le_bytes()));
     out
 }
 
@@ -61,7 +56,7 @@ pub fn lf_sea_height_dds(field: &PagedU16) -> Vec<u8> {
     let levels = w.min(h).max(1).ilog2().max(1);
     let mut out = l16_header(w, h, Some(levels));
     let inv = 1.0f32 / 65535.0;
-    let mut level: Vec<f32> = rows(field).into_iter().map(|a| f32::from(a) * inv).collect();
+    let mut level: Vec<f32> = field.to_vec().into_iter().map(|a| f32::from(a) * inv).collect();
     let put = |out: &mut Vec<u8>, level: &[f32]| out.extend(level.iter().flat_map(|&v| ((v * 65535.0) as u16).to_le_bytes()));
     put(&mut out, &level);
     for _ in 1..levels {
@@ -83,7 +78,7 @@ pub fn lf_sea_height_dds(field: &PagedU16) -> Vec<u8> {
 
 /// `lf_height_map.data` for a map of `cells` (width, height in cells): the samples as the DDS has them (converted).
 pub fn lf_height_data(field: &PagedU16, cells: (u32, u32)) -> Vec<u8> {
-    let all: Vec<u16> = rows(field).into_iter().map(convert).collect();
+    let all: Vec<u16> = field.to_vec().into_iter().map(convert).collect();
     lf_height_data_of(&all, field.width(), field.height(), cells)
 }
 
@@ -94,7 +89,7 @@ fn campaign_level(field: &PagedU16, k: u32) -> (Vec<u16>, u32, u32) {
     let n = 1u32 << k;
     let (nw, nh) = ((w / n).max(1), (h / n).max(1));
     let inv = 1.0f32 / 65535.0;
-    let level: Vec<f32> = rows(field).into_iter().map(|a| f32::from(a) * inv).collect();
+    let level: Vec<f32> = field.to_vec().into_iter().map(|a| f32::from(a) * inv).collect();
     let area = (n * n) as f32;
     let v = (0..nw * nh)
         .map(|i| {
@@ -131,7 +126,7 @@ pub fn campaign_lf_data(field: &PagedU16, cells: (u32, u32)) -> Vec<u8> {
     let (w, h) = ((fw / n).max(1), (fh / n).max(1));
     // The samples of whole regions: those past the map the LF's edge samples.
     let (ew, eh) = (w.div_ceil(REGION_CELLS) * REGION_CELLS, h.div_ceil(REGION_CELLS) * REGION_CELLS);
-    let all = rows(field);
+    let all = field.to_vec();
     let v: Vec<u16> = (0..ew * eh).map(|i| convert(all[(((i / ew) * n).min(fh - 1) * fw + ((i % ew) * n).min(fw - 1)) as usize])).collect();
     let mut f = ChmfFile::parse(&lf_height_data_of(&v, ew, eh, (ew, eh))).unwrap_or_else(|_| ChmfFile {
         version: 5,

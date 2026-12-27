@@ -1,7 +1,8 @@
 //! Exact land-LF interchange: unsigned 16-bit grayscale, file rows top first.
 //! Metadata never transforms the samples. Validate the bounded container before the general PNG decoder allocates.
 
-use crate::png_file::{PngError, PngFile, crc32};
+use crate::bytes::crc32;
+use crate::png_file::{PngError, PngFile};
 
 pub const MAX_SAMPLES: usize = 1_048_576;
 /// Includes compressed pixels and ancillary metadata; bounds file reads as well as decoding.
