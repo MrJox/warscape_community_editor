@@ -5,7 +5,7 @@ use super::*;
 /// The File > Export > Built files entry's key for its last destination (`Editor::export_dir`).
 pub(super) const EXPORT_KEY: &str = "terrain";
 
-pub(super) const EXPORT_TIP: &str = "What BOB_Terrain builds (tile map, battle field, LF heights, locations.blm and its masks, deployment files), made from the map as it is, loose under a folder you choose and as a mod pack there";
+pub(super) const EXPORT_TIP: &str = "What BOB_Terrain builds (tile map, battle field, LF heights, locations.blm and its masks, deployment files; an edited campaign map's normals, trees and camera heights too), made from the map as it is, loose under a folder you choose and as a mod pack there";
 
 impl TerrainTool {
     /// Export starts a build of the shown map on a worker (one at a time), written under `out`.
@@ -154,7 +154,7 @@ impl TerrainTool {
         }
 
         if !can {
-            gui::text_disabled("Open a kit map (not one of the game's packs) to export it.");
+            gui::text_disabled("Open a map to export it.");
         } else if let Some(x) = &self.exported {
             gui::text_disabled(&format!("last: {} files, {}", x.files.len(), x.pack.display()));
         }

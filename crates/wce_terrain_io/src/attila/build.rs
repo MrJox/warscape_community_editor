@@ -147,8 +147,9 @@ pub fn build(m: &MapModel, inputs: &BuildInputs) -> crate::Result<Built> {
         }
     }
 
-    // The LF normal chunks an LF edit reaches (none for an LF as the map's file has it: the game's stay).
-    if let Some(item) = m.lf(LfRole::Land).filter(|i| i.edited()) {
+    // The LF normal chunks an LF edit reaches (none for an LF as the map's file has it: the game's stay). A campaign map has one
+    // `lf_normal.dds` instead (`campaign_heights`, made against the packs' files).
+    if let Some(item) = m.lf(LfRole::Land).filter(|i| i.edited() && m.kind != wce_terrain::MapKind::Campaign) {
         let original = item.origin.bytes().ok().and_then(|b| super::normals::tiff_samples(&b)).unwrap_or_default();
         let base = m
             .carried

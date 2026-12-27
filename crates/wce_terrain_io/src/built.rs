@@ -15,6 +15,8 @@
 //! region's tag maximum the shipped one or the region's new maximum, the higher (Rome 2's tags hold the tiles' relief, which the LF
 //! alone does not give: with them kept, 110 of its 111 maps' CHMFs come out byte for byte from their DDS, `built_lf_check`). A shipped
 //! CHMF of another region layout is kept as it was (`settlement_preset`). ASSUMPTION: a lowered region keeps its old tag maximum.
+//!
+//! A campaign map's edited LF has other coarse files (a sample a cell, a quarter-size DDS): `attila::campaign_heights`.
 
 pub mod scene;
 
@@ -188,6 +190,11 @@ fn write_for(m: &MapModel, db: Option<&wce_tile::battle_map::tile_db::TileDataba
         dds.extend_from_slice(origin.get(128 + f.width() as usize * f.height() as usize * 2..).unwrap_or_default());
         folder.insert(item.path.clone(), Blob::Bytes(Arc::from(dds)));
 
+        if m.kind == MapKind::Campaign {
+            campaign_coarse(m, f, &origin, &mut folder)?;
+            continue;
+        }
+
         // The LF normal chunks the edit reaches, from the shipped ones (docs/formats/map_files.md: Rome 2 has no `normal.dds`).
         if let Some(cells) = cells(m) {
             let n = f.width() as usize * f.height() as usize;
@@ -220,6 +227,24 @@ fn write_for(m: &MapModel, db: Option<&wce_tile::battle_map::tile_db::TileDataba
     }
 
     Ok(MapFiles { folder, ..Default::default() })
+}
+
+/// The coarse files of an edited campaign LF, `lf_height_map_lq.dds` and `lf_height_map.data`, from the folder's own.
+fn campaign_coarse(m: &MapModel, f: &PagedU16, origin: &[u8], folder: &mut BTreeMap<String, Blob>) -> Result<()> {
+    use crate::attila::campaign_heights::{LfChange, coarse, data};
+    let (Some(old), Some(cells)) = (l16(origin), cells(m)) else { return Ok(()) };
+    let (old, new) = (old.to_vec(), f.to_vec());
+    let c = LfChange { w: f.width(), h: f.height(), old: &old, new: &new };
+    for name in ["lf_height_map_lq.dds", CHMF] {
+        let Some(key) = folder.keys().find(|p| p.eq_ignore_ascii_case(name)).cloned() else { continue };
+        let shipped = folder[&key].bytes()?;
+        let made = if name == CHMF { data(&shipped, &c, cells.0).map_err(|e| file_error(&key, e))? } else { coarse(&shipped, &c) };
+        if let Some(b) = made {
+            folder.insert(key, Blob::Bytes(Arc::from(b)));
+        }
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

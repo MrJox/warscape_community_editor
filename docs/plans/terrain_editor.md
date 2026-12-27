@@ -152,7 +152,7 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
 - The LF normal chunks after an LF edit (`attila::normals`): the chunks the edit reaches, each moved over the edited samples by the change
   of the LF's normal (Attila's from the kit's `normal.dds`, the built form's from its own shipped chunk, Rome 2 has no `normal.dds`); an
   unedited LF exports none. The large maps' 256-sample grid of 576-pixel chunks and one chunk of a 512-sample LF are handled; the other
-  layouts keep the game's. A campaign map's normals have no such rule (open items).
+  layouts keep the game's. A campaign map's: `attila::campaign_heights`.
 - Export (`export`, "Export built files..." in the Terrain panel, File > Export > Built files..., `terrain_export [--wait]`): on a worker, loose under the
   output folder (`terrain/{battles,campaigns}/<map>/`) and as `terrain_<map>.pack`. Launch in game (`launch`, `terrain_launch [<id>]
   [--dry-run]`): the export in the launch pack, a battle at the selected BCA (else the first), one unit a side, summer, day, dry; a
@@ -217,12 +217,11 @@ right database. Unknown or malformed metadata stays opaque for unchanged output 
 
 ## Open items
 
-- **Campaign normals**: no rule for a campaign map's normal chunks after an LF edit (their scale, registration, slope composition,
-  overlapping chunk updates, ten mips and compression are not established); a controlled before / after bake is needed. A built
-  campaign map's edited LF export is not checked; Rome 2's campaign maps' editing and export in the built form are not exercised.
+- **Campaign normals**: done for Attila ([terrain_finish.md](terrain_finish.md), Phase 1; `attila::campaign_heights`). Rome 2's campaign
+  maps' editing and export in the built form are not exercised.
 - **Native normal baseline across reopen**: the export moves the shipped normals by the LF's change since the original; that original is
   kept only while the document is open (`MapDocument`'s `normal_source_bytes`). Repeated edits with Save between them and a reopen have
-  no established continuity. A candidate exists (Contributed work, below), rejected in review.
+  no established continuity for a battle map (a campaign map's baseline is the packs' own pair, so it has it). A candidate exists (Contributed work, below), rejected in review.
 - **Rome 2 / built form**: `tile_map.png` after an edit (the packs' stays); a launch; Rome 2's campaign maps' sprawl pieces (the db names
   models no pack has), the sky under the season lighting (black), the other campaigns' folders (`main_emperor`, `main_greek`,
   `main_punic`, `main_invasion`, `prologue_map_01`); the map list's selection after `terrain_open` (shows the first entry).
