@@ -776,8 +776,9 @@ impl DrawSet {
         self.world[item as usize] = [world.m[0], world.m[1], world.m[2]];
     }
 
-    /// An item's POSITION6 (its burn): the other parameters and its batch stay.
-    pub fn set_p6(&mut self, item: u32, p6: [f32; 4]) {
+    /// An item's POSITION6 (its burn) and, for a tree (its POSITION7 is a matrix's row, 0 for another instance), the rest of its untilted
+    /// rows; its batch stays, and another instance's POSITION5, which has its snow (`add_draws`).
+    pub fn set_rows(&mut self, item: u32, p5: [f32; 4], p6: [f32; 4], p7: [f32; 4]) {
         let i = item as usize;
         if self.flags[i] & PARAMS == 0 {
             self.flags[i] |= PARAMS;
@@ -787,6 +788,10 @@ impl DrawSet {
 
         let at = self.params_index[i] as usize * 16;
         self.params[at + 8..at + 12].copy_from_slice(&p6);
+        if p7 != [0.0; 4] {
+            self.params[at + 4..at + 8].copy_from_slice(&p5);
+            self.params[at + 12..at + 16].copy_from_slice(&p7);
+        }
     }
 
     /// The world matrix and model-space bounds of an item (the selection outline).

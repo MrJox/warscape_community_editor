@@ -9,7 +9,9 @@ things' footprints (their models' bounds, `TileDocument::footprints`), each at a
 Above* each tree stands on whatever is topmost at its point (a building, a rock; the terrain where nothing is; trees left out), found
 by a straight-down id pass over the circle (`Renderer::surfaces_below`, about 10 cm a pixel, the LODs the camera sees, so it does not
 depend on the view), and the things' clearance does not count for the trees that stand on them; Ctrl + drag takes the manual trees in
-the circle away (red crosses until the stroke ends; one undo entry).
+the circle away (red crosses until the stroke ends; one undo entry). A stroke's trees pop in as they are painted, a clicked one when it
+is placed (`tile_document/pop_in.rs`); the preview shows a tree as it will be drawn once placed (its key converted for the shown list's
+climate, tilted to the ground, its untilted matrix given).
 
 ## Vegetation sets
 

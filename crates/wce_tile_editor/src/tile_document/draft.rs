@@ -376,6 +376,7 @@ impl TileDocument {
         match result {
             Ok(g) => {
                 self.push_splice_added(what.to_owned(), mark, vec![], vec![item_of(g)], &[g]);
+                self.tile_mut().pop_in.placed = Some(super::pop_in::Placed::New);
                 Ok(g)
             }
 

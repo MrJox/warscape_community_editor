@@ -387,7 +387,7 @@ impl Renderer {
         for id in ids {
             let Some(&item) = self.draw_lists.item_of_entity.get(id as usize).filter(|&&item| item != NO_ITEM) else { continue };
             if let Some(Payload::MeshInstance(mi)) = scene.find(id).map(|e| &e.payload) {
-                self.draw_lists.draws.set_p6(item, mi.p6);
+                self.draw_lists.draws.set_rows(item, mi.p5, mi.p6, mi.p7);
             }
         }
     }

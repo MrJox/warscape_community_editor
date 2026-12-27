@@ -3,10 +3,11 @@
 //! ([`BiomesCommand`]).
 
 use std::any::Any;
+use std::hash::{DefaultHasher, Hasher};
 
 use wce_editor_core::command::Command;
-use wce_foundation::math::Double3;
-use wce_scene::render_scene::{EntityId, MeshInstance, Payload, RenderScene};
+use wce_foundation::math::{Double3, Float4x4};
+use wce_scene::render_scene::{EntityId, MeshInstance, Payload, RenderScene, SourceRef};
 use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, Biome, SEED_ATTR};
 use wce_tile::ted_scene::TedScene;
 use wce_tile::vegetation_sets::VegetationSet;
@@ -28,6 +29,27 @@ pub(crate) struct BiomeItem {
     pub(super) area: usize,
     pub(super) text: Vec<u8>,
     pub(super) position: [f64; 3],
+    /// Of its text and position: two items with the same one look the same (but for the ground's tilt).
+    pub(super) key: u64,
+}
+
+impl BiomeItem {
+    pub(super) fn new(area: usize, text: Vec<u8>, position: [f64; 3]) -> Self {
+        let mut h = DefaultHasher::new();
+        h.write(&text);
+        position.iter().for_each(|v| h.write_u64(v.to_bits()));
+        Self { area, text, position, key: h.finish() }
+    }
+
+    /// A tree or a plant of the undergrowth, not a rock.
+    pub(super) fn is_plant(&self) -> bool {
+        self.text.starts_with(b"<VEGETATION_INSTANCE")
+    }
+
+    /// Where it stands, from above.
+    pub(super) fn place(&self) -> [u64; 2] {
+        [self.position[0].to_bits(), self.position[2].to_bits()]
+    }
 }
 
 /// The areas as last looked at: what was looked at (`Tile::biome_key`), the areas and their signatures.
@@ -312,7 +334,7 @@ impl Tile {
                         for p in list {
                             let at = Double3::new(f64::from(p.x) * unit, f64::from(p.y) * unit, f64::from(p.z) * unit);
                             let Some(text) = item_text(kind, &p.key, at, p.scale, p.yaw, unit) else { continue };
-                            items.push(BiomeItem { area: a.elem, text, position: [at.x, at.y, at.z] });
+                            items.push(BiomeItem::new(a.elem, text, [at.x, at.y, at.z]));
                         }
                     }
                 }
@@ -353,6 +375,7 @@ impl Tile {
 
     /// The scene was cleared: every area's and water's contents shown again.
     pub(super) fn biome_view_cleared(&mut self) {
+        self.pop_in.placed = None;
         self.biome_parts.cleared();
         self.shore_parts.cleared();
     }
@@ -362,42 +385,50 @@ impl Tile {
         self.biome_parts.items()
     }
 
-    /// Items of areas in the viewport, locked (they are the areas', not tile.ted's): their entities.
-    pub(super) fn show_items(&self, scene: &mut RenderScene, items: &[BiomeItem]) -> Vec<EntityId> {
-        let unit = self.unit();
-        let mut ids: Vec<EntityId> = vec![];
-        for item in items {
-            let source = self.source(if item.area == super::generated::COAST_ELEM { super::TERRAIN } else { super::item_of(item.area) });
-            let [x, y, z] = item.position;
-            for (local, payload) in self.preview_payloads(&item.text) {
-                let mut world = local;
-                world.m[0][3] += (x / unit) as f32;
-                world.m[1][3] += (y / unit) as f32;
-                world.m[2][3] += (z / unit) as f32;
-                let tree = matches!(payload, Payload::MeshInstance(_)) && item.text.starts_with(b"<VEGETATION_INSTANCE");
-                // A tree as the game draws it (as the tree list's): tilted about its foot to the ground, its untilted matrix in
-                // POSITION5..7 so that the shaders keep the trunk upright and only the roots follow the slope.
-                let (world, payload) = match payload {
-                    Payload::MeshInstance(mi) if tree => {
-                        let foot = wce_foundation::math::Float3::new(world.m[0][3], world.m[1][3], world.m[2][3]);
-                        let tilt = self.terrain_tilt((x / unit) as f32, (z / unit) as f32);
-                        let [p5, p6, p7] = super::vegetation::untilted_rows(&world);
-                        let tilted =
-                            wce_foundation::math::translation(foot) * tilt * wce_foundation::math::translation(foot * -1.0) * world;
-                        (tilted, Payload::MeshInstance(MeshInstance { p5, p6, p7, ..mi }))
-                    }
-                    payload => (world, payload),
-                };
-                let id = scene.add(self.layer, world, payload, source);
-                if let Some(en) = scene.find_mut(id) {
-                    en.locked = true;
-                }
+    /// The tilt an area's item stands at: a tree's to the ground, a rock's none (it is in its text).
+    pub(super) fn item_tilt(&self, item: &BiomeItem) -> Float4x4 {
+        if !item.is_plant() {
+            return Float4x4::IDENTITY;
+        }
 
-                ids.push(id);
+        let unit = self.unit();
+        self.terrain_tilt((item.position[0] / unit) as f32, (item.position[2] / unit) as f32)
+    }
+
+    /// An area's item in the viewport at its `tilt`, locked (it is the area's, not tile.ted's): its entities, added in a row.
+    pub(super) fn show_item(
+        &self,
+        scene: &mut RenderScene,
+        item: &BiomeItem,
+        tilt: &Float4x4,
+        source: SourceRef,
+    ) -> std::ops::Range<EntityId> {
+        let unit = self.unit();
+        let [x, y, z] = item.position;
+        let first = scene.next_id();
+        for (local, payload) in self.preview_payloads(&item.text) {
+            let mut world = local;
+            world.m[0][3] += (x / unit) as f32;
+            world.m[1][3] += (y / unit) as f32;
+            world.m[2][3] += (z / unit) as f32;
+            // A tree as the game draws it (as the tree list's): tilted about its foot to the ground, its untilted matrix in POSITION5..7 so
+            // that the shaders keep the trunk upright and only the roots follow the slope.
+            let (world, payload) = match payload {
+                Payload::MeshInstance(mi) if item.is_plant() => {
+                    let foot = wce_foundation::math::Float3::new(world.m[0][3], world.m[1][3], world.m[2][3]);
+                    let [p5, p6, p7] = super::vegetation::untilted_rows(&world);
+                    let tilted = wce_foundation::math::translation(foot) * *tilt * wce_foundation::math::translation(foot * -1.0) * world;
+                    (tilted, Payload::MeshInstance(MeshInstance { p5, p6, p7, ..mi }))
+                }
+                payload => (world, payload),
+            };
+            let id = scene.add(self.layer, world, payload, source);
+            if let Some(en) = scene.find_mut(id) {
+                en.locked = true;
             }
         }
 
-        ids
+        first..scene.next_id()
     }
 
     /// The layer of the areas' contents an export adds, as TEd and the game read it.
@@ -427,7 +458,7 @@ impl Tile {
     /// How many trees, plants and rocks the areas hold now.
     #[must_use]
     pub fn biome_item_counts(&self) -> (usize, usize) {
-        let trees = self.biome_items().filter(|i| i.text.starts_with(b"<VEGETATION_INSTANCE")).count();
+        let trees = self.biome_items().filter(|i| i.is_plant()).count();
         (trees, self.biome_items().count() - trees)
     }
 }

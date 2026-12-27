@@ -285,6 +285,9 @@ impl Tile {
     /// All that is kept by element takes the new numbers. `same_elements`: they are all still there (what went is only hidden), so what
     /// was set on them stays.
     fn renumber(&mut self, scene: &mut RenderScene, layer: LayerId, map: &ElementMap, new_len: usize, same_elements: bool) {
+        let nobody = self.source(super::TERRAIN);
+        self.biome_parts.hold(scene, map, nobody);
+        self.shore_parts.hold(scene, map, nobody);
         scene.renumber_sources(layer, |item| match elem_of(item) {
             Some(e) => map.map(e).map(item_of),
             None => Some(item),
@@ -313,7 +316,7 @@ impl Tile {
         self.tech_shifted(map);
         self.walls_shifted(map);
         self.generated_shifted(map);
-        // The biome areas' and the shores' contents: their entities are by their region (dropped when it is made again).
+        // The biome areas' and the shores' contents: their entities are by their region (held above when it is made again).
         self.biome_parts.shifted(map);
         self.shore_parts.shifted(map);
         self.fire_shifted(map);
@@ -453,6 +456,7 @@ impl Tile {
 
         let building = names.iter().position(|t| t == "BUILDING_INSTANCE");
         let river = names.iter().position(|t| t == "SplineRiverInstance");
+        let placed = self.pop_in.placed.take();
         let hide_buildings = self.display.hidden_types.contains("BUILDING_INSTANCE");
         let mut buildings = false;
         let went_types = match (&patched, &renumbered) {
@@ -488,6 +492,10 @@ impl Tile {
             }
 
             self.add_item_entities(scene, layer, e);
+            if let Some(placed) = placed {
+                self.pop_in_element(scene, e, placed);
+            }
+
             let t = self.idx.type_[e] as usize;
             if self.markers.slot[e].is_some() {
                 self.dirty_type[t] = 1;

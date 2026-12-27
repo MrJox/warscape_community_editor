@@ -5,7 +5,7 @@
 //! instances' models, decals and effects, a marker box for the others and the outlines of its polygons, the whole at the cursor (instances
 //! standing on the terrain where their surface mode says so). Its entities are not pickable and are not in the document.
 
-use wce_foundation::math::{Double3, Double3x3, Float3, Float4x4, rotation_y};
+use wce_foundation::math::{Double3, Double3x3, Float3, Float4x4, rotation_y, translation};
 use wce_scene::render_scene::{Decal, EntityId, MeshInstance, Overlay, Payload, RenderScene, VfxEmitter, overlay_colour};
 use wce_tile::ted_scene::TedScene;
 use wce_tile::world_transform::{WorldTransform, world_transform};
@@ -23,7 +23,10 @@ pub(crate) struct Preview {
     lines: Vec<(Float3, Float3)>,
     entities: Vec<EntityId>,
     overlay: EntityId,
-    at: Option<(Float3, Float4x4)>,
+    at: Option<(Float3, Float4x4, bool)>,
+
+    /// A brush stroke's: trees come one after the other, where they stay (`Tile::extend_preview`).
+    painted: bool,
     scene_key: usize,
 }
 
@@ -32,6 +35,9 @@ struct PreviewItem {
     local: Float4x4,
     landscape: bool,
     payload: Payload,
+
+    /// A tree, or another plant.
+    plant: bool,
 }
 
 impl Tile {
@@ -91,8 +97,17 @@ impl Tile {
     /// text again only when it changed; moving it is cheap.
     /// `yaw` (degrees about the vertical) turns what `text` shows and `tilt` then turns the result (a surface's, `draft::tilt_to` of its
     /// normal as `draft::tilted` does; the slope's, `Tile::slope_preview_tilt`), the order a click has them in: a matrix of what is there, so
-    /// that neither makes it again as a new text would, every frame of an Alt drag or of the mouse going over the ground.
-    pub fn set_preview(&mut self, scene: &mut RenderScene, text: Option<&[u8]>, at: Float3, yaw: f32, tilt: Option<Double3x3>) {
+    /// that neither makes it again as a new text would, every frame of an Alt drag or of the mouse going over the ground. `painted`: a brush
+    /// stroke's trees, at the origin and not turned, which pop in as they come.
+    pub fn set_preview(
+        &mut self,
+        scene: &mut RenderScene,
+        text: Option<&[u8]>,
+        at: Float3,
+        yaw: f32,
+        tilt: Option<Double3x3>,
+        painted: bool,
+    ) {
         let key = scene_key(scene);
         let gone = self.preview.scene_key != key
             || self.preview.entities.iter().chain([&self.preview.overlay]).any(|&e| e != 0 && scene.find(e).is_none());
@@ -101,11 +116,17 @@ impl Tile {
             return;
         };
 
+        if !gone && self.preview.text != text && self.preview.painted && painted {
+            self.extend_preview(scene, text, at);
+            return;
+        }
+
         if gone || self.preview.text != text {
             self.clear_preview(scene);
             self.build_preview(text);
             self.preview.text = text.to_vec();
             self.preview.scene_key = key;
+            self.preview.painted = painted;
             for item in &self.preview.items {
                 let e = scene.add(self.layer, item.local, item.payload.clone(), self.source(TERRAIN));
                 if let Some(en) = scene.find_mut(e) {
@@ -127,19 +148,28 @@ impl Tile {
         }
 
         let turn = tilt4 * rotation_y(yaw.to_radians());
-        if self.preview.at == Some((at, turn)) {
+        // Out of the way of the plant a click just put there, while it grows.
+        let hidden = !painted && self.pop_in.growing_at(at);
+        if self.preview.at == Some((at, turn, hidden)) {
             return;
         }
 
-        self.preview.at = Some((at, turn));
+        self.preview.at = Some((at, turn, hidden));
         for (item, &e) in self.preview.items.iter().zip(&self.preview.entities) {
-            let mut m = turn * item.local;
-            let (x, z) = (m.m[0][3] + at.x, m.m[2][3] + at.z);
-            m.m[0][3] = x;
-            m.m[2][3] = z;
-            // A landscape item stands on the terrain wherever it is, its height in the text aside, as placing puts it (`place_text`).
-            m.m[1][3] = if item.landscape { self.terrain_height(x, z) } else { m.m[1][3] + at.y };
-            scene.update_world(e, m);
+            let mut m = self.preview_matrix(item, at, &turn);
+            if hidden {
+                for row in &mut m.m[..3] {
+                    row[..3].iter_mut().for_each(|v| *v *= 1e-3);
+                }
+            }
+
+            self.put_preview_item(scene, item, e, m);
+        }
+
+        if painted {
+            for i in 0..self.preview.items.len() {
+                self.pop_in_preview(scene, i);
+            }
         }
 
         let mut o = Overlay { pickable: false, ..Default::default() };
@@ -158,26 +188,102 @@ impl Tile {
         scene.update_payload(self.preview.overlay, Payload::Overlay(o));
     }
 
-    fn clear_preview(&mut self, scene: &mut RenderScene) {
-        for e in self.preview.entities.drain(..).chain([self.preview.overlay]) {
-            if e != 0 && scene.find(e).is_some() {
-                scene.remove(e);
+    /// A brush stroke's preview with other trees planted: those that stay keep their entities (and go on growing), the new ones pop in.
+    fn extend_preview(&mut self, scene: &mut RenderScene, text: &[u8], at: Float3) {
+        let (items, lines) = self.preview_parts(text, true);
+        let mut old =
+            std::mem::take(&mut self.preview.items).into_iter().zip(std::mem::take(&mut self.preview.entities)).collect::<Vec<_>>();
+        let mut added = vec![];
+        // The trees a stroke adds come after those it has, so what stays is found at the front.
+        let mut gone = vec![];
+        old.reverse();
+        for item in items {
+            let mut same = None;
+            while let Some((o, e)) = old.pop() {
+                if o.local == item.local && o.payload == item.payload {
+                    same = Some(e);
+                    break;
+                }
+
+                gone.push(e);
             }
+
+            let e = same.unwrap_or_else(|| {
+                let e = scene.add(self.layer, Float4x4::IDENTITY, item.payload.clone(), self.source(TERRAIN));
+                self.put_preview_item(scene, &item, e, self.preview_matrix(&item, at, &Float4x4::IDENTITY));
+                if let Some(en) = scene.find_mut(e) {
+                    en.locked = true;
+                    en.transient = true;
+                }
+
+                added.push(self.preview.items.len());
+                e
+            });
+            self.preview.items.push(item);
+            self.preview.entities.push(e);
         }
 
+        gone.extend(old.into_iter().map(|(_, e)| e));
+        scene.remove_ids(&gone);
+        self.preview.lines = lines;
+        self.preview.text = text.to_vec();
+        for i in added {
+            self.pop_in_preview(scene, i);
+        }
+    }
+
+    /// Where the preview's item stands with the preview at `at`, turned by `turn` (a plant not tilted yet).
+    fn preview_matrix(&self, item: &PreviewItem, at: Float3, turn: &Float4x4) -> Float4x4 {
+        let mut m = *turn * item.local;
+        let (x, z) = (m.m[0][3] + at.x, m.m[2][3] + at.z);
+        m.m[0][3] = x;
+        m.m[2][3] = z;
+        // A landscape item stands on the terrain wherever it is, its height in the text aside, as placing puts it (`place_text`).
+        m.m[1][3] = if item.landscape { self.terrain_height(x, z) } else { m.m[1][3] + at.y };
+        m
+    }
+
+    /// The preview's entity `e` at `m`; a plant as it will be drawn once placed: tilted to the ground about its foot, its untilted matrix
+    /// in POSITION5..7 (without it the leaves have no place of their own, and it showed as bare as a stick).
+    fn put_preview_item(&self, scene: &mut RenderScene, item: &PreviewItem, e: EntityId, m: Float4x4) {
+        if !item.plant {
+            scene.update_world(e, m);
+            return;
+        }
+
+        let foot = Float3::new(m.m[0][3], m.m[1][3], m.m[2][3]);
+        let tilt = self.terrain_tilt(foot.x, foot.z);
+        scene.update_size(e, m, Some(super::vegetation::untilted_rows(&m)));
+        scene.update_world(e, translation(foot) * tilt * translation(foot * -1.0) * m);
+    }
+
+    /// The preview's item `i`, just put in its place, grows to its size.
+    fn pop_in_preview(&mut self, scene: &mut RenderScene, i: usize) {
+        let (e, plant) = (self.preview.entities[i], self.preview.items[i].plant);
+        if let Some(w) = scene.find(e).map(|en| en.world) {
+            self.pop_in.start(scene, e..e + 1, Float3::new(w.m[0][3], w.m[1][3], w.m[2][3]), plant);
+        }
+    }
+
+    fn clear_preview(&mut self, scene: &mut RenderScene) {
+        if self.preview.overlay != 0 {
+            self.preview.entities.push(self.preview.overlay);
+        }
+
+        scene.remove_ids(&self.preview.entities);
         self.preview = super::preview::Preview::default();
     }
 
     /// The preview's parts from the text: every instance of it, relative to its root element.
     fn build_preview(&mut self, text: &[u8]) {
-        let (items, lines) = self.preview_parts(text);
+        let (items, lines) = self.preview_parts(text, true);
         self.preview.items = items;
         self.preview.lines = lines;
     }
 
     /// The models `text` draws (an element as `insert_element_text` takes it), in metres around its root element: what a thumbnail shows.
     pub fn model_parts(&self, text: &[u8]) -> Vec<(Float4x4, MeshInstance)> {
-        self.preview_parts(text)
+        self.preview_parts(text, false)
             .0
             .into_iter()
             .filter_map(|it| match it.payload {
@@ -194,10 +300,12 @@ impl Tile {
 
     /// What `text` draws, in metres around its root element.
     pub(super) fn preview_payloads(&self, text: &[u8]) -> Vec<(Float4x4, Payload)> {
-        self.preview_parts(text).0.into_iter().map(|it| (it.local, it.payload)).collect()
+        self.preview_parts(text, false).0.into_iter().map(|it| (it.local, it.payload)).collect()
     }
 
-    fn preview_parts(&self, text: &[u8]) -> (Vec<PreviewItem>, Vec<(Float3, Float3)>) {
+    /// [`Self::preview_payloads`] and the outlines; `placed`: a plant as it shows once placed, its key converted for the shown list's climate
+    /// (`Tile::vegetation_instance_model`).
+    fn preview_parts(&self, text: &[u8], placed: bool) -> (Vec<PreviewItem>, Vec<(Float3, Float3)>) {
         let Ok(mini) = TedScene::parse_any(text.to_vec()) else { return (vec![], vec![]) };
         let unit = self.unit();
         let els = mini.doc().elements();
@@ -246,7 +354,13 @@ impl Tile {
                         self.preview_building(&k, level)
                     })
                     .unwrap_or_default(),
-                "VEGETATION_INSTANCE" => get("key").and_then(|k| vegetation_model(self.files.as_deref(), &k)).into_iter().collect(),
+                "VEGETATION_INSTANCE" => get("key")
+                    .and_then(|k| {
+                        let model = |k: &str| vegetation_model(self.files.as_deref(), k);
+                        placed.then(|| model(&self.converted_vegetation_key(&k))).flatten().or_else(|| model(&k))
+                    })
+                    .into_iter()
+                    .collect(),
                 "SIMPLE_MESH_INSTANCE" => get("key")
                     .map(|k| k.replace('\\', "/").to_lowercase())
                     .filter(|p| self.files.as_deref().is_some_and(|f| f.exists(p)))
@@ -287,7 +401,7 @@ impl Tile {
             }
 
             for payload in payloads {
-                items.push(PreviewItem { local, landscape, payload });
+                items.push(PreviewItem { local, landscape, payload, plant: mini.type_of(e) == "VEGETATION_INSTANCE" });
             }
         }
 

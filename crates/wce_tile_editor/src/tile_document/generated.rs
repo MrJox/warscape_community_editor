@@ -3,7 +3,11 @@
 //! so an edit remakes the parts it reaches and the others keep their items and their entities. A change is made once it stayed so for a
 //! look (not at every frame of a drag), or at once when asked to wait (an export).
 
-use wce_scene::render_scene::{EntityId, RenderScene};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+use wce_foundation::math::{Float3, Float4x4};
+use wce_scene::render_scene::{EntityId, RenderScene, SourceRef};
 
 use super::Tile;
 use super::biomes::BiomeItem;
@@ -16,13 +20,49 @@ struct PartsJob {
     order: Vec<(usize, u64)>,
 }
 
-/// One region's contents: the signature of what they were made from, its element, its items and their entities.
+/// An item in the scene: its entities (added in a row) and the tilt it stands at.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ShownItem {
+    pub(super) ids: Range<EntityId>,
+    pub(super) tilt: Float4x4,
+}
+
+/// An item no part has any more, still in the scene: what is the same in a part made since takes its entities over.
+struct GoneItem {
+    key: u64,
+    place: Place,
+    shown: ShownItem,
+}
+
+/// Where an item stands, from above.
+type Place = [u64; 2];
+
+/// One region's contents: the signature of what they were made from, its element, its items and them in the scene (one each, or none
+/// before they are shown).
 pub(crate) struct Part {
     pub(crate) signature: u64,
     pub(crate) elem: usize,
     pub(crate) items: Vec<BiomeItem>,
-    entities: Vec<EntityId>,
+    entities: Vec<ShownItem>,
     shown: bool,
+    /// Just made, never shown: what is new in it was placed by an edit.
+    fresh: bool,
+}
+
+impl Part {
+    /// Its items' entities, to be taken over or out of the scene.
+    fn leave(&mut self, gone: &mut Vec<GoneItem>) {
+        gone.extend(self.items.iter().zip(self.entities.drain(..)).map(|(i, shown)| GoneItem { key: i.key, place: i.place(), shown }));
+    }
+
+    /// Its entities become `source`'s.
+    fn give_to(&self, scene: &mut RenderScene, source: SourceRef) {
+        for id in self.entities.iter().flat_map(|e| e.ids.clone()) {
+            if let Some(en) = scene.find_mut(id) {
+                en.source = source;
+            }
+        }
+    }
 }
 
 /// The parts of one kind of region (`what`, for the log), as made: the parts, the entities of parts gone (to take out of the scene), the
@@ -31,7 +71,7 @@ pub(crate) struct Part {
 pub(crate) struct Parts {
     what: &'static str,
     parts: Vec<Part>,
-    gone: Vec<EntityId>,
+    gone: Vec<GoneItem>,
     job: Option<PartsJob>,
     made: u64,
     seen: u64,
@@ -79,7 +119,7 @@ impl Parts {
         self.take(wait);
         if order.is_empty() {
             for mut p in std::mem::take(&mut self.parts) {
-                self.gone.append(&mut p.entities);
+                p.leave(&mut self.gone);
             }
 
             self.job = None;
@@ -148,27 +188,26 @@ impl Parts {
             if let Some(i) = old.iter().position(|p| p.signature == sig) {
                 let mut p = old.swap_remove(i);
                 if p.elem != elem {
-                    // Its items name the region (a click on one selects it): shown again with the new number.
+                    // Its items name the region (a click on one selects it): its entities take the new number.
                     p.elem = elem;
                     for item in &mut p.items {
                         item.area = elem;
                     }
 
-                    self.gone.append(&mut p.entities);
                     p.shown = false;
                 }
 
                 parts.push(p);
             } else if let Some(i) = made.iter().position(|(s, _)| *s == sig) {
                 let (_, items) = made.swap_remove(i);
-                parts.push(Part { signature: sig, elem, items, entities: vec![], shown: false });
+                parts.push(Part { signature: sig, elem, items, entities: vec![], shown: false, fresh: true });
             } else {
                 complete = false;
             }
         }
 
         for mut p in old {
-            self.gone.append(&mut p.entities);
+            p.leave(&mut self.gone);
         }
 
         self.parts = parts;
@@ -176,17 +215,21 @@ impl Parts {
         self.made = if complete { signature } else { 0 };
     }
 
+    /// Before the scene follows a renumbering (`map`): the entities of the parts whose region goes or is made again are `nobody`'s for
+    /// now, so that they do not go with the region's (they are its source, so that a click on one selects the region).
+    pub(crate) fn hold(&self, scene: &mut RenderScene, map: &super::shift::ElementMap, nobody: SourceRef) {
+        for p in self.parts.iter().filter(|p| p.elem != COAST_ELEM && map.map(p.elem).is_none()) {
+            p.give_to(scene, nobody);
+        }
+    }
+
     /// The tile's elements took new numbers or were made again (`map`, as the scene's entities followed it: `Tile::renumber`). A part
-    /// whose region was made again (or went) lost its entities with the region's (they are its source, so that a click on one selects
-    /// the region): it is shown again (if the region went, the next refresh takes the part away). A part whose region moved takes its
-    /// new number, its entities kept (the scene renumbered them).
+    /// whose region was made again (or went) gives its entities back to it at the next look (if the region went, the next refresh takes
+    /// the part away). A part whose region moved takes its new number, its entities kept (the scene renumbered them).
     pub(crate) fn shifted(&mut self, map: &super::shift::ElementMap) {
         for p in self.parts.iter_mut().filter(|p| p.elem != COAST_ELEM) {
             match map.map(p.elem) {
-                None => {
-                    p.entities.clear();
-                    p.shown = false;
-                }
+                None => p.shown = false,
                 Some(n) if n != p.elem => {
                     p.elem = n;
                     for item in &mut p.items {
@@ -224,17 +267,50 @@ impl Parts {
 }
 
 impl Tile {
-    /// The parts in the viewport: those made again (or renumbered) only, the others' entities stay (locked: they are the regions', not
-    /// tile.ted's). `parts`: the tile's field, taken out for the call.
-    pub(super) fn show_parts(&self, parts: &mut Parts, scene: &mut RenderScene) {
-        for id in std::mem::take(&mut parts.gone) {
-            scene.remove(id);
+    /// The parts in the viewport (locked: they are the regions', not tile.ted's). Only what differs from what is there changes: an item of
+    /// a part made again that was there already keeps its entities, so a stroke on a large wood costs what it adds and takes away. What an
+    /// edit places where nothing stood pops in. `parts`: the tile's field, taken out for the call.
+    pub(super) fn show_parts(&mut self, parts: &mut Parts, scene: &mut RenderScene) {
+        let gone = std::mem::take(&mut parts.gone);
+        if gone.is_empty() && parts.parts.iter().all(|p| p.shown) {
+            return;
+        }
+
+        // Where something stood: what comes back there (the ground under it moved, its region's biome changed) is not placed.
+        let placed = self.history_version != 0;
+        let stood = if placed { gone.iter().map(|g| g.place).collect::<HashSet<_>>() } else { HashSet::new() };
+        let mut there: HashMap<u64, Vec<ShownItem>> = HashMap::with_capacity(gone.len());
+        for g in gone {
+            there.entry(g.key).or_default().push(g.shown);
         }
 
         for p in parts.parts.iter_mut().filter(|p| !p.shown) {
             p.shown = true;
-            p.entities = self.show_items(scene, &p.items);
+            let fresh = std::mem::take(&mut p.fresh);
+            let source = self.source(if p.elem == COAST_ELEM { super::TERRAIN } else { super::item_of(p.elem) });
+            if p.entities.len() != p.items.len() {
+                p.entities.clear();
+                for item in &p.items {
+                    let tilt = self.item_tilt(item);
+                    let same = there.get_mut(&item.key).and_then(|l| l.iter().position(|s| s.tilt == tilt).map(|at| l.swap_remove(at)));
+                    let shown = same.unwrap_or_else(|| {
+                        let ids = self.show_item(scene, item, &tilt, source);
+                        if fresh && placed && !stood.contains(&item.place()) {
+                            let [x, y, z] = item.position.map(|v| (v / self.unit()) as f32);
+                            self.pop_in.start(scene, ids.clone(), Float3::new(x, y, z), item.is_plant());
+                        }
+
+                        ShownItem { ids, tilt }
+                    });
+                    p.entities.push(shown);
+                }
+            }
+
+            p.give_to(scene, source);
         }
+
+        // In one go: each removal goes over the scene.
+        scene.remove_ranges(&there.into_values().flatten().map(|s| s.ids).collect::<Vec<_>>());
     }
 }
 
@@ -243,21 +319,25 @@ mod tests {
     use super::*;
     use crate::tile_document::shift::ElementMap;
 
+    fn there() -> ShownItem {
+        ShownItem { ids: 10..12, tilt: Float4x4::IDENTITY }
+    }
+
     fn part(elem: usize, signature: u64) -> Part {
-        let item = BiomeItem { area: elem, text: b"<x/>".to_vec(), position: [0.0; 3] };
-        Part { signature, elem, items: vec![item], entities: vec![10, 11], shown: true }
+        let item = BiomeItem::new(elem, b"<x/>".to_vec(), [0.0; 3]);
+        Part { signature, elem, items: vec![item], entities: vec![there()], shown: true, fresh: false }
     }
 
     #[test]
     fn a_part_whose_region_was_made_again_is_shown_again_and_one_that_moved_follows() {
         let mut parts = Parts::new("test");
         parts.parts = vec![part(2, 1), part(5, 2), part(7, 3)];
-        // Element 2 made again (went and came: its entities dropped), 5 unchanged, 7 now 6.
+        // Element 2 made again (went and came), 5 unchanged, 7 now 6.
         let map = ElementMap::from_targets(vec![Some(0), Some(1), None, Some(3), Some(4), Some(5), None, Some(6)]);
         parts.shifted(&map);
         let p = &parts.parts;
-        assert!(!p[0].shown && p[0].entities.is_empty() && p[0].elem == 2, "made again: shown again");
-        assert!(p[1].shown && p[1].entities == [10, 11] && p[1].elem == 5, "untouched");
-        assert!(p[2].shown && p[2].entities == [10, 11] && p[2].elem == 6 && p[2].items[0].area == 6, "renumbered, kept");
+        assert!(!p[0].shown && p[0].entities == [there()] && p[0].elem == 2, "made again: shown again");
+        assert!(p[1].shown && p[1].entities == [there()] && p[1].elem == 5, "untouched");
+        assert!(p[2].shown && p[2].entities == [there()] && p[2].elem == 6 && p[2].items[0].area == 6, "renumbered, kept");
     }
 }
