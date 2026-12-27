@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use wce_scene::render_scene::{Entity, Payload, TkArray};
+use wce_scene::render_scene::{Entity, Payload, TerrainImage, TerrainMaterial, TkArray, TkGround};
 
 use super::terrain::rotation_index;
 use super::terrain_custom::CustomDraw;
@@ -71,9 +71,8 @@ pub(crate) struct TkState {
     /// The newest array's rows: `g_blend_pixel_scale_array`'s (metres), then `g_near_and_mid_distance_params`'.
     rows: Vec<[f32; 8]>,
 
-    /// Per material id (with the blend id they were made for: a paint stroke moves it on) its blend0 / blend1 maps, its normal map and
-    /// overlay colour (a missing one: the neutral map).
-    maps: std::collections::HashMap<u64, (u64, [Texture; 4])>,
+    /// Per material id its own maps.
+    maps: std::collections::HashMap<u64, TkMaps>,
     inst_vb: Option<ID3D11Buffer>,
     inst_rows: usize,
     quad_vb: Option<ID3D11Buffer>,
@@ -83,6 +82,65 @@ pub(crate) struct TkState {
 
     /// Neutral maps: white, mid grey, a flat normal (.a = x, .g = z at 0.5).
     neutral: Option<[Texture; 3]>,
+}
+
+/// A material's own maps (one it doesn't have: empty, the neutral map is bound).
+#[derive(Default)]
+struct TkMaps {
+    /// blend0 / blend1, and the `TerrainMaterial::blend_id` they were made for: a paint stroke moves it on.
+    blend: [Texture; 2],
+    blend_id: u64,
+
+    /// The normal map, and what it was made for: 0 for the tile's file, else the `TerrainMaterial::normal_id` of the material's own
+    /// normals (heights that were edited, a tile without the file).
+    normal: Texture,
+    normal_id: u64,
+
+    /// The overlay colour, and how much of the tile's ground shows where (red): the game's fade over the tile's border.
+    overlay: Texture,
+    alpha: Texture,
+}
+
+impl TkMaps {
+    fn new(dev: &ID3D11Device, m: &TerrainMaterial, g: &TkGround) -> Self {
+        Self {
+            blend: [&g.blend0, &g.blend1].map(|img| image_texture(dev, img)),
+            blend_id: m.blend_id,
+            normal: normal_texture(dev, m, g),
+            normal_id: normal_id(m, g),
+            overlay: dds_texture(dev, g.overlay_dds.as_ref(), true),
+            alpha: image_texture(dev, &m.alpha),
+        }
+    }
+
+    /// The maps a stroke changed since, made again.
+    fn follow(&mut self, dev: &ID3D11Device, m: &TerrainMaterial, g: &TkGround) {
+        if self.blend_id != m.blend_id {
+            self.blend = [&g.blend0, &g.blend1].map(|img| image_texture(dev, img));
+            self.blend_id = m.blend_id;
+        }
+
+        if self.normal_id != normal_id(m, g) {
+            self.normal = normal_texture(dev, m, g);
+            self.normal_id = normal_id(m, g);
+        }
+    }
+}
+
+fn normal_id(m: &TerrainMaterial, g: &TkGround) -> u64 {
+    if g.normal_dds.is_some() { 0 } else { m.normal_id }
+}
+
+fn normal_texture(dev: &ID3D11Device, m: &TerrainMaterial, g: &TkGround) -> Texture {
+    if g.normal_dds.is_some() { dds_texture(dev, g.normal_dds.as_ref(), false) } else { image_texture(dev, &m.normal) }
+}
+
+fn image_texture(dev: &ID3D11Device, img: &TerrainImage) -> Texture {
+    img.rgba.as_ref().map(|px| make_rgba_texture(dev, img.w, img.h, px, false)).unwrap_or_default()
+}
+
+fn dds_texture(dev: &ID3D11Device, dds: Option<&Arc<Vec<u8>>>, srgb: bool) -> Texture {
+    dds.and_then(|b| load_dds(dev, b, srgb).ok()).unwrap_or_default()
 }
 
 impl TkState {
@@ -165,16 +223,8 @@ impl Renderer {
             let Payload::Terrain(t) = &e.payload else { continue };
             let Some(m) = &t.material else { continue };
             let Some(g) = &m.three_kingdoms else { continue };
-            if self.terrain.tk.maps.get(&m.id).is_none_or(|(blend_id, _)| *blend_id != m.blend_id) {
-                let map = |img: &wce_scene::render_scene::TerrainImage| match &img.rgba {
-                    Some(px) => make_rgba_texture(&self.dev, img.w, img.h, px, false),
-                    None => Texture::default(),
-                };
-                let dds =
-                    |b: &Option<Arc<Vec<u8>>>, srgb: bool| b.as_ref().and_then(|b| load_dds(&self.dev, b, srgb).ok()).unwrap_or_default();
-                let maps = [map(&g.blend0), map(&g.blend1), dds(&g.normal_dds, false), dds(&g.overlay_dds, true)];
-                self.terrain.tk.maps.insert(m.id, (m.blend_id, maps));
-            }
+            let dev = &self.dev;
+            self.terrain.tk.maps.entry(m.id).or_insert_with(|| TkMaps::new(dev, m, g)).follow(dev, m, g);
 
             // The box in the world: the material's rectangle through the entity's matrix (a turn about y, a translation), any height.
             let w = &e.world.m;
@@ -296,20 +346,19 @@ impl Renderer {
         bind_srv(ctx, &ps, "t_base_colour_array", tk.colour.srv.as_ref());
         bind_srv(ctx, &ps, "t_normal_roughness_occlusion_array", tk.normal.srv.as_ref());
         bind_srv(ctx, &ps, "t_depth_r32f_texture", self.terrain.viewz.srv.as_ref());
-        bind_srv(ctx, &ps, "t_alpha_map", white.srv.as_ref());
-        bind_srv(ctx, &ps, "t_overlay_color_map", grey.srv.as_ref());
         bind_srv(ctx, &ps, "t_lf_normal_map", lf_normal.as_ref().or(flat.srv.as_ref()));
-        bind_srv(ctx, &ps, "t_normal_map", flat.srv.as_ref());
         let detail_map = |p: &String, neutral: &Texture| tk.details.get(p).and_then(|t| t.srv.clone()).or_else(|| neutral.srv.clone());
         bind_srv(ctx, &ps, "t_mid_distance_detail_map_colour", detail_map(&detail.0, grey).as_ref());
         bind_srv(ctx, &ps, "t_mid_distance_normal_roughness_occlusion", detail_map(&detail.1, flat).as_ref());
         bind_srv(ctx, &ps, "t_derivatives_map", grey.srv.as_ref());
         for (k, id) in draws.iter().enumerate() {
-            let Some((_, [b0, b1, normal, overlay])) = tk.maps.get(id) else { continue };
-            bind_srv(ctx, &ps, "t_blend0_map", b0.srv.as_ref());
-            bind_srv(ctx, &ps, "t_blend1_map", b1.srv.as_ref());
-            bind_srv(ctx, &ps, "t_normal_map", normal.srv.as_ref().or(flat.srv.as_ref()));
-            bind_srv(ctx, &ps, "t_overlay_color_map", overlay.srv.as_ref().or(grey.srv.as_ref()));
+            let Some(maps) = tk.maps.get(id) else { continue };
+            bind_srv(ctx, &ps, "t_blend0_map", maps.blend[0].srv.as_ref());
+            bind_srv(ctx, &ps, "t_blend1_map", maps.blend[1].srv.as_ref());
+            bind_srv(ctx, &ps, "t_normal_map", maps.normal.srv.as_ref().or(flat.srv.as_ref()));
+            bind_srv(ctx, &ps, "t_overlay_color_map", maps.overlay.srv.as_ref().or(grey.srv.as_ref()));
+            // The game's weight of the tile where its border overlaps a neighbour's; the resolve divides by the weights' sum.
+            bind_srv(ctx, &ps, "t_alpha_map", maps.alpha.srv.as_ref().or(white.srv.as_ref()));
             ctx.draw_indexed_instanced(36, 1, 0, 0, k as u32);
         }
 
@@ -442,7 +491,7 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
-    use wce_scene::render_scene::{RenderScene, SourceRef, Terrain, TerrainMaterial};
+    use wce_scene::render_scene::{RenderScene, SourceRef, Terrain};
 
     use super::*;
 
@@ -457,7 +506,7 @@ mod tests {
 
         let mut tk = TkState::default();
         for id in [6, 7] {
-            tk.maps.insert(id, (0, Default::default()));
+            tk.maps.insert(id, TkMaps::default());
         }
         tk.keep_maps(&scene.entities().iter().collect::<Vec<_>>());
         assert_eq!(tk.maps.keys().collect::<Vec<_>>(), [&7]);
