@@ -20,7 +20,7 @@ use rpfm_lib::files::loc::Loc;
 use rpfm_lib::files::{Decodeable, DecodeableExtraData, Encodeable, EncodeableExtraData};
 use rpfm_lib::games::supported_games::{KEY_ATTILA, SupportedGames};
 use rpfm_lib::schema::Schema;
-use rpfm_startpos::extract::{ExtractedTables, extract_tables};
+use rpfm_startpos::extract::{ExtractedTables, extract_tables, script_values};
 use rpfm_startpos::generator::{
     GameLayouts, ScriptValue, StartposFiles, StartposSources, VICTORY_OBJECTIVES_PATH, generate_startpos, load_region_map, load_tables,
 };
@@ -55,6 +55,9 @@ fn table_names(schema: &Schema) -> Vec<String> {
 struct StartFiles<'a> {
     source: &'a CampaignSource,
     own: Option<(&'a CampaignTables, HashMap<String, DB>)>,
+
+    /// The values the campaign's scripts saved.
+    scripts: Option<Vec<(String, ScriptValue)>>,
     texts: HashMap<String, String>,
 }
 
@@ -62,7 +65,11 @@ impl<'a> StartFiles<'a> {
     /// # Errors
     ///
     /// A value of `own` doesn't fit its column.
-    fn new(source: &'a CampaignSource, own: Option<&'a CampaignTables>) -> Result<Self, String> {
+    fn new(
+        source: &'a CampaignSource,
+        own: Option<&'a CampaignTables>,
+        scripts: Option<Vec<(String, ScriptValue)>>,
+    ) -> Result<Self, String> {
         let own = own.map(|t| Ok::<_, String>((t, dbs(t, &source.schema)?))).transpose()?;
         let mut texts = HashMap::new();
         for path in by_priority(source, "text/", ".loc") {
@@ -75,7 +82,7 @@ impl<'a> StartFiles<'a> {
             }
         }
 
-        Ok(Self { source, own, texts })
+        Ok(Self { source, own, scripts, texts })
     }
 }
 
@@ -132,9 +139,9 @@ impl StartposFiles for StartFiles<'_> {
         self.texts.iter().filter(|(_, t)| !t.is_empty()).filter_map(|(k, _)| k.strip_prefix(prefix).map(str::to_owned)).collect()
     }
 
-    /// The scripts are not run: the startpos keeps the values of the one its layout is from.
+    /// The scripts are not run: the values are the ones they saved in the campaign's own startpos.
     fn script_values(&self, _campaign: &str) -> Option<Vec<(String, ScriptValue)>> {
-        None
+        self.scripts.clone()
     }
 }
 
@@ -173,7 +180,7 @@ impl Startpos {
     ///
     /// A record the rows are read from is missing.
     pub fn extract(&self, source: &CampaignSource, campaign: &str) -> Result<ExtractedTables, String> {
-        let files = StartFiles::new(source, None)?;
+        let files = StartFiles::new(source, None, None)?;
         let tables = load_tables(&files, &source.schema).map_err(|e| e.to_string())?;
         let map = load_region_map(&files, &tables, campaign).map_err(|e| e.to_string())?;
         extract_tables(&self.esf, &self.layout, &tables, &map).map_err(|e| e.to_string())
@@ -187,7 +194,8 @@ impl Startpos {
     pub fn generate(&self, source: &CampaignSource, tables: &CampaignTables) -> Result<Vec<u8>, String> {
         let games = SupportedGames::default();
         let game = games.game(KEY_ATTILA).ok_or("rpfm doesn't know the game")?;
-        let files = StartFiles::new(source, Some(tables))?;
+        let scripts = script_values(&self.esf).map_err(|e| e.to_string())?;
+        let files = StartFiles::new(source, Some(tables), Some(scripts))?;
         let build: StartposTables = load_tables(&files, &source.schema).map_err(|e| e.to_string())?;
         let sources = StartposSources::from_tables(game, build, &files, &tables.campaign).map_err(|e| e.to_string())?;
         let mut esf = generate_startpos(&sources, &self.layout).map_err(|e| e.to_string())?;

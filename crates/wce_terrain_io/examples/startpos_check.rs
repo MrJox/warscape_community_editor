@@ -7,11 +7,15 @@
 //! `WCE_MODS=<a.pack,b.pack>` mounts mod packs over the game's; `[out.esf]` keeps the startpos made; `WCE_STARTPOS_LAYOUTS=<dir>` keeps
 //! the game's record layouts (the temporary folder, by default).
 
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use rpfm_lib::files::Decodeable;
+use rpfm_lib::files::esf::{ESF, NodeType, RecordNode, RecordNodeFlags};
 use rpfm_lib::files::table::DecodedData;
 use rpfm_startpos::extract::compare::compare_tables;
+use rpfm_startpos::extract::script_values;
 use wce_terrain_io::attila::start::{CampaignSource, CampaignStart};
 use wce_terrain_io::attila::tables::{Startpos, from_extracted, read_folder};
 use wce_vfs::{Config, GameProfile, Vfs};
@@ -66,6 +70,7 @@ fn main() -> Result<(), String> {
     }
 
     lost_in_view(&source, &a[1], &start.startpos, &bytes)?;
+    readable(&start.startpos, &bytes)?;
 
     let again = Startpos::read(&source, &CampaignStart { startpos: bytes, ..start.clone() }, &cache)?;
     let second = again.extract(&source, &start.campaign)?;
@@ -133,4 +138,36 @@ fn lost_in_view(source: &CampaignSource, map: &str, game: &[u8], made: &[u8]) ->
     missing.iter().take(8).for_each(|l| println!("  missing {l}"));
     extra.iter().take(8).for_each(|l| println!("  extra {l}"));
     if missing.is_empty() && extra.is_empty() { Ok(()) } else { Err("the view of the startpos made differs".to_owned()) }
+}
+
+/// What the game needs to go through a startpos, which our own readers don't miss: an array has no item without children (the game stops
+/// loading at one), and the scripts find the values they saved.
+///
+/// # Errors
+///
+/// The startpos made lacks it.
+fn readable(game: &[u8], made: &[u8]) -> Result<(), String> {
+    fn empty_item(record: &RecordNode, path: &str) -> Option<String> {
+        let path = format!("{path}/{}", record.name());
+        if record.record_flags().contains(RecordNodeFlags::HAS_NESTED_BLOCKS) && record.children().iter().any(Vec::is_empty) {
+            return Some(path);
+        }
+        record.children().iter().flatten().find_map(|n| match n {
+            NodeType::Record(r) => empty_item(r, &path),
+            _ => None,
+        })
+    }
+
+    let decode = |bytes: &[u8]| ESF::decode(&mut Cursor::new(bytes), &None).map_err(|e| e.to_string());
+    let (game, made) = (decode(game)?, decode(made)?);
+    if let NodeType::Record(root) = made.root_node()
+        && let Some(path) = empty_item(root, "")
+    {
+        return Err(format!("{path}: an item without children"));
+    }
+
+    let values = |esf| script_values(esf).map_err(|e| e.to_string());
+    let (saved, kept) = (values(&game)?, values(&made)?);
+    println!("the scripts' values: {} of {}", kept.len(), saved.len());
+    if saved == kept { Ok(()) } else { Err("the scripts' values differ".to_owned()) }
 }
