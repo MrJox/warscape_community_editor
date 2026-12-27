@@ -5,7 +5,7 @@
 //! arithmetic is single precision and in this order: a last bit's difference reaches the file. The stretches are the game's to the last
 //! number; its land routes are in another order, each repeated once per neighbour of its first region, which nothing goes by.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::super::trade_routes::{Ptd, PtdRoute, PtdSegment};
 use super::ground::Ground;
@@ -13,18 +13,18 @@ use super::map_hex::MapHex;
 use super::trade_network::{Medium, Route, edges_meet, inland, routes};
 
 /// How far a curve may pass from the hexes it follows, squared, in the file's units.
-const TOLERANCE: f32 = 100.0;
+pub(super) const TOLERANCE: f32 = 100.0;
 
 /// The handles' lengths, in tenths of their directions: a stretch's before it is fitted, and a corner's.
-const HANDLE: u32 = 10;
-const CORNER_HANDLE: u32 = 5;
+pub(super) const HANDLE: u32 = 10;
+pub(super) const CORNER_HANDLE: u32 = 5;
 
 /// Each edge's middle from its hex's centre, and the direction of a handle there, by the edge masks' directions.
-const EDGES: [(i32, i32); 6] = [(0, 4), (3, 2), (3, -2), (0, -4), (-3, -2), (-3, 2)];
-const HANDLES: [(i32, i32); 6] = [(0, -40), (-30, -20), (-30, 20), (0, 40), (30, 20), (30, -20)];
+pub(super) const EDGES: [(i32, i32); 6] = [(0, 4), (3, 2), (3, -2), (0, -4), (-3, -2), (-3, 2)];
+pub(super) const HANDLES: [(i32, i32); 6] = [(0, -40), (-30, -20), (-30, 20), (0, 40), (30, 20), (30, -20)];
 
 /// X0, Z0, H1 dx, dz, H2 dx, dz, X3, Z3, as in [`PtdSegment::curves`].
-type Curve = [i32; 8];
+pub(super) type Curve = [i32; 8];
 
 /// The `trade_routes.ptd` of a map.
 ///
@@ -46,6 +46,43 @@ pub fn build(hex: &MapHex) -> Result<Ptd, String> {
     };
     let tables = [table(land, Medium::Land)?, table(sea, Medium::Sea)?];
     Ok(Ptd { version: 1, keys: hex.land_regions.clone(), segments: pool.segments, tables, crc: 0, crc_ok: true })
+}
+
+/// The `trade_routes.ptd` of a map that was changed: the stretches the change left alone keep the file's curves.
+///
+/// # Errors
+///
+/// As [`build`].
+pub fn rebuild(file: &Ptd, before: &MapHex, after: &MapHex) -> Result<Ptd, String> {
+    let ends = |s: &PtdSegment| -> Option<([i32; 2], [i32; 2])> {
+        let (a, b) = (s.curves.first()?, s.curves.last()?);
+        Some(([a[0], a[1]], [b[6], b[7]]))
+    };
+    let sorted = |(a, b): ([i32; 2], [i32; 2])| (a.min(b), a.max(b));
+
+    // The file's stretches by where they end, those that share both ends with another left out.
+    let mut shipped: HashMap<_, Option<&PtdSegment>> = HashMap::new();
+    for s in &file.segments {
+        if let Some(e) = ends(s) {
+            shipped.entry(sorted(e)).and_modify(|x| *x = None).or_insert(Some(s));
+        }
+    }
+    let (old, new) = rayon::join(|| build(before), || build(after));
+    let old = old?;
+    let old: HashSet<&PtdSegment> = old.segments.iter().collect();
+    let mut out = new?;
+    let mut turned = vec![false; out.segments.len()];
+    for (s, turned) in out.segments.iter_mut().zip(&mut turned) {
+        let Some(e) = ends(s).filter(|_| old.contains(s)) else { continue };
+        if let Some(&Some(kept)) = shipped.get(&sorted(e)) {
+            *turned = ends(kept) != Some(e);
+            *s = kept.clone();
+        }
+    }
+    for r in out.tables.iter_mut().flatten().flat_map(|r| &mut r.refs) {
+        *r ^= u32::from(turned[(*r >> 1) as usize]);
+    }
+    Ok(out)
 }
 
 /// A stretch of a path from its hex `first` to `last`: a run between two junctions, or the corner over the hex between them.
@@ -121,10 +158,10 @@ impl Pool<'_> {
 
 /// An end of a curve: its place, its handle's direction, and the handle's length along it.
 #[derive(Clone, Copy)]
-struct End {
-    at: (i32, i32),
-    direction: (i32, i32),
-    length: u32,
+pub(super) struct End {
+    pub(super) at: (i32, i32),
+    pub(super) direction: (i32, i32),
+    pub(super) length: u32,
 }
 
 impl End {
@@ -163,10 +200,10 @@ fn points(c: &Curve, axis: usize) -> [f32; 4] {
     [p0, p0 + c[2 + axis] as f32 / 100.0, p3 + c[4 + axis] as f32 / 100.0, p3]
 }
 
-struct Fitter<'a> {
-    g: &'a Ground<'a>,
-    path: &'a [usize],
-    curves: Vec<Curve>,
+pub(super) struct Fitter<'a> {
+    pub(super) g: &'a Ground<'a>,
+    pub(super) path: &'a [usize],
+    pub(super) curves: Vec<Curve>,
 }
 
 impl Fitter<'_> {
@@ -175,7 +212,7 @@ impl Fitter<'_> {
         (c * 6 + 4, (r * 2 + (c & 1)) * 4 + 4)
     }
 
-    fn edge(&self, h: usize, d: usize, length: u32) -> End {
+    pub(super) fn edge(&self, h: usize, d: usize, length: u32) -> End {
         let (c, e) = (self.centre(h), EDGES[d]);
         End { at: (c.0 + e.0, c.1 + e.1), direction: HANDLES[d], length }
     }
@@ -209,7 +246,7 @@ impl Fitter<'_> {
     }
 
     /// One curve through the middle of the range, or two that meet at the hex it would pass furthest from.
-    fn range(&mut self, first: usize, last: usize, mut start: End, mut end: End) -> Result<(), String> {
+    pub(super) fn range(&mut self, first: usize, last: usize, mut start: End, mut end: End) -> Result<(), String> {
         let trial = curve(&start, &end);
         let count = last - first + 1;
         if count <= 2 {
@@ -282,7 +319,7 @@ impl Fitter<'_> {
     }
 
     /// How far a hex's centre is from the curve where its foot on the chord falls, squared.
-    fn off(&self, h: usize, c: &Curve) -> Result<f32, String> {
+    pub(super) fn off(&self, h: usize, c: &Curve) -> Result<f32, String> {
         let p = self.centre(h);
         let (cx, cy) = chord(c);
         let dot = |x: i32, y: i32| x.wrapping_mul(cx).wrapping_add(y.wrapping_mul(cy));

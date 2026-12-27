@@ -77,6 +77,37 @@ pub fn decode_pbd(d: &[u8]) -> Result<Pbd, String> {
     Ok(Pbd { version, keys, entries, crc, crc_ok: crc == crc32(&d[..end]) })
 }
 
+impl Pbd {
+    /// The file again, its trailer worked out.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        let count_to = |out: &mut Vec<u8>, n: usize| out.extend((n as u32).to_le_bytes());
+        out.extend(self.version.0.to_le_bytes());
+        out.extend(self.version.1.to_le_bytes());
+        count_to(&mut out, self.keys.len());
+        for k in &self.keys {
+            count_to(&mut out, k.len());
+            out.extend(k.as_bytes());
+        }
+        count_to(&mut out, self.entries.len());
+        for e in &self.entries {
+            out.extend(e.region.to_le_bytes());
+            count_to(&mut out, e.segments.len());
+            for s in &e.segments {
+                out.extend(s.neighbour.to_le_bytes());
+                count_to(&mut out, s.lines.len());
+                for l in &s.lines {
+                    count_to(&mut out, l.len());
+                    l.iter().for_each(|(c, r)| out.extend([c.to_le_bytes(), r.to_le_bytes()].as_flattened()));
+                }
+            }
+        }
+        out.extend(crc32(&out).to_le_bytes());
+        out
+    }
+}
+
 /// A chain of cells being built: the region whose list holds it, internal (between provinces of one owner) or external, the region pairs
 /// it borders.
 #[derive(Clone, Debug)]

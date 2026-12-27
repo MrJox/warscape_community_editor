@@ -50,7 +50,7 @@ pub struct Pathfinding {
     pub roads: Vec<Road>,
 
     /// The version-2 restriction states after the roads.
-    pub restrictions: usize,
+    pub restrictions: Vec<Vec<(u16, u16, u8)>>,
 
     /// The bytes before the road count and after the roads, kept as they are.
     head: Vec<u8>,
@@ -119,12 +119,10 @@ impl Pathfinding {
         }
 
         let tail_at = r.p;
-        let mut restrictions = 0;
+        let mut restrictions = Vec::new();
         if version > 1 {
             for _ in 0..r.u8()? {
-                let n = r.u32()? as usize;
-                r.take(n * 5)?;
-                restrictions += 1;
+                restrictions.push((0..r.u32()?).map(|_| Ok((r.u16()?, r.u16()?, r.u8()?))).collect::<Result<Vec<_>, Short>>()?);
             }
         }
 
@@ -223,7 +221,7 @@ mod tests {
         assert_eq!(p.roads, [Road { pairs: vec![(1, 1)], edges: vec![(5, 6, 18), (5, 7, 36)] }]);
         assert_eq!(p.region(1), Some("r_a"));
         assert_eq!(p.region(0), None);
-        assert_eq!(p.restrictions, 1);
+        assert_eq!(p.restrictions.len(), 1);
         assert_eq!(p.to_bytes(), b);
         assert!(Pathfinding::read(&b[..b.len() - 1]).is_err());
     }
