@@ -279,6 +279,10 @@ impl TerrainTool {
                 {
                     e.status(&format!("Terrain: {err}"), true);
                 }
+                if let Some(told) = crate::big_tiles::text(&self.big_tiles) {
+                    // At the cursor, over the map.
+                    gui::set_tooltip(&told);
+                }
             }
             TilesBy::Place => self.explicit.draw_section(e, self.shown),
             TilesBy::Built => self.placements.draw_section(e, self.shown),

@@ -111,7 +111,7 @@ pub fn in_battle(x: f64, z: f64) -> bool {
     (-BATTLE_HALF_SIDE_M..=BATTLE_HALF_SIDE_M).contains(&x) && (-BATTLE_HALF_SIDE_M..=BATTLE_HALF_SIDE_M).contains(&z)
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct MapPlacement {
     /// The tile's location (`terrain\tiles\battle\<set>\<size>`) and the variation's.
     pub location: String,

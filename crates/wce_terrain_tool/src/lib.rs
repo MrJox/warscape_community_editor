@@ -2,6 +2,7 @@
 
 mod armies;
 mod armies_ui;
+mod big_tiles;
 mod cell_paint;
 mod explicit_tiles;
 mod export;

@@ -89,6 +89,9 @@ pub(super) struct Painting {
     pub(super) last: Option<(f64, f64)>,
 }
 
+/// What the big tiles under the brush were looked for with: the placements, the brush's cell, box, shape and colour.
+pub(super) type BigTilesKey = (usize, (i64, i64), [i64; 4], bool, wce_terrain::cells::Rgba);
+
 impl TerrainTool {
     /// The field the brush paints.
     pub(super) fn role(&self) -> LfRole {
@@ -436,9 +439,41 @@ impl TerrainTool {
         Some(bytes)
     }
 
+    /// The tiles the cell brush at the cursor would take away and leave holes of (`big_tiles`): looked for again when the brush, its cell
+    /// or the map's tiles are others.
+    pub(super) fn follow_big_tiles(&mut self, e: &Editor) {
+        let d = e.docs.find_as::<MapDocument>(self.shown).filter(|_| self.cells.on);
+        let at = self.cursor_cell();
+        let found = (|| {
+            let (d, at) = (d?, at?);
+            let role = &d.model()?.layers.get(self.cells.layer)?.0;
+            let rect = self.cells.reach(at).filter(|_| matches!(role, wce_terrain::LayerRole::TileMap))?;
+            Some((d, at, rect))
+        })();
+        let Some((d, at, rect)) = found else {
+            self.big_tiles.clear();
+            self.big_tiles_of = None;
+            return;
+        };
+
+        let key = (Arc::as_ptr(&d.placed) as usize, at, rect, self.cells.round, self.cells.colour);
+        if self.big_tiles_of == Some(key) {
+            return;
+        }
+        self.big_tiles_of = Some(key);
+        self.big_tiles = d.cell_layer(self.cells.layer).map_or_else(Vec::new, |layer| {
+            let reach = crate::big_tiles::Reach { rect, paints: &|c| self.cells.paints(at, c) };
+            crate::big_tiles::broken(&d.db, &d.placed, layer, self.cells.colour, &reach)
+        });
+    }
+
     /// The brush's ring on the ground at the cursor (an overlay on a layer of the tool's), or none.
     pub(super) fn update_ring(&mut self, e: &mut Editor) {
         let ring = (|| {
+            if !self.big_tiles.is_empty() {
+                let frame = self.view.frame()?;
+                return crate::big_tiles::outlines(&self.big_tiles, &frame, &|x, z| self.view.ground_at(x, z));
+            }
             if !self.paint.on {
                 return None;
             }
