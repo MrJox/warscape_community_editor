@@ -292,6 +292,21 @@ impl Renderer {
         self.ctx.set_input_layout(Some(&layout));
         self.ctx.set_topology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
+        // Three Kingdoms: one environment, weight 1, its index 0 of the array (the game's battle: one, weight 1).
+        if ps.textures.contains_key("t_environment_array") {
+            self.cbs.set_i("environment_PS", "g_environment_count", 1);
+            self.cbs.set_f(
+                "environment_PS",
+                "g_environment_weights",
+                &[
+                    1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                    0.0, 0.0, 0.0, 0.0, 0.0,
+                ],
+            );
+            self.cbs.set_f("environment_PS", "g_environment_indices", &[0.0; 29]);
+            self.upload();
+        }
+
         self.bind(&vs);
         self.bind(&ps);
         let ctx = &self.ctx;
@@ -307,6 +322,11 @@ impl Renderer {
         bind_srv(ctx, &ps, "s_normal", normal.as_ref());
         let (env, sky) = (self.env_srv(), self.sky_srv());
         bind_srv(ctx, &ps, "s_environment", env.as_ref());
+        // Three Kingdoms' water reads the environment as a cube array (`t_environment_array`, weighted by `environment_PS`: the game's
+        // battle has one environment, weight 1; a RenderDoc capture of the game); a plain cube there read black.
+        if ps.textures.contains_key("t_environment_array") {
+            bind_srv(ctx, &ps, "t_environment_array", self.env_array_srv().as_ref());
+        }
         bind_srv(ctx, &ps, "s_sky", sky.as_ref());
         bind_srv(ctx, &ps, "s_terrain_refraction", self.water.refr.srv.as_ref());
         bind_srv(ctx, &ps, "gbuffer_channel_4_sampler", self.gbuffer.depth_srv().as_ref());

@@ -100,7 +100,7 @@ impl Renderer {
             .has_campaign_vegetation()
             .then(|| self.shader(CAMPAIGN_VEGETATION_VS))
             .flatten()
-            .and_then(|cvs| self.layout(&cvs, "campaign_vegetation", &campaign_vegetation_layout()));
+            .and_then(|cvs| self.layout(&cvs, "campaign_vegetation", &campaign_vegetation_layout(self.game)));
         self.ctx.set_input_layout(Some(&layout));
         self.ctx.set_topology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
@@ -162,7 +162,9 @@ impl Renderer {
         let shroud_srv = self.shroud_srv();
         let shroud_on = self.shroud_enabled();
         let shaders = GBUFFER_PASSES.map(|(kind, alpha, fire, vs, ps, _)| {
-            if kind == MeshKind::CampaignVegetation && !game.has_campaign_vegetation() {
+            if (kind == MeshKind::CampaignVegetation && !game.has_campaign_vegetation())
+                || (kind == MeshKind::TerrainBlend && !game.has_terrain_blend())
+            {
                 return None;
             }
 
@@ -566,6 +568,28 @@ impl Renderer {
             let srv = self.sky_texture(CLOUD_SHADE_TEXTURE, false);
             bind_srv(&self.ctx, &ps, "cloud_shade_sampler", srv.as_ref());
             bind_sampler(&self.ctx, &ps, "cloud_shade_sampler", self.states.s_wrap_linear.as_ref());
+        }
+
+        // Three Kingdoms' directional light (docs/re/three_kingdoms_renderer.md, "Lighting") reads a screen-space shadow mask
+        // (`t_shadow`), its own SSAO, the cloud shadow and the fog of war as textures, and environment probes. Not ported yet: lit
+        // everywhere, no occlusion, no fog of war (white), no probes (the ambient cube lights the ambient). The cloud shadow is the
+        // environment's texture (its constants: environment_apply), white without one.
+        if self.game == super::game::RenderGame::ThreeKingdoms {
+            let white = self.res.white_srv.clone();
+            for name in ["t_shadow", "t_ssao", "t_fog_of_war_mask"] {
+                bind_srv(&self.ctx, &ps, name, white.as_ref());
+            }
+            // The texture scrolls (time x speed along the wind) and tiles: it needs a wrapping sampler, where the clamping default
+            // read one edge texel everywhere.
+            let clouds = self.tk_cloud_shadow.clone().and_then(|p| self.sky_texture(&p, false));
+            bind_srv(&self.ctx, &ps, "t_cloud_shadow", clouds.as_ref().or(white.as_ref()));
+            bind_sampler(&self.ctx, &ps, "s_cloud_shadow", self.states.s_wrap_linear.as_ref());
+
+            self.cbs.set_i("environment_PS", "g_environment_count", 0);
+            self.cbs.set_i("lighting_VS_PS", "g_use_spherical_harmonics", 0);
+            self.cbs.set_i("lighting_VS_PS", "g_use_spherical_harmonics_array", 0);
+            self.cbs.set_f("lighting_VS_PS", "g_time_of_day_unary", &[0.5]);
+            self.cbs.set_f("shared_fog_of_war_PS", "g_fog_of_war_blend", &[0.0, 0.0]);
         }
 
         self.upload();
@@ -1000,7 +1024,7 @@ impl Renderer {
                 .has_campaign_vegetation()
                 .then(|| self.shader(CAMPAIGN_VEGETATION_VS))
                 .flatten()
-                .and_then(|cvs| self.layout(&cvs, "campaign_vegetation", &campaign_vegetation_layout()));
+                .and_then(|cvs| self.layout(&cvs, "campaign_vegetation", &campaign_vegetation_layout(self.game)));
             let (terrain_draws, draws) = (std::mem::take(&mut self.draw_lists.terrain_draws), std::mem::take(&mut self.draw_lists.draws));
             let (mut vis_terrain, mut vis) = (std::mem::take(&mut self.draw_lists.vis_terrain), std::mem::take(&mut self.draw_lists.vis));
             let terrain_material = self.terrain.active && !self.env.active;
@@ -1274,6 +1298,10 @@ impl Renderer {
     }
 
     pub(crate) fn pass_fog(&mut self) {
+        if self.game == super::game::RenderGame::ThreeKingdoms {
+            return self.pass_fog_3k();
+        }
+
         let Some(ps) = self.scene_shader(FOG_PS) else { return };
         if !self.settings.fog {
             return;
@@ -1295,6 +1323,45 @@ impl Renderer {
 
         self.upload();
         self.fullscreen(&ps);
+        self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
+        null_ps_srvs(&self.ctx, 8);
+    }
+}
+
+impl Renderer {
+    /// Three Kingdoms' battle fog, as the game draws it (a RenderDoc capture): `battlefog ps40_main_extinction`
+    /// multiplies the light buffer (Zero / SrcColor), then `ps40_main_inscattering` adds the fog's light (One / One), over the
+    /// geometry. Both read the scene depth (`gbuffer_channel_4_texture`: the depth-stencil itself, as the game binds it; 3K's models
+    /// leave WCE's z / w channel at the far plane) and the `fog` / `fog_legacy` constants (`apply_environment`). The noise textures
+    /// are not bound (ASSUMPTION: read as 0; the game's `t_volume_noise` / `t_2d_noise` are not traced). The shadowed in-scattering
+    /// variant is the game's; this one has no shadows (the fog's light is not shadowed).
+    fn pass_fog_3k(&mut self) {
+        if !self.settings.fog || self.tk_fog.is_none() || self.gbuffer.ms.is_some() {
+            return;
+        }
+
+        let (Some(ext), Some(ins)) = (
+            self.shader("dx11_battlefog.hlsl_sm_5_0__ps_ps40_main_extinction"),
+            self.shader("dx11_battlefog.hlsl_sm_5_0__ps_ps40_main_inscattering"),
+        ) else {
+            return;
+        };
+
+        let depth = self.gbuffer.depth.depth_srv.clone();
+        let dsv = self.gbuffer.depth.dsv_read_depth.clone();
+        for (ps, blend) in [(&ext, self.states.bs_multiply.clone()), (&ins, self.states.bs_add_one.clone())] {
+            self.ctx.set_render_targets(&[], None);
+            self.bind(ps);
+            bind_srv(&self.ctx, ps, "gbuffer_channel_4_texture", depth.as_ref());
+            ps_samplers(&self.ctx, ps, &self.states.s_wrap_linear);
+            // Over geometry only (stencil 1): the sky keeps the sky.
+            self.ctx.set_render_targets(&[self.gbuffer.scene_hdr_rtv()], dsv.as_ref());
+            self.ctx.set_depth_stencil_state(self.states.ds_geometry.as_ref(), 1);
+            self.ctx.set_blend_state(blend.as_ref());
+            self.upload();
+            self.fullscreen(ps);
+        }
+
         self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
         null_ps_srvs(&self.ctx, 8);
     }

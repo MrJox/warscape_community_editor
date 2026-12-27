@@ -55,6 +55,68 @@ fn environment_reading_and_mapping() {
 
     let options = parse_graphics_options("gfx_gamma_setting 1.8;\r\ngfx_vignette false;\ngfx_shadow_quality 9;\nbroken\n");
     assert_eq!((options.gamma, options.vignette, options.shadow_quality, options.ssao), (1.8, false, 5, true));
+    assert!(e.three_kingdoms.is_none());
+}
+
+/// A Three Kingdoms `environment_file` (its layout, made-up values): lowercase blocks, colours as child elements.
+const ENVIRONMENT_3K: &str = r"<environment_file serialise_version='12' environment_prefab='prefabs\3k_sky_test.bmd' time_of_day='12.0'>
+	<lighting serialise_version='7' sun_colour_scale='40000.0' sun_direction_azimuth='45.0' sun_direction_elevation='30.0' sky_colour_scale='100000.0'>
+		<sun_colour r='1.0' g='0.5' b='0.25'/>
+		<ambient_cube_top r='0.1' g='0.2' b='0.3'/>
+	</lighting>
+	<post_processing serialise_version='4' lut_texture_file='blue1' lut_texture_file_2='blue2' saturation_r='0.9' saturation_g='0.8' saturation_b='0.7' hue='5.0'>
+		<overlay r='1.0' g='0.9' b='0.8'/>
+	</post_processing>
+	<bloom serialise_version='1' bloom_threshold='2.5' bloom_strength='0.1'/>
+	<tone_mapping serialise_version='4' brightness='1.3' burn='0.05' auto_exposure='true' target_exposure='-3.5' adaptation_speed_up='0.1'
+		adaptation_speed_down='0.2' max_relative_correction='0.15' sensitivity='0.4'/>
+	<sunsky serialise_version='2' sky_colour_scale='1.5' horizon_decay='0.54' render_skydome='true'>
+		<sky_colour r='0.15' g='0.3' b='0.75'/>
+	</sunsky>
+	<legacy_fog serialise_version='2' fog_distance_start='30.0' fog_distance_strength='0.002' fog_distance_scale='0.7' fog_height_top='90.0' fog_height_strength='0.4' fog_clear_distance='12.0' fog_colour_blend='0.25'>
+		<volume_fog_colour r='0.4' g='0.5' b='0.6' a='1.0'/>
+	</legacy_fog>
+	<weather serialise_version='5' wind_dir_degrees='262.5' definition_name='dry gusty'/>
+</environment_file>";
+
+#[test]
+fn three_kingdoms_environment_reading() {
+    let e = read_environment(&XmlDoc::parse(ENVIRONMENT_3K.as_bytes().to_vec()).unwrap());
+    assert_eq!((e.sun_azimuth, e.sun_elevation, e.sun_colour_scale), (45.0, 30.0, 40000.0));
+    assert_eq!((e.sun_colour, e.ambient_top), (Float3::new(1.0, 0.5, 0.25), Float3::new(0.1, 0.2, 0.3)));
+    assert_eq!((e.saturation, e.overlay, e.hue), (Float3::new(0.9, 0.8, 0.7), Float3::new(1.0, 0.9, 0.8), 5.0));
+    assert!(e.has_sky);
+    assert_eq!((e.sky_colour, e.sky_colour_scale, e.horizon_decay), (Float3::new(0.15, 0.3, 0.75), 1.5, 0.54));
+    assert_eq!((e.wind_dir_degrees, e.weather_definition.as_str()), (262.5, "dry gusty"));
+    let tk = e.three_kingdoms.expect("a Three Kingdoms file");
+    assert_eq!((tk.lut.as_str(), tk.lut_2.as_str(), tk.prefab.as_str()), ("blue1", "blue2", r"prefabs\3k_sky_test.bmd"));
+    assert_eq!((tk.brightness, tk.burn), (1.3, 0.05));
+    assert_eq!((tk.auto_exposure, tk.target_exposure, tk.max_relative_correction, tk.sensitivity), (true, -3.5, 0.15, 0.4));
+    assert_eq!((tk.adaptation_speed_up, tk.adaptation_speed_down), (0.1, 0.2));
+    assert_eq!((tk.bloom_threshold, tk.bloom_strength, tk.render_skydome, tk.sky_light_scale), (2.5, 0.1, true, 100_000.0));
+    assert_eq!((e.fog_distance_start, e.fog_distance_strength, e.fog_distance_scale), (30.0, 0.002, 0.7));
+    assert_eq!((e.fog_height_top, e.fog_height_strength, e.fog_clear_distance, e.fog_colour_blend), (90.0, 0.4, 12.0, 0.25));
+    assert_eq!(e.volume_fog_colour, [0.4, 0.5, 0.6, 1.0]);
+}
+
+#[test]
+fn a_three_kingdoms_environment_without_a_look_up_table_has_the_releases_default() {
+    let e = read_environment(&XmlDoc::parse(b"<environment_file><tone_mapping brightness='1.0'/></environment_file>".to_vec()).unwrap());
+    let tk = e.three_kingdoms.expect("a Three Kingdoms file");
+    assert_eq!((tk.lut.as_str(), tk.lut_2.as_str(), tk.fog, tk.auto_exposure), ("default", "default", None, false));
+}
+
+#[test]
+fn a_campaign_group_is_read_at_the_campaigns_hour() {
+    let environment =
+        |hour: &str, scale: &str| format!("<environment time_of_day='{hour}'><lighting sun_colour_scale='{scale}'/></environment>");
+    let group = format!(
+        "<environment_group_file time_of_day='4.0'>{}{}{}</environment_group_file>",
+        environment("4.0", "100.0"),
+        environment("17.0", "40000.0"),
+        environment("23.0", "200.0")
+    );
+    assert_eq!(read_environment(&XmlDoc::parse(group.into_bytes()).unwrap()).sun_colour_scale, 40000.0);
 }
 
 #[test]

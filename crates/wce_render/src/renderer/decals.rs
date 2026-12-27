@@ -210,7 +210,12 @@ impl Renderer {
         let base = model.strip_suffix(".rigid_model_v2").unwrap_or(model);
         let normal = [format!("{base}_parallax.dds"), format!("{base}_normal.dds")].into_iter().find(|p| self.files.exists(p));
         let parallax = normal.as_deref().is_some_and(|n| n.ends_with("_parallax.dds"));
-        let t = DecalTextures { diffuse: format!("{base}_diffuse.dds"), normal, parallax };
+        // Three Kingdoms' decals: `<model>_base_colour.dds` (physically based, beside `_material_map` and `_height`).
+        let diffuse = [format!("{base}_diffuse.dds"), format!("{base}_base_colour.dds")]
+            .into_iter()
+            .find(|p| self.files.exists(p))
+            .unwrap_or_else(|| format!("{base}_diffuse.dds"));
+        let t = DecalTextures { diffuse, normal, parallax };
         self.decals.textures.insert(model.to_owned(), t.clone());
         t
     }

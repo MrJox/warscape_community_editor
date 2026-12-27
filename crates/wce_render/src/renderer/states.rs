@@ -51,6 +51,8 @@ pub(crate) struct States {
     pub bs_alpha: Option<ID3D11BlendState>,
     pub bs_additive_alpha: Option<ID3D11BlendState>,
     pub bs_add_one: Option<ID3D11BlendState>,
+    /// dst x src colour (Three Kingdoms' fog extinction, a RenderDoc capture of the game: Zero / SrcColor).
+    pub bs_multiply: Option<ID3D11BlendState>,
     pub bs_sun: Option<ID3D11BlendState>,
     pub bs_premultiplied: Option<ID3D11BlendState>,
 }
@@ -198,6 +200,17 @@ impl States {
         // The OIT resolve (fn 0x116e2690, its blend object at +0x338): ONE / INV_SRC_ALPHA, add, on colour and alpha (premultiplied colour).
         st.bs_premultiplied =
             blend_state(dev, D3D11_RENDER_TARGET_BLEND_DESC { SrcBlend: D3D11_BLEND_ONE, SrcBlendAlpha: D3D11_BLEND_ONE, ..alpha });
+
+        st.bs_multiply = blend_state(
+            dev,
+            D3D11_RENDER_TARGET_BLEND_DESC {
+                SrcBlend: D3D11_BLEND_ZERO,
+                DestBlend: D3D11_BLEND_SRC_COLOR,
+                SrcBlendAlpha: D3D11_BLEND_ZERO,
+                DestBlendAlpha: D3D11_BLEND_ONE,
+                ..alpha
+            },
+        );
 
         // The lens flare sprites (fn 0x116de600, blend object +0x6da): ONE / ONE add on colour and alpha.
         st.bs_add_one = blend_state(

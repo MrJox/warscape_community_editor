@@ -25,6 +25,9 @@ pub(crate) struct Cube {
     pub tex: Option<ID3D11Texture2D>,
     pub face_rtv: [Option<ID3D11RenderTargetView>; 6],
     pub srv: Option<ID3D11ShaderResourceView>,
+
+    /// The same cube as a cube array of one (Three Kingdoms' shaders read `t_environment_array`, a `TextureCubeArray`).
+    pub array_srv: Option<ID3D11ShaderResourceView>,
 }
 
 impl Cube {
@@ -54,7 +57,15 @@ impl Cube {
             dev.create_render_target_view(&tex, Some(&rd)).ok()
         });
 
-        Self { size, srv: dev.create_shader_resource_view(&tex, None).ok(), face_rtv, tex: Some(tex) }
+        let mut ad = D3D11_SHADER_RESOURCE_VIEW_DESC {
+            Format: cd.Format,
+            ViewDimension: D3D11_SRV_DIMENSION_TEXTURECUBEARRAY,
+            ..Default::default()
+        };
+        ad.Anonymous.TextureCubeArray.MipLevels = u32::MAX;
+        ad.Anonymous.TextureCubeArray.NumCubes = 1;
+        let array_srv = dev.create_shader_resource_view(&tex, Some(&ad)).ok();
+        Self { size, srv: dev.create_shader_resource_view(&tex, None).ok(), array_srv, face_rtv, tex: Some(tex) }
     }
 }
 
@@ -342,7 +353,10 @@ impl Renderer {
     /// per-face average (lowest mip) of the environment cube rendered from 50 m above the origin, the bottom face replaced by 0.35 * luma(top) *
     /// (0.71, 0.69, 0.66) (fn 0x118f0980, 0.35 = engine variable), times ambient_scale; lr = (+x, -x), tb = (+y, bottom), fb = (+z, -z).
     pub(crate) fn apply_engine_ambient(&mut self, env: &EnvironmentParams) {
-        if env.use_custom_ambient || !self.env.ambient_valid {
+        // Three Kingdoms lights with the file's own cube whatever use_custom_ambient_cube_colours says: the files store the generated
+        // cube (a RenderDoc capture under evening_04, use_custom 'false': lighting_VS_PS's six faces are exactly pow(file colour, 2.2)
+        // x ambient_cube_hdr_scaler, as environment_apply writes them).
+        if env.use_custom_ambient || !self.env.ambient_valid || env.three_kingdoms.is_some() {
             return;
         }
 
@@ -444,10 +458,10 @@ impl Renderer {
 
         // Attila's engine has two sun textures and takes one only when the name matches it exactly (`attila_sun_texture`): a name that
         // matches neither (the 27 old files' `sundisk1`) gives the sun no texture. ASSUMPTION: then no disc is drawn (what the game draws is
-        // not traced). Rome 2's lookup is not traced: the file the name gives is read.
+        // not traced). Rome 2's and Three Kingdoms' lookups are not traced: the file the name gives is read.
         let tex = match self.game {
             game::RenderGame::Attila => attila_sun_texture(&env.sun_texture).map(str::to_owned),
-            game::RenderGame::Rome2 => Some(format!("rigidmodels/skybox/{}", env.sun_texture)),
+            game::RenderGame::Rome2 | game::RenderGame::ThreeKingdoms => Some(format!("rigidmodels/skybox/{}", env.sun_texture)),
         };
         let key = tex.clone().unwrap_or_else(|| format!("(none) {}", env.sun_texture));
         if key != self.sun.texture_path {
@@ -634,6 +648,12 @@ impl Renderer {
         }
     }
 
+    /// [`Self::env_srv`] as a cube array of one (Three Kingdoms' `t_environment_array`): the environment cube, else the sky cube (a campaign
+    /// map's file cube has no array view).
+    pub(crate) fn env_array_srv(&self) -> Option<ID3D11ShaderResourceView> {
+        if self.env.valid { self.env.cube.array_srv.clone() } else { self.sky.cube.array_srv.clone() }
+    }
+
     /// What the shaders' `s_environment` samples: the environment cube (the sky cube until it is made); on a campaign map its
     /// `display/skybox/cubemap.dds` (fns 0x10afd250, 0x1178b6d0: slot 0 of the scene's sky holder; RenderDoc: a 512 RGBA16F cube in the
     /// lighting, the water, SSR and the effects).
@@ -808,3 +828,79 @@ impl Renderer {
         self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
     }
 }
+
+/// WCE's own stand-in for 3K's `rigid_skydome_01` `ps_skybox`: the environment prefab's panorama on the sky box, by the view direction
+/// as the dome's UVs lay it (`skyboxes/skydome_base.rigid_model_v2`: u = 0.5 + azimuth / 2 pi, v = 1 - |elevation| / (pi / 2), the
+/// lower half the upper's mirror), times a scale. Not the game's shader: no clouds, fog gradient or sky cube blend yet.
+const TK_SKY_HLSL: &str = r#"
+cbuffer wce_tk_sky : register(b0) { float4 view0; float4 view1; float4 view2; float4 proj0; float4 proj1; float4 proj2; float4 proj3; float4 params; };
+struct VsOut { float4 pos : SV_Position; float3 dir : TEXCOORD0; };
+VsOut vs_main(float3 p : POSITION) {
+    VsOut o;
+    float3 v = float3(dot(view0.xyz, p), dot(view1.xyz, p), dot(view2.xyz, p));
+    float4 c = float4(dot(proj0, float4(v, 1)), dot(proj1, float4(v, 1)), dot(proj2, float4(v, 1)), dot(proj3, float4(v, 1)));
+    o.pos = c.xyww;
+    o.dir = p;
+    return o;
+}
+Texture2D panorama : register(t0);
+SamplerState wrap : register(s0);
+static const float PI = 3.14159265;
+float4 ps_main(VsOut i) : SV_Target {
+    float3 d = normalize(i.dir);
+    float u = 0.5 + atan2(d.z, d.x) / (2 * PI);
+    float v = 1 - abs(asin(clamp(d.y, -1, 1))) / (PI / 2);
+    return float4(panorama.SampleLevel(wrap, float2(u, v), 0).rgb * params.x, 1);
+}
+"#;
+
+impl Renderer {
+    /// Three Kingdoms' sky: an environment with a prefab and no sky dome (its release files) gets the prefab's panorama
+    /// (`TK_SKY_HLSL`). False when this is not such an environment or something is missing (the dome pass draws then).
+    pub(crate) fn pass_tk_sky(&mut self, env: &EnvironmentParams, view_m: &Float4x4, proj: &Float4x4) -> bool {
+        let Some(tk) = env.three_kingdoms.as_ref().filter(|tk| !tk.render_skydome && !tk.prefab.is_empty()) else { return false };
+        if self.tk_sky.as_ref().map(|(p, _)| p) != Some(&tk.prefab) {
+            let files = self.files.clone();
+            let read = move |p: &str| files.read(p).ok();
+            let texture = crate::sky_prefab::panorama(&read, &tk.prefab);
+            if texture.is_none() {
+                self.error(format!("sky {}: no panorama found", tk.prefab));
+            }
+            self.tk_sky = Some((tk.prefab.clone(), texture));
+        }
+        let Some(path) = self.tk_sky.as_ref().and_then(|(_, t)| t.clone()) else { return false };
+        let Some(srv) = self.sky_texture(&path, true) else { return false };
+        let vs = self.own_shader("wce_tk_sky_vs", TK_SKY_HLSL, "vs_main", "vs_5_0");
+        let ps = self.own_shader("wce_tk_sky_ps", TK_SKY_HLSL, "ps_main", "ps_5_0");
+        let (Some(vs), Some(ps)) = (vs, ps) else { return false };
+        let Some(layout) = self.layout(&vs, "pos3", &sky_layout()) else { return false };
+        let row = |m: &Float4x4, r: usize| [m.m[r][0], m.m[r][1], m.m[r][2], m.m[r][3]];
+        for (name, r) in [("view0", 0), ("view1", 1), ("view2", 2)] {
+            let mut v = row(view_m, r);
+            v[3] = 0.0;
+            self.cbs.set_f("wce_tk_sky", name, &v);
+        }
+        for (name, r) in [("proj0", 0), ("proj1", 1), ("proj2", 2), ("proj3", 3)] {
+            self.cbs.set_f("wce_tk_sky", name, &row(proj, r));
+        }
+        self.cbs.set_f("wce_tk_sky", "params", &[TK_SKY_SCALE, 0.0, 0.0, 0.0]);
+        self.upload();
+        self.ctx.set_render_targets(&[self.gbuffer.scene_hdr_rtv()], self.gbuffer.scene_dsv().as_ref());
+        self.ctx.set_depth_stencil_state(self.states.ds_sky.as_ref(), 0);
+        self.ctx.set_rasterizer_state(self.states.rs_none.as_ref());
+        self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
+        self.ctx.set_input_layout(Some(&layout));
+        self.ctx.set_vertex_buffers(0, std::slice::from_ref(&self.res.cube_vb), &[12], &[0]);
+        self.ctx.set_index_buffer(self.res.cube_ib.as_ref(), DXGI_FORMAT_R16_UINT, 0);
+        self.ctx.set_topology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        self.bind(&vs);
+        self.bind(&ps);
+        bind_srv(&self.ctx, &ps, "panorama", Some(&srv));
+        bind_sampler(&self.ctx, &ps, "wrap", self.states.s_wrap_linear.as_ref());
+        self.ctx.draw_indexed(36, 0, 0);
+        true
+    }
+}
+
+/// The panorama's scale into the HDR scene (`pass_tk_sky`; ASSUMPTION, fitted by eye to the game's capture's sky).
+const TK_SKY_SCALE: f32 = 1.0;

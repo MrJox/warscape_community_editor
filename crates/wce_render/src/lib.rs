@@ -21,6 +21,7 @@ pub mod shader_lib;
 pub mod ship_flags;
 pub mod ship_model;
 pub mod skinned_geometry;
+pub mod sky_prefab;
 pub mod texture;
 pub mod unit_animation;
 pub mod unit_animation_check;

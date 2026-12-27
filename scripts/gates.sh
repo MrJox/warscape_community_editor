@@ -158,6 +158,7 @@ run tile_binary_roundtrip ex wce_tile_io tile_binary_roundtrip_check "$GAME/data
 # binary -> TEd project (Phase 2 step 3): the settlement tile decompiled, written, read back; exits 1 on a tile that does not decompile or read back
 run tile_decompile    ex wce_tile_io tile_decompile_check "$GAME" --filter western_city_b/small
 run weather_check     ex wce_weather weather_check "$BKIT/raw_data/warscape_asset_variation_db/environment_map.xml"
+run environment_check ex wce_weather environment_check   # every environment file of the packs read into the renderer's parameters
 # the terrain colour (Phase 3): DXT decoding, the climates of the kit, the blend map baked with the game's textures
 run terrain_check     ex wce_tile_editor terrain_check "$GAME"
 run tech_check ex wce_tile_editor tech_check "$GAME"   # every building logic file reads into the technology overlays' shapes (the building technology chip)

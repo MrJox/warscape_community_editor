@@ -14,6 +14,7 @@ use rpfm_lib::files::rigidmodel::materials::{MaterialType, TextureType};
 use rpfm_lib::files::rigidmodel::vertices::VertexFormat;
 use rpfm_lib::files::rigidmodel::{MeshBlock, RigidModel};
 use wce_d3d11::*;
+use wce_formats::wsmodel::{WsMaterial, WsModel, XmlMaterial};
 use wce_foundation::jobs::{Handle, JobPool, io_pool};
 use wce_foundation::log::{self, LogLevel};
 use wce_foundation::math::{Float3, Float4x4, normalize};
@@ -23,6 +24,7 @@ use wce_scene::render_scene::{
     EntityId, MODEL_BONE_SUFFIX, MODEL_ROPES_SUFFIX, MODEL_SKINNED_SUFFIX, MODEL_SNOW_SUFFIX, Payload, RenderScene, Terrain, TerrainSkin,
 };
 
+use crate::renderer::game::RenderGame;
 use crate::texture::{Texture, load_dds, load_dds_tail, make_rgba_texture, make_solid_texture, plan_dds_stream};
 
 /// The bytes of an in-pack file, from any thread.
@@ -270,6 +272,8 @@ pub struct GpuLod {
 
 #[derive(Clone, Debug, Default)]
 pub struct GpuModel {
+    /// The path it was asked for by, without the suffixes of its variants. A `.wsmodel` keeps its own: several share one rigid model,
+    /// each with its materials.
     pub path: String,
 
     /// LOD 0.
@@ -721,6 +725,7 @@ struct Entry {
 }
 
 struct ModelInner {
+    game: RenderGame,
     dev: SharedDevice,
     read: SharedReader,
     textures: Arc<TextureCache>,
@@ -754,6 +759,9 @@ const BONE_SPLITS_KEPT: usize = 4;
 /// A building collapse's mesh split by bone, decoded once for all its bones' models (`<file>#bone=K`): The Dawnless Days' Deeping Wall
 /// has 619 bones in a 5.5 MB mesh, and decoding the whole file for each bone took far longer than the collapse waits for its fragments.
 struct BoneSplit {
+    /// The rigid model's path when the file was a `.wsmodel` (`read_model`).
+    geometry: Option<String>,
+
     /// The model with no blocks.
     empty: RigidModel,
 
@@ -857,12 +865,25 @@ fn material_texture_path(
     material: &rpfm_lib::files::rigidmodel::materials::Material,
     kind: TextureType,
 ) -> Option<String> {
+    let (kind, _) = pbr_kind(material, kind, true);
     let path = material_path(textures, material, kind, true)?;
     if textures.get_quiet(&path, true).is_some() {
         return Some(path);
     }
 
     texture_candidates(model, &path).into_iter().find(|c| textures.get_quiet(c, true).is_some())
+}
+
+/// The texture a slot takes from a physically based material (Three Kingdoms' RMV2 7 / 8: `BaseColor`, `MaterialMap`, docs/re/
+/// three_kingdoms_renderer.md, "Models") that lacks the older type: the diffuse slot its base colour (sRGB), the specular slot its
+/// material map (linear: metalness, roughness...). The older type where the material has it.
+fn pbr_kind(material: &rpfm_lib::files::rigidmodel::materials::Material, kind: TextureType, srgb: bool) -> (TextureType, bool) {
+    let has = |k: TextureType| material.textures().iter().any(|t| *t.tex_type() == k);
+    match kind {
+        TextureType::Diffuse if !has(TextureType::Diffuse) && has(TextureType::BaseColor) => (TextureType::BaseColor, true),
+        TextureType::Specular if !has(TextureType::Specular) && has(TextureType::MaterialMap) => (TextureType::MaterialMap, false),
+        _ => (kind, srgb),
+    }
 }
 
 /// A material's tint colours: its vector params 1, 2 and 3 (the trees' leaf and branch materials have them), white for a missing one.
@@ -887,6 +908,7 @@ fn material_texture(
     srgb: bool,
     fallback: SharedTexture,
 ) -> SharedTexture {
+    let (kind, srgb) = pbr_kind(material, kind, srgb);
     let Some(path) = material_path(textures, material, kind, srgb) else { return fallback };
     textures
         .get_quiet(&path, srgb)
@@ -1045,6 +1067,23 @@ pub(crate) fn rope_geometry(nodes: &[[f32; 3]], vs: &[f32], radius: f32) -> Opti
     Some((vertices, indices, lo, hi))
 }
 
+/// The state a mesh's name gives: 2 of `piece01_destruct02_lod01`.
+fn mesh_state(name: &str) -> Option<u32> {
+    let (_, state) = name.split_once("destruct")?;
+    let end = state.find(|c: char| !c.is_ascii_digit()).unwrap_or(state.len());
+    state[..end].parse().ok()
+}
+
+/// Leaves a model the meshes of its intact state, the lowest: 120 models of Three Kingdoms (118 props) hold the destroyed state's beside
+/// them.
+fn keep_intact_state(model: &mut RigidModel) {
+    let state = |b: &MeshBlock| mesh_state(b.material().name());
+    let Some(intact) = model.lods().iter().flat_map(|l| l.mesh_blocks()).filter_map(state).min() else { return };
+    for lod in model.lods_mut() {
+        lod.mesh_blocks_mut().retain(|b| state(b).is_none_or(|s| s == intact));
+    }
+}
+
 /// LOD 0's solid meshes from above (the material types drawn as static meshes), with their pivots.
 fn model_top(model: &RigidModel) -> Option<ModelTop> {
     wce_prof!("model.top");
@@ -1083,6 +1122,57 @@ fn model_top(model: &RigidModel) -> Option<ModelTop> {
 }
 
 impl ModelInner {
+    /// Reads a rigid model. A `.wsmodel` (Three Kingdoms) gives the rigid model its `<geometry>` names, with its `<materials>` over the
+    /// model's own (`wsmodel_materials`), and that model's path.
+    fn read_model(&self, file: &str) -> Result<(Option<String>, RigidModel), String> {
+        let read = |path: &str| {
+            wce_prof!("model.read");
+            self.read_file(path)
+        };
+        let bytes = read(file)?;
+        let (geometry, materials, bytes) = if WsModel::is(&bytes) {
+            let ws = WsModel::parse(bytes).map_err(|error| format!("{file}: {error}"))?;
+            let (geometry, bytes) = wsmodel_mesh(file, ws.geometry, read)?;
+            (Some(geometry), ws.materials, bytes)
+        } else {
+            (None, self.materials_beside(file), bytes)
+        };
+
+        let mut model = {
+            wce_prof!("model.parse");
+            wce_formats::rigid_model::decode(&bytes).map_err(|error| format!("rmv2: {error}"))?
+        };
+
+        for (part, lod, textures) in &wsmodel_materials(&materials, self.read.as_ref()) {
+            let block = model.lods_mut().get_mut(*lod).and_then(|l| l.mesh_blocks_mut().get_mut(*part));
+            if let Some(block) = block {
+                for (kind, path) in textures {
+                    put_texture(block.material_mut().textures_mut(), *kind, path);
+                }
+            }
+        }
+
+        if self.game == RenderGame::ThreeKingdoms {
+            keep_intact_state(&mut model);
+        }
+
+        Ok((geometry, model))
+    }
+
+    /// The materials of a Three Kingdoms building piece placed by its rigid model: of the `.wsmodel` beside it, as the game takes them
+    /// (`3k_global_prop_crane_01`'s own textures name files that are not in the packs). Most of the game's have one (1,298 of 1,693);
+    /// the others keep the rigid model's own.
+    fn materials_beside(&self, file: &str) -> Vec<WsMaterial> {
+        let stem = file.strip_suffix(".rigid_model_v2").filter(|_| file.starts_with("rigidmodels/buildings/"));
+        let Some(stem) = stem.filter(|_| self.game == RenderGame::ThreeKingdoms) else { return vec![] };
+        let beside = format!("{stem}.wsmodel");
+        let Ok(bytes) = (self.read)(&beside) else { return vec![] };
+        WsModel::parse(bytes).map(|ws| ws.materials).unwrap_or_else(|error| {
+            log::warn(format!("{beside}: {error}; the model's own materials are used"));
+            vec![]
+        })
+    }
+
     /// A collapse mesh split by bone, decoded once: the last `BONE_SPLITS_KEPT` are kept, and loads of the same file wait for one decode.
     fn bone_split(&self, file: &str) -> Result<Arc<BoneSplit>, String> {
         let cell = {
@@ -1100,14 +1190,7 @@ impl ModelInner {
         };
 
         cell.get_or_init(|| {
-            let bytes = {
-                wce_prof!("model.read");
-                self.read_file(file)?
-            };
-            let mut empty = {
-                wce_prof!("model.parse");
-                wce_formats::rigid_model::decode(&bytes).map_err(|error| format!("rmv2: {error}"))?
-            };
+            let (geometry, mut empty) = self.read_model(file)?;
             let lods = empty.lods().len();
             let mut blocks = HashMap::<i32, Vec<Vec<MeshBlock>>>::new();
             for (l, lod) in empty.lods_mut().iter_mut().enumerate() {
@@ -1117,7 +1200,7 @@ impl ModelInner {
                 }
             }
 
-            Ok(Arc::new(BoneSplit { empty, blocks }))
+            Ok(Arc::new(BoneSplit { geometry, empty, blocks }))
         })
         .clone()
     }
@@ -1151,7 +1234,7 @@ impl ModelInner {
         };
 
         // One bone's blocks are drawn as stored, in the bone's frame (its collapse's mesh decoded once for all its bones).
-        let mut model = if let Some(bone) = bone {
+        let (geometry_path, mut model) = if let Some(bone) = bone {
             let split = self.bone_split(file)?;
             let mut model = split.empty.clone();
             if let Some(per) = split.blocks.get(&bone) {
@@ -1159,15 +1242,13 @@ impl ModelInner {
                     lod.mesh_blocks_mut().extend(blocks.iter().cloned());
                 }
             }
-            model
+            (split.geometry.clone(), model)
         } else {
-            let bytes = {
-                wce_prof!("model.read");
-                self.read_file(file)?
-            };
-            wce_prof!("model.parse");
-            wce_formats::rigid_model::decode(&bytes).map_err(|error| format!("rmv2: {error}"))?
+            self.read_model(file)?
         };
+        // Its textures beside it and an `_anim` stem go by the rigid model's path; the model itself by the one asked for.
+        let asked = path;
+        let path: &str = geometry_path.as_deref().unwrap_or(path);
 
         // A mesh that only exists as an animation (anim_pose.rs) is drawn in its first frame.
         if bone.is_none()
@@ -1182,7 +1263,7 @@ impl ModelInner {
         }
 
         if !wce_formats::rigid_model::drawn_version(*model.version()) {
-            return Err(format!("rmv2: version {} (expected 5 or 6)", model.version()));
+            return Err(format!("rmv2: version {} (expected 5 to 8)", model.version()));
         }
 
         // A model without LODs is a blank placeholder (a 140-byte header: Attila's `ap_ruin_blank_part`, Rome's `roman_wall_12` and other
@@ -1196,7 +1277,7 @@ impl ModelInner {
         let make_mesh = |block: &rpfm_lib::files::rigidmodel::MeshBlock| self.mesh_of(path, block, ropes, skinned, snow, flags);
 
         let mut gm = GpuModel {
-            path: path.to_owned(),
+            path: asked.to_owned(),
             bmin: Float3::new(1e30, 1e30, 1e30),
             bmax: Float3::new(-1e30, -1e30, -1e30),
             material: model.lods().first().and_then(|l| l.mesh_blocks().first()).map_or(0, |b| *b.mesh().material_type() as u16),
@@ -1213,6 +1294,14 @@ impl ModelInner {
                         | MaterialType::ProjectedDecalV3
                         | MaterialType::ProjectedDecalV4
                 );
+                // Three Kingdoms' decal models (`rigidmodels/decals/...`): one block of no vertices over the unit box (its bounds -0.5 ..
+                // 0.5), named as the model, its textures beside it: the decal's box is the model's own space.
+                let box_decal = self.game == RenderGame::ThreeKingdoms && path.to_lowercase().contains("/decals/");
+                if !decal && box_decal && block.mesh().vertices().is_empty() {
+                    gm.decals.push(ModelDecal { texture: block.material().name().to_owned(), matrix: Float4x4::IDENTITY });
+                    continue;
+                }
+
                 if !decal {
                     continue;
                 }
@@ -1320,6 +1409,9 @@ impl ModelInner {
             (MaterialType::TreeBillboardMaterial, VertexFormat::Billboard) => (MeshKind::TreeBillboard, VertexFormat::Billboard),
             (MaterialType::Grass, VertexFormat::Grass) => (MeshKind::Grass, VertexFormat::Grass),
             (MaterialType::Water, VertexFormat::Uk8) => (MeshKind::Water, VertexFormat::Uk8),
+            // A Three Kingdoms campaign's river (`terrain/campaigns/<map>/models/river_<n>`: f32 x 4 position, two UVs, a frame): drawn as
+            // water, its position and first UV in the water's layout.
+            (_, VertexFormat::River) => (MeshKind::Water, VertexFormat::Uk8),
             // A campaign's tree clumps: their own vertices and shaders (`rigidcampaignvegetation.hlsl`).
             (MaterialType::CampaignVegetation, VertexFormat::Uk12) => (MeshKind::CampaignVegetation, VertexFormat::Uk12),
             _ => return None,
@@ -1329,7 +1421,12 @@ impl ModelInner {
             return None;
         }
 
-        let pivot = Float3::new(material.v_pivot().x, material.v_pivot().y, material.v_pivot().z);
+        // A 3K river's pivot is its place in the world, where its prop stands (`prop_models`: none here, or its bounds lay twice as far).
+        let pivot = if *material.vertex_format() == VertexFormat::River {
+            Float3::default()
+        } else {
+            Float3::new(material.v_pivot().x, material.v_pivot().y, material.v_pivot().z)
+        };
 
         // The static material types share the default layout; trees have theirs. Written back as rpfm_lib reads them: the file's bytes.
         let stride = match format {
@@ -1338,9 +1435,14 @@ impl ModelInner {
             VertexFormat::Grass => GRASS_STRIDE,
             VertexFormat::Uk8 => WATER_STRIDE,
             VertexFormat::Uk12 => CAMPAIGN_VEGETATION_STRIDE,
-            VertexFormat::Weighted => WEIGHTED_STRIDE,
-            VertexFormat::Cinematic => CINEMATIC_STRIDE,
+            VertexFormat::Weighted | VertexFormat::Cinematic => skinned_stride(self.game, format),
             _ => 32,
+        };
+        let write_version = if self.game == RenderGame::ThreeKingdoms && matches!(format, VertexFormat::Weighted | VertexFormat::Cinematic)
+        {
+            8
+        } else {
+            6
         };
 
         // A campaign tree clump's vertex (version 6 `Uk12`: f16 (position, u), (normal, v)) is written back as the file has it, the
@@ -1348,7 +1450,7 @@ impl ModelInner {
         let mut vertices = Vec::with_capacity(mesh.vertices().len() * stride as usize);
         for vertex in mesh.vertices() {
             let mtype = if format == VertexFormat::Static { MaterialType::DefaultMaterial } else { *mesh.material_type() };
-            vertex.write(&mut vertices, 6, format, mtype).ok()?;
+            vertex.write(&mut vertices, write_version, format, mtype).ok()?;
         }
 
         if vertices.len() != mesh.vertices().len() * stride as usize {
@@ -1618,9 +1720,10 @@ impl ModelCache {
         Self { inner: self.inner.clone(), terrain: BTreeMap::new(), terrain_by_source: HashMap::new() }
     }
 
-    pub fn new(dev: &ID3D11Device, read: SharedReader, textures: Arc<TextureCache>) -> Self {
+    pub fn new(dev: &ID3D11Device, read: SharedReader, textures: Arc<TextureCache>, game: RenderGame) -> Self {
         Self {
             inner: Arc::new(ModelInner {
+                game,
                 dev: SharedDevice(dev.clone()),
                 read,
                 textures,
@@ -1865,7 +1968,7 @@ impl ModelCache {
 
         let diffuse = self.inner.textures.get(&t.diffuse, true);
         let textures = self.inner.textures.clone();
-        let dev = self.inner.dev.clone();
+        let (dev, game) = (self.inner.dev.clone(), self.inner.game);
         let tg = self.terrain.get_mut(&id)?;
         if tg.skins.len() != tg.patches.len() {
             tg.skins.resize(tg.patches.len(), None);
@@ -1903,7 +2006,7 @@ impl ModelCache {
             .filter(|&p| dirty[p])
             .map(|p| {
                 let (pi, pj) = ((p % px as usize) as i32, (p / px as usize) as i32);
-                (p, build_patch(dev.device(), t, diffuse.clone(), &textures, pi, pj))
+                (p, build_patch(game, dev.device(), t, diffuse.clone(), &textures, pi, pj))
             })
             .collect::<Vec<_>>();
 
@@ -2141,6 +2244,80 @@ fn pack_vec(x: f32, y: f32, z: f32) -> [u8; 4] {
     [q(z), q(y), q(x), 255]
 }
 
+/// The rigid model of a `.wsmodel` and its path: the one its `<geometry>` names, else the one beside the file. Six of the game's name one
+/// that no pack has (`3k_prop_global_bananas_bunch_01_midripe`) and have a good one beside them.
+fn wsmodel_mesh(file: &str, geometry: String, read: impl Fn(&str) -> Result<Vec<u8>, String>) -> Result<(String, Vec<u8>), String> {
+    let error = match read(&geometry) {
+        Ok(bytes) => return Ok((geometry, bytes)),
+        Err(error) => error,
+    };
+    let beside = file.strip_suffix(".wsmodel").map(|stem| format!("{stem}.rigid_model_v2"));
+    beside.and_then(|path| read(&path).ok().map(|bytes| (path, bytes))).ok_or(error)
+}
+
+/// Puts a `.wsmodel`'s texture in place of the rigid model's own, also of the older type that [`pbr_kind`] would take before it.
+fn put_texture(textures: &mut Vec<rpfm_lib::files::rigidmodel::materials::Texture>, kind: TextureType, path: &str) {
+    let older = match kind {
+        TextureType::BaseColor => TextureType::Diffuse,
+        TextureType::MaterialMap => TextureType::Specular,
+        _ => kind,
+    };
+    textures.retain(|t| ![kind, older].contains(t.tex_type()));
+    let mut t = rpfm_lib::files::rigidmodel::materials::Texture::default();
+    t.set_tex_type(kind);
+    t.set_path(path.to_owned());
+    textures.push(t);
+}
+
+/// The textures a `.wsmodel`'s materials give the meshes: (part, LOD, the textures its slots name), as the model's texture types
+/// (`s_xml_base_colour` the base colour, `s_xml_normal`, `s_xml_mask`, `s_xml_surface_map` the material map); its other slots (noise,
+/// dither, shroud, roughness mask) and its shader and params are not used. A material that can't be read leaves the model's own.
+fn wsmodel_materials(
+    materials: &[WsMaterial],
+    read: &(dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync),
+) -> Vec<(usize, usize, Vec<(TextureType, String)>)> {
+    let mut out = vec![];
+    for m in materials {
+        let Some(material) = read(&m.path).ok().and_then(|bytes| XmlMaterial::parse(bytes).ok()) else { continue };
+        let mut textures = vec![];
+        for (slot, source) in material.textures {
+            let kind = match slot.as_str() {
+                "s_xml_base_colour" | "s_xml_diffuse" => TextureType::BaseColor,
+                "s_xml_normal" => TextureType::Normal,
+                "s_xml_mask" => TextureType::Mask,
+                "s_xml_surface_map" => TextureType::MaterialMap,
+                _ => continue,
+            };
+            textures.push((kind, source));
+        }
+
+        if !textures.is_empty() {
+            out.push((m.part, m.lod, textures));
+        }
+    }
+
+    out
+}
+
+/// The size of a skinned vertex on the GPU. Three Kingdoms' weighted vertex shaders read RMV2 8's layout, a colour after Attila's
+/// elements; a model of an older version gets it with a zero colour.
+pub(crate) fn skinned_stride(game: RenderGame, format: VertexFormat) -> u32 {
+    let stride = if format == VertexFormat::Weighted { WEIGHTED_STRIDE } else { CINEMATIC_STRIDE };
+    if game == RenderGame::ThreeKingdoms { stride + 4 } else { stride }
+}
+
+/// The slope of a row of `n` heights at the vertex `i`, by its neighbours `step` metres on either side. With a `ring` the outermost
+/// vertices are a skirt hanging below the ground's edge: the slope is the ground's inside it, one-sided at the edge.
+fn slope(height: impl Fn(i32) -> f32, n: i32, i: i32, step: f32, ring: bool) -> f32 {
+    if !ring || n < 4 {
+        return (height(i + 1) - height(i - 1)) / (2.0 * step);
+    }
+
+    let i = i.clamp(1, n - 2);
+    let (a, b) = ((i - 1).max(1), (i + 1).min(n - 2));
+    (height(b) - height(a)) / ((b - a) as f32 * step)
+}
+
 fn axis_positions(cells: i32, stride: i32) -> Vec<i32> {
     let mut p = (0..cells).step_by(stride as usize).collect::<Vec<_>>();
     p.push(cells);
@@ -2149,6 +2326,7 @@ fn axis_positions(cells: i32, stride: i32) -> Vec<i32> {
 
 /// One patch: a vertex buffer of (cells + 1)^2 vertices plus a skirt around it, and an index buffer per LOD (stride 1, 2, 4...).
 fn build_patch(
+    game: RenderGame,
     dev: &ID3D11Device,
     t: &Terrain,
     diffuse: Option<SharedTexture>,
@@ -2158,6 +2336,8 @@ fn build_patch(
 ) -> Option<(GpuModel, Option<SharedTexture>)> {
     let tile = if t.tile_metres > 0.0 { t.tile_metres } else { 8.0 };
     let height = |i: i32, j: i32| t.height_at(i.clamp(0, t.nx - 1), j.clamp(0, t.nz - 1));
+    // Three Kingdoms: a map context's ground has a skirt ring (`Terrain::rim`). Lit by the ring's drop, its edges are dark dashes.
+    let ring = game == RenderGame::ThreeKingdoms && t.rim > 0 && t.nx > 3 && t.nz > 3;
     let (ci0, cj0) = (pi * CELLS, pj * CELLS);
     let (ci1, cj1) = ((ci0 + CELLS).min(t.nx - 1), (cj0 + CELLS).min(t.nz - 1));
     let (w, h) = (ci1 - ci0 + 1, cj1 - cj0 + 1);
@@ -2211,8 +2391,9 @@ fn build_patch(
                 }
             }
 
-            let dhdx = (height(gi + 1, gj) - height(gi - 1, gj)) / (2.0 * t.step);
-            let dhdz = (height(gi, gj + 1) - height(gi, gj - 1)) / (2.0 * t.step);
+            let (ri, rj) = if ring { (gi.clamp(1, t.nx - 2), gj.clamp(1, t.nz - 2)) } else { (gi, gj) };
+            let dhdx = slope(|i| height(i, rj), t.nx, gi, t.step, ring);
+            let dhdz = slope(|j| height(ri, j), t.nz, gj, t.step, ring);
             let n = normalize(Float3::new(-dhdx, 1.0, -dhdz));
             let tg = normalize(Float3::new(1.0, dhdx, 0.0));
             let bt = normalize(Float3::new(0.0, dhdz, 1.0));
@@ -2360,6 +2541,158 @@ fn build_patch(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_wsmodel_names_its_parts_material_textures() {
+        use rpfm_lib::files::rigidmodel::materials::TextureType;
+        let at = |part, lod, path: &str| super::WsMaterial { part, lod, path: path.to_owned() };
+        let materials = [at(1, 0, "rigidmodels/campaign/m.xml.material"), at(0, 2, "rigidmodels/campaign/missing.xml.material")];
+        let material = r#"<material><textures>
+    <texture><slot version="2">s_xml_base_colour</slot><source>RigidModels/T/base_colour.dds</source></texture>
+    <texture><slot version="2">s_xml_noise</slot><source>commontextures/noise.dds</source></texture>
+    <texture><slot version="2">s_xml_normal</slot><source>RigidModels/T/Normal.dds</source></texture>
+  </textures></material>"#;
+        let read = |p: &str| -> Result<Vec<u8>, String> {
+            if p == "rigidmodels/campaign/m.xml.material" { Ok(material.as_bytes().to_vec()) } else { Err(format!("{p}: none")) }
+        };
+        let out = super::wsmodel_materials(&materials, &read);
+        assert_eq!(
+            out,
+            vec![(
+                1,
+                0,
+                vec![
+                    (TextureType::BaseColor, "rigidmodels/t/base_colour.dds".to_owned()),
+                    (TextureType::Normal, "rigidmodels/t/normal.dds".to_owned())
+                ]
+            )]
+        );
+    }
+
+    #[test]
+    fn a_wsmodels_texture_replaces_the_models_of_either_type() {
+        use rpfm_lib::files::rigidmodel::materials::TextureType;
+        let mut textures = vec![];
+        for (kind, path) in [
+            (TextureType::Diffuse, "own"),
+            (TextureType::Normal, "own_normal"),
+            (TextureType::BaseColor, "a"),
+            (TextureType::BaseColor, "b"),
+        ] {
+            super::put_texture(&mut textures, kind, path);
+        }
+        let left: Vec<_> = textures.iter().map(|t| (*t.tex_type(), t.path().as_str())).collect();
+        assert_eq!(left, [(TextureType::Normal, "own_normal"), (TextureType::BaseColor, "b")]);
+    }
+
+    #[test]
+    fn a_props_destroyed_state_is_left_out() {
+        use rpfm_lib::files::rigidmodel::{Lod, MeshBlock, RigidModel};
+        let lod = |names: &[&str]| {
+            let mut lod = Lod::default();
+            for name in names {
+                let mut block = MeshBlock::default();
+                block.material_mut().set_name((*name).to_owned());
+                lod.mesh_blocks_mut().push(block);
+            }
+            lod
+        };
+        let left = |lods: Vec<Lod>| {
+            let mut model = RigidModel::default();
+            model.set_lods(lods);
+            super::keep_intact_state(&mut model);
+            model.lods().iter().map(|l| l.mesh_blocks().iter().map(|b| b.material().name().clone()).collect::<Vec<_>>()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            left(vec![lod(&["piece01_destruct01_lod01", "rope", "piece01_destruct02_lod01"]), lod(&["piece01_destruct02_lod03"])]),
+            [vec!["piece01_destruct01_lod01", "rope"], vec![]]
+        );
+        // A piece of a building in its destroyed state has a file of its own.
+        assert_eq!(left(vec![lod(&["piece01_destruct02_lod01", "destruct"])]), [["piece01_destruct02_lod01", "destruct"]]);
+    }
+
+    #[test]
+    fn a_wsmodel_without_its_mesh_takes_the_one_beside_it() {
+        let read = |p: &str| match p {
+            "a/door.rigid_model_v2" | "b/jar.rigid_model_v2" => Ok(p.as_bytes().to_vec()),
+            _ => Err(format!("{p}: none")),
+        };
+        let mesh = |file: &str, geometry: &str| super::wsmodel_mesh(file, geometry.to_owned(), read).map(|(path, _)| path);
+        assert_eq!(mesh("b/jar.wsmodel", "a/door.rigid_model_v2").unwrap(), "a/door.rigid_model_v2");
+        assert_eq!(mesh("b/jar.wsmodel", "c/cup.rigid_model_v2").unwrap(), "b/jar.rigid_model_v2");
+        assert_eq!(mesh("b/cup.wsmodel", "c/cup.rigid_model_v2").unwrap_err(), "c/cup.rigid_model_v2: none");
+    }
+
+    /// The skinned pass batches by the path: two looks of one mesh must not have the same.
+    #[cfg(windows)]
+    #[test]
+    fn two_wsmodels_of_one_mesh_are_two_models() {
+        use rpfm_lib::files::rigidmodel::{Lod, MeshBlock, RigidModel};
+        use rpfm_lib::files::{EncodeableExtraData, rigidmodel::materials::MaterialType};
+        use wce_d3d11::*;
+
+        // a decal's mesh: no vertices, so no shaders or buffers
+        let mut block = MeshBlock::default();
+        block.mesh_mut().set_material_type(MaterialType::DefaultMaterial);
+        block.mesh_mut().shader_params_mut().set_data(vec![0; 32]);
+        block.material_mut().set_sz_padding(vec![0; 124]);
+        let mut lod = Lod::default();
+        lod.set_mesh_blocks(vec![block]);
+        let mut model = RigidModel::default();
+        model.set_version(8);
+        model.set_lods(vec![lod]);
+        let mut mesh = vec![];
+        rpfm_lib::files::Encodeable::encode(&mut model, &mut mesh, &None::<EncodeableExtraData>).unwrap();
+
+        let read = move |p: &str| match p {
+            "a/bay.wsmodel" | "a/grey.wsmodel" => {
+                Ok(b"<model><geometry>rigidmodels/decals/horse.rigid_model_v2</geometry></model>".to_vec())
+            }
+            "rigidmodels/decals/horse.rigid_model_v2" => Ok(mesh.clone()),
+            _ => Err(format!("{p}: none")),
+        };
+        let read: super::SharedReader = std::sync::Arc::new(read);
+        let mut dev = None;
+        // SAFETY: a valid output pointer; WARP needs no window or physical GPU.
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                HMODULE::default(),
+                0,
+                Some([D3D_FEATURE_LEVEL_11_0].as_ptr()),
+                1,
+                D3D11_SDK_VERSION as u32,
+                Some(&mut dev),
+                None,
+                None,
+            )
+            .ok()
+            .unwrap();
+        }
+        let dev = dev.unwrap();
+        let textures = std::sync::Arc::new(super::TextureCache::new(&dev, read.clone()));
+        let models = super::ModelCache::new(&dev, read, textures, super::RenderGame::ThreeKingdoms);
+        let path = |p: &str| models.model(p).unwrap_or_else(|| panic!("{p}: {:?}", models.errors())).path.clone();
+        assert_eq!([path("a/bay.wsmodel"), path("a/grey.wsmodel")], ["a/bay.wsmodel", "a/grey.wsmodel"]);
+    }
+
+    #[test]
+    fn a_skirt_ring_does_not_tilt_the_ground() {
+        // a ground rising 1 a metre, 2 metres a step, its first and last vertices the skirt
+        let heights = [-20.0f32, 2.0, 4.0, 6.0, 8.0, -20.0];
+        let h = |i: i32| heights[i.clamp(0, 5) as usize];
+        let along = |ring| (0..6).map(|i| super::slope(h, 6, i, 2.0, ring)).collect::<Vec<_>>();
+        assert_eq!(along(true), [1.0; 6]);
+        assert_eq!(along(false), [5.5, 6.0, 1.0, 1.0, -6.5, -7.0]);
+    }
+
+    #[test]
+    fn three_kingdoms_skinned_vertices_have_a_colour() {
+        use super::{RenderGame, VertexFormat, skinned_stride};
+        let of = |game| (skinned_stride(game, VertexFormat::Weighted), skinned_stride(game, VertexFormat::Cinematic));
+        assert_eq!((of(RenderGame::Attila), of(RenderGame::Rome2), of(RenderGame::ThreeKingdoms)), ((28, 32), (28, 32), (32, 36)));
+    }
+
     #[test]
     fn a_texture_is_looked_for_as_dds_and_beside_its_model() {
         let model = "rigidmodels/campaign/fauna/campaign_deer_male.rigid_model_v2";

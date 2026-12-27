@@ -9,13 +9,13 @@ use wce_d3d11::*;
 use wce_foundation::math::{Float3, Float4x4, inverse, look_at_lh, translation};
 use wce_foundation::wce_prof;
 use wce_scene::camera::Camera;
-use wce_scene::environment::{EnvironmentParams, GraphicsOptions};
+use wce_scene::environment::{EnvironmentParams, GraphicsOptions, ThreeKingdomsFog};
 use wce_scene::render_scene::{EntityId, KindIndex, RenderScene};
 use windows_core::Interface;
 
 use crate::RenderError;
 use crate::cbuffers::{ConstantBuffers, Var};
-use crate::environment_apply::apply_environment;
+use crate::environment_apply::{apply_environment, set_fog_3k_amount};
 use crate::files::{Files, shared_reader};
 use crate::gpu_timer::GpuTimer;
 use crate::model_cache::{MeshKind, ModelCache, RigidInstance, TEX_SLOTS, TextureCache};
@@ -44,6 +44,7 @@ mod ocean;
 mod oit;
 mod passes;
 mod post;
+mod post_3k;
 mod reflection;
 mod shadow_baked;
 mod shadow_fit;
@@ -53,6 +54,7 @@ mod sky;
 mod states;
 mod targets;
 mod terrain;
+mod terrain_3k;
 mod terrain_custom;
 mod terrain_rome2;
 mod tile_params;
@@ -296,6 +298,10 @@ pub(crate) const SUN_PS: &str = "dx11_sm_3_0_sun.hlsl_ps_ps30_main";
 pub(crate) const SSAO_PS: &str = "dx11_sm_3_0_ssao.hlsl_ps_pixel_resolve";
 pub(crate) const SSAO_BLUR_X_PS: &str = "dx11_sm_3_0_ssao.hlsl_ps_pixel_blur_x";
 pub(crate) const SSAO_BLUR_Y_PS: &str = "dx11_sm_3_0_ssao.hlsl_ps_pixel_blur_y";
+
+/// The tone mapping, fog and ambient occlusion shaders not every game has ([`game::RenderGame::has_post_shaders`]).
+const POST_SHADERS: [&str; 9] =
+    [TM_POINTS, TM_TONE_MAP, TM_DOWN_LUMA, TM_LUMA_STATS, TM_STATS_DOWN, FOG_PS, SSAO_PS, SSAO_BLUR_X_PS, SSAO_BLUR_Y_PS];
 pub(crate) const CLOUD_VS: &str = "dx11_sm_3_0_cloud_plane.hlsl_vs_vs30_main";
 pub(crate) const CLOUD_PS: &str = "dx11_sm_3_0_cloud_plane.hlsl_ps_ps30_main";
 pub(crate) const SHADOW_PS: &str = "dx11_sm_3_0_rigidcommon.hlsl_ps_ps30_shadow";
@@ -439,7 +445,9 @@ pub(crate) fn sky_layout() -> Vec<InputElement> {
     vec![element(c"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, false), element(c"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, false)]
 }
 
-/// STANDARD_RIGID_MESH_VERTEX (32 bytes) + 7 float4 per instance. Byte vectors are BGRA ("X/Z swapped").
+/// STANDARD_RIGID_MESH_VERTEX (32 bytes) + 7 float4 per instance. Byte vectors are BGRA ("X/Z swapped"). Three Kingdoms' rigid vertex
+/// shaders also take POSITION8 (xyz) and POSITION9 (x), which they only pass to pixel shaders that do not read them (`rigidstandard
+/// ps40_gbuffer`): they alias the last instance row (Attila's shaders ignore elements they do not declare).
 pub(crate) fn rigid_layout() -> Vec<InputElement> {
     let mut el = vec![
         element(c"POSITION", 0, DXGI_FORMAT_R16G16B16A16_FLOAT, 0, 0, false),
@@ -454,6 +462,8 @@ pub(crate) fn rigid_layout() -> Vec<InputElement> {
         el.push(element(c"POSITION", i, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, (i - 1) * 16, true));
     }
 
+    el.push(element(c"POSITION", 8, DXGI_FORMAT_R32G32B32_FLOAT, 1, 96, true));
+    el.push(element(c"POSITION", 9, DXGI_FORMAT_R32_FLOAT, 1, 96, true));
     el
 }
 
@@ -525,7 +535,21 @@ pub(crate) fn billboard_layout() -> Vec<InputElement> {
 
 /// The campaign tree clumps' layout (`rigidcampaignvegetation` vs30_main / vs30_shadow, as capture A binds it): the vertex's f16 (position,
 /// u) and (normal, v), the instance's (x, y, z, angle) from POSITION4's place in the rigid instance (`DrawSet::gather` writes it).
-pub(crate) fn campaign_vegetation_layout() -> Vec<InputElement> {
+///
+/// Three Kingdoms' (`rigidcampaignvegetation` sm 5.0 vs40_main; its disassembly) reads POSITION1.xyz the position, POSITION2
+/// (variation, angle, scale) and COLOR0.w a sway weight: the position from POSITION4's place, POSITION2 from POSITION5's and COLOR0
+/// from POSITION6's, which `DrawSet::gather` fills for a clump ((0, angle, 0.4, 0); zero: no sway).
+pub(crate) fn campaign_vegetation_layout(game: game::RenderGame) -> Vec<InputElement> {
+    if game == game::RenderGame::ThreeKingdoms {
+        return vec![
+            element(c"POSITION", 0, DXGI_FORMAT_R16G16B16A16_FLOAT, 0, 0, false),
+            element(c"NORMAL", 0, DXGI_FORMAT_R16G16B16A16_FLOAT, 0, 8, false),
+            element(c"COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 80, true),
+            element(c"POSITION", 1, DXGI_FORMAT_R32G32B32_FLOAT, 1, 48, true),
+            element(c"POSITION", 2, DXGI_FORMAT_R32G32B32_FLOAT, 1, 64, true),
+        ];
+    }
+
     vec![
         element(c"POSITION", 0, DXGI_FORMAT_R16G16B16A16_FLOAT, 0, 0, false),
         element(c"NORMAL", 0, DXGI_FORMAT_R16G16B16A16_FLOAT, 0, 8, false),
@@ -1125,6 +1149,8 @@ pub struct Renderer {
 
     /// The `rigid_config_PS.g_unlit` last set (the campaign skybox draws unlit).
     pub(crate) unlit_bound: bool,
+    /// Three Kingdoms' sky: the environment prefab last resolved and its panorama (`sky_prefab::panorama`).
+    pub(crate) tk_sky: Option<(String, Option<String>)>,
 
     /// A campaign map's shroud plane's resources.
     pub(crate) shroud: shroud::ShroudGpu,
@@ -1157,6 +1183,15 @@ pub struct Renderer {
 
     /// The game shaders whose failure was reported: asked for again (every frame), `None` at once, without a message made and searched for.
     shaders_reported: std::collections::HashSet<String>,
+
+    /// Three Kingdoms' tone mapping resources (post_3k.rs) and default environment, once asked for.
+    tk_post: post_3k::ThreeKingdomsPost,
+    tk_default_env: Option<EnvironmentParams>,
+    /// The environment's 3K battle fog (`fog` component), which `pass_fog` draws with 3K's shaders, and how much of it the view shows.
+    tk_fog: Option<ThreeKingdomsFog>,
+    tk_fog_amount: f32,
+    /// The environment's cloud shadow texture when it has a cloud shadow (Three Kingdoms' `cloud_shadow_uv_scale` not 0).
+    tk_cloud_shadow: Option<String>,
 
     /// When the caches last gave back what nothing draws (`release_unused`).
     released_at: Option<std::time::Instant>,
@@ -1265,27 +1300,44 @@ impl Renderer {
 
         let reader = shared_reader(&files);
         let textures = Arc::new(TextureCache::new(dev, reader.clone()));
-        let models = ModelCache::new(dev, reader, textures.clone());
+        let game = game::RenderGame::of(files.as_ref());
+        let models = ModelCache::new(dev, reader, textures.clone(), game);
         let particle_files = files.clone();
-        let supported = game::RenderGame::of(files.as_ref()) != game::RenderGame::Rome2 && files.game().is_none_or(|g| g.draws_particles());
+        let supported = game != game::RenderGame::Rome2 && files.game().is_none_or(|g| g.draws_particles());
         let particles = ParticleSystem::new_for(dev, ctx, Box::new(move |path: &str| particle_files.read(path)), supported);
         let vfx_files = files.clone();
         let vfx_rome2 = crate::vfx_rome2::Rome2Vfx::new(dev, ctx, Box::new(move |path: &str| vfx_files.read(path)));
 
         let mut cbs = ConstantBuffers::default();
+        let mut lib = ShaderLibrary::new(dev);
+        if game == game::RenderGame::ThreeKingdoms {
+            // the first of the game's candidate names that a pack has, else the asked-for name (its error then says what was asked)
+            let name_files = files.clone();
+            lib.set_names(Box::new(move |name: &str| {
+                // a name of 3K's own form (post_3k.rs asks for some) is read as it is
+                std::iter::once(name.to_owned())
+                    .chain(game::three_kingdoms_shader_names(name))
+                    .find(|n| name_files.exists(&format!("fxc/{n}.fxc")))
+                    .unwrap_or_else(|| name.to_owned())
+            }));
+        }
 
         // Faction colours: white = no tint on the test map.
         cbs.declare("variant_animation_size", 16, &BTreeMap::from([("g_animation_texture_width".to_owned(), Var { offset: 8, size: 8 })]));
         cbs.declare("rigid_faction_colours", 64, &BTreeMap::from([("faction_colours".to_owned(), Var { offset: 0, size: 60 })]));
         cbs.set_f("rigid_faction_colours", "faction_colours", &[1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0]);
+        // Three Kingdoms' rigid G-buffer shaders multiply the base colour by a three-point gradient of `tint_colours.g_tint_colours`
+        // (picked by the instance's tint value): zero, the default of a buffer, made every 3K model black. White = the base colour.
+        cbs.declare("tint_colours", 48, &BTreeMap::from([("g_tint_colours".to_owned(), Var { offset: 0, size: 48 })]));
+        cbs.set_f("tint_colours", "g_tint_colours", &[1.0; 12]);
         Ok(Self {
-            game: game::RenderGame::of(files.as_ref()),
+            game,
             dev: dev.clone(),
             ctx: ctx.clone(),
             files,
             kinds: KindIndex::default(),
             cbs,
-            lib: ShaderLibrary::new(dev),
+            lib,
             shader_failures: vec![],
             errors: vec![],
             ps_slots: HashMap::new(),
@@ -1332,6 +1384,7 @@ impl Renderer {
             world_yaw: 0.0,
             campaign_cubes: None,
             unlit_bound: false,
+            tk_sky: None,
             shroud: shroud::ShroudGpu::default(),
             overlay: campaign_overlay::OverlayGpu::default(),
             cloth: banner_cloth::ClothGpu::default(),
@@ -1349,6 +1402,11 @@ impl Renderer {
             settings: RenderSettings::default(),
             released_at: None,
             shaders_reported: Default::default(),
+            tk_post: Default::default(),
+            tk_default_env: None,
+            tk_fog: None,
+            tk_fog_amount: 1.0,
+            tk_cloud_shadow: None,
         })
     }
 
@@ -1690,7 +1748,9 @@ impl Renderer {
 
     /// gfx_aa 2..4: MSAA 2x, 4x, 8x (docs/plans/msaa.md); not Rome 2's (its engine not checked).
     pub(crate) fn msaa_samples(&self) -> u32 {
-        if self.game == game::RenderGame::Rome2 {
+        // Three Kingdoms' gfx_aa counts otherwise (0 off, 1 FXAA, 2 TAA, 3 TAA high, 4 / 5 MSAA 2x / 4x) and its MSAA passes are not
+        // ported (docs/re/three_kingdoms_renderer.md): one sample.
+        if matches!(self.game, game::RenderGame::Rome2 | game::RenderGame::ThreeKingdoms) {
             return 1;
         }
 
@@ -1973,7 +2033,14 @@ impl Renderer {
             (out_w, out_h)
         };
 
-        let env = scene.environment.resolved().turned(scene.world_yaw);
+        let mut env = scene.environment.resolved().turned(scene.world_yaw);
+        // Three Kingdoms has none of Attila's tone mapping shaders, and its light is in other units: an environment without its 3K block
+        // (the editor's default, a capture's) is the game's own default one.
+        if self.game == game::RenderGame::ThreeKingdoms && env.three_kingdoms.is_none() {
+            let (output_gamma, output_brightness) = (env.output_gamma, env.output_brightness);
+            env = EnvironmentParams { output_gamma, output_brightness, ..self.tk_default_environment().turned(scene.world_yaw) };
+        }
+
         self.world_yaw = scene.world_yaw;
         self.kinds.refresh(scene);
         cam.znear = self.near_plane(scene, &cam);
@@ -2028,9 +2095,10 @@ impl Renderer {
 
         // Every cbuffer this frame needs is declared before values are written.
         let luma_stats = match self.game {
-            game::RenderGame::Attila => [TM_DOWN_LUMA, TM_LUMA_STATS, TM_STATS_DOWN, TM_POINTS],
+            game::RenderGame::Attila | game::RenderGame::ThreeKingdoms => [TM_DOWN_LUMA, TM_LUMA_STATS, TM_STATS_DOWN, TM_POINTS],
             game::RenderGame::Rome2 => [TM_R2_DOWN, TM_R2_LOG_Y, TM_R2_STATS, TM_R2_STATS_DOWN],
         };
+        let post_shaders = self.game.has_post_shaders();
         for s in [
             SKY_VS,
             SKY_GEN_PS,
@@ -2058,11 +2126,19 @@ impl Renderer {
         ]
         .into_iter()
         .chain(luma_stats)
+        .filter(|s| post_shaders || !POST_SHADERS.contains(s))
         {
             self.shader(s);
         }
 
         apply_environment(&env, &mut self.cbs);
+        self.tk_fog = env.three_kingdoms.as_ref().filter(|_| self.game == game::RenderGame::ThreeKingdoms).and_then(|t| t.fog.clone());
+        self.tk_fog_amount = 1.0;
+        self.tk_cloud_shadow = env
+            .three_kingdoms
+            .as_ref()
+            .filter(|t| t.cloud_shadow_scale != 0.0 && !t.cloud_shadow_texture.is_empty())
+            .map(|t| t.cloud_shadow_texture.clone());
         // The editor view's fog amount: battlefog.hlsl's alpha is saturate((g_fog_height_strength * the height term + the distance term)
         // * the clear-distance ramp), its distance term g_fog_distance_scale * (1 - exp(-d)) (g_fog_distance_strength only sets how fast d
         // grows): scaling the two scales the fog (the GLSL listing of ps30_main).
@@ -2074,6 +2150,10 @@ impl Renderer {
             let k = self.settings.fog_amount.clamp(0.0, 1.0) * far;
             self.cbs.set_f("fog_VS_PS", "g_fog_distance_scale", &[env.fog_distance_scale * k]);
             self.cbs.set_f("fog_VS_PS", "g_fog_height_strength", &[env.fog_height_strength * k]);
+            if let Some(fog) = &self.tk_fog {
+                set_fog_3k_amount(fog, k, &mut self.cbs);
+                self.tk_fog_amount = k;
+            }
         }
 
         // gfx_screen_space_reflections 0 (Attila, Thrones of Britannia; fn 0x11904130): no environment specular pass, the directional
@@ -2232,7 +2312,10 @@ impl Renderer {
             self.ctx.clear_render_target_view(rtv, [0.0; 4]);
         }
 
-        self.pass_sky_forward();
+        // Three Kingdoms' environments draw their prefab's sky panorama (`pass_tk_sky`), Attila's the sky dome.
+        if !self.pass_tk_sky(&env, &view_m, &proj) {
+            self.pass_sky_forward();
+        }
         self.pass_sun(&env, &view_m, &proj);
         self.pass_clouds(&env);
         // A campaign map's overlay (the rivers), read by the light and the sea.
@@ -2279,11 +2362,17 @@ impl Renderer {
         wce_prof!("render.post");
         let dt = self.clock.dt;
         self.gpu_timer.mark("tonemap + post");
-        self.pass_tonemap(&env, dt);
+        let three_kingdoms = self.game == game::RenderGame::ThreeKingdoms && env.three_kingdoms.is_some();
+        if !three_kingdoms {
+            self.pass_tonemap(&env, dt);
+        }
+
         if self.settings.grain {
             self.advance_grain(dt);
         }
-        if self.settings.view == View::Final {
+        if self.settings.view == View::Final && three_kingdoms {
+            self.pass_post_3k(&env, dt);
+        } else if self.settings.view == View::Final {
             self.pass_to_screen(&env);
             // The 3D UI's standards' cloths, over the final image (Rome 2: after its tone map).
             self.pass_banner_cloths(scene);
@@ -2291,7 +2380,8 @@ impl Renderer {
                 self.pass_lens_flare(&env, (cam.eye - o) * self.camera.units, time_s);
             }
 
-            if self.settings.aa == 1 {
+            // Attila's 1 is MLAA; Three Kingdoms' is FXAA (not ported).
+            if self.settings.aa == 1 && self.game != game::RenderGame::ThreeKingdoms {
                 self.pass_mlaa();
             }
         }
@@ -2303,6 +2393,10 @@ impl Renderer {
         null_ps_srvs(&self.ctx, 16);
         self.ctx.set_render_targets(&[], None);
         self.cut = false;
+        // `pass_tonemap` counts the other games' frames.
+        if three_kingdoms {
+            self.clock.frame += 1;
+        }
     }
 
     /// The next frame shows a view unrelated to the last one (a camera cut): its exposure settles at once, and its shadow cascades

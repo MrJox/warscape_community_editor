@@ -22,7 +22,7 @@ pub(crate) struct UavTarget {
     pub h: u32,
 }
 
-fn uav_target(dev: &ID3D11Device, w: u32, h: u32) -> UavTarget {
+pub(crate) fn uav_target(dev: &ID3D11Device, w: u32, h: u32) -> UavTarget {
     let td = D3D11_TEXTURE2D_DESC {
         Width: w,
         Height: h,

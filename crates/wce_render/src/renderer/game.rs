@@ -11,6 +11,10 @@ pub enum RenderGame {
 
     /// Rome 2's: the luminance statistics in log Y (CIE log Y xy), the single tones biases, its own terrain and ocean shaders.
     Rome2,
+
+    /// Three Kingdoms': its shaders are named otherwise ([`three_kingdoms_shader_names`]); docs/re/three_kingdoms_renderer.md has the
+    /// passes that differ from Attila's.
+    ThreeKingdoms,
 }
 
 impl RenderGame {
@@ -18,6 +22,7 @@ impl RenderGame {
     pub fn of(files: &dyn Files) -> Self {
         match files.game().map(|g| g.key) {
             Some("rome_2") => Self::Rome2,
+            Some("three_kingdoms") => Self::ThreeKingdoms,
             _ => Self::Attila,
         }
     }
@@ -26,7 +31,7 @@ impl RenderGame {
     /// rigidtileddirtmapfiremesh, rigidwithdirtburnmesh or rigidambientmapfiremesh): its burning dirt, tiled dirt and ambient map meshes
     /// keep their plain shaders.
     pub(crate) fn has_fire_shaders(self, kind: crate::model_cache::MeshKind) -> bool {
-        self == Self::Attila || kind == crate::model_cache::MeshKind::Standard
+        self != Self::Rome2 || kind == crate::model_cache::MeshKind::Standard
     }
 
     /// Whether the game has the global snow normals (`SNOW_NORMALS`, `s_snow_normals`). Rome 2's packs have no
@@ -48,5 +53,107 @@ impl RenderGame {
     /// near plus the row of lengths): nothing asks for them there.
     pub(crate) fn has_depth_analysis(self) -> bool {
         self != Self::Rome2
+    }
+
+    /// Whether the game's packs have the shader of a `super::POST_SHADERS` pass. Three Kingdoms' have none: its tone mapping and fog
+    /// have shaders of their own (post_3k.rs, `pass_fog_3k`) and its ambient occlusion is not drawn.
+    pub(crate) fn has_post_shaders(self) -> bool {
+        self != Self::ThreeKingdoms
+    }
+
+    /// Whether the game has the G-buffer shader of the meshes blended into the terrain (`MeshKind::TerrainBlend`). Three Kingdoms has
+    /// none, and no model with the material.
+    pub(crate) fn has_terrain_blend(self) -> bool {
+        self != Self::ThreeKingdoms
+    }
+}
+
+/// The Three Kingdoms fxc names that may hold the shader Attila names `name`, the likeliest first. Attila's
+/// `dx11_[<defines>]sm_3_0_<family>.hlsl_<stage>_[<stage>30_]<entry>` is 3K's
+/// `dx11_<family>.hlsl_[enable_shadows_]sm_5_0__<stage>_[<stage>40_]<entry>`; the shadows variant comes first when Attila's name has
+/// shadows (or no defines), as the game draws with shadows on. The common shaders are the standard materials' (`rigidcommon` ->
+/// `rigidstandard`, `weightedcommon` -> `weighted`), the common shadow pixel shaders `fx__rigidcommon`'s and `fx__weighted`'s, and a
+/// few entries are renamed. Empty for a name of another form. Of the 204 Attila names written out in the renderer's code, 145 find a 3K
+/// file this way; the others are passes 3K builds otherwise (terrain, tone mapping, SSAO, particles, OIT).
+pub fn three_kingdoms_shader_names(name: &str) -> Vec<String> {
+    let Some((left, right)) = name.strip_prefix("dx11_").and_then(|n| n.split_once(".hlsl_")) else { return vec![] };
+
+    // `<defines>sm_<a>_<b>_<family>`: the defines are what comes before the last shader model
+    let sm_at = (0..left.len().saturating_sub(6)).rev().find(|&i| {
+        let b = &left.as_bytes()[i..i + 7];
+        b.starts_with(b"sm_") && b[3].is_ascii_digit() && b[4] == b'_' && b[5].is_ascii_digit() && b[6] == b'_'
+    });
+    let (defines, family) = match sm_at {
+        Some(i) => (&left[..i], &left[i + 7..]),
+        None => ("", left),
+    };
+    let family = family.strip_prefix("default_").unwrap_or(family);
+
+    // `<stage>_[<stage><version>_]<entry>`, as `ps_ps30_main`, `ps_ps_blur_x` or `ps_pixel_resolve`
+    let Some((stage, rest)) = right.split_once('_') else { return vec![] };
+    if stage.len() != 2 {
+        return vec![];
+    }
+
+    let after_stage = rest.strip_prefix(stage);
+    let (version, entry) = match after_stage {
+        Some(r) if r.len() > 3 && r.as_bytes()[..2].iter().all(u8::is_ascii_digit) && r.as_bytes()[2] == b'_' => (Some(&r[..2]), &r[3..]),
+        Some(r) if r.starts_with('_') => (None, &r[1..]),
+        _ => (None, rest),
+    };
+
+    let family = match (family, stage) {
+        // The alpha-tested casters' is with the standard material's; the plain one, of no texture, with the effects'.
+        ("rigidcommon", "ps") if entry.starts_with("shadow") && entry != "shadow_alpha_test" => "fx__rigidcommon",
+        // The skinned casters', alpha-tested (skinned.rs asks for the opaque ones' by its 3K name).
+        ("weightedcommon", "ps") if entry.starts_with("shadow") => "fx__weighted",
+        ("rigidcommon", _) => "rigidstandard",
+        ("weightedcommon", _) => "weighted",
+        (f, _) => f,
+    };
+
+    let renamed = match entry {
+        "skinlm_highdef" => "skinlm",
+        "slm_highdef" => "slm",
+        "main_high" => "main_sm40",
+        "diffuse" | "diffuse_bugged" => "diffuse_main_standard",
+        "parallax" | "parallax_bugged" => "parallax_main_standard",
+        "alpha_blend_40" => "alpha_blend",
+        e => e.strip_suffix("_wide").or_else(|| e.strip_suffix("_ms")).unwrap_or(e),
+    };
+
+    let shadows: &[&str] = if defines.is_empty() || defines.contains("shadows") { &["enable_shadows_", ""] } else { &[""] };
+    let mut profiles = vec![];
+    if stage == "cs" {
+        profiles.push("cs50".to_owned());
+    }
+
+    if let Some(v) = version {
+        profiles.push(if matches!(stage, "vs" | "ps" | "gs") { format!("{stage}40") } else { format!("{stage}{v}") });
+    }
+
+    profiles.push(stage.to_owned());
+    let mut out = vec![];
+    for e in [entry, renamed] {
+        for shadows in shadows {
+            for p in &profiles {
+                let n = format!("dx11_{family}.hlsl_{shadows}sm_5_0__{stage}_{p}_{e}");
+                if !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::three_kingdoms_shader_names;
+
+    #[test]
+    fn three_kingdoms_names() {
+        assert!(three_kingdoms_shader_names("editor_grid").is_empty());
     }
 }
