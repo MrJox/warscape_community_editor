@@ -429,6 +429,14 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Names an entity of the scene.
+    pub fn rename_entity(&mut self, id: u64, name: &str) {
+        let revision = self.terry_revision.clone();
+        let Some(before) = self.project().and_then(|p| p.entity(id)).map(|x| x.name.clone()).filter(|b| b != name) else { return };
+        let (component, attr, after) = (String::new(), "name".to_owned(), name.to_owned());
+        self.push_terry(Box::new(crate::terry::TerryAttrCommand { id, component, attr, before, after, key: 0, revision }));
+    }
+
     /// What was done to the scene since a revision of it, with all that hangs from what was; none: too long ago, read it again.
     pub fn scene_since(&self, revision: u64) -> Option<crate::terry::SceneChanges> {
         let mut c = self.terry_revision.since(revision)?;

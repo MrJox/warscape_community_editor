@@ -39,7 +39,9 @@ use wce_terrain_editor::document::TerryFrame;
 use wce_terrain_io::attila::shroud::CampaignShroud;
 use wce_tile_editor::tile_document::context::Frame;
 
-pub use forest::CampaignTrees;
+pub use forest::{CampaignTrees, TREE_SIZE};
+
+use crate::outline::Outline;
 
 /// Whether two are the same one (or none both).
 fn same<T>(a: Option<&Arc<T>>, b: Option<&Arc<T>>) -> bool {
@@ -47,7 +49,7 @@ fn same<T>(a: Option<&Arc<T>>, b: Option<&Arc<T>>) -> bool {
 }
 
 /// A model as it is drawn on a campaign map.
-fn mesh(model: String, faction_colours: Option<FactionColours>) -> Payload {
+pub fn mesh(model: String, faction_colours: Option<FactionColours>) -> Payload {
     let p = DEFAULT_INSTANCE_PARAMS;
     Payload::MeshInstance(MeshInstance {
         model,
@@ -68,6 +70,9 @@ struct Stand {
     world: Float4x4,
     payload: Payload,
     item: u64,
+
+    /// A click passes it by.
+    locked: bool,
 }
 
 /// What stands in the scene of one kind of thing, by item.
@@ -121,6 +126,7 @@ impl Standing {
                     if world != now.world {
                         move_to(scene, ent, now.world);
                     }
+                    lock(scene, ent, now.locked);
                     continue;
                 }
                 gone.push(ent);
@@ -130,7 +136,9 @@ impl Standing {
         // In one pass (the scene moves its list at each).
         scene.remove_ids(&gone);
         for (key, now) in come {
-            self.drawn.insert(key, scene.add(layer, now.world, now.payload, SourceRef { doc, item: now.item }));
+            let ent = scene.add(layer, now.world, now.payload, SourceRef { doc, item: now.item });
+            lock(scene, ent, now.locked);
+            self.drawn.insert(key, ent);
         }
     }
 
@@ -146,8 +154,14 @@ impl Standing {
     }
 }
 
+fn lock(scene: &mut RenderScene, ent: EntityId, locked: bool) {
+    if let Some(e) = scene.find_mut(ent) {
+        e.locked = locked;
+    }
+}
+
 /// Moves one in the scene. An effect takes its particles along: made again, it would start again beside what is left of it.
-fn move_to(scene: &mut RenderScene, ent: EntityId, world: Float4x4) {
+pub fn move_to(scene: &mut RenderScene, ent: EntityId, world: Float4x4) {
     if scene.find(ent).is_some_and(|e| matches!(e.payload, Payload::VfxEmitter(_))) {
         scene.carry_emitter(ent, world);
     } else {
@@ -200,13 +214,24 @@ struct View<'a> {
     at: (f64, f64),
     filters: Filters,
     snow: Option<&'a SnowGrid>,
+
+    /// What the Scene panel hides and locks.
+    outline: &'a Outline,
 }
 
 impl<'a> View<'a> {
-    fn new(d: &'a MapDocument, doc: DocumentId, frame: &'a Frame, target: Float3, filters: Filters, snow: Option<&'a SnowGrid>) -> Self {
+    fn new(
+        d: &'a MapDocument,
+        doc: DocumentId,
+        frame: &'a Frame,
+        target: Float3,
+        filters: Filters,
+        snow: Option<&'a SnowGrid>,
+        outline: &'a Outline,
+    ) -> Self {
         let tf = d.terry_frame;
         let at = tf.from_frame(f64::from(target.x), f64::from(target.z));
-        Self { doc, d, frame, tf, target, at, filters, snow }
+        Self { doc, d, frame, tf, target, at, filters, snow, outline }
     }
 
     /// Things are gone over again when the target is in another square, a quarter of the props' radius wide.
@@ -319,9 +344,6 @@ pub struct PropModels {
     /// Props within this many cells of the camera's target get their model.
     pub radius_cells: f64,
 
-    /// A click picks the props and the trees (the Entities page's).
-    pub pickable: bool,
-
     /// With the fog of war on, the faction's shroud: no tree where it has not explored (RenderDoc: Rome 2's captures of unexplored land
     /// only, E, G, L2 and M, draw no tree; A, C, F1, S and W, over explored land, 500 to 1 400).
     pub sight: Option<Arc<CampaignShroud>>,
@@ -350,7 +372,6 @@ impl Default for PropModels {
         Self {
             on: true,
             radius_cells: 96.0,
-            pickable: false,
             sight: None,
             season_bit: 2,
             doc: None,
@@ -425,7 +446,6 @@ impl PropModels {
             *self = Self {
                 on: was.on,
                 radius_cells: was.radius_cells,
-                pickable: was.pickable,
                 sight: was.sight,
                 season_bit: was.season_bit,
                 doc: Some(doc),
@@ -444,8 +464,9 @@ impl PropModels {
         }
     }
 
-    /// `ground`: what the settlements' buildings stand on; `loaded`: the view's tiles in memory (each brings its ground).
-    pub fn update(&mut self, e: &mut Editor, doc: DocumentId, frame: Option<Arc<Frame>>, ground: Ground, loaded: usize) {
+    /// `ground`: what the settlements' buildings stand on; `loaded`: the view's tiles in memory (each brings its ground); `outline`: what is
+    /// hidden and locked.
+    pub fn update(&mut self, e: &mut Editor, doc: DocumentId, frame: Option<Arc<Frame>>, ground: Ground, loaded: usize, outline: &Outline) {
         self.of(e, doc);
         let Some(frame) = frame.filter(|_| self.on) else { return self.clear(e) };
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return self.clear(e) };
@@ -454,8 +475,8 @@ impl PropModels {
         if !d.terry_frame.y_from_lf {
             return self.clear(e);
         }
-        // Without a `.terry` there is nothing of the document's to pick.
-        let props_locked = !self.pickable || d.project().is_none();
+        // Without a `.terry` or a list of trees of its own there is nothing of the document's to pick.
+        let (props_locked, trees_locked) = (d.project().is_none(), d.forest().is_none());
         if self.settlements.take_asked() {
             let cell = settlements::read_settlements(e, d);
             self.settlements.read(cell);
@@ -480,8 +501,8 @@ impl PropModels {
             });
         }
         let Some(layers) = self.layers else { return };
-        // Picked on the Entities page alone, whichever of its parts is shown.
-        for (id, locked) in [(layers.props, props_locked), (layers.trees, !self.pickable), (layers.rest, true)] {
+        // The rest is not locked: a click on a building does not reach what is behind it.
+        for (id, locked) in [(layers.props, props_locked), (layers.trees, trees_locked), (layers.rest, false)] {
             if let Some(l) = e.scene.layer_mut(id) {
                 l.locked = locked;
             }
@@ -489,7 +510,7 @@ impl PropModels {
 
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
         let snow = self.snow.as_ref().and_then(|s| s.1.as_ref());
-        let v = View::new(d, doc, &frame, e.viewport.camera().target, self.filters(), snow);
+        let v = View::new(d, doc, &frame, e.viewport.camera().target, self.filters(), snow, outline);
         self.props.update(&v, files.as_ref(), &mut e.scene, layers.props);
         self.effects.update(&v, files.as_deref(), &mut e.scene, layers.rest);
         self.trees.update(&v, files.as_deref(), &mut e.scene, layers.trees);
@@ -497,8 +518,10 @@ impl PropModels {
     }
 
     /// The props that move, posed for the editor's clock: their clips loaded as they come (once a model), each at a phase of its own.
-    pub fn pose_animated(&mut self, e: &mut Editor, doc: DocumentId) {
+    pub fn pose_animated(&mut self, e: &mut Editor, doc: DocumentId, outline: &Outline) {
         let Some(layer) = self.layers.map(|l| l.rest).filter(|&l| e.scene.layer(l).is_some()) else { return };
+        // A map without a `.terry` has no items: its packs' markers.
+        let items = e.docs.find_as::<MapDocument>(doc).is_some_and(|d| d.project().is_some());
         let animated = &self.props.animated;
         let gone: Vec<EntityId> = self.animated_drawn.extract_if(|k, _| !animated.contains_key(k)).map(|(_, ent)| ent).collect();
         e.scene.remove_ids(&gone);
@@ -521,8 +544,10 @@ impl PropModels {
                 continue;
             };
             let ent = *self.animated_drawn.entry(*key).or_insert_with(|| {
-                e.scene.add(layer, Float4x4::IDENTITY, Payload::CameraRig(Default::default()), SourceRef { doc, item: u64::MAX })
+                let item = if items { *key } else { u64::MAX };
+                e.scene.add(layer, Float4x4::IDENTITY, Payload::CameraRig(Default::default()), SourceRef { doc, item })
             });
+            lock(&mut e.scene, ent, outline.locks(*key));
             // Not in step: a phase from the key.
             let phase = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f32 / (1u64 << 24) as f32 * clip.duration();
             e.scene.update_pose(ent, *world, clip.pose(time + phase, true));
@@ -530,11 +555,11 @@ impl PropModels {
     }
 
     /// What is drawn, in words, as of the last frame (`terrain_props`).
-    pub fn report(&self, e: &Editor, frame: &Frame) -> String {
+    pub fn report(&self, e: &Editor, frame: &Frame, outline: &Outline) -> String {
         let doc = self.doc.unwrap_or_default();
         let look = e.docs.find_as::<MapDocument>(doc).map(|d| {
             let snow = self.snow.as_ref().and_then(|s| s.1.as_ref());
-            View::new(d, doc, frame, e.viewport.camera().target, self.filters(), snow)
+            View::new(d, doc, frame, e.viewport.camera().target, self.filters(), snow, outline)
         });
         let (names, nearest) = look.as_ref().map(|v| self.effects.drawn(v)).unwrap_or_default();
         // The trees' own heights against the ground they are stood on (the list's units): their median and spread.

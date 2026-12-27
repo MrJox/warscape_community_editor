@@ -16,7 +16,8 @@ end). Phase 5, settlements: steps 1 (controls) and 2 (what the start's tables ho
 (taken out of step 6), not in game yet. **Its steps 3 to 6 wait for CAIME's authors** ("CAIME" below: their permission was asked on
 2026-12-27). Meanwhile, asked for by the user: the cell brush tells of the big tiles it breaks, names and provinces, and the factions
 at the start (Phase 6), and the props and trees (Phase 6b), all done and checked unattended on both maps, not in game yet. An edit now
-updates only what it touched (Phase 6c: no more "something changed, make it all again"). **Next: the in-game tests, together, with the
+updates only what it touched (Phase 6c: no more "something changed, make it all again"), and the scene and what is added to it have the
+Tile tool's panels (Phase 6d). **Next: the in-game tests, together, with the
 user**, then Phase 7. TDD's start had crashed the load: four armies without a home had a history whose place name had an empty key and
 no text after it, which the game always reads after an empty key. The first `main_attila` one had crashed on an array item without
 children. rpfm's generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from
@@ -260,7 +261,7 @@ relative in the family tree, and a new vassal.
 ### 6b. Props and trees
 
 Asked for by the user on 2026-12-27 (the Black Gate, Gondor's beacons, the forests). What it does is in
-[terrain.md](../tools/terrain.md), "Props, effects and trees of a campaign map". Two more source files: the scene of a pack map's
+[terrain.md](../tools/terrain.md), "The Scene and Create panels". Two more source files: the scene of a pack map's
 `prop_marker.markers` as entities and back (`built::markers`), and the tree list (`wce_terrain::forest`, a list byte for byte when
 unedited).
 
@@ -299,6 +300,20 @@ The brushes, in the parts that were made again (worst, ms): land raised: trees 5
 list 32 -> 5; cells painted: the tool's update 162 -> 10. Painting trees costs what the same view costs idle. The runs repeat to the
 pixel, so an edit and its undo were compared with a run without them: they differ only in the edited land's shading, whose normals are
 made from the heights after an edit instead of read from the game's file (as before).
+
+### 6d. The Tile tool's Scene and Create panels
+
+Asked for by the user on 2026-12-27, instead of the Entities page (its parts by type, its own lists and "new" forms), which is gone.
+What it does is in [terrain.md](../tools/terrain.md), "The Scene and Create panels".
+
+- **Shared:** `wce_editor::scene_tree` (rows, columns, filter, types) and `wce_editor::create_list` (rail, folders, search, favourites,
+  recent, grid). The Tile tool was moved onto them, its panels the same to the pixel but for a rendered
+  thumbnail's noise.
+- **The outline** (`outline.rs`) names every entity and tree by one id, so selection, gizmo, box, copy and delete are the same for
+  both.
+- **Hide and lock** are the session's: the files have no such flags, and a flag of ours would have to be kept out of the export.
+- **Cost** on `main_attila_map` (137,673 rows, debug build): 3 ms a frame idle, 0.2 ms more for a brush stroke, 0.1 ms to hide a type.
+- Left out: named sets of trees (a forest's mix is an entry), and armies and settlements in the tree (the Campaign page has them).
 
 ### 7. Release
 

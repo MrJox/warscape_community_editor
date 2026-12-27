@@ -182,7 +182,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 }
 
                 let Some(frame) = t.view.frame() else { return CommandResult::fail("no map shown") };
-                CommandResult::success(t.props.report(e, &frame))
+                CommandResult::success(t.props.report(e, &frame, &t.outline))
             })
         },
     );

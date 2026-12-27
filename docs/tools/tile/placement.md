@@ -2,15 +2,16 @@
 
 ## Create panel
 
-(`create_panel.rs`): a rail of icons, one per type of item (the name and count in the tooltip, `create_type <type>`), beside the list:
-one lists that type alone, as its folders and items; again, none. The favourites and the recent items stay at the top, of the chosen
-type; with none chosen only they show. The search box looks through every type, grouped; a type chosen on the rail narrows it to that
-type (the types it finds nothing in are dimmed), and Enter takes the first found there. What is being made and how to stop show under
-the list, which gives up the room at its end, so that nothing moves from under the mouse. A building's folder is its category, from the
-kits' `battlefield_buildings`, then the packs' (a mod's buildings: `Tile::building_db`, read with rpfm's schema); without one it is in
-`no category`. The generic buildings have subfolders by the first word of their keys (their culture or style, a mod's too); words with
-fewer than 5 keys go to `other`. In the grid view (`create_view grid`, which also brings the panel to the front), an entry with no
-model to picture (a line, a polygon, a marker, a logic type) shows its icon over its name, wrapped in the picture (`wrap_name`).
+(`create_panel.rs`; the list itself is `wce_editor::create_list`, shared with the Terrain tool): a rail of icons, one per type of item
+(the name and count in the tooltip, `create_type <type>`), beside the list: one lists that type alone, as its folders and items; again,
+none. The favourites and the recent items stay at the top, of the chosen type; with none chosen only they show. The search box looks
+through every type, grouped; a type chosen on the rail narrows it to that type (the types it finds nothing in are dimmed), and Enter
+takes the first found there. What is being made and how to stop show under the list, which gives up the room at its end, so that
+nothing moves from under the mouse. A building's folder is its category, from the kits' `battlefield_buildings`, then the packs' (a
+mod's buildings: `Tile::building_db`, read with rpfm's schema); without one it is in `no category`. The generic buildings have
+subfolders by the first word of their keys (their culture or style, a mod's too); words with fewer than 5 keys go to `other`. In the
+grid view (`create_view grid`, which also brings the panel to the front), an entry with no model to picture (a line, a polygon, a
+marker, a logic type) shows its icon over its name, wrapped in the picture (`wrap_name`).
 
 The **Create** panel (`create_panel.rs`) lists everything that can be put in a tile, in the working layer: buildings, trees, decals,
 models and effects (every valid key, `TileDocument::key_catalogue`, read once per tile from the game's files: building keys from the

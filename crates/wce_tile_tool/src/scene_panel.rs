@@ -9,16 +9,16 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use wce_editor::editor::Editor;
-use wce_editor::gui::{self, DrawList, Vec2, v2};
+use wce_editor::gui::{self, DrawList, v2};
+use wce_editor::scene_tree::{self, Columns, Event, Head, ICON_WIDTH, Place, Row, Rows, Switch, Type, Zone, draw_icon};
 use wce_editor::{icons, theme};
 use wce_editor_core::document::Document;
+use wce_scene::render_scene::SourceRef;
 use wce_tile::ted_scene::TedScene;
-use wce_tile_editor::tile_document::TileDocument;
+use wce_tile_editor::tile_document::{TileDocument, elem_of, item_of};
 
 use crate::entity_types::{EXPORT_TYPES, effective_export, export_icon, export_label, own_export, type_icon};
 use crate::tool::{TileTool, TreeRow, document_id, selected};
-
-const ICON_WIDTH: f32 = 22.0;
 
 /// The icon columns at the right edge: the type, the export, the eye and the cursor arrow.
 const ICON_COLUMNS: f32 = 4.0;
@@ -113,25 +113,23 @@ impl TileTool {
     }
 }
 
-/// The tree's header: Name, the variations (a combined project's; its left edge dragged resizes it) and the icon columns, as the rows
-/// lay them out: up to their right edge last frame (`rows_right`; the first frame, the scrollbar's width left for at the right).
-fn draw_tree_header(e: &mut Editor, all: &[String], rows_right: Option<f32>) {
-    let dl = gui::window_draw_list();
-    let p0 = gui::cursor_screen_pos();
-    let h = gui::text_line_height_with_spacing() + 2.0;
-    let full = gui::content_region_avail().x;
-    let avail = rows_right.map_or(full - gui::style_scrollbar_size() - gui::style_frame_padding().x, |r| (r - p0.x).min(full));
-    let pad = full - avail;
+/// The tree's header: a combined project's variations (their left edge dragged resizes them) before the icon columns.
+fn draw_tree_header(tool: &TileTool, e: &mut Editor, all: &[String]) {
     let var_w = variations_width(e, all);
-    let dim = theme::u32(theme::mix(theme::text(), theme::palette_background(), 0.35));
-    let ty = p0.y + (h - gui::text_line_height()) * 0.5;
-    let cy = p0.y + h * 0.5;
-    dl.text(v2(p0.x + 6.0, ty), dim, "Name");
-
-    if var_w > 0.0 {
+    let cols = [
+        ("##h_type", "Type (a prefab's copy: Prefab)", Head::Icon(type_icon("LayerInstance"))),
+        ("##h_export", "Export: how the layer is exported (click a layer's to change it)", Head::Icon(export_icon("Normal"))),
+        ("##h_eye", "Visible: click a row's to hide or show it", Head::Eye),
+        ("##h_act", "Selectable: click a row's to lock it or make it selectable", Head::Cursor),
+    ];
+    tool.tree.ui.header(&cols, |p0, avail, h, dim| {
+        if var_w <= 0.0 {
+            return;
+        }
+        let dl = gui::window_draw_list();
         let x0 = p0.x + avail - ICON_COLUMNS * ICON_WIDTH - var_w;
         dl.push_clip_rect(v2(x0 + 2.0, p0.y), v2(x0 + var_w - 2.0, p0.y + h));
-        dl.text(v2(x0 + 4.0, ty), dim, "Variations");
+        dl.text(v2(x0 + 4.0, p0.y + (h - gui::text_line_height()) * 0.5), dim, "Variations");
         dl.pop_clip_rect();
         dl.line(v2(x0, p0.y + 3.0), v2(x0, p0.y + h - 3.0), dim, 1.0);
 
@@ -153,35 +151,7 @@ fn draw_tree_header(e: &mut Editor, all: &[String], rows_right: Option<f32>) {
                 e.update_tool_settings(crate::settings::SETTINGS_ID, |s: &mut crate::settings::TileSettings| s.scene_variations_width = w);
             }
         }
-    }
-
-    // The icon columns, each with its rows' icon and what it is.
-    let cols: [(&str, &str); 4] = [
-        ("##h_type", "Type (a prefab's copy: Prefab)"),
-        ("##h_export", "Export: how the layer is exported (click a layer's to change it)"),
-        ("##h_eye", "Visible: click a row's to hide or show it"),
-        ("##h_act", "Selectable: click a row's to lock it or make it selectable"),
-    ];
-    for (k, (id, tip)) in cols.iter().enumerate() {
-        let x = p0.x + avail - (4 - k) as f32 * ICON_WIDTH;
-        gui::set_cursor_screen_pos(v2(x, p0.y));
-        gui::invisible_button(id, v2(ICON_WIDTH, h), gui::BUTTON_LEFT);
-        if gui::is_item_hovered() {
-            gui::set_tooltip(tip);
-        }
-
-        let c = v2(x + ICON_WIDTH * 0.5, cy);
-        match k {
-            0 => draw_icon(dl, c, type_icon("LayerInstance"), dim),
-            1 => draw_icon(dl, c, export_icon("Normal"), dim),
-            2 => draw_eye(dl, c, true, false),
-            _ => draw_cursor(dl, c, true, false),
-        }
-    }
-
-    gui::set_cursor_screen_pos(p0);
-    gui::dummy(v2(avail + pad, h));
-    dl.line(v2(p0.x, p0.y + h), v2(p0.x + avail + pad, p0.y + h), dim, 1.0);
+    });
 }
 
 /// The variations popup of a layer's, group's or folder's row: one checkbox per variation, and "as its parent's".
@@ -231,38 +201,6 @@ fn parent_container(sc: &TedScene, e: usize) -> Option<usize> {
     let els = sc.doc().elements();
     std::iter::successors(els[e].parent, |&q| els[q].parent)
         .find(|&q| sc.is_layer(q) || wce_tile::parents::child_kind(sc.type_of(q)).is_some())
-}
-
-fn icon_colour(on: bool, inherited_off: bool) -> u32 {
-    if !on {
-        theme::u32(theme::mix(theme::dim(), theme::palette_background(), 0.35))
-    } else if inherited_off {
-        theme::u32(theme::dim())
-    } else {
-        theme::u32(theme::text())
-    }
-}
-
-fn draw_eye(dl: DrawList, c: Vec2, on: bool, inherited_off: bool) {
-    let col = icon_colour(on, inherited_off);
-    dl.ellipse(c, v2(6.5, 3.6), col, 20, 1.3);
-    dl.circle_filled(c, 2.2, col);
-    if !on {
-        dl.line(v2(c.x - 6.0, c.y + 4.0), v2(c.x + 6.0, c.y - 4.0), col, 1.3);
-    }
-}
-
-fn draw_cursor(dl: DrawList, c: Vec2, on: bool, inherited_off: bool) {
-    let col = icon_colour(on, inherited_off);
-    let tip = v2(c.x - 3.5, c.y - 6.0);
-    dl.triangle_filled(tip, v2(tip.x, tip.y + 11.0), v2(tip.x + 7.5, tip.y + 8.0), col);
-    dl.line(v2(tip.x + 3.0, tip.y + 8.0), v2(tip.x + 6.0, tip.y + 13.0), col, 1.8);
-}
-
-/// An icon (a glyph of the UI font) centred on `c`.
-fn draw_icon(dl: DrawList, c: Vec2, icon: &str, col: u32) {
-    let w = gui::calc_text_width(icon);
-    dl.text(v2(c.x - w * 0.5, c.y - gui::text_line_height() * 0.5), col, icon);
 }
 
 /// A layer's name path as the tree keys it (`root/<name>#<ordinal among the siblings of that name>/...`, see `rebuild_tree`): it survives the
@@ -437,9 +375,7 @@ impl TileTool {
     }
 
     pub(crate) fn begin_rename(&mut self, d: &TileDocument, elem: usize) {
-        self.tree.rename_elem = Some(elem);
-        self.tree.rename_focus = true;
-        self.tree.rename_buf = d.tile().tscene().name(elem);
+        self.tree.ui.begin_rename(item_of(elem), d.tile().tscene().name(elem));
     }
 
     /// Opens the layers above an element picked elsewhere (the viewport) and asks for its row to be scrolled into view. An element inside a
@@ -482,7 +418,7 @@ impl TileTool {
         }
 
         self.tree.open_version += 1;
-        self.tree.scroll_to = Some(row);
+        self.tree.ui.scroll_to = Some(item_of(row));
     }
 
     /// Whether the row of this key is open (by the user, or by a reveal): the root is unless closed, a layer only once opened.
@@ -538,14 +474,6 @@ fn mark_matches(d: &TileDocument, e: usize, filter: &str, keep: &mut HashSet<usi
     }
 
     any
-}
-
-/// Where a drop on a row puts the dragged items.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Zone {
-    Before,
-    Into,
-    After,
 }
 
 pub fn draw_layers_panel(tool: &mut TileTool, e: &mut Editor) {
@@ -634,14 +562,37 @@ pub fn draw_layers_panel(tool: &mut TileTool, e: &mut Editor) {
         }
     }
 
-    // The name filter, and the types' filter at its right.
-    let hidden_n = e.docs.find_as::<TileDocument>(id).map_or(0, |d| d.tile().display().hidden_types.len());
-    let types_label = if hidden_n == 0 { icons::FUNNEL.to_owned() } else { format!("{} {hidden_n}", icons::FUNNEL) };
-    let types_width = gui::calc_text_width(&types_label) + gui::style_frame_padding().x * 2.0;
-    gui::set_next_item_width(-(types_width + gui::item_spacing().x));
-    gui::input_text("##treefilter", Some("Filter by name or type"), &mut tool.tree.filter, 256, 0);
-    gui::same_line();
-    draw_type_filter(e, id, &types_label, hidden_n);
+    // The name filter, and the types' at its right.
+    if let Some(d) = e.docs.find_as_mut::<TileDocument>(id) {
+        let hidden = d.tile().display().hidden_types.len();
+        let types = || {
+            let t = d.tile();
+            let hidden = &t.display().hidden_types;
+            t.type_counts()
+                .iter()
+                .map(|(ty, n)| Type {
+                    key: ty.clone(),
+                    icon: type_icon(ty),
+                    name: crate::entity_types::type_name(ty).to_owned(),
+                    tip: ty.clone(),
+                    count: *n as usize,
+                    shown: !hidden.contains(ty),
+                })
+                .collect()
+        };
+        let change = scene_tree::filters(&mut tool.tree.filter, "Filter by name or type", hidden, types);
+        if !change.is_empty() {
+            let t = d.tile_mut();
+            for (ty, on) in change {
+                if on {
+                    t.display_mut().hidden_types.remove(&ty);
+                } else {
+                    t.display_mut().hidden_types.insert(ty);
+                }
+            }
+            t.display_changed();
+        }
+    }
 
     // ---- the tree, under its header; a combined project's variations shown above it
     let all = e.docs.find_as::<TileDocument>(id).map(|d| d.tile().variations().to_vec()).unwrap_or_default();
@@ -652,7 +603,7 @@ pub fn draw_layers_panel(tool: &mut TileTool, e: &mut Editor) {
         tool.shown_variation_checkboxes(e, true);
     }
 
-    draw_tree_header(e, &all, tool.tree.rows_right);
+    draw_tree_header(tool, e, &all);
 
     // The tree's own keys (Up / Down below): Dear ImGui's keyboard navigation would only move its own cursor over the rows.
     if gui::begin_child("scenetree", v2(0.0, 0.0), gui::CHILD_BORDERS, gui::WINDOW_NO_NAV_INPUTS) {
@@ -718,184 +669,6 @@ pub fn draw_layers_panel(tool: &mut TileTool, e: &mut Editor) {
     gui::end();
 }
 
-/// The arrow keys while the Scene panel has the keyboard (not typing in its filter or a rename), as a tree view's: Up / Down select the
-/// row above or below the one picked last, as a click there would (with Shift, the rows from the anchor to it, as Shift + click); Right
-/// opens a closed layer and goes into an open one (its first row), Left closes an open one and goes to the layer holding anything else.
-fn step_tree_selection(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::DocumentId) {
-    if !gui::is_window_focused_with_children() || gui::io().WantTextInput || tool.tree.rename_elem.is_some() || tool.tree.rows.is_empty() {
-        return;
-    }
-
-    #[derive(Clone, Copy, PartialEq)]
-    enum Key {
-        Up,
-        Down,
-        Left,
-        Right,
-    }
-
-    let key = [
-        (gui::KEY_DOWN_ARROW, Key::Down),
-        (gui::KEY_UP_ARROW, Key::Up),
-        (gui::KEY_LEFT_ARROW, Key::Left),
-        (gui::KEY_RIGHT_ARROW, Key::Right),
-    ]
-    .into_iter()
-    .find(|(k, _)| gui::is_key_pressed(*k, true))
-    .map(|(_, w)| w);
-    let Some(key) = key else { return };
-
-    let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
-    let rows = &tool.tree.rows;
-    let sel = selected(e);
-
-    // From the row picked last (the selection's last row in the tree when it was made elsewhere); none: the first or last row.
-    let current = tool.tree.cursor.filter(|c| sel.contains(c)).or_else(|| sel.last().copied());
-    let at = current.and_then(|c| rows.iter().position(|r| r.elem == c));
-    let next = match (key, at) {
-        (Key::Down, Some(i)) => (i + 1).min(rows.len() - 1),
-        (Key::Up, Some(i)) => i.saturating_sub(1),
-        (Key::Down | Key::Right, None) => 0,
-        (Key::Up | Key::Left, None) => rows.len() - 1,
-
-        // A layer: opened, or into it once open (its first row is right after it).
-        (Key::Right, Some(i)) => {
-            let r = &rows[i];
-            if r.branch && !r.open {
-                let key = r.key.clone();
-                tool.set_row_open(&key, true);
-                tool.tree.open_version += 1;
-                return;
-            }
-
-            if r.branch && r.kids > 0 && rows.get(i + 1).is_some_and(|n| n.depth > r.depth) { i + 1 } else { return }
-        }
-
-        // An open layer closed; anything else: the layer holding it (the row above it one level up).
-        (Key::Left, Some(i)) => {
-            let r = &rows[i];
-            if r.branch && r.open {
-                let key = r.key.clone();
-                tool.set_row_open(&key, false);
-                tool.tree.open_version += 1;
-                return;
-            }
-
-            match rows[..i].iter().rposition(|p| p.depth < r.depth) {
-                Some(p) => p,
-                None => return,
-            }
-        }
-    };
-
-    let el = rows[next].elem;
-    if gui::io().KeyShift
-        && matches!(key, Key::Up | Key::Down)
-        && let Some(a) = tool.anchor.and_then(|a| rows.iter().position(|r| r.elem == a))
-    {
-        e.selection.clear();
-        for r in &rows[a.min(next)..=a.max(next)] {
-            e.selection.add(d.ref_of(r.elem));
-        }
-    } else {
-        e.selection.set(d.ref_of(el));
-        tool.anchor = Some(el);
-    }
-
-    tool.tree.cursor = Some(el);
-    tool.tree.picked = true;
-    tool.tree.synced = selected(e).first().copied();
-    tool.tree.scroll_to = Some(el);
-}
-
-/// The types' filter: a button (lit, with the count, while some are hidden) that opens the types on the tile with their icons and counts. A
-/// type turned off is neither listed nor shown in the viewport (a view setting of this tool, not a flag of the file). A right click shows
-/// that type alone; a right click on the only one shown shows them all again.
-fn draw_type_filter(e: &mut Editor, id: wce_scene::render_scene::DocumentId, label: &str, hidden_n: usize) {
-    if hidden_n != 0 {
-        let h = theme::palette().highlight;
-        gui::push_style_color(gui::COL_TEXT, gui::v4(h[0], h[1], h[2], h[3]));
-    }
-
-    if gui::button(&format!("{label}##typefilter")) {
-        gui::open_popup("typefilter");
-    }
-
-    if hidden_n != 0 {
-        gui::pop_style_color(1);
-    }
-
-    if gui::is_item_hovered() {
-        gui::set_tooltip(&if hidden_n == 0 {
-            "Types shown: all".to_owned()
-        } else {
-            format!("{hidden_n} type(s) hidden: click to choose")
-        });
-    }
-
-    if !gui::begin_popup("typefilter") {
-        return;
-    }
-
-    let Some(d) = e.docs.find_as_mut::<TileDocument>(id) else {
-        gui::end_popup();
-        return;
-    };
-
-    let counts = d.tile().type_counts().clone();
-    let hidden = d.tile().display().hidden_types.clone();
-    let mut change: Option<Vec<(String, bool)>> = None;
-    if gui::small_button("All") {
-        change = Some(counts.keys().map(|t| (t.clone(), true)).collect());
-    }
-
-    if gui::is_item_hovered() {
-        gui::set_tooltip("Shows every type in the tree and the viewport.");
-    }
-
-    gui::same_line();
-    if gui::small_button("None") {
-        change = Some(counts.keys().map(|t| (t.clone(), false)).collect());
-    }
-
-    if gui::is_item_hovered() {
-        gui::set_tooltip("Hides every type from the tree and the viewport.");
-    }
-
-    gui::same_line();
-    gui::text_disabled("Right click: only that one");
-    gui::separator();
-    for (ty, n) in &counts {
-        let mut on = !hidden.contains(ty);
-        if gui::checkbox(&format!("{}  {}  ({n})##ty{ty}", type_icon(ty), crate::entity_types::type_name(ty)), &mut on) {
-            change = Some(vec![(ty.clone(), on)]);
-        }
-
-        if gui::is_item_clicked_with(1) {
-            let only = counts.keys().all(|t| t == ty || hidden.contains(t)) && !hidden.contains(ty);
-            change = Some(counts.keys().map(|t| (t.clone(), only || t == ty)).collect());
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(ty);
-        }
-    }
-
-    gui::end_popup();
-    if let Some(change) = change {
-        let t = d.tile_mut();
-        for (ty, on) in change {
-            if on {
-                t.display_mut().hidden_types.remove(&ty);
-            } else {
-                t.display_mut().hidden_types.insert(ty);
-            }
-        }
-
-        t.display_changed();
-    }
-}
-
 /// A layer's export types (TEd's "Export" property), the current one ticked; the escalation ones when the game has them.
 fn export_menu(sc: &TedScene, layer: usize, escalation: bool, actions: &mut Vec<RowAction>) {
     let now = own_export(sc, layer);
@@ -933,585 +706,508 @@ enum RowAction {
     SplitVariation(Vec<usize>, String),
     CommitRename(usize, String),
     Focus,
-    ToggleOpen(String, bool),
+    Open(String, bool),
 }
 
+/// The arrow keys over the tree (`scene_tree::Tree::keys`).
+fn step_tree_selection(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::DocumentId) {
+    let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
+    let rows = TileRows {
+        d,
+        rows: &tool.tree.rows,
+        sel_all: &[],
+        all: vec![],
+        var_w: 0.0,
+        working: None,
+        stage: None,
+        prefabs: None,
+        prefab_tool: false,
+        escalation: false,
+        overrides: std::cell::RefCell::new(&mut tool.override_rows.1),
+        actions: vec![],
+    };
+    match tool.tree.ui.keys(&rows, &mut e.selection) {
+        Some(Event::Open(i, open)) => {
+            let key = tool.tree.rows[i].key.clone();
+            tool.set_row_open(&key, open);
+            tool.tree.open_version += 1;
+        }
+        Some(_) => {
+            tool.tree.picked = true;
+            tool.tree.synced = selected(e).first().copied();
+        }
+        None => {}
+    }
+}
+
+/// The tile's scene as the shared tree (`wce_editor::scene_tree`) lists it.
+struct TileRows<'a> {
+    d: &'a TileDocument,
+    rows: &'a [TreeRow],
+    sel_all: &'a [usize],
+
+    /// The variations of a combined project, and how wide their column is.
+    all: Vec<String>,
+    var_w: f32,
+    working: Option<usize>,
+    stage: Option<usize>,
+    prefabs: Option<std::sync::Arc<wce_tile::prefabs::PrefabLibrary>>,
+    prefab_tool: bool,
+    escalation: bool,
+    overrides: std::cell::RefCell<&'a mut HashMap<usize, HashSet<usize>>>,
+    actions: Vec<RowAction>,
+}
+
+impl TileRows<'_> {
+    fn in_stage(&self, l: usize) -> bool {
+        self.stage.is_none_or(|g| l == g || self.d.tile().tscene().is_descendant(l, g))
+    }
+
+    fn can_work(&self, l: usize) -> bool {
+        TileTool::can_work_in(self.stage, self.d.tile().tscene(), l)
+    }
+
+    fn prefab_of(&self, el: usize) -> Option<String> {
+        self.d.prefab_key(el).and_then(|k| self.prefabs.as_ref().and_then(|l| l.get(&k).map(|p| p.key.clone())))
+    }
+
+    fn is_graph(&self, i: usize) -> bool {
+        self.d.tile().tscene().type_of(self.rows[i].elem) == "SCENE_GRAPH"
+    }
+
+    /// What a click on a row's switch is of: the selection when the row is in it, else the row.
+    fn targets(&self, el: usize) -> Vec<usize> {
+        if self.sel_all.contains(&el) { self.sel_all.to_vec() } else { vec![el] }
+    }
+
+    /// The layer a drop goes into, and the element it goes in front of.
+    fn dropped(&self, i: usize, zone: Zone) -> Option<(usize, Option<usize>)> {
+        let (row, sc) = (&self.rows[i], self.d.tile().tscene());
+        let el = row.elem;
+        let (layer, before) = match zone {
+            Zone::Into => (Some(el), None),
+            Zone::Before => (parent_container(sc, el), Some(el)),
+            // An open layer: "after" it means its first child position, which is "into" at the front.
+            Zone::After if row.branch && row.open && row.kids != 0 => (Some(el), sc.children(el).first().copied()),
+            // In front of the next sibling.
+            Zone::After => {
+                let layer = parent_container(sc, el);
+                let sibs = layer.map(|l| sc.children(l)).unwrap_or_default();
+                (layer, sibs.iter().position(|&s| s == el).and_then(|k| sibs.get(k + 1).copied()))
+            }
+        };
+        // On a prefab's stage, nothing goes outside the prefab.
+        layer.filter(|&l| self.in_stage(l)).map(|l| (l, before))
+    }
+}
+
+impl Rows for TileRows<'_> {
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn key(&self, i: usize) -> u64 {
+        item_of(self.rows[i].elem)
+    }
+
+    fn find(&self, key: u64) -> Option<usize> {
+        let el = elem_of(key)?;
+        self.rows.iter().position(|r| r.elem == el)
+    }
+
+    fn source(&self, i: usize) -> Option<SourceRef> {
+        Some(self.d.ref_of(self.rows[i].elem))
+    }
+
+    fn row(&self, i: usize) -> Row<'_> {
+        let (row, d) = (&self.rows[i], self.d);
+        let el = row.elem;
+        let t = d.tile();
+        let sc = t.tscene();
+        let mut overrides = self.overrides.borrow_mut();
+
+        // In a prefab reference: an item that overrides the prefab's values (in the warning colour, "override"), and the reference or a
+        // group in it holding some (how many).
+        let reference = if d.is_prefab_reference(el) { Some(el) } else { d.reference_above(el).map(|(r, _)| r) };
+        let (overridden, holds) = match reference {
+            Some(r) => {
+                let items = overrides.entry(r).or_insert_with(|| {
+                    wce_foundation::wce_prof!("tile.tree.overrides");
+                    d.overridden_items(r).into_iter().collect()
+                });
+                let els = sc.doc().elements();
+                let below = items
+                    .iter()
+                    .filter(|&&i| {
+                        i != el
+                            && std::iter::successors(els.get(i).and_then(|x| x.parent), |&p| els.get(p).and_then(|x| x.parent))
+                                .any(|p| p == el)
+                    })
+                    .count();
+                (items.contains(&el), below)
+            }
+
+            None => (false, 0),
+        };
+
+        let mut label = label_cow(sc, el);
+        if row.branch && row.kids != 0 {
+            label = Cow::Owned(format!("{label}  ({})", row.kids));
+        }
+        if overridden {
+            label = Cow::Owned(format!("{} {label}  (override)", icons::TRIANGLE_ALERT));
+        }
+
+        // A prefab's copy is one: its type, its icon.
+        let ty = sc.type_of(el);
+        let (icon, tip) = match self.prefab_of(el) {
+            Some(k) => (crate::prefab_panel::PREFAB_ICON, format!("Prefab {k}")),
+            None => (type_icon(ty), ty.to_owned()),
+        };
+        Row {
+            depth: row.depth,
+            branch: row.branch,
+            open: row.open,
+            kids: row.kids,
+            label,
+            colour: overridden.then(theme::warning),
+            // The working layer: a pen before its name.
+            mark: (Some(el) == self.working).then(|| (icons::SQUARE_PEN, theme::palette().highlight)),
+            note: (holds != 0).then(|| (format!("{} {holds}", icons::TRIANGLE_ALERT), theme::warning())),
+            icon,
+            tip,
+            shown: Switch { own: t.own_flag(el, "OIF_VISIBLE"), whole: t.shown(el) },
+            selectable: Switch { own: t.own_flag(el, "OIF_ACTIVE"), whole: t.selectable(el) },
+        }
+    }
+
+    fn dragged(&self) -> Option<&'static str> {
+        Some("TILE_ELEMS")
+    }
+
+    /// The row, or the whole selection when the row is part of it.
+    fn drag(&self, i: usize) -> Vec<i32> {
+        self.targets(self.rows[i].elem).into_iter().map(|x| x as i32).collect()
+    }
+
+    fn draggable(&self, i: usize) -> bool {
+        !self.is_graph(i)
+    }
+
+    fn drop_zone(&self, i: usize, zone: Zone) -> Option<Zone> {
+        Some(if self.is_graph(i) { Zone::Into } else { zone })
+    }
+
+    fn columns(&self) -> Columns {
+        Columns { before: self.var_w, middle: ICON_WIDTH }
+    }
+
+    /// The variations, and where it is exported.
+    fn draw_columns(&mut self, i: usize, at: Place, dl: DrawList) {
+        let (p0, avail, row_h, el) = (at.at, at.width, at.height, self.rows[i].elem);
+        let cy = p0.y + row_h * 0.5;
+        let sc = self.d.tile().tscene();
+        let (all, var_w, escalation) = (self.all.clone(), self.var_w, self.escalation);
+
+        // A combined project's variations: the element's (its own bright, inherited dimmed); a click on a layer's, a group's or a
+        // folder's changes them.
+        if !all.is_empty() {
+            let x0 = p0.x + avail - ICON_COLUMNS * ICON_WIDTH - var_w;
+            let doc = sc.doc();
+            let set = wce_tile::variations::effective(doc, el, &all);
+            let own = wce_tile::variations::own_variations(doc, el).is_some();
+            let carries = wce_tile::variations::edit::can_carry(sc, el);
+            gui::set_cursor_screen_pos(v2(x0, p0.y));
+            if gui::invisible_button("##vars", v2(var_w, row_h), gui::BUTTON_LEFT) && carries {
+                gui::open_popup("varmenu");
+            }
+
+            let text = if set.len() == all.len() { "all".to_owned() } else { set.join(", ") };
+            if gui::is_item_hovered() {
+                let whose = if own { "its own" } else { "as its parent's" };
+                let click = if carries { "\nClick to change them" } else { "\nAn instance belongs where its folder does" };
+                gui::set_tooltip(&format!("Variations: {} ({whose}){click}", set.join(", ")));
+            }
+
+            let col = if own { theme::text() } else { theme::mix(theme::text(), theme::palette_background(), 0.5) };
+            dl.push_clip_rect(v2(x0 + 2.0, p0.y), v2(x0 + var_w - 4.0, p0.y + row_h));
+            dl.text(v2(x0 + 4.0, cy - gui::text_line_height() * 0.5), theme::u32(col), &text);
+            dl.pop_clip_rect();
+            if gui::begin_popup("varmenu") {
+                let targets = self.targets(el);
+                variations_menu(&all, &set, own, &targets, &mut self.actions);
+                gui::end_popup();
+            }
+        }
+
+        let (export, decided_by) = effective_export(sc, el);
+        let own = sc.type_of(el) == "LayerInstance";
+        gui::set_cursor_screen_pos(v2(p0.x + avail - 3.0 * ICON_WIDTH, p0.y));
+        if gui::invisible_button("##export", v2(ICON_WIDTH, row_h), gui::BUTTON_LEFT) && own {
+            gui::open_popup("exportmenu");
+        }
+
+        if gui::is_item_hovered() {
+            let by = match decided_by {
+                Some(l) if l == el => " (this layer)".to_owned(),
+                Some(l) => format!(" (layer {})", label_of(sc, l)),
+                None => String::new(),
+            };
+
+            let click = if own { "\nClick to change it" } else { "" };
+            gui::set_tooltip(&format!("{}{by}{click}", export_label(&export)));
+        }
+
+        if gui::begin_popup("exportmenu") {
+            export_menu(sc, el, escalation, &mut self.actions);
+            gui::end_popup();
+        }
+
+        let inherited = decided_by != Some(el);
+        let base = if export == "Off" { theme::error() } else { theme::text() };
+        let ecol = if inherited { theme::mix(base, theme::palette_background(), 0.45) } else { base };
+        draw_icon(dl, v2(p0.x + avail - 2.5 * ICON_WIDTH, cy), export_icon(&export), theme::u32(ecol));
+    }
+
+    fn menu(&mut self, i: usize) {
+        let row = &self.rows[i];
+        let el = row.elem;
+        let t = self.d.tile();
+        let sc = t.tscene();
+        let (own_vis, own_act) = (t.own_flag(el, "OIF_VISIBLE"), t.own_flag(el, "OIF_ACTIVE"));
+        let (sel_all, all, is_graph, escalation) = (self.sel_all.to_vec(), self.all.clone(), self.is_graph(i), self.escalation);
+        let sel = &sel_all;
+        if row.layer && gui::menu_item(&format!("{}  New layer inside", icons::PLUS), None, false, true) {
+            self.actions.push(RowAction::AddLayer(el, row.key.clone()));
+        }
+
+        if !sel.is_empty()
+            && gui::menu_item(&format!("{}  Group", icons::GROUP), wce_editor::shortcuts::label("tile.group").as_deref(), false, true)
+        {
+            self.actions.push(RowAction::Group(sel.clone()));
+        }
+
+        let has_group = sel.iter().any(|&s| matches!(sc.type_of(s), "UserInstanceGroup" | "INSTANCE_GROUP"));
+        if has_group
+            && gui::menu_item(&format!("{}  Ungroup", icons::UNGROUP), wce_editor::shortcuts::label("tile.ungroup").as_deref(), false, true)
+        {
+            self.actions.push(RowAction::Ungroup(sel.clone()));
+        }
+
+        if !sel.is_empty() {
+            if gui::menu_item(&format!("{}  Group into a new layer", icons::LAYERS), None, false, true) {
+                self.actions.push(RowAction::GroupIntoLayer(sel.clone()));
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Moves the selected items into a new layer and starts renaming it.");
+            }
+        }
+
+        // Prefabs: a copy is edited, unpacked; a plain instance group is saved as one.
+        match self.prefab_of(el).is_some().then_some(()) {
+            Some(_) => {
+                if self.prefab_tool && gui::menu_item("Open in Prefab tool", None, false, true) {
+                    self.actions.push(RowAction::Prefab(PrefabAction::OpenInTool(el)));
+                }
+
+                if gui::menu_item("Unpack prefab", None, false, true) {
+                    self.actions.push(RowAction::Prefab(PrefabAction::Unpack(el)));
+                }
+
+                if gui::is_item_hovered() {
+                    gui::set_tooltip("Makes this copy of the prefab a plain group, no longer tied to the prefab.");
+                }
+
+                if gui::menu_item("Save prefab for Assembly Kit", None, false, true) {
+                    self.actions.push(RowAction::Prefab(PrefabAction::SaveForKit(el)));
+                }
+
+                if gui::is_item_hovered() {
+                    gui::set_tooltip("Writes the prefab as TEd reads it (no ground) into an Assembly Kit's art/prefabs.");
+                }
+            }
+
+            None if sc.type_of(el) == "UserInstanceGroup" => {
+                if gui::menu_item("Save as prefab...", None, false, true) {
+                    self.actions.push(RowAction::Prefab(PrefabAction::Save(el)));
+                }
+
+                if gui::is_item_hovered() {
+                    gui::set_tooltip("Writes the group as a new prefab; the group becomes a reference to it.");
+                }
+            }
+
+            None => {}
+        }
+
+        if self.can_work(el) {
+            if Some(el) == self.working {
+                if Some(el) != self.stage && gui::menu_item("Clear the working layer", None, false, true) {
+                    self.actions.push(RowAction::SetWorking(None));
+                }
+            } else {
+                if gui::menu_item("Set as the working layer", None, false, true) {
+                    self.actions.push(RowAction::SetWorking(Some(el)));
+                }
+
+                if gui::is_item_hovered() {
+                    gui::set_tooltip("Makes it the working layer: new items go into it.");
+                }
+            }
+        }
+
+        // A combined project's: the selection into a folder of some variations, or split for one.
+        if !all.is_empty() && !sel.is_empty() && !is_graph {
+            if gui::begin_menu("Move to a variation folder") {
+                for v in &all {
+                    if gui::menu_item(&format!("Only in {v}"), None, false, true) {
+                        self.actions.push(RowAction::VariationFolder(sel.clone(), vec![v.clone()]));
+                    }
+                }
+
+                if all.len() > 2 {
+                    gui::separator();
+                    for v in &all {
+                        if gui::menu_item(&format!("In all but {v}"), None, false, true) {
+                            let others = all.iter().filter(|x| *x != v).cloned().collect::<Vec<_>>();
+                            self.actions.push(RowAction::VariationFolder(sel.clone(), others));
+                        }
+                    }
+                }
+
+                gui::end_menu();
+            }
+
+            if gui::begin_menu("Split for a variation") {
+                for v in &all {
+                    if gui::menu_item(v, None, false, true) {
+                        self.actions.push(RowAction::SplitVariation(sel.clone(), v.clone()));
+                    }
+
+                    if gui::is_item_hovered() {
+                        gui::set_tooltip(&format!(
+                            "Copies the selection into a folder for {v} and puts the originals in one for the other variations:\nwhat you change in the copies then is {v}'s only."
+                        ));
+                    }
+                }
+
+                gui::end_menu();
+            }
+        }
+
+        // Into a layer, or a holder (`wce_tile::parents`): what goes only inside a holder goes into one alone.
+        let holder = wce_tile::parents::child_kind(sc.type_of(el)).is_some();
+        let fits = sel.iter().all(|&s| wce_tile::parents::fits(sc.type_of(s), sc.type_of(el)).is_ok());
+        if (row.layer || holder) && self.in_stage(el) && !sel.is_empty() && !sel.contains(&el) {
+            if gui::menu_item("Move selection here", None, false, fits) {
+                self.actions.push(RowAction::MoveInto(sel.clone(), el));
+            }
+
+            if gui::is_item_hovered_allow_disabled() {
+                gui::set_tooltip(if fits {
+                    "Moves the selected items into this one."
+                } else {
+                    "Moves the selected items into this one; some of them can't go in it."
+                });
+            }
+        }
+
+        gui::separator();
+        if !is_graph {
+            if gui::menu_item(&format!("{}  Rename", icons::PENCIL), wce_editor::shortcuts::label("tile.rename").as_deref(), false, true) {
+                self.actions.push(RowAction::Rename(el));
+            }
+
+            if row.layer && gui::menu_item(&format!("{}  Duplicate", icons::COPY), None, false, true) {
+                self.actions.push(RowAction::DuplicateLayer(el));
+            }
+
+            if gui::menu_item(&format!("{}  Delete", icons::TRASH_2), wce_editor::shortcuts::label("tile.delete").as_deref(), false, true) {
+                self.actions.push(RowAction::Delete);
+            }
+        }
+
+        gui::separator();
+        let targets = self.targets(el);
+        let (vis_icon, vis_label) = if own_vis { (icons::EYE_OFF, "Hide") } else { (icons::EYE, "Show") };
+        if gui::menu_item(&format!("{vis_icon}  {vis_label}"), None, false, true) {
+            self.actions.push(RowAction::SetFlags(targets.clone(), "OIF_VISIBLE", !own_vis));
+        }
+
+        if gui::menu_item(if own_act { "Lock" } else { "Unlock" }, None, false, true) {
+            self.actions.push(RowAction::SetFlags(targets, "OIF_ACTIVE", !own_act));
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip(if own_act { "Locks it: it can no longer be selected." } else { "Unlocks it: it can be selected again." });
+        }
+
+        if sc.type_of(el) == "LayerInstance" && gui::begin_menu("Export") {
+            export_menu(sc, el, escalation, &mut self.actions);
+            gui::end_menu();
+        }
+    }
+}
+
+/// The tree's rows, and what was done to them.
 fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::DocumentId) {
-    let row_h = gui::text_line_height_with_spacing() + 2.0;
-    let dl = gui::window_draw_list();
     let window_hovered = gui::is_window_hovered_with_children();
     let sel_all = selected(e);
     let escalation = e.game().features.escalation;
-    let mut actions = vec![];
-    let mut pending_drop: Option<(Vec<usize>, usize, Option<usize>)> = None;
-    let mut activate = false;
-    if let Some(target) = tool.tree.scroll_to.take()
-        && let Some(i) = tool.tree.rows.iter().position(|r| r.elem == target)
-    {
-        let (y, h) = (i as f32 * row_h, gui::window_height());
-        if y < gui::scroll_y() || y + row_h > gui::scroll_y() + h {
-            gui::set_scroll_y((y - (h - row_h) * 0.5).max(0.0));
-        }
-    }
 
     // A prefab is edited in the Prefab tool (not from its own stage).
     let prefab_tool = tool.profile == crate::tool::Profile::Tile && e.with_tool::<crate::prefab_tool::PrefabTool, _>(|_, _| ()).is_some();
 
+    // The override marks are found again after an edit (or a new library).
+    let marks_key = (id, e.docs.find_as::<TileDocument>(id).expect("a tile").history().version(), tool.prefab_version);
+    if tool.override_rows.0 != marks_key {
+        tool.override_rows = (marks_key, HashMap::new());
+    }
+
+    let mut pending_drop: Option<(Vec<usize>, usize, Option<usize>)> = None;
+    let mut actions;
+    let activate;
     {
         let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
+        let all = d.tile().variations().to_vec();
+        let mut rows = TileRows {
+            d,
+            rows: &tool.tree.rows,
+            sel_all: &sel_all,
+            var_w: variations_width(e, &all),
+            all,
+            working: tool.working_layer_of(d),
+            stage: tool.stage_group(d),
+            prefabs: tool.prefabs.clone(),
+            prefab_tool,
+            escalation,
+            overrides: std::cell::RefCell::new(&mut tool.override_rows.1),
+            actions: vec![],
+        };
+        let events = tool.tree.ui.draw(&mut rows, &mut e.selection);
+        activate = events.contains(&Event::Picked);
+        actions = std::mem::take(&mut rows.actions);
+        for event in events {
+            let el = |i: usize| rows.rows[i].elem;
+            match event {
+                Event::Picked => tool.tree.picked = true,
 
-        // The override marks are found again after an edit (or a new library).
-        let marks_key = (id, d.history().version(), tool.prefab_version);
-        if tool.override_rows.0 != marks_key {
-            tool.override_rows = (marks_key, HashMap::new());
+                // As in TEd: a double click on a layer makes it the working layer, on anything else frames it in the viewport (F2 and the
+                // right-click menu rename).
+                Event::DoubleClicked(i) => {
+                    actions.push(if rows.can_work(el(i)) { RowAction::SetWorking(Some(el(i))) } else { RowAction::Focus });
+                }
+                Event::Open(i, open) => actions.push(RowAction::Open(rows.rows[i].key.clone(), open)),
+                Event::Show(i, on) => actions.push(RowAction::SetFlags(rows.targets(el(i)), "OIF_VISIBLE", on)),
+                Event::Unlock(i, on) => actions.push(RowAction::SetFlags(rows.targets(el(i)), "OIF_ACTIVE", on)),
+                Event::Rename(i, name) => actions.push(RowAction::CommitRename(el(i), name)),
+                Event::Drop { payload, onto, zone } => {
+                    let items = payload.iter().filter_map(|&x| usize::try_from(x).ok()).collect();
+                    pending_drop = rows.dropped(onto, zone).map(|(layer, before)| (items, layer, before));
+                }
+            }
         }
-
-        let working = tool.working_layer_of(d);
-        let stage = tool.stage_group(d);
-        let in_stage = |l: usize| stage.is_none_or(|g| l == g || d.tile().tscene().is_descendant(l, g));
-        let can_work = |l: usize| TileTool::can_work_in(stage, d.tile().tscene(), l);
-        let lib = tool.prefabs.clone();
-        let prefab_of =
-            |el: usize| -> Option<String> { d.prefab_key(el).and_then(|k| lib.as_ref().and_then(|l| l.get(&k).map(|p| p.key.clone()))) };
-        let t = d.tile();
-        let sc = t.tscene();
-        let all = t.variations().to_vec();
-        let var_w = variations_width(e, &all);
-        let right = ICON_COLUMNS * ICON_WIDTH + var_w;
-        let rows = tool.tree.rows.clone();
-        let selection = &mut e.selection;
-        let tool_ref = &mut *tool;
-        gui::clipped_rows(rows.len(), row_h, |i| {
-            let row = &rows[i];
-            let el = row.elem;
-            gui::push_id_int(i as i32);
-            let r = d.ref_of(el);
-            let is_sel = selection.contains(r);
-            let (own_vis, own_act) = (t.own_flag(el, "OIF_VISIBLE"), t.own_flag(el, "OIF_ACTIVE"));
-            let (vis, act) = (t.shown(el), t.selectable(el));
-            let p0 = gui::cursor_screen_pos();
-            let avail = gui::content_region_avail().x;
-            tool_ref.tree.rows_right = Some(p0.x + avail);
-            let is_graph = sc.type_of(el) == "SCENE_GRAPH";
-
-            // The row: selection, double-click (working layer / frame it), context menu, drag source and drop target.
-            // A selectable's highlight reaches half the item spacing past it at the top and the bottom (to meet the next one in a
-            // list): made that much shorter and moved down by half of it, it fills its own row exactly (it overlapped the rows around).
-            let spacing = gui::item_spacing().y;
-            gui::set_cursor_screen_pos(v2(p0.x, p0.y + spacing * 0.5));
-            gui::set_next_item_allow_overlap();
-            let clicked =
-                gui::selectable_sized("##row", is_sel, gui::SELECTABLE_ALLOW_DOUBLE_CLICK, v2(avail - right, (row_h - spacing).max(1.0)));
-            let row_hovered = gui::is_item_hovered();
-            let (rmin, rmax) = (p0, v2(p0.x + avail - right, p0.y + row_h));
-            if clicked && tool_ref.tree.rename_elem != Some(el) {
-                let io = gui::io();
-                if io.KeyCtrl {
-                    selection.toggle(r);
-                } else if io.KeyShift && !selection.is_empty() && tool_ref.anchor.is_some() {
-                    if let Some(a) = rows.iter().position(|x| Some(x.elem) == tool_ref.anchor) {
-                        for x in &rows[a.min(i)..=a.max(i)] {
-                            selection.add(d.ref_of(x.elem));
-                        }
-                    }
-                } else {
-                    selection.set(r);
-                    tool_ref.anchor = Some(el);
-                }
-
-                activate = true;
-                tool_ref.tree.picked = true;
-                tool_ref.tree.cursor = Some(el);
-                // As in TEd: a double click on a layer makes it the working layer, on anything else frames it in the viewport (F2 and
-                // the right-click menu rename).
-                if gui::is_mouse_double_clicked(0) {
-                    actions.push(if can_work(el) { RowAction::SetWorking(Some(el)) } else { RowAction::Focus });
-                }
-            }
-
-            if gui::is_item_clicked_with(1) && !is_sel {
-                selection.set(r);
-                tool_ref.anchor = Some(el);
-            }
-
-            // Drag source: the row, or the whole selection when the row is part of it.
-            if !is_graph && gui::begin_drag_drop_source() {
-                let elems = if is_sel { sel_all.clone() } else { vec![el] };
-                gui::set_drag_drop_payload("TILE_ELEMS", &elems.iter().map(|&x| x as i32).collect::<Vec<_>>());
-                gui::text(&format!("{} item{}", elems.len(), if elems.len() == 1 { "" } else { "s" }));
-                gui::end_drag_drop_source();
-            }
-
-            if gui::begin_drag_drop_target() {
-                if let Some((data, delivered)) = gui::accept_drag_drop_payload("TILE_ELEMS") {
-                    let y = (gui::mouse_pos().y - rmin.y) / row_h;
-                    let mut zone = if row.branch {
-                        if y < 0.25 {
-                            Zone::Before
-                        } else if y > 0.75 {
-                            Zone::After
-                        } else {
-                            Zone::Into
-                        }
-                    } else if y < 0.5 {
-                        Zone::Before
-                    } else {
-                        Zone::After
-                    };
-
-                    if is_graph {
-                        zone = Zone::Into;
-                    }
-
-                    let (layer, before) = match zone {
-                        Zone::Into => (Some(el), None),
-                        Zone::Before => (parent_container(sc, el), Some(el)),
-                        Zone::After => {
-                            // An open layer: "after" it means its first child position, which is "into" at the front.
-                            if row.branch && row.open && row.kids != 0 {
-                                (Some(el), sc.children(el).first().copied())
-                            } else {
-                                // In front of the next sibling.
-                                let layer = parent_container(sc, el);
-                                let sibs = layer.map(|l| sc.children(l)).unwrap_or_default();
-                                (layer, sibs.iter().position(|&s| s == el).and_then(|k| sibs.get(k + 1).copied()))
-                            }
-                        }
-                    };
-
-                    // The indicator.
-                    let c = theme::u32(theme::palette().highlight);
-                    if zone == Zone::Into {
-                        dl.rect(rmin, rmax, c, 2.0, 1.5);
-                    } else {
-                        let y = if zone == Zone::Before { rmin.y } else { rmax.y };
-                        dl.line(v2(rmin.x, y), v2(rmax.x, y), c, 2.0);
-                    }
-
-                    // On a prefab's stage, nothing goes outside the prefab.
-                    let layer = layer.filter(|&l| in_stage(l));
-                    if let (true, Some(l)) = (delivered, layer) {
-                        pending_drop = Some((data.iter().filter_map(|&x| usize::try_from(x).ok()).collect(), l, before));
-                    }
-                }
-
-                gui::end_drag_drop_target();
-            }
-
-            // Context menu.
-            if gui::begin_popup_context_item("rowmenu") {
-                let sel = &sel_all;
-                if row.layer && gui::menu_item(&format!("{}  New layer inside", icons::PLUS), None, false, true) {
-                    actions.push(RowAction::AddLayer(el, row.key.clone()));
-                }
-
-                if !sel.is_empty()
-                    && gui::menu_item(
-                        &format!("{}  Group", icons::GROUP),
-                        wce_editor::shortcuts::label("tile.group").as_deref(),
-                        false,
-                        true,
-                    )
-                {
-                    actions.push(RowAction::Group(sel.clone()));
-                }
-
-                let has_group = sel.iter().any(|&s| matches!(sc.type_of(s), "UserInstanceGroup" | "INSTANCE_GROUP"));
-                if has_group
-                    && gui::menu_item(
-                        &format!("{}  Ungroup", icons::UNGROUP),
-                        wce_editor::shortcuts::label("tile.ungroup").as_deref(),
-                        false,
-                        true,
-                    )
-                {
-                    actions.push(RowAction::Ungroup(sel.clone()));
-                }
-
-                if !sel.is_empty() {
-                    if gui::menu_item(&format!("{}  Group into a new layer", icons::LAYERS), None, false, true) {
-                        actions.push(RowAction::GroupIntoLayer(sel.clone()));
-                    }
-
-                    if gui::is_item_hovered() {
-                        gui::set_tooltip("Moves the selected items into a new layer and starts renaming it.");
-                    }
-                }
-
-                // Prefabs: a copy is edited, unpacked; a plain instance group is saved as one.
-                match prefab_of(el) {
-                    Some(_) => {
-                        if prefab_tool && gui::menu_item("Open in Prefab tool", None, false, true) {
-                            actions.push(RowAction::Prefab(PrefabAction::OpenInTool(el)));
-                        }
-
-                        if gui::menu_item("Unpack prefab", None, false, true) {
-                            actions.push(RowAction::Prefab(PrefabAction::Unpack(el)));
-                        }
-
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip("Makes this copy of the prefab a plain group, no longer tied to the prefab.");
-                        }
-
-                        if gui::menu_item("Save prefab for Assembly Kit", None, false, true) {
-                            actions.push(RowAction::Prefab(PrefabAction::SaveForKit(el)));
-                        }
-
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip("Writes the prefab as TEd reads it (no ground) into an Assembly Kit's art/prefabs.");
-                        }
-                    }
-
-                    None if sc.type_of(el) == "UserInstanceGroup" => {
-                        if gui::menu_item("Save as prefab...", None, false, true) {
-                            actions.push(RowAction::Prefab(PrefabAction::Save(el)));
-                        }
-
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip("Writes the group as a new prefab; the group becomes a reference to it.");
-                        }
-                    }
-
-                    None => {}
-                }
-
-                if can_work(el) {
-                    if Some(el) == working {
-                        if Some(el) != stage && gui::menu_item("Clear the working layer", None, false, true) {
-                            actions.push(RowAction::SetWorking(None));
-                        }
-                    } else {
-                        if gui::menu_item("Set as the working layer", None, false, true) {
-                            actions.push(RowAction::SetWorking(Some(el)));
-                        }
-
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip("Makes it the working layer: new items go into it.");
-                        }
-                    }
-                }
-
-                // A combined project's: the selection into a folder of some variations, or split for one.
-                if !all.is_empty() && !sel.is_empty() && !is_graph {
-                    if gui::begin_menu("Move to a variation folder") {
-                        for v in &all {
-                            if gui::menu_item(&format!("Only in {v}"), None, false, true) {
-                                actions.push(RowAction::VariationFolder(sel.clone(), vec![v.clone()]));
-                            }
-                        }
-
-                        if all.len() > 2 {
-                            gui::separator();
-                            for v in &all {
-                                if gui::menu_item(&format!("In all but {v}"), None, false, true) {
-                                    let others = all.iter().filter(|x| *x != v).cloned().collect::<Vec<_>>();
-                                    actions.push(RowAction::VariationFolder(sel.clone(), others));
-                                }
-                            }
-                        }
-
-                        gui::end_menu();
-                    }
-
-                    if gui::begin_menu("Split for a variation") {
-                        for v in &all {
-                            if gui::menu_item(v, None, false, true) {
-                                actions.push(RowAction::SplitVariation(sel.clone(), v.clone()));
-                            }
-
-                            if gui::is_item_hovered() {
-                                gui::set_tooltip(&format!(
-                                    "Copies the selection into a folder for {v} and puts the originals in one for the other variations:\nwhat you change in the copies then is {v}'s only."
-                                ));
-                            }
-                        }
-
-                        gui::end_menu();
-                    }
-                }
-
-                // Into a layer, or a holder (`wce_tile::parents`): what goes only inside a holder goes into one alone.
-                let holder = wce_tile::parents::child_kind(sc.type_of(el)).is_some();
-                let fits = sel.iter().all(|&s| wce_tile::parents::fits(sc.type_of(s), sc.type_of(el)).is_ok());
-                if (row.layer || holder) && in_stage(el) && !sel.is_empty() && !sel.contains(&el) {
-                    if gui::menu_item("Move selection here", None, false, fits) {
-                        actions.push(RowAction::MoveInto(sel.clone(), el));
-                    }
-
-                    if gui::is_item_hovered_allow_disabled() {
-                        gui::set_tooltip(if fits {
-                            "Moves the selected items into this one."
-                        } else {
-                            "Moves the selected items into this one; some of them can't go in it."
-                        });
-                    }
-                }
-
-                gui::separator();
-                if !is_graph {
-                    if gui::menu_item(
-                        &format!("{}  Rename", icons::PENCIL),
-                        wce_editor::shortcuts::label("tile.rename").as_deref(),
-                        false,
-                        true,
-                    ) {
-                        actions.push(RowAction::Rename(el));
-                    }
-
-                    if row.layer && gui::menu_item(&format!("{}  Duplicate", icons::COPY), None, false, true) {
-                        actions.push(RowAction::DuplicateLayer(el));
-                    }
-
-                    if gui::menu_item(
-                        &format!("{}  Delete", icons::TRASH_2),
-                        wce_editor::shortcuts::label("tile.delete").as_deref(),
-                        false,
-                        true,
-                    ) {
-                        actions.push(RowAction::Delete);
-                    }
-                }
-
-                gui::separator();
-                let targets = if is_sel { sel.clone() } else { vec![el] };
-                let (vis_icon, vis_label) = if own_vis { (icons::EYE_OFF, "Hide") } else { (icons::EYE, "Show") };
-                if gui::menu_item(&format!("{vis_icon}  {vis_label}"), None, false, true) {
-                    actions.push(RowAction::SetFlags(targets.clone(), "OIF_VISIBLE", !own_vis));
-                }
-
-                if gui::menu_item(if own_act { "Lock" } else { "Unlock" }, None, false, true) {
-                    actions.push(RowAction::SetFlags(targets, "OIF_ACTIVE", !own_act));
-                }
-
-                if gui::is_item_hovered() {
-                    gui::set_tooltip(if own_act {
-                        "Locks it: it can no longer be selected."
-                    } else {
-                        "Unlocks it: it can be selected again."
-                    });
-                }
-
-                if sc.type_of(el) == "LayerInstance" && gui::begin_menu("Export") {
-                    export_menu(sc, el, escalation, &mut actions);
-                    gui::end_menu();
-                }
-
-                gui::end_popup();
-            }
-
-            // What is drawn on the row.
-            let cy = p0.y + row_h * 0.5;
-            let x0 = p0.x + 4.0 + row.depth as f32 * 14.0;
-            if row.branch && row.kids != 0 {
-                let c = v2(x0 + 5.0, cy);
-                let ac = theme::u32(theme::mix(theme::text(), theme::dim(), 0.4));
-                if row.open {
-                    dl.triangle_filled(v2(c.x - 4.0, c.y - 2.5), v2(c.x + 4.0, c.y - 2.5), v2(c.x, c.y + 3.5), ac);
-                } else {
-                    dl.triangle_filled(v2(c.x - 2.5, c.y - 4.0), v2(c.x - 2.5, c.y + 4.0), v2(c.x + 3.5, c.y), ac);
-                }
-
-                // A click on the arrow toggles; the row's own click does not select then.
-                let m = gui::mouse_pos();
-                if row_hovered && gui::is_mouse_clicked(0) && m.x >= x0 - 2.0 && m.x < x0 + 12.0 && m.y >= p0.y && m.y < p0.y + row_h {
-                    actions.push(RowAction::ToggleOpen(row.key.clone(), row.open));
-                }
-            }
-
-            // In a prefab reference: an item that overrides the prefab's values (in the warning colour, "override"), and the reference or a
-            // group in it holding some (how many).
-            let reference = if d.is_prefab_reference(el) { Some(el) } else { d.reference_above(el).map(|(r, _)| r) };
-            let (overridden, holds) = match reference {
-                Some(r) => {
-                    let items = tool_ref.override_rows.1.entry(r).or_insert_with(|| {
-                        wce_foundation::wce_prof!("tile.tree.overrides");
-                        d.overridden_items(r).into_iter().collect()
-                    });
-                    let els = sc.doc().elements();
-                    let below = items
-                        .iter()
-                        .filter(|&&i| {
-                            i != el
-                                && std::iter::successors(els.get(i).and_then(|x| x.parent), |&p| els.get(p).and_then(|x| x.parent))
-                                    .any(|p| p == el)
-                        })
-                        .count();
-                    (items.contains(&el), below)
-                }
-
-                None => (false, 0),
-            };
-
-            let text_col = if overridden {
-                theme::u32(theme::warning())
-            } else if !vis {
-                theme::u32(theme::dim())
-            } else if !act {
-                theme::u32(theme::mix(theme::text(), theme::dim(), 0.5))
-            } else {
-                theme::u32(theme::text())
-            };
-
-            let mut tx = x0 + 16.0;
-
-            // The working layer: a pen before its name.
-            if Some(el) == working {
-                draw_icon(dl, v2(tx + 7.0, cy), wce_editor::icons::SQUARE_PEN, theme::u32(theme::palette().highlight));
-                tx += 18.0;
-            }
-
-            if tool_ref.tree.rename_elem == Some(el) {
-                gui::set_cursor_screen_pos(v2(tx, p0.y));
-                gui::set_next_item_width((avail - right - (tx - p0.x) - 4.0).max(60.0));
-                if tool_ref.tree.rename_focus {
-                    gui::set_keyboard_focus_here(0);
-                    tool_ref.tree.rename_focus = false;
-                    tool_ref.tree.rename_active_seen = false;
-                }
-
-                let enter = gui::input_text(
-                    "##rename",
-                    None,
-                    &mut tool_ref.tree.rename_buf,
-                    128,
-                    gui::INPUT_ENTER_RETURNS_TRUE | gui::INPUT_AUTO_SELECT_ALL,
-                );
-                if gui::is_item_active() {
-                    tool_ref.tree.rename_active_seen = true;
-                }
-
-                if enter {
-                    actions.push(RowAction::CommitRename(el, tool_ref.tree.rename_buf.clone()));
-                    tool_ref.tree.rename_elem = None;
-                } else if gui::is_key_pressed(gui::KEY_ESCAPE, true) || (tool_ref.tree.rename_active_seen && !gui::is_item_active()) {
-                    tool_ref.tree.rename_elem = None;
-                }
-            } else {
-                let mut label = label_of(sc, el);
-                if row.branch && row.kids != 0 {
-                    label += &format!("  ({})", row.kids);
-                }
-
-                if overridden {
-                    label = format!("{} {label}  (override)", wce_editor::icons::TRIANGLE_ALERT);
-                }
-
-                dl.push_clip_rect(v2(tx, p0.y), v2(p0.x + avail - right - 2.0, p0.y + row_h));
-                let ty = p0.y + (row_h - gui::text_line_height()) * 0.5;
-                dl.text(v2(tx, ty), text_col, &label);
-                if holds != 0 {
-                    let w = gui::calc_text_size(&label).x;
-                    dl.text(v2(tx + w + 8.0, ty), theme::u32(theme::warning()), &format!("{} {holds}", wce_editor::icons::TRIANGLE_ALERT));
-                }
-
-                dl.pop_clip_rect();
-            }
-
-            // The type (a prefab copy's is Prefab) and where it is exported.
-            // A combined project's variations: the element's (its own bright, inherited dimmed); a click on a layer's, a group's or a
-            // folder's changes them.
-            if !all.is_empty() {
-                let x0 = p0.x + avail - 4.0 * ICON_WIDTH - var_w;
-                let doc = sc.doc();
-                let set = wce_tile::variations::effective(doc, el, &all);
-                let own = wce_tile::variations::own_variations(doc, el).is_some();
-                let carries = wce_tile::variations::edit::can_carry(sc, el);
-                gui::set_cursor_screen_pos(v2(x0, p0.y));
-                if gui::invisible_button("##vars", v2(var_w, row_h), gui::BUTTON_LEFT) && carries {
-                    gui::open_popup("varmenu");
-                }
-
-                let text = if set.len() == all.len() { "all".to_owned() } else { set.join(", ") };
-                if gui::is_item_hovered() {
-                    let whose = if own { "its own" } else { "as its parent's" };
-                    let click = if carries { "\nClick to change them" } else { "\nAn instance belongs where its folder does" };
-                    gui::set_tooltip(&format!("Variations: {} ({whose}){click}", set.join(", ")));
-                }
-
-                let col = if own { theme::text() } else { theme::mix(theme::text(), theme::palette_background(), 0.5) };
-                dl.push_clip_rect(v2(x0 + 2.0, p0.y), v2(x0 + var_w - 4.0, p0.y + row_h));
-                dl.text(v2(x0 + 4.0, cy - gui::text_line_height() * 0.5), theme::u32(col), &text);
-                dl.pop_clip_rect();
-                if gui::begin_popup("varmenu") {
-                    let targets = if is_sel { sel_all.clone() } else { vec![el] };
-                    variations_menu(&all, &set, own, &targets, &mut actions);
-                    gui::end_popup();
-                }
-            }
-
-            let ty = sc.type_of(el);
-            let prefab = prefab_of(el);
-            gui::set_cursor_screen_pos(v2(p0.x + avail - 4.0 * ICON_WIDTH, p0.y));
-            gui::invisible_button("##type", v2(ICON_WIDTH, row_h), gui::BUTTON_LEFT);
-            if gui::is_item_hovered() {
-                match &prefab {
-                    Some(k) => gui::set_tooltip(&format!("Prefab {k}")),
-                    None => gui::set_tooltip(ty),
-                }
-            }
-
-            let (icon, icol) = match prefab {
-                Some(_) => (crate::prefab_panel::PREFAB_ICON, text_col),
-                None => (type_icon(ty), text_col),
-            };
-
-            draw_icon(dl, v2(p0.x + avail - 3.5 * ICON_WIDTH, cy), icon, icol);
-            let (export, decided_by) = effective_export(sc, el);
-            let own = sc.type_of(el) == "LayerInstance";
-            gui::set_cursor_screen_pos(v2(p0.x + avail - 3.0 * ICON_WIDTH, p0.y));
-            if gui::invisible_button("##export", v2(ICON_WIDTH, row_h), gui::BUTTON_LEFT) && own {
-                gui::open_popup("exportmenu");
-            }
-
-            if gui::is_item_hovered() {
-                let by = match decided_by {
-                    Some(l) if l == el => " (this layer)".to_owned(),
-                    Some(l) => format!(" (layer {})", label_of(sc, l)),
-                    None => String::new(),
-                };
-
-                let click = if own { "\nClick to change it" } else { "" };
-                gui::set_tooltip(&format!("{}{by}{click}", export_label(&export)));
-            }
-
-            if gui::begin_popup("exportmenu") {
-                export_menu(sc, el, escalation, &mut actions);
-                gui::end_popup();
-            }
-
-            let inherited = decided_by != Some(el);
-            let base = if export == "Off" { theme::error() } else { theme::text() };
-            let ecol = if inherited { theme::mix(base, theme::palette_background(), 0.45) } else { base };
-            draw_icon(dl, v2(p0.x + avail - 2.5 * ICON_WIDTH, cy), export_icon(&export), theme::u32(ecol));
-
-            // The eye and the cursor arrow.
-            let targets = if is_sel { sel_all.clone() } else { vec![el] };
-            gui::set_cursor_screen_pos(v2(p0.x + avail - 2.0 * ICON_WIDTH, p0.y));
-            if gui::invisible_button("##eye", v2(ICON_WIDTH, row_h), gui::BUTTON_LEFT) {
-                actions.push(RowAction::SetFlags(targets.clone(), "OIF_VISIBLE", !own_vis));
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(if own_vis { "Visible: click to hide" } else { "Hidden: click to show" });
-            }
-
-            draw_eye(dl, v2(p0.x + avail - 1.5 * ICON_WIDTH, cy), own_vis, own_vis && !vis);
-            gui::set_cursor_screen_pos(v2(p0.x + avail - ICON_WIDTH, p0.y));
-            if gui::invisible_button("##act", v2(ICON_WIDTH, row_h), gui::BUTTON_LEFT) {
-                actions.push(RowAction::SetFlags(targets, "OIF_ACTIVE", !own_act));
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(if own_act { "Selectable: click to lock" } else { "Locked: click to make selectable" });
-            }
-
-            draw_cursor(dl, v2(p0.x + avail - 0.5 * ICON_WIDTH, cy), own_act, own_act && !act);
-            // Dear ImGui 1.92 wants an item, not a bare cursor move, to advance to the next row; the item spacing it adds is taken off, so
-            // that the next row starts row_h below, as the C++ panel's cursor move did.
-            gui::set_cursor_screen_pos(p0);
-            gui::dummy(v2(avail, row_h - gui::item_spacing().y));
-            gui::pop_id();
-        });
     }
 
     // A click on a row: the tree does not scroll to what it selected itself.
@@ -1627,8 +1323,8 @@ fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::D
                 }
             }
 
-            RowAction::ToggleOpen(key, open) => {
-                tool.set_row_open(&key, !open);
+            RowAction::Open(key, open) => {
+                tool.set_row_open(&key, open);
                 tool.tree.open_version += 1;
             }
         }

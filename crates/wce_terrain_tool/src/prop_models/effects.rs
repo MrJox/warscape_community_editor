@@ -173,12 +173,15 @@ impl Effects {
             ids.extend(self.standing.keys());
             self.seen = Some(seen);
         }
+        ids.extend(&v.outline.touched);
         if ids.is_empty() {
             return;
         }
+        let items = v.d.project().is_some();
         let across = f64::from(v.frame.map.width) * v.tf.cell;
         self.standing.follow(scene, layer, v.doc, ids, |key| {
-            let fx = k.list.get(&key).filter(|_| k.near.is_near(key, at, EFFECT_RADIUS))?;
+            let near = k.near.is_near(key, at, EFFECT_RADIUS) && v.outline.shows(key);
+            let fx = k.list.get(&key).filter(|_| near)?;
             // The snow zone: the season's mask at the marker (flag bits 2 / 4; no mask: outside).
             let inside = v.snow.is_some_and(|g| snow_zone(g.at(fx.at[0], fx.at[2], across)));
             let plays = fx.seasons & v.filters.season != 0 && fx.outside_destruction && fx.snow[usize::from(!inside)];
@@ -186,7 +189,12 @@ impl Effects {
                 return None;
             }
             let vfx = VfxEmitter { effect: fx.effect.clone(), scale: fx.scale * (1.0 / v.tf.unit) as f32, mesh: None, started: false };
-            Some(Stand { world: v.world(fx.at, &fx.matrix), payload: Payload::VfxEmitter(vfx), item: u64::MAX })
+            Some(Stand {
+                world: v.world(fx.at, &fx.matrix),
+                payload: Payload::VfxEmitter(vfx),
+                item: if items { key } else { u64::MAX },
+                locked: v.outline.locks(key),
+            })
         });
     }
 

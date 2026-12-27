@@ -104,8 +104,8 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
             Ok(format!("{what} {value}"))
         }
         ["act", act] => {
-            t.set_page(crate::tool::Page::Entities);
-            t.trees.on = true;
+            t.stop_making(e);
+            t.leave_brush(e);
             t.trees.act = match act {
                 "select" => Act::Select,
                 "plant" => Act::Plant,
@@ -114,7 +114,8 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
                 "clear" => Act::Clear,
                 _ => return Err(USAGE.to_owned()),
             };
-            Ok(format!("the trees' page: {act}"))
+            t.trees.by_brush = t.trees.brush();
+            Ok(format!("a click: {act}"))
         }
         [act @ ("plant" | "paint" | "thin" | "clear"), ref at @ ..] if at.len() >= 2 && at.len() % 2 == 0 => {
             let at: Vec<f64> = at.iter().map(|v| number(v)).collect::<Result<_, _>>()?;
@@ -126,24 +127,19 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
                 let id = t.trees.plant(e, doc, &land, (at[0], at[1]))?;
                 return line(e, id);
             }
-            let was = std::mem::replace(
-                &mut t.trees.act,
-                match act {
-                    "paint" => Act::Paint,
-                    "thin" => Act::Thin,
-                    _ => Act::Clear,
-                },
-            );
-            t.trees.begin();
+            t.trees.begin(match act {
+                "paint" => Act::Paint,
+                "thin" => Act::Thin,
+                _ => Act::Clear,
+            });
             let done = at.chunks(2).try_for_each(|c| t.trees.dab_to(e, doc, &land, (c[0], c[1])));
             t.trees.end(e, doc);
-            t.trees.act = was;
             done?;
             Ok(format!("{} trees, {} before", document(e).map_or(0, |f| f.standing()), forest.standing()))
         }
         ["select", ref ids @ ..] => {
             let ids: Vec<u64> = ids.iter().map(|v| id_of(v).map(tree_item)).collect::<Result<_, _>>()?;
-            crate::terry_ui::select(e, doc, &ids);
+            crate::picked::select(e, doc, &ids);
             Ok(format!("{} selected", ids.len()))
         }
         ["selected"] => {
@@ -192,8 +188,8 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
         }
         ["look", id] => {
             let item = tree_item(id_of(id)?);
-            crate::terry_ui::select(e, doc, &[item]);
-            t.terry.ui.look_at = Some(item);
+            crate::picked::select(e, doc, &[item]);
+            t.look_at = Some(item);
             Ok("selected, the camera on it".to_owned())
         }
         ["get", id] => line(e, id_of(id)?),

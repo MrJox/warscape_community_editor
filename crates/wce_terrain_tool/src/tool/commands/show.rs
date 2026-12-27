@@ -37,17 +37,16 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "terrain_page",
-        "terrain_page campaign|heights|tiles|entities|view|export",
+        "terrain_page campaign|heights|tiles|view|export",
         "the Terrain tool: shows a page of its panel; the left button is the page's",
         |e, a| {
             let page = match a.first().map(String::as_str) {
                 Some("campaign") => Page::Campaign,
                 Some("heights") => Page::Heights,
                 Some("tiles") => Page::Tiles,
-                Some("entities") => Page::Entities,
                 Some("view") => Page::View,
                 Some("export") => Page::Export,
-                _ => return CommandResult::fail("usage: terrain_page campaign|heights|tiles|entities|view|export"),
+                _ => return CommandResult::fail("usage: terrain_page campaign|heights|tiles|view|export"),
             };
             with_terrain(e, |t, e| {
                 t.set_page(page);
@@ -117,7 +116,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 let frame = t.view.frame();
                 let view = &t.view;
                 t.props.sight = t.lines.sight.clone();
-                t.props.update(e, t.shown, frame.clone(), &|x, z| view.ground_so_far(x, z), view.tiles_loaded());
+                t.props.update(e, t.shown, frame.clone(), &|x, z| view.ground_so_far(x, z), view.tiles_loaded(), &t.outline);
                 if !t.props.wait_cities(max) {
                     late.push("the settlements");
                 }
@@ -132,7 +131,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 if !t.figures.wait(max) {
                     late.push("the start's figures");
                 }
-                t.props.update(e, t.shown, frame, &|x, z| view.ground_so_far(x, z), view.tiles_loaded());
+                t.props.update(e, t.shown, frame, &|x, z| view.ground_so_far(x, z), view.tiles_loaded(), &t.outline);
             }
             let late = if late.is_empty() { String::new() } else { format!("; still reading {}", late.join(" and ")) };
             let failed = t.view.streamer.as_ref().map(|s| s.failed()).unwrap_or_default();

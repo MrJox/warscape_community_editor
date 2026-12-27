@@ -585,8 +585,6 @@ pub struct TileTool {
 
     /// "Save as prefab": the group's name path, the name and the folder typed.
     pub(crate) prefab_save: Option<(String, String, String)>,
-
-    pub(crate) anchor: Option<usize>,
     pub(crate) delete_confirm: bool,
     pub(crate) delete_weight: usize,
 
@@ -1090,9 +1088,8 @@ pub(crate) struct Launch {
 pub(crate) struct SceneTree {
     pub(crate) rows: Vec<TreeRow>,
 
-    /// The rows' right edge last frame (screen x): the header's icon columns line up with it (the tree's own padding, and a scrollbar
-    /// only when the rows overflow).
-    pub(crate) rows_right: Option<f32>,
+    /// The drawn tree: its renaming, its scroll, the row the keys step from.
+    pub(crate) ui: wce_editor::scene_tree::Tree,
     pub(crate) open: HashSet<String>,
 
     /// The root (the scene graph) is open unless closed by the user: a new tile shows its layers.
@@ -1113,19 +1110,12 @@ pub(crate) struct SceneTree {
     /// The selection came from a click on a Scene tree row this frame: an item of a copy picked there opens the copy.
     pub(crate) picked: bool,
 
-    /// The first selected element the tree last followed (a new one picked elsewhere is opened up to and scrolled into view), and the row
-    /// to scroll to.
+    /// The first selected element the tree last followed (a new one picked elsewhere is opened up to and scrolled into view).
     pub(crate) synced: Option<usize>,
-    pub(crate) scroll_to: Option<usize>,
 
-    /// The row Up / Down steps from: the one last clicked or stepped to.
-    pub(crate) cursor: Option<usize>,
-    // Scene panel: the flattened tree (open layers by name path), rename, delete confirmation, anchor of a shift-click range.
-    pub(crate) rename_buf: String,
-    pub(crate) rename_elem: Option<usize>,
+    /// Frames waited for the selection to be the layer to rename.
     pub(crate) rename_wait: i32,
-    pub(crate) rename_focus: bool,
-    pub(crate) rename_active_seen: bool,
+
     /// A layer just created by a button or a menu, whose name goes into edit mode once the selection is it.
     pub(crate) begin_rename_next: Option<usize>,
 }
@@ -1202,7 +1192,6 @@ impl Default for TileTool {
             prefab_sel_before: vec![],
             override_rows: Default::default(),
             prefab_save: None,
-            anchor: None,
             delete_confirm: false,
             delete_weight: 0,
             terrain_hit: false,

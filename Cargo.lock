@@ -2235,6 +2235,7 @@ name = "wce_terrain_tool"
 version = "0.1.8"
 dependencies = [
  "rpfm_lib",
+ "serde",
  "wce_editor",
  "wce_editor_core",
  "wce_formats",
