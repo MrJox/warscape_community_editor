@@ -1085,6 +1085,7 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
     let dragged = e.viewport.gizmo_was_using;
     let tool_gizmo = if e.viewport.game_view { None } else { e.with_active_tool(|t, e| t.tool_gizmo(e, dragged)).flatten() };
     let tools = tool_gizmo.is_some();
+    let turns = tools && e.with_active_tool(|t, _| t.tool_gizmo_turns()).unwrap_or(true);
     if let Some(frame) = tool_gizmo {
         gizmo_target = Some((SourceRef::default(), frame));
     } else if e.viewport.gizmo != GizmoMode::Off && !e.viewport.game_view && !claims && !e.selection.is_empty() {
@@ -1138,7 +1139,8 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
         let v = to_gizmo(&(cam.view() * to_scene));
         let p = to_gizmo(&cam.projection(w as f32 / h as f32));
         let op = match vp.gizmo {
-            _ if tools => gz::TRANSLATE_X | gz::TRANSLATE_Z | gz::ROTATE_Y,
+            _ if turns => gz::TRANSLATE_X | gz::TRANSLATE_Z | gz::ROTATE_Y,
+            _ if tools => gz::TRANSLATE_X | gz::TRANSLATE_Z,
             GizmoMode::Translate => gz::TRANSLATE,
             GizmoMode::Rotate => gz::ROTATE,
             _ => gz::SCALE,
@@ -1158,7 +1160,11 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
         // which is `game_units` long in its world (the view takes the game's units), so it is drawn that many times smaller than
         // `gizmo_clip`. Its handles are found (`gizmo_reach`) at that size: measured at `gizmo_clip`, a click inside the gizmo was shown a
         // point beyond its handles, ImGuizmo took nothing, and the press went to what was under the gizmo (the item's drag, the camera).
-        let drawn_clip = gizmo_clip / e.scene.game_units.max(1e-6);
+        // A campaign map's units are hundredths of a scene unit: the gizmo would be hundreds of times too long there, its axes off the view,
+        // so it is asked for as a battle map's (2 units a scene unit) is drawn.
+        let units = e.scene.game_units.max(1e-6);
+        let asked_clip = if e.scene.campaign { gizmo_clip * units / 2.0 } else { gizmo_clip };
+        let drawn_clip = asked_clip / units;
         let mut snap_values = [vp.snap_move; 3];
         if vp.gizmo == GizmoMode::Rotate {
             snap_values[0] = vp.snap_angle;
@@ -1206,11 +1212,12 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
             gz::ImGuizmo_SetOrthographic(cam.is_ortho());
 
             // A fixed length on screen: ImGuizmo's size is a part of the clip space (2 = the viewport's height).
-            gz::ImGuizmo_SetGizmoSizeClipSpace(gizmo_clip);
+            gz::ImGuizmo_SetGizmoSizeClipSpace(asked_clip);
             gz::ImGuizmo_SetDrawlist(dear_imgui_sys::igGetWindowDrawList() as *mut _);
             gz::ImGuizmo_SetRect(origin.x, origin.y, size.x, size.y);
             let handles = match vp.gizmo {
-                _ if tools => crate::gizmo_reach::Handles::Ground,
+                _ if turns => crate::gizmo_reach::Handles::Ground,
+                _ if tools => crate::gizmo_reach::Handles::GroundMove,
                 GizmoMode::Translate => crate::gizmo_reach::Handles::Move,
                 GizmoMode::Rotate => crate::gizmo_reach::Handles::Rings,
                 _ => crate::gizmo_reach::Handles::Scale,

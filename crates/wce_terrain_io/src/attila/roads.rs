@@ -29,7 +29,7 @@
 //! per area its buildings reach, drawn from the campaign's shared random state ([`seed_farmland`]); the view draws one possible start,
 //! the draws of a fixed seed ([`FARM_SEED`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rpfm_lib::files::esf::NodeType;
 use wce_tile::battle_map::context::PlacedMap;
@@ -154,6 +154,10 @@ impl Upgrades {
     }
 }
 
+/// An area's type the game keeps armies out of (`REGION_AREA_TYPE`: 0 land, 1 beach, 2 fast beach, 3 ford, 4 sea, 5 river, 6 cliff, 7
+/// impassable, 8 cliff at a ford).
+const AREA_IMPASSABLE: u32 = 7;
+
 /// A campaign map's hex cells: their regions and roads.
 #[derive(Clone, Debug, Default)]
 pub struct HexMap {
@@ -162,6 +166,9 @@ pub struct HexMap {
     /// The regions' keys by index.
     pub regions: Vec<String>,
     cells: Vec<u8>,
+
+    /// The region areas nobody walks on (`REGION_AREA_TYPE_IMPASSABLE`), as the cells name them: region and area in one number.
+    impassable: HashSet<u16>,
 }
 
 impl HexMap {
@@ -179,6 +186,16 @@ impl HexMap {
             .flat_map(|b| records_named(b, "REGION_DATA"))
             .map(|r| r.children().first().and_then(|g| g.iter().find_map(str_of)).unwrap_or_default().to_owned())
             .collect();
+        let mut impassable = HashSet::new();
+        for (region, r) in child(rd, "REGIONS_BLOCK").into_iter().flat_map(|b| records_named(b, "REGION_DATA")).enumerate() {
+            let areas = child(r, "REGION_AREAS").into_iter().flat_map(|b| records_named(b, "REGION_AREA_DATA"));
+            for (area, a) in areas.enumerate() {
+                let kind = a.children().first().and_then(|g| leaves(g).find_map(u32_of));
+                if kind == Some(AREA_IMPASSABLE) {
+                    impassable.insert((area as u16) << 9 | region as u16);
+                }
+            }
+        }
         let hex = esf::hex_map_data(rd).ok_or("map_data.esf: no HEX_MAP_DATA")?;
         let g = hex.children().first().ok_or("map_data.esf: an empty HEX_MAP_DATA")?;
         let cells = g
@@ -193,7 +210,7 @@ impl HexMap {
             return Err(format!("map_data.esf: {} bytes of hex cells for {w} x {h}", cells.len()));
         }
 
-        Ok(Self { grid, regions, cells })
+        Ok(Self { grid, regions, cells, impassable })
     }
 
     /// A map of these regions, `region` a cell's.
@@ -207,7 +224,7 @@ impl HexMap {
                 bytes
             })
             .collect();
-        Self { grid, regions, cells }
+        Self { grid, regions, cells, impassable: HashSet::new() }
     }
 
     fn byte(&self, (c, r): (u32, u32), k: usize) -> u8 {
@@ -217,6 +234,18 @@ impl HexMap {
     /// A cell's region (its index): the low 9 bits of the cell's first u16 (`HEX_MAP_CELL::m_region_area_index`; the high 7 the area).
     pub fn region(&self, cell: (u32, u32)) -> u16 {
         u16::from_le_bytes([self.byte(cell, 0), self.byte(cell, 1)]) & 0x1ff
+    }
+
+    /// Makes a region's area one nobody walks on.
+    #[cfg(test)]
+    pub(crate) fn close_area(&mut self, region: u16, area: u16) {
+        self.impassable.insert(area << 9 | region);
+    }
+
+    /// Whether nobody may walk on a cell: mountains, lakes...
+    #[must_use]
+    pub fn impassable(&self, cell: (u32, u32)) -> bool {
+        self.impassable.contains(&u16::from_le_bytes([self.byte(cell, 0), self.byte(cell, 1)]))
     }
 
     /// A cell's road edges (0: no road).
@@ -832,7 +861,12 @@ mod tests {
 
     #[test]
     fn a_cell_on_two_roads_takes_the_later_level() {
-        let hex = HexMap { grid: HexGrid { w: 4, h: 3, world: (18.0, 28.0) }, regions: vec![], cells: vec![0; 4 * 3 * CELL_BYTES] };
+        let hex = HexMap {
+            grid: HexGrid { w: 4, h: 3, world: (18.0, 28.0) },
+            regions: vec![],
+            cells: vec![0; 4 * 3 * CELL_BYTES],
+            impassable: HashSet::new(),
+        };
         let road = |level, cells: Vec<(u32, u32)>| StartRoad { value: 0.0, level, cells };
         let roads = CampaignRoads {
             hex,
@@ -873,7 +907,12 @@ mod tests {
 
     #[test]
     fn cells_by_world_position() {
-        let hex = HexMap { grid: HexGrid { w: 4, h: 3, world: (18.0, 28.0) }, regions: vec![], cells: vec![0; 4 * 3 * CELL_BYTES] };
+        let hex = HexMap {
+            grid: HexGrid { w: 4, h: 3, world: (18.0, 28.0) },
+            regions: vec![],
+            cells: vec![0; 4 * 3 * CELL_BYTES],
+            impassable: HashSet::new(),
+        };
         // 6 x 8 raw units a cell, the world 18 x 28 raw (3 columns' width past the first, 3.5 rows): a raw unit a world unit. A cell's
         // centre (RPFM's `world_position`: column * 6, row * 8, odd columns 4 up) is in it.
         for (c, r) in [(0u32, 0u32), (1, 0), (1, 1), (2, 2), (3, 2)] {

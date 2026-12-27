@@ -36,6 +36,28 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "terrain_page",
+        "terrain_page campaign|heights|tiles|entities|view|export",
+        "the Terrain tool: shows a page of its panel; the left button is the page's",
+        |e, a| {
+            let page = match a.first().map(String::as_str) {
+                Some("campaign") => Page::Campaign,
+                Some("heights") => Page::Heights,
+                Some("tiles") => Page::Tiles,
+                Some("entities") => Page::Entities,
+                Some("view") => Page::View,
+                Some("export") => Page::Export,
+                _ => return CommandResult::fail("usage: terrain_page campaign|heights|tiles|entities|view|export"),
+            };
+            with_terrain(e, |t, e| {
+                t.set_page(page);
+                e.pending_focus = Some("Terrain".to_owned());
+                CommandResult::success("")
+            })
+        },
+    );
+
+    c.add(
         "terrain_start",
         "terrain_start <map | campaign>",
         "the Terrain tool: what its Open button does (the map read on a worker); `terrain_wait` for the view",
@@ -61,6 +83,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 let t0 = std::time::Instant::now();
                 while t.worker.is_some() && t0.elapsed().as_secs_f64() < limit {
                     t.poll(e);
+                    // The start of the campaign just shown, as the next frame would.
+                    t.read_game_start(e);
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
 

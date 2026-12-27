@@ -14,6 +14,7 @@ mod picker;
 mod placements;
 mod prop_models;
 mod refill;
+mod rows;
 mod skybox;
 mod start_figures;
 mod terry_view;

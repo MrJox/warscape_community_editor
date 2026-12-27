@@ -386,6 +386,11 @@ impl StartFigures {
         self.base.as_ref()?.1.get()?.as_ref()?.places.clone()
     }
 
+    /// Where a character's figure stands in the view.
+    pub fn at(&self, id: u32) -> Option<Float3> {
+        self.standing.iter().find(|s| s.0 == id).map(|s| s.1)
+    }
+
     /// The character whose figure a ray of the camera (origin, direction) passes the nearest to, at its body.
     pub fn pick(&self, (o, d): (Float3, Float3)) -> Option<u32> {
         // A figure is about 1.8 world units tall (the module's notes).

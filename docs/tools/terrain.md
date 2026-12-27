@@ -4,22 +4,40 @@ Behind the `terrain` feature (on by default, not in releases); the plan, its dec
 [plans/terrain_editor.md](../plans/terrain_editor.md). It replaces the Assembly Kit's Terry: a battle or campaign map
 (`terrain/battles/<map>`, `terrain/campaigns/<map>`) opens as a `MapDocument`, read on a worker (a kit map is filled as BOB fills it)
 and streamed around the camera (`wce_map_view::MapView`). Kit maps of Attila and Thrones of Britannia are edited in their raw form;
-Rome 2's maps, which exist only built, are edited in that form. The **Map** panel picks the map and shows it from above (the rings, the
-view distance); the **Terrain** panel has the editing sections: the LF brush, cell layers, explicit tiles, placements, Terry entities,
-the land LF region as a 16-bit PNG, validation (*Check the map*), Export (*Export built files...*, also File > Export > Built files...,
-`terrain_export`) and *Launch in game* (`terrain_launch`, as the Tile tool's). Save writes into the projects folder: a kit map into its
+Rome 2's maps, which exist only built, are edited in that form. The **Map** panel shows the map from above; the **Terrain** panel picks
+the map and has the editing, in pages. Save writes into the projects folder: a kit map into its
 kit layout (`assembly_kit/raw_data/terrain/battles`, `.../campaigns`), a built map its working files. Commands start with `terrain_`
 (`help` lists them).
 
+## The Terrain panel's pages
+
+The page is also what the left button does over the map (`tool/pages.rs`): there is no other switch. The mode strip has a chip for the
+two that paint. Esc stops what is being placed, then goes back to the first page.
+
+- **Campaign** (campaign maps, their first page): the start's armies, navies and agents, below.
+- **Heights:** the brush on the land's or the sea bed's LF, the tiles' height patches (`lf_mask.tif`), and a part of the land as a
+  16-bit PNG.
+- **Tiles:** *Paint* the cell layers, *Place* explicit tiles, or a built map's *Placements*, as the map has them.
+- **Entities** (a battle map's first page): the `.terry` project's.
+- **View:** season, weather, the borders' faction, fog of war, roads at the start, the layout guide, how far things are drawn, and what
+  the map has. It edits nothing.
+- **Export:** *Check the map*, *Export built files...* (also File > Export > Built files..., `terrain_export`) and *Launch in game*
+  (`terrain_launch`, as the Tile tool's).
+
+`terrain_page` shows a page from a script.
+
 ## Armies, navies and agents
 
-The Terrain panel's section of a campaign map whose start is edited as tables (section "Campaign start"). Every edit is one undo step
-on the project's `start_pos_*` tables; the figures are drawn from the tables, so they show it at once. Export makes the campaign's
+The Campaign page. The start is read as tables when the map opens: the project's, else the kit's, else those read out of the game's
+startpos. The game's become the project's with the first edit; until then nothing of them is saved or exported. Every edit is one undo
+step on the `start_pos_*` tables; the figures are drawn from the tables, so they show it at once. Export makes the campaign's
 `startpos.esf` from the tables.
 
-- **Edit on the map:** click a figure to select it, drag it to move it. The hex under it is green where it may start and red where not:
-  armies and agents on land or in a settlement of their faction's, navies at sea, one to a hex. The other generals of its faction on
-  its hex go with an army. Impassable ground (mountains) is not checked yet.
+- **On the map:** click a figure to select it; drag it, or its gizmo (the Move button), to move it. The hex under it is green where it
+  may start and red where not: armies and agents on land or in a settlement of their faction's, navies at sea, one to a hex. The other
+  generals of its faction on its hex go with an army. Nobody starts on an impassable area of the map's (mountains, lakes).
+- **Right click:** on a figure, duplicate, disband or delete it (Ctrl+D, Delete); on the ground, a new army, navy or agent of the
+  faction whose land it is.
 - **New:** the faction, army, navy or agent (the kinds the faction has), and for a force who leads it: a new general, with one of the
   faction's names, or one of its generals who leads nothing. "Place on the map", then a click. A new navy has one ship besides its
   flagship, as the game takes none without.

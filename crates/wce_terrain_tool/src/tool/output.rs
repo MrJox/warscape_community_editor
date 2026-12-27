@@ -118,15 +118,9 @@ impl TerrainTool {
     }
 
     pub(super) fn draw_export(&mut self, e: &mut Editor) {
-        if !gui::collapsing_header("Export", 0) {
-            return;
-        }
+        gui::separator_text("Build");
 
         let can = e.docs.find_as::<MapDocument>(self.shown).is_some_and(|d| d.model().is_some());
-        if let Some(j) = &self.export {
-            gui::text_colored([1.0, 0.8, 0.3, 1.0], &format!("exporting {}... {:.0} s", j.map, j.started.elapsed().as_secs_f64()));
-        }
-
         gui::begin_disabled(!can || self.export.is_some());
         if gui::button("Export built files...") {
             self.export_asked(e);

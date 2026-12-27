@@ -30,11 +30,28 @@ pub struct StartState {
     /// The files as last read or saved: another program's changes to them are asked about.
     files: BTreeMap<String, Vec<u8>>,
 
-    /// Taken in and not saved yet: no edit of the history says so.
+    /// Taken in to be kept and not saved yet: no edit of the history says so.
     unsaved: bool,
+
+    /// The game's own tables as they were read, to be looked at: while the document's are these, they are nobody's work. Neither saved nor
+    /// exported.
+    game: Option<CampaignTables>,
 
     /// Moves with every change of the tables, undo and redo included.
     revision: Arc<AtomicU64>,
+}
+
+/// Whose the tables taken in are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// The ones in the project's folder.
+    Project,
+
+    /// The game's, to be saved in the project whether they are edited or not.
+    Keep,
+
+    /// The game's: the project's once they are edited.
+    Game,
 }
 
 /// An edit of the start's tables: the ones it changed, before and after (their rows are shared, not copied).
@@ -81,18 +98,31 @@ impl MapDocument {
         self.model()?.start.as_ref()
     }
 
-    /// Takes in the start's tables and the startpos made of them (none: it could not be made). `saved`: they are the ones of the project's folder.
-    pub fn take_start(&mut self, tables: CampaignTables, made: Option<Arc<CampaignStart>>, saved: bool) {
-        if saved {
+    /// Takes in the start's tables and the startpos made of them (none: it could not be made, or the game's is theirs).
+    pub fn take_start(&mut self, tables: CampaignTables, made: Option<Arc<CampaignStart>>, taken: Taken) {
+        if taken == Taken::Project {
             self.start.files = tables.files().into_iter().collect();
         }
 
-        self.start.unsaved = !saved;
+        self.start.unsaved = taken == Taken::Keep;
+        self.start.game = (taken == Taken::Game).then(|| tables.clone());
         self.start.made = made;
         if let Some(model) = self.model_mut() {
             model.start = Some(tables);
         }
         self.start.revision.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The start's tables when they are the project's: not while they are the game's, only looked at.
+    pub fn own_start(&self) -> Option<&CampaignTables> {
+        self.start_tables().filter(|t| self.start.game.as_ref() != Some(*t))
+    }
+
+    /// The game's tables become the project's, edited or not. Whether they were not yet.
+    pub fn keep_start(&mut self) -> bool {
+        let kept = self.start.game.take().is_some();
+        self.start.unsaved |= kept;
+        kept
     }
 
     /// Which state of the tables the document holds: another number after any change of them.
@@ -126,7 +156,7 @@ impl MapDocument {
     }
 
     fn start_folder(&self) -> Option<(PathBuf, &CampaignTables)> {
-        let tables = self.start_tables()?;
+        let tables = self.own_start().or_else(|| self.start_tables().filter(|_| !self.start.files.is_empty()))?;
         Some((CampaignTables::folder(self.start.raw.as_ref()?, &tables.campaign), tables))
     }
 
@@ -166,7 +196,7 @@ impl MapDocument {
 
     /// The tables into an autosave copy's folder.
     pub(crate) fn autosave_start(&self, dir: &Path) -> Result<(), String> {
-        let Some(tables) = self.start_tables() else { return Ok(()) };
+        let Some(tables) = self.own_start() else { return Ok(()) };
         let folder = CampaignTables::folder(&dir.join(AUTOSAVE_START), &tables.campaign);
         std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         for (name, bytes) in tables.files() {
@@ -218,7 +248,7 @@ mod tests {
     fn an_edit_is_undone_and_an_error_changes_nothing() {
         use wce_editor_core::document::Document;
         let mut d = document(&std::env::temp_dir());
-        d.take_start(tables("7"), None, true);
+        d.take_start(tables("7"), None, Taken::Project);
         let first = d.start_revision();
         assert!(
             d.edit_start::<()>("no", |t| {
@@ -248,7 +278,7 @@ mod tests {
         let made = Arc::new(CampaignStart { campaign: "test".to_owned(), startpos: vec![], modded: false });
         let mut d = document(&raw);
         assert!(!d.modified());
-        d.take_start(tables("7"), Some(made), false);
+        d.take_start(tables("7"), Some(made), Taken::Keep);
         assert!(d.modified());
         assert_eq!((d.save_start(false), d.modified(), d.save_start(false)), (Ok(2), false, Ok(0)));
 
@@ -259,5 +289,33 @@ mod tests {
         assert!(d.save_start(false).is_err());
         assert_eq!((d.save_start(true), d.start_changed()), (Ok(1), Ok(None)));
         let _ = std::fs::remove_dir_all(&raw);
+    }
+
+    #[test]
+    fn the_games_start_is_nobodys_until_it_is_edited() {
+        let raw = std::env::temp_dir().join(format!("wce_start_game_{}", std::process::id()));
+        let mut d = document(&raw);
+        d.take_start(tables("7"), None, Taken::Game);
+        assert_eq!((d.modified(), d.own_start()), (false, None));
+        assert_eq!(d.save_start(false), Ok(0));
+        assert!(!raw.exists());
+
+        let own = |t: &mut CampaignTables| {
+            t.tables.get_mut("start_pos_regions").unwrap().set(0, "owning_faction", "8");
+            Ok(())
+        };
+        d.edit_start("owner", own).unwrap();
+        assert!(d.modified() && d.own_start().is_some());
+        assert_eq!(d.save_start(false), Ok(2));
+
+        // Undone after it was saved, the files go back with it.
+        d.history_mut().undo();
+        assert_eq!(d.save_start(false), Ok(1));
+        let _ = std::fs::remove_dir_all(&raw);
+
+        let mut d = document(&raw);
+        d.take_start(tables("7"), None, Taken::Game);
+        assert!(d.keep_start() && !d.keep_start() && d.modified());
+        assert_eq!(d.own_start(), Some(&tables("7")));
     }
 }

@@ -3,6 +3,7 @@
 //! the camera's target, drawn again when the layer changes or the camera moves on. The layer itself is painted in the Map panel.
 //! DEVIATION: outlines, not Terry's guide models (101 251 cells of `main_attila_map` hold the purple one).
 
+use crate::rows;
 use wce_editor::editor::Editor;
 use wce_editor::gui;
 use wce_foundation::math::Float4x4;
@@ -156,20 +157,14 @@ impl LayoutView {
             return;
         }
 
-        gui::checkbox("layout guide", &mut self.on);
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "layout_map.png's legend colours (layout_map_legend.xml) outlined on the ground; paint the layer in the Map panel",
-            );
-        }
-
-        gui::same_line();
-        let mut r = self.radius_cells as f32;
-        if gui::slider_float("guide within (cells)", &mut r, 16.0, 512.0, "%.0f") {
-            self.radius_cells = r as u32;
-        }
-
+        let tip = "layout_map.png's legend colours (layout_map_legend.xml) outlined on the ground; the layer is painted on the Tiles page";
+        rows::switch("Layout guide", tip, &mut self.on);
         if self.on {
+            let mut r = self.radius_cells as f32;
+            if rows::float("Guide within", "How far from the camera, in cells", &mut r, 16.0, 512.0, "%.0f") {
+                self.radius_cells = r as u32;
+            }
+
             gui::text_disabled(&format!(
                 "{} guide cells drawn; legend: {} colours",
                 self.cells_drawn,

@@ -5,6 +5,7 @@
 //! campaign maps a prop, a VFX and an environment volume (a click each, as the kit's are); and delete and duplicate of the selected
 //! entities. Each is one step on the map's history.
 
+use crate::rows;
 use std::collections::HashMap;
 
 use wce_editor::editor::Editor;
@@ -443,10 +444,6 @@ impl TerryView {
     }
 
     pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId) {
-        if !gui::collapsing_header("Terry entities", 0) {
-            return;
-        }
-
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
         let Some(p) = d.project() else {
             gui::text_disabled(if d.model().is_some_and(|m| m.built) {
@@ -459,15 +456,6 @@ impl TerryView {
         };
 
         gui::text_disabled(&format!("{} entities; {} drawn near the camera", p.entities.len(), self.shown.len()));
-        for (k, name) in ["battle catchment areas", "catchment regions", "deployment zones", "others"].iter().enumerate() {
-            if k > 0 {
-                gui::same_line();
-            }
-
-            gui::checkbox(name, &mut self.show[k]);
-        }
-
-        gui::slider_float("drawn within (m)", &mut self.radius_m, 2_000.0, 200_000.0, "%.0f");
         let campaign = d.terry_frame.y_from_lf;
         let modes = if campaign { &CAMPAIGN_MODES } else { &BATTLE_MODES };
         if !modes.iter().any(|m| m.0 == self.mode) {
@@ -476,7 +464,7 @@ impl TerryView {
 
         let mut m = modes.iter().position(|x| x.0 == self.mode).unwrap_or(0) as i32;
         let labels: Vec<&str> = modes.iter().map(|x| x.1).collect();
-        if gui::combo("left button", &mut m, &labels) {
+        if rows::choice("A click", "What the left button does on the ground", &mut m, &labels) {
             self.mode = modes[m.clamp(0, 3) as usize].0;
             self.points.clear();
             self.picked = None;
@@ -484,12 +472,13 @@ impl TerryView {
 
         if campaign {
             let mut k = self.season as i32;
-            if gui::combo("season", &mut k, &["every season", "spring", "summer", "autumn", "winter"]) {
+            if rows::choice(
+                "Season",
+                "Terry's: the entities whose season mask leaves the season out are hidden",
+                &mut k,
+                &["every season", "spring", "summer", "autumn", "winter"],
+            ) {
                 self.season = k.clamp(0, 4) as usize;
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Terry's season: the entities whose season mask leaves the season out are hidden");
             }
 
             let selected: Vec<u64> = e.selection.items().iter().filter(|s| s.doc == doc).map(|s| s.item).collect();
@@ -538,6 +527,12 @@ impl TerryView {
                 "Terry's generator: the procedural BCAs replaced by those bca_generation_spec.xml makes from the map's tiles, with their deployment zones",
             );
         }
+
+        gui::separator_text("Shown");
+        for (k, name) in ["Battle catchment areas", "Catchment regions", "Deployment zones", "Others"].iter().enumerate() {
+            rows::switch(name, "Their marks on the ground", &mut self.show[k]);
+        }
+        rows::float("Within (m)", "How far from the camera they are drawn", &mut self.radius_m, 2_000.0, 200_000.0, "%.0f");
     }
 
     pub fn claims_left_button(&self) -> bool {

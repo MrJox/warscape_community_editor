@@ -47,6 +47,9 @@ pub enum Handles {
 
     /// What stands on the ground: the x and z axes, the square between them and the y ring. It has no centre of its own.
     Ground,
+
+    /// [`Handles::Ground`] without its ring: what does not turn.
+    GroundMove,
 }
 
 /// A gizmo as it stands in the view. Positions on screen are the window's pixels, as the mouse's.
@@ -129,11 +132,12 @@ pub fn snap(handles: Handles, mouse: [f32; 2], g: &Gizmo) -> Option<[f32; 2]> {
         // times the size, and past the centre nothing. From the axis's tip it is the same wherever the click was.
         Handles::Scale => snap_axes(mouse, g, false, true),
         Handles::Rings => snap_rings(mouse, g),
-        Handles::Ground => snap_ground(mouse, g),
+        Handles::Ground => snap_ground(mouse, g, true),
+        Handles::GroundMove => snap_ground(mouse, g, false),
     }
 }
 
-fn snap_ground(mouse: [f32; 2], g: &Gizmo) -> Option<[f32; 2]> {
+fn snap_ground(mouse: [f32; 2], g: &Gizmo, turns: bool) -> Option<[f32; 2]> {
     let length = g.axis_length()?;
     let centre = (g.project)(g.centre)?;
     let longer = |d: Float3| Some(if g.clip_length(g.centre, g.centre + d)? < g.clip_length(g.centre, g.centre - d)? { -d } else { d });
@@ -157,6 +161,11 @@ fn snap_ground(mouse: [f32; 2], g: &Gizmo) -> Option<[f32; 2]> {
         if g.clip_length(g.centre, g.centre + d * length)? > AXIS_LIMIT {
             offer(on_segment(mouse, (g.project)(g.centre + d * (length * AXIS_START))?, (g.project)(g.centre + d * length)?));
         }
+    }
+
+    if !turns {
+        let reach = [x, z].iter().filter_map(|d| Some(distance(centre, (g.project)(g.centre + *d * length)?))).fold(0.0, f32::max);
+        return best.filter(|_| distance(mouse, centre) <= reach).map(|(_, p)| p);
     }
 
     // Only the ring's half towards the camera is drawn and hit (`GetRotateType`).
@@ -386,6 +395,10 @@ mod tests {
             // The square between the axes is ImGuizmo's; past the ring the click goes through.
             assert_eq!(snap(Handles::Ground, [465.0, 235.0], g), None);
             assert_eq!(snap(Handles::Ground, [400.0 + 130.0 * 0.6, 300.0 + 130.0 * 0.8], g), None);
+
+            // Without its ring, past the axes there is nothing.
+            assert_eq!(snap(Handles::GroundMove, [460.0, 292.0], g), Some([460.0, 300.0]));
+            assert_eq!(snap(Handles::GroundMove, [400.0 + 112.0 * 0.6, 300.0 + 112.0 * 0.8], g), None);
         });
     }
 

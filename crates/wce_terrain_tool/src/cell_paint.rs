@@ -3,6 +3,7 @@
 //! a brush (round or square), a rectangle, a flood fill and a picker, in
 //! the Map panel or on the ground of the 3D view. A stroke is one step on the map's history (`CellStrokeCommand`).
 
+use crate::rows;
 use std::sync::Arc;
 
 use wce_editor::editor::Editor;
@@ -99,10 +100,6 @@ impl CellPaint {
 
     /// The section in the Terrain panel. Whether BOB's fill of the whole map was asked for.
     pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId) -> bool {
-        if !gui::collapsing_header("Cell layers", 0) {
-            return false;
-        }
-
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return false };
         let Some(m) = d.model() else {
             gui::text_disabled("This map is read-only.");
@@ -112,7 +109,7 @@ impl CellPaint {
 
         if m.built && !wce_terrain_io::built::painted(m) {
             gui::text_wrapped(
-                "A map of a game without kit maps (Rome 2) is edited in its built form: its tiles in the Placements section, its LF with the LF brush.",
+                "A map of a game without kit maps (Rome 2) is edited in its built form: its tiles as Placements, its heights with the brush of the Heights page.",
             );
             self.on = false;
             return false;
@@ -125,20 +122,16 @@ impl CellPaint {
         }
 
         self.layer = self.layer.min(names.len() - 1);
-        if gui::checkbox("paint (left button, Map panel or 3D view)", &mut self.on) && self.on {
-            self.dragging = None;
-        }
-
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let mut k = self.layer as i32;
-        if gui::combo("layer##cells", &mut k, &refs) {
+        if rows::choice("Layer", "What the brush paints on: each is a picture of the map, a pixel a cell", &mut k, &refs) {
             self.layer = k.max(0) as usize;
         }
 
-        gui::combo("tool##cells", &mut self.mode, &MODES);
+        rows::choice("Tool", "On the ground or in the Map panel, with the left button", &mut self.mode, &MODES);
         if self.mode == 0 {
-            gui::slider_int("radius (cells)", &mut self.radius, 0, 64);
-            gui::checkbox("round", &mut self.round);
+            rows::int("Radius", "Of the brush, in cells", &mut self.radius, 0, 64);
+            rows::switch("Round", "Off: a square brush", &mut self.round);
         }
 
         // The colour: a swatch and its name, then the list.

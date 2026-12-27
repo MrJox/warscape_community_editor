@@ -171,7 +171,7 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
         kit_file(kit_roots, "terrain/tiles/battle/tile_upgrades.xml", e.files().as_deref(), "terrain/tiles/battle/tile_upgrades.xml");
     let profile = e.game();
     let packs = e.files();
-    let start = d.start_tables().cloned();
+    let start = d.own_start().cloned();
     let (install, layouts) = (e.settings_ref().game_dir(), crate::tool::layouts_dir(e));
     let (metres, cells_wide) = (d.placed.lf_height, d.placed.width);
     let name = map.clone();
