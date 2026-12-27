@@ -13,23 +13,23 @@ sees: made again beside Caras Gorgryth, to be looked at). Phase 3's code is done
 startpos, tables, files, startpos with the same tables and the same view (`startpos_check`); and an unedited start of each loads and
 works in game (step 5). Phase 4's code is done and checked unattended on both maps (below), not in game yet (with the rest, at the
 end). Phase 5, settlements: steps 1 (controls) and 2 (what the start's tables hold of the settlements) done, and names and provinces
-(taken out of step 6), not in game yet. **Its steps 3 to 6 wait for CAIME's authors** ("CAIME" below: their permission was asked on
-2026-12-27). Meanwhile, asked for by the user: the cell brush tells of the big tiles it breaks, names and provinces, and the factions
-at the start (Phase 6), and the props and trees (Phase 6b), all done and checked unattended on both maps, not in game yet. An edit now
-updates only what it touched (Phase 6c: no more "something changed, make it all again"), and the scene and what is added to it have the
-Tile tool's panels (Phase 6d). **Next: the in-game tests, together, with the
-user**, then Phase 7. TDD's start had crashed the load: four armies without a home had a history whose place name had an empty key and
-no text after it, which the game always reads after an empty key. The first `main_attila` one had crashed on an array item without
-children. rpfm's generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from
-the subculture's name, which no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and the AI took landless
-factions for hordes. The generator was then checked against the game's code (the symbolised Linux build): the start date and its
-season, starting effect bundles, building health, legion names, trade income and tributes, and eight columns that did nothing when
-edited (GDP, population, wealth, ...) are now written as the game does; starting prestige isn't, and the build warns of it. TDD's start
-was tried in game before that, and its pack made again after it. The rpfm side is the branch `startpos_crate` of a worktree
-(`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on rpfm's `develop`. To do with the user: that merge, and a look at
-TDD's new start and patch. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`; `heights.sh`;
-`sp.sh`: `startpos_check` on both; the packs to try in `app/export/`), `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit;
-TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab notebook is `~/startpos_research/NOTES.md`.
+(taken out of step 6), not in game yet. Its steps 3 to 6 waited for CAIME's authors, who gave their permission on 2026-12-27 ("CAIME"
+below): **step 3 can start.** Meanwhile, asked for by the user: the cell brush tells of the big tiles it breaks, names and provinces,
+and the factions at the start (Phase 6), and the props and trees (Phase 6b), all done and checked unattended on both maps, not in game
+yet. An edit now updates only what it touched (Phase 6c: no more "something changed, make it all again"), and the scene and what is
+added to it have the Tile tool's panels (Phase 6d). **Next: the in-game tests, together, with the user**, then Phase 7. TDD's start had
+crashed the load: four armies without a home had a history whose place name had an empty key and no text after it, which the game
+always reads after an empty key. The first `main_attila` one had crashed on an array item without children. rpfm's generator now
+refuses to write either (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from the subculture's name, which
+no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and the AI took landless factions for hordes. The
+generator was then checked against the game's code (the symbolised Linux build): the start date and its season, starting effect
+bundles, building health, legion names, trade income and tributes, and eight columns that did nothing when edited (GDP, population,
+wealth, ...) are now written as the game does; starting prestige isn't, and the build warns of it. TDD's start was tried in game before
+that, and its pack made again after it. The rpfm side is the branch `startpos_crate` of a worktree (`../rpfm_startpos_crate`):
+`Cargo.toml` points at it until it is on rpfm's `develop`. To do with the user: that merge, and a look at TDD's new start and patch.
+Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`; `heights.sh`; `sp.sh`: `startpos_check` on
+both; the packs to try in `app/export/`), `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted
+`map_data.esf` and `startpos.esf`); the startpos lab notebook is `~/startpos_research/NOTES.md`.
 
 Not a bug after all: the shroud's world bounds stay a constant for `main_attila_map`. The captured `g_campaign_world_bounds` ends at
 555.625, `map_data.esf`'s world at 556.144, so the map file does not give it; how the game gets it is unknown (other maps: half the
@@ -207,9 +207,10 @@ day, with these answers:
 **CAIME** (<https://github.com/TW-Campaign-Map-Modding-Team/CampaignMapToolkit>; the Total War campaign map modding team's, not CA's):
 C# for Windows, with a command line. It makes from `map.hex` most of what step 3 lists; its `map_data.esf` of Attila's map is CA's byte
 for byte, its pathfinding equal in the parts tried, its trade routes the same roads in other bytes; `hlp_data.esf` it leaves to the
-game. Its licence is non-commercial and copyleft, which the editor's GPL can't take in: none of its code is copied or translated
-unless its authors allow it in writing (then linked in `THIRD_PARTY.md`). Asked for: the code under `CAIME/Classes` for maps
-(`MapHex`, the exporters, importers and validators) and the notes on the formats. `map.hex` itself, read and written, needs none of it.
+game. Its licence is non-commercial and copyleft, which the editor's GPL can't take in by itself; its author and lead developer, MrJox,
+allowed on 2026-12-27 to port what is needed. Each ported file names CAIME in its header, and `THIRD_PARTY.md` and the README credit it
+and its people. What is needed: the code under `CAIME/Classes` for maps (`MapHex`, the exporters, importers and validators) and the
+notes on the formats. `map.hex` itself, read and written, needs none of it.
 
 Found (2026-12-27; `main_attila_map`, `cha_attila_map`, `bel_attila_map`, `rom_third_age_map`):
 
@@ -245,7 +246,8 @@ Steps, each ending with something that works:
    missions).
 
 Least certain: `hlp_data.esf` (its nodes' placing) and the exact edge costs of `pathfinding.ppd`. If the first can't be reproduced, the
-game's command makes it, as CA did. Scripts naming a deleted region can't be repaired, only listed.
+game's command makes it, as CA did: RPFM's startpos build already runs the game for it (`process_hlp_spd_data`). Scripts naming a
+deleted region can't be repaired, only listed.
 
 ### 6. Factions at the start
 

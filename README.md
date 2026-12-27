@@ -111,6 +111,11 @@ Contributors: how the editor works is in [docs/editor.md](docs/editor.md), the r
 Built on [RPFM](https://github.com/Frodo45127/rpfm) for the game's files, [Dear ImGui](https://github.com/ocornut/imgui) for the
 interface and [DXVK](https://github.com/doitsujin/dxvk) on Linux; the full list is in [THIRD_PARTY.md](THIRD_PARTY.md).
 
+The campaign map editing is being built on [CAIME](https://github.com/TW-Campaign-Map-Modding-Team/CampaignMapToolkit), the Campaign
+Map Toolkit Team's campaign map editor, whose authors worked these files out and wrote the original implementations: MrJox (project
+author), Maruka and Marthenil (founders), and ChaosRobie, Celebdil, CharlesWoodhill and TadeoM (contributors), with the research of
+those its own credits name.
+
 Warscape Community Editor is a fan project, not affiliated with or endorsed by Creative Assembly or SEGA. Total War and the games' names
 are their trademarks. The editor ships no game content: it reads it from your own installation.
 
