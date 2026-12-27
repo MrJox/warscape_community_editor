@@ -82,3 +82,27 @@ fn containers_round_trip() {
     tga[2] = 4;
     assert!(TgaFile::parse(&tga).is_err());
 }
+
+/// A palette PNG reads as its indices when asked for, and keeps its palette written again.
+#[test]
+fn an_indexed_png_keeps_its_palette() {
+    let grey =
+        PngFile { width: 4, height: 2, bit_depth: 8, color_type: 0, pixels: (0..8).collect(), ..Default::default() }.encode().unwrap();
+    // The same file as colour type 3 with a palette chunk after the header (its checksums are not read).
+    let mut indexed = grey[..33].to_vec();
+    indexed[25] = 3;
+    indexed.extend(24u32.to_be_bytes());
+    indexed.extend(b"PLTE");
+    indexed.extend((0..8u8).flat_map(|i| [i; 3]));
+    indexed.extend([0; 4]);
+    indexed.extend(&grey[33..]);
+
+    assert!(PngFile::parse(&indexed).is_err());
+    let mut png = PngFile::parse_indexed(&indexed).unwrap();
+    assert_eq!(png.pixels, (0..8).collect::<Vec<u8>>());
+    assert!(png.encode().is_err());
+    png.pixels[3] = 7;
+    let out = png.encode_keeping_chunks().unwrap();
+    assert_eq!(out[..33 + 36], indexed[..33 + 36]);
+    assert_eq!(PngFile::parse_indexed(&out).unwrap().pixels, png.pixels);
+}

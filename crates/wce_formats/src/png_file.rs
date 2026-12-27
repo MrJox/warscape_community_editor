@@ -168,7 +168,7 @@ impl PngFile {
     /// Bytes per pixel of the colour type and depth (0 for unsupported ones).
     pub fn bytes_per_pixel(&self) -> usize {
         let channels = match self.color_type {
-            0 => 1,
+            0 | 3 => 1,
             2 => 3,
             4 => 2,
             6 => 4,
@@ -184,15 +184,25 @@ impl PngFile {
     ///
     /// Fails for a file that isn't a PNG, is truncated or interlaced, has an unsupported format, or a bad pixel stream.
     pub fn parse(bytes: &[u8]) -> Result<Self, PngError> {
-        Self::parse_with_original(bytes, true)
+        Self::parse_with_original(bytes, true, false)
+    }
+
+    /// Reads a PNG as [`Self::parse`] does, one of palette indices (colour type 3, 8 bits: its pixels are the indices) too. Written with
+    /// [`Self::encode_keeping_chunks`], which keeps its palette.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::parse`].
+    pub fn parse_indexed(bytes: &[u8]) -> Result<Self, PngError> {
+        Self::parse_with_original(bytes, true, true)
     }
 
     /// Pixel-only consumers need no original-container copy. Writing this result re-encodes its pixels.
     pub(crate) fn parse_pixels(bytes: &[u8]) -> Result<Self, PngError> {
-        Self::parse_with_original(bytes, false)
+        Self::parse_with_original(bytes, false, false)
     }
 
-    fn parse_with_original(bytes: &[u8], keep_original: bool) -> Result<Self, PngError> {
+    fn parse_with_original(bytes: &[u8], keep_original: bool, indexed: bool) -> Result<Self, PngError> {
         if bytes.len() < 8 || bytes[..8] != SIGNATURE {
             return fail("not a PNG");
         }
@@ -247,7 +257,7 @@ impl PngFile {
         }
 
         let bpp = f.bytes_per_pixel();
-        if bpp == 0 || (f.bit_depth != 8 && f.bit_depth != 16) {
+        if bpp == 0 || (f.bit_depth != 8 && f.bit_depth != 16) || (f.color_type == 3 && !(indexed && f.bit_depth == 8)) {
             return fail("unsupported PNG format");
         }
 
@@ -289,6 +299,10 @@ impl PngFile {
     ///
     /// Fails if zlib fails.
     pub fn encode(&self) -> Result<Vec<u8>, PngError> {
+        if self.color_type == 3 {
+            return fail("palette indices without their palette");
+        }
+
         let compressed = self.compressed_pixels()?;
         let mut out = SIGNATURE.to_vec();
         let mut ihdr = Vec::with_capacity(13);

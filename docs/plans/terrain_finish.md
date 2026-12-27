@@ -5,9 +5,11 @@
 worker), `wce_foundation::worker` (an export, fill, read or view that dies no longer leaves the tool busy), the launch preflight and
 Proton folder shared with the Tile tool, one byte reader / DDS / TIFF decoder, `picker` and `tool.rs` split by job. The tool was run
 unattended on a battle and the campaign map afterwards; that found, and fixed, an export that panicked on every kit settlement map with
-an edited LF (its leftover 256 x 256 `normal.dds`). Next: Phase 1. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`),
-`~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab
-notebook is `~/startpos_research/NOTES.md`.
+an edited LF (its leftover 256 x 256 `normal.dds`). Phase 1 done but for the look in game: normals, trees, camera and coarse heights
+after an LF edit, kit and pack maps (`campaign_heights_check`). Next: that check, then Phase 2. Harness:
+`~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`; `heights.sh`), `~/wce_re/scratch/terrain_plan/`
+(`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab notebook is
+`~/startpos_research/NOTES.md`.
 
 Not a bug after all: the shroud's world bounds stay a constant for `main_attila_map`. The captured `g_campaign_world_bounds` ends at
 555.625, `map_data.esf`'s world at 556.144, so the map file does not give it; how the game gets it is unknown (other maps: half the
@@ -15,8 +17,9 @@ content).
 
 Goal: edit a campaign in the Terrain tool, save it, and export files the game loads: its heights, tiles, settlements and provinces, and
 armies. Attila first (`main_attila`, then TDD's `main_attila_map` on `rom_third_age_map`). It builds on
-[terrain_editor.md](terrain_editor.md), [terrain_save_export.md](terrain_save_export.md) and [startpos_editing.md](startpos_editing.md),
-and replaces the latter's phases 3 to 6 and its open question 1 (no startpos is ever patched).
+[terrain_editor.md](terrain_editor.md), [terrain_save_export.md](terrain_save_export.md) and
+[startpos_editing.md](startpos_editing.md), and replaces the latter's phases 3 to 6 and its open question 1 (no startpos is ever
+patched).
 
 ## Rule: sources, not compiled files
 
@@ -25,7 +28,7 @@ tool edits those, and **export** compiles them again.
 
 | Data | Source edited | Compiled output | Extract | Compile |
 |---|---|---|---|---|
-| Heights | `lf_heights.tif`, `normal.dds` (kit map); the built LF (pack map) | `lf_height_map*.dds`, `.data`, `lf_normal.dds` | exists | normals, trees, camera missing |
+| Heights | `lf_heights.tif`, `normal.dds` (kit map); the built LF (pack map) | `lf_height_map*.dds`, `.data`, `lf_normal.dds` | exists | exists |
 | Tiles | `tile_map.png`, `explicit_tiles.txt` (kit); the placement table (pack) | `terrain.tile_list` | exists | exists |
 | Armies, characters, owners, buildings | `start_pos_*` tables | `campaigns/<key>/startpos.esf` | RPFM, with losses | RPFM |
 | Provinces | `region_to_province_junctions`, `provinces` | the db tables and the startpos | plain db | RPFM reads them |
@@ -35,24 +38,25 @@ tool edits those, and **export** compiles them again.
 
 ### Heights
 
-- **Bug (read, not run):** exporting an edited *campaign* LF calls the battle map's normal chunks (`attila::build::build` ->
-  `normals::chunks`: `normals/normal_N.dds`, 3000 m / -20 m, one normal a sample). A campaign has one `lf_normal.dds` at half the LF's
-  size, so the export writes chunks nothing reads and leaves the game's normals stale.
-- **The rule terrain_editor.md lists as open, measured** on five windows of `main_attila_map`: `lf_normal.dds` is the kit's `normal.dds`
-  in DXT5 with 13 mips (x: red to alpha, z: green to green; correlation 0.98 to 0.998), registered with the LF's 2 x 2 average with no
-  shift. It is the LF's slope plus finer detail (probably the tiles' relief): correlation with the slope 0.3 to 0.7 as is, 0.79 to 0.94
-  low-passed; gain about -0.0014 to -0.0022 a raw unit where 712 / 65535 x 5 / 32 = 0.0017 is expected. So the battle map's method
-  applies: the original moved by the change of the LF's own normal, at the campaign's scale. A pack map's base is its shipped
-  `lf_normal.dds`. Not checked in game.
-- **Not written after a height edit:** `trees.campaign_tree_list` (stores each tree's y) and `camera_heightmap.png` (the engine's
-  `CAMERA_TERRAIN_HEIGHTS` loads it).
+- **Fixed:** an edited *campaign* LF exported the battle map's normal chunks, which nothing reads, and left `lf_normal.dds`, the trees
+  and the camera's heights stale; the pack form also wrote `lf_height_map.data` in the battle maps' layout and left
+  `lf_height_map_lq.dds` as it was. Now `attila::campaign_heights` moves each of the game's files by the LF's change since the
+  `lf_height_map.dds` shipped with it, every byte outside the edit unchanged. The baseline is the packs' pair, so Save and reopen
+  between edits give the same export (checked byte for byte). A map the packs don't have gets a message instead.
+- **Rules measured** (numbers in the module's notes): `lf_normal.dds` is DXT5 with 13 mips, a pixel a sample of the built LF, x in
+  alpha and z in green. Its strength is each map's own, fitted: 0.95 of the LF's slope on `main_attila_map`, 2 to 2.3 on TDD, 0.8 on
+  Charlemagne's, whose green is turned over. A tree's y is the LF's metres x 5 / 128 x the world's units a cell on all three maps.
+  `camera_heightmap.png` was painted in Photoshop from a shrunk and blurred LF (r 0.99): no exact rule, so only the change is blurred.
+- **The kit's LF is not the game's** in one place of `main_attila_map` (built samples x 5449 .. 5662, y 4860 .. 5069; up to 11138 raw):
+  exporting the kit map, edited or not, brings that place, with its normals and trees, into the game. Elsewhere they differ by
+  rounding.
 - PR #52 (campaign height deltas) was closed unused. Its point is kept as a check: rebuilding the coarse files from the full grid must
   not change samples outside the edit.
 
 ### Tiles
 
-- Kit maps are painted and refilled as BOB does it, so one painted cell reshuffles every placement after it (terrain_editor.md, decision
-  3). For "this tile here" that is the wrong tool: a local refill is needed.
+- Kit maps are painted and refilled as BOB does it, so one painted cell reshuffles every placement after it (terrain_editor.md,
+  decision 3). For "this tile here" that is the wrong tool: a local refill is needed.
 - Pack maps (TDD) have the Placements section only. An edited campaign export in this form is unchecked.
 - Tiles are looks only. Land or sea, roads and rivers for movement come from `map_data.esf` and `pathfinding.ppd`.
 
@@ -60,15 +64,15 @@ tool edits those, and **export** compiles them again.
 
 - RPFM (`rpfm_extensions::startpos`, on `develop`, no unmerged work) has both directions: 17 `start_pos_*` tables and the victory
   objectives out, a complete startpos in. By the notebook, `main_attila` generated so loads and plays (`full_gen10`, 2026-10-12, before
-  November's commits). About 0.90 of the leaves equal the game's; tables extracted from a generated startpos equal those from the game's
-  (characters 0.997).
+  November's commits). About 0.90 of the leaves equal the game's; tables extracted from a generated startpos equal those from the
+  game's (characters 0.997).
 - **Lost by the extraction:** `portrait_id` (named characters would change model), past events, and the character ids that
   `legacy_override` army names hang on (renumbered from 1). TDD ships loc for those names. To fix before TDD is exported.
 - **Garrisons** are computed from buildings, not editable. **Secondary buildings** are packed, not tied to a slot; ones the owner's
   building chains don't allow are dropped silently. Validation doesn't check cells (sea, occupied, off the map).
-- **TDD:** ships no `start_pos_*` tables, but ships `region_to_province_junctions`, `provinces`, `campaigns` and their loc. 47 factions,
-  157 settlements, 52 provinces, 217 map regions. No full generation of TDD has been tried. RPFM falls back to the kit's *vanilla* rows
-  for a table it finds nowhere: an empty extracted table must stay empty.
+- **TDD:** ships no `start_pos_*` tables, but ships `region_to_province_junctions`, `provinces`, `campaigns` and their loc. 47
+  factions, 157 settlements, 52 provinces, 217 map regions. No full generation of TDD has been tried. RPFM falls back to the kit's
+  *vanilla* rows for a table it finds nowhere: an empty extracted table must stay empty.
 - **Oracle:** the game compiles a startpos itself (`process_campaign_startpos <campaign>`, about 110 s, writes and quits); the notebook
   has the command line under Proton.
 - **Dependency:** the module couples to the rest of `rpfm_extensions` in three files (`Dependencies`, the Lua harness). The whole crate
@@ -78,10 +82,11 @@ tool edits those, and **export** compiles them again.
 
 - Changing an owner, a building or a province needs no `map_data.esf` change. Moving a settlement or a region's border does, with
   `pathfinding.ppd`, `hlp_data.esf`, `borders.pbd`, `trade_routes.ptd`, `dynamic_resources.esf` and the lookup images after it.
-- No source of it ships (`map.hex`, made by a CA tool that isn't in the kit). But the kit's `BOB_Campaign.AssemblyKit.dll` has the actions
-  "Process regions map", "Process pathfinding", "Process trade routes", "Process metadata", "Process AI map", and it and
+- No source of it ships (`map.hex`, made by a CA tool that isn't in the kit). But the kit's `BOB_Campaign.AssemblyKit.dll` has the
+  actions "Process regions map", "Process pathfinding", "Process trade routes", "Process metadata", "Process AI map", and it and
   `ToolDataBuilderDll` name `map.hex`. If they run, a `map.hex` of ours gives an oracle. Untested.
-- Read today: `map_data.esf` (partly: some hex bytes known), `pathfinding.ppd` (round trip), `borders.pbd` and `trade_routes.ptd` (read).
+- Read today: `map_data.esf` (partly: some hex bytes known), `pathfinding.ppd` (round trip), `borders.pbd` and `trade_routes.ptd`
+  (read).
 
 ### Duplicated code
 
@@ -111,14 +116,14 @@ Each ends in a state that can be merged. "In game" steps are the user's, on a pr
 ### 0. Safety net and clean-up
 
 1. The campaign checks into `gates.sh`, with baselines from today's code (Attila and TDD).
-2. The table above, in order, each its own commit, the gates and a scripted shot of the campaign unchanged. `tool.rs` split into commands,
-   LF painting, opening and the campaign view.
+2. The table above, in order, each its own commit, the gates and a scripted shot of the campaign unchanged. `tool.rs` split into
+   commands, LF painting, opening and the campaign view.
 3. The three bugs. Dead code and one-off examples removed, after a grep for citations in comments and docs.
 
 ### 1. Heights, finished
 
-1. `lf_normal.dds` for an edited campaign LF (kit and pack maps); the original kept in the project, so that saving and reopening between
-   edits gives the same result (the open "baseline across reopen").
+1. `lf_normal.dds` for an edited campaign LF (kit and pack maps); the original kept in the project, so that saving and reopening
+   between edits gives the same result (the open "baseline across reopen").
 2. Trees over the edit moved by the ground's change; `camera_heightmap.png` made again where edited (its rule to be found: fit first,
    Ghidra if that fails).
 3. Checks: an unedited map exports nothing new; an edit changes only the samples, chunks and mips it reaches; the pack form too.
@@ -126,35 +131,35 @@ Each ends in a state that can be merged. "In game" steps are the user's, on a pr
 
 ### 2. Tiles, finished
 
-1. **Local refill** for kit maps: the cells painted (and the tiles crossing them) are filled again, the rest keep their placement. BOB's
-   full fill stays as a command and as the oracle's path.
+1. **Local refill** for kit maps: the cells painted (and the tiles crossing them) are filled again, the rest keep their placement.
+   BOB's full fill stays as a command and as the oracle's path.
 2. Pack maps: a rectangle or brush over the placement table, not one tile at a time.
 3. A check that marks painted tiles disagreeing with the movement map (sea tiles on land cells, roads without a road).
 4. In game: a changed area on both maps.
 
 ### 3. The start as tables
 
-1. RPFM: the startpos module usable without the rest of `rpfm_extensions` (decision 2); the extraction keeps `portrait_id`, character ids
-   and past events; loot and raze objectives' settlements reported as lost.
-2. `CampaignTables` (`wce_terrain_io::attila::tables`): the project's tables, else the kit's rows of the campaign, else extracted from the
-   startpos. Written as the kit's XML through `XmlDoc` (only edited spans change).
-3. The view (figures, settlements, borders, roads) drawn from the tables, so an edit shows. Check: the same characters, cells, units and
-   owners as today's startpos readers give.
-4. Export: tables to startpos, into the pack with the changed db tables and loc. Checks: extract(generate(tables)) = tables; against the
-   game's own build on `main_attila`.
+1. RPFM: the startpos module usable without the rest of `rpfm_extensions` (decision 2); the extraction keeps `portrait_id`, character
+   ids and past events; loot and raze objectives' settlements reported as lost.
+2. `CampaignTables` (`wce_terrain_io::attila::tables`): the project's tables, else the kit's rows of the campaign, else extracted from
+   the startpos. Written as the kit's XML through `XmlDoc` (only edited spans change).
+3. The view (figures, settlements, borders, roads) drawn from the tables, so an edit shows. Check: the same characters, cells, units
+   and owners as today's startpos readers give.
+4. Export: tables to startpos, into the pack with the changed db tables and loc. Checks: extract(generate(tables)) = tables; against
+   the game's own build on `main_attila`.
 5. In game, **before any editing UI**: an unedited round trip of `main_attila`, then of TDD. If TDD fails here, that is solved first.
 
 ### 4. Armies
 
 Pick a figure, or choose from a list (the Outliner is gone; a Campaign panel). Undoable commands on the tables: move (snapped to a hex;
-land, sea and occupied cells checked), into or out of a settlement, owner, general, units (add, remove, order, strength; `wce_game_lists`'
-pickers), new and delete; navies and agents alike.
+land, sea and occupied cells checked), into or out of a settlement, owner, general, units (add, remove, order, strength;
+`wce_game_lists`' pickers), new and delete; navies and agents alike.
 
 ### 5. Settlements and provinces, without moving them
 
-Pick a settlement: owner, buildings (from the chains the owner may build, so none is dropped silently), faction capital, wealth, religion,
-public order, names. Provinces: a region's province, its capital, a new or renamed province, drawn as an overlay. Garrisons are shown,
-computed. Fields the generator doesn't read are not offered.
+Pick a settlement: owner, buildings (from the chains the owner may build, so none is dropped silently), faction capital, wealth,
+religion, public order, names. Provinces: a region's province, its capital, a new or renamed province, drawn as an overlay. Garrisons
+are shown, computed. Fields the generator doesn't read are not offered.
 
 ### 6. The map itself: settlement positions and region borders
 
@@ -174,14 +179,14 @@ Tool docs (`docs/tools/terrain.md`), user README, `terrain` into the `release` f
 ## Risks
 
 - **TDD through the generator** (Phase 3) is the biggest unknown for armies and settlements: it has not been tried.
-- A startpos made from tables is the generator's, not the original with a change: hash orders, some vision and AI state differ. That follows
-  from the rule above.
+- A startpos made from tables is the generator's, not the original with a change: hash orders, some vision and AI state differ. That
+  follows from the rule above.
 - Saves keep their own copy of provinces and owners: changes show in new campaigns only.
 
 ## Decisions (user, 2026-12-27)
 
 1. **Settlements:** Phase 5 is enough for the first release; Phase 6 comes after it.
-2. **RPFM:** the startpos module becomes its own crate, `rpfm_startpos`, in the rpfm repository, used by RPFM and the editor. Mind the disk:
-   one cargo profile, no second target folder.
+2. **RPFM:** the startpos module becomes its own crate, `rpfm_startpos`, in the rpfm repository, used by RPFM and the editor. Mind the
+   disk: one cargo profile, no second target folder.
 3. **Tables:** one set a campaign, `raw_data/EmpireDesignData/campaigns/<campaign>/`, as BOB lays them out.
 4. **Local refill** is the default for painted tiles; BOB's exact fill stays as a command (changes decision 3 of terrain_editor.md).

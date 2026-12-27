@@ -84,7 +84,7 @@ pub fn lf_height_data(field: &PagedU16, cells: (u32, u32)) -> Vec<u8> {
 
 /// Level `k` of the campaign's LF: each sample the `2^k` x `2^k` block of the field's samples as 0 .. 1 (`a * f32(1 / 65535)`), summed
 /// row by row from 0 in f32, divided by the block's size, times 65535, truncated (BOB's `lf_height_map_lq.dds`, `k` 2, exactly).
-fn campaign_level(field: &PagedU16, k: u32) -> (Vec<u16>, u32, u32) {
+pub(crate) fn campaign_level(field: &PagedU16, k: u32) -> (Vec<u16>, u32, u32) {
     let (w, h) = (field.width(), field.height());
     let n = 1u32 << k;
     let (nw, nh) = ((w / n).max(1), (h / n).max(1));

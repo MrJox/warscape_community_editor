@@ -138,7 +138,7 @@ pub fn prepare(
         std::fs::create_dir_all(p).map_err(|err| format!("{}: {err}", p.display()))?;
     }
 
-    launch::write_launch_pack(&pack, profile.key, crate::export::pack_files(&x.map, &x.files), &xml)?;
+    launch::write_launch_pack(&pack, profile.key, crate::export::pack_files(&x.map, &x.files, &x.elsewhere), &xml)?;
     Ok(Prepared { command: launch::command_line(&Delivery::Pack, &e.found_mod_packs()), pack, xml })
 }
 

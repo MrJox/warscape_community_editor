@@ -5,10 +5,13 @@
 //!   hold them: `<folder>/terrain/battles/<map>/...` (the deployment files in `deployment/`), a campaign map's under `terrain/campaigns/<map>/`;
 //! - a mod pack `<folder>/terrain_<map>.pack` with the same paths.
 //!
-//! The game's LF normal chunks are not made: a map of the game's packs keeps its own, a map the game doesn't have has none.
+//! LF normal chunks are made where an LF edit reaches them (`attila::normals`); the game's stay elsewhere.
 //!
 //! A built map (a pack map of a game without kit maps: Rome 2) exports the files of `wce_terrain_io::built::write` that differ from the
 //! packs' (an LF edit: its DDS and CHMF).
+//!
+//! A campaign map with edited heights also gets its `lf_normal.dds`, tree list and camera heights (`attila::campaign_heights`), the last
+//! two under `campaign_maps/<map>/`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,6 +37,9 @@ pub struct Exported {
 
     /// The files under the map's folder (relative, `/`), with their bytes.
     pub files: Vec<(String, Vec<u8>)>,
+
+    /// The files elsewhere, by their path in the game's data (a campaign map's forests and camera heights: `campaign_maps/<map>/...`).
+    pub elsewhere: Vec<(String, Vec<u8>)>,
     pub messages: Vec<String>,
     pub secs: f64,
 }
@@ -77,10 +83,10 @@ pub fn game_folder(map: &str) -> (String, &str) {
     }
 }
 
-/// The pack's paths: the map's files under its folder in the packs.
-pub fn pack_files(map: &str, files: &[(String, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
+/// The pack's paths: the map's files under its folder in the packs, and those elsewhere.
+pub fn pack_files(map: &str, files: &[(String, Vec<u8>)], elsewhere: &[(String, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
     let (folder, _) = game_folder(map);
-    files.iter().map(|(rel, b)| (format!("{folder}/{rel}"), b.clone())).collect()
+    files.iter().map(|(rel, b)| (format!("{folder}/{rel}"), b.clone())).chain(elsewhere.iter().cloned()).collect()
 }
 
 /// Writes an export's files loose and as a pack (`profile`: the game's, for the pack format).
@@ -88,6 +94,7 @@ fn write(
     out: &Path,
     map: &str,
     files: &[(String, Vec<u8>)],
+    elsewhere: &[(String, Vec<u8>)],
     profile: &wce_vfs::GameProfile,
     model: &wce_terrain::MapModel,
     normals: &std::sync::Mutex<std::collections::BTreeMap<String, Arc<[u8]>>>,
@@ -104,8 +111,12 @@ fn write(
         output.priority = wce_terrain_io::publication_priority(rel);
         outputs.push(output);
     }
+    for (path, bytes) in elsewhere {
+        outputs.push(Output::new(wce_foundation::publication::resource_path(out, path)?, Source::Bytes(Arc::from(bytes.as_slice()))));
+    }
+
     let staged = Staged::prepare_with_generated(outputs, pack.clone(), 5, |temp| {
-        wce_vfs::mod_pack::write_new(profile, temp, &pack_files(map, files))
+        wce_vfs::mod_pack::write_new(profile, temp, &pack_files(map, files, elsewhere))
     })
     .map_err(|e| e.to_string())?;
     attempt.recheck()?;
@@ -159,27 +170,38 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
         kit_file(kit_roots, "terrain/tiles/battle/tile_upgrades.xml", e.files().as_deref(), "terrain/tiles/battle/tile_upgrades.xml");
     let profile = e.game();
     let packs = e.files();
+    let (metres, cells_wide) = (d.placed.lf_height, d.placed.width);
     let name = map.clone();
     let worker = Worker::spawn("terrain export", move || {
         let _lease = lease;
         let t0 = Instant::now();
         let (folder, bare) = game_folder(&name);
         let pack = format!("terrain_{bare}.pack");
-        let attempt = changes.lock().map_err(|e| e.to_string()).and_then(|changes| changes.begin_export_scoped(&out, &[&folder, &pack]));
+        let campaign = model.kind == wce_terrain::MapKind::Campaign;
+        let display = format!("campaign_maps/{bare}");
+        let mut scope = vec![folder.as_str(), pack.as_str()];
+        if campaign {
+            scope.push(&display);
+        }
+
+        let attempt = changes.lock().map_err(|e| e.to_string()).and_then(|changes| changes.begin_export_scoped(&out, &scope));
         attempt.and_then(|attempt| {
             let built = if model.built { Some(built_changes(&model, &db, &name, packs.as_deref())) } else { None };
             built
                 .unwrap_or_else(|| {
                     build(&model, &BuildInputs { db: &db, environment_map: &env, tile_upgrades: &upgrades }).map_err(|err| err.to_string())
                 })
-                .and_then(|b| {
-                    let (folder, pack) = write(&out, &name, &b.files, profile, &model, &normals, &changes, attempt)?;
+                .and_then(|mut b| {
+                    let elsewhere =
+                        if campaign { campaign_heights(&mut b, &model, bare, metres, cells_wide, packs.as_deref()) } else { vec![] };
+                    let (folder, pack) = write(&out, &name, &b.files, &elsewhere, profile, &model, &normals, &changes, attempt)?;
                     Ok(Exported {
                         map: name.clone(),
                         revision,
                         folder,
                         pack,
                         files: b.files,
+                        elsewhere,
                         messages: b.messages,
                         secs: t0.elapsed().as_secs_f64(),
                     })
@@ -211,13 +233,38 @@ fn built_changes(
     Ok(wce_terrain_io::attila::build::Built { files, messages: vec![] })
 }
 
+/// An edited campaign map's files that lie on its heights (`attila::campaign_heights`): its normals into the build, those outside the
+/// map's folder returned.
+fn campaign_heights(
+    b: &mut wce_terrain_io::attila::build::Built,
+    model: &wce_terrain::MapModel,
+    bare: &str,
+    metres: f64,
+    cells_wide: u32,
+    packs: Option<&dyn wce_vfs::files::Files>,
+) -> Vec<(String, Vec<u8>)> {
+    let Some(land) = model.lf(wce_terrain::LfRole::Land) else { return vec![] };
+    let read = |path: &str| packs.and_then(|p| p.read(path).ok());
+    let (made, messages) = wce_terrain_io::attila::campaign_heights::derived(bare, land.get(), model.built, metres, cells_wide, &read);
+    b.messages.extend(messages);
+    let own = format!("terrain/campaigns/{bare}/");
+    let (inside, elsewhere): (Vec<_>, Vec<_>) = made.into_iter().partition(|(p, _)| p.starts_with(&own));
+    for (path, bytes) in inside {
+        let rel = path[own.len()..].to_owned();
+        b.files.retain(|(p, _)| !p.eq_ignore_ascii_case(&rel));
+        b.files.push((rel, bytes));
+    }
+
+    elsewhere
+}
+
 /// A line for the status bar.
 pub fn summary(x: &Exported) -> String {
-    let bytes: usize = x.files.iter().map(|f| f.1.len()).sum();
+    let bytes: usize = x.files.iter().chain(&x.elsewhere).map(|f| f.1.len()).sum();
     let mut m = format!(
         "exported {}: {} files, {:.1} MB in {:.1} s, to {} and {}",
         x.map,
-        x.files.len(),
+        x.files.len() + x.elsewhere.len(),
         bytes as f64 / 1e6,
         x.secs,
         x.folder.display(),
@@ -248,7 +295,7 @@ mod tests {
         let files = vec![("opaque.bin".into(), b"native bytes".to_vec()), ("lf_height_map.dds".into(), b"LF baseline".to_vec())];
         let run = |files: &[(String, Vec<u8>)]| {
             let attempt = changes.lock().unwrap().begin_export(&root).unwrap();
-            write(&root, "map", files, &wce_vfs::GameProfile::ROME_2, &model, &normals, &changes, attempt)
+            write(&root, "map", files, &[], &wce_vfs::GameProfile::ROME_2, &model, &normals, &changes, attempt)
         };
         let (folder, pack) = run(&files).unwrap();
         let old = std::fs::read(folder.join("opaque.bin")).unwrap();

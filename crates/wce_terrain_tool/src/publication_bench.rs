@@ -128,11 +128,11 @@ fn large_synthetic_save_export_measurement() {
     measure("export_changed", || {
         files[1].1[128 * 1024 * 1024 - 1] ^= 1; // A late difference exercises exact comparisons over the large resource.
         let attempt = changes.lock().unwrap().begin_export_scoped(&out, &["terrain/battles/benchmark", "terrain_benchmark.pack"]).unwrap();
-        write(&out, "benchmark", &files, &wce_vfs::GameProfile::ROME_2, &model, &normals, &changes, attempt).unwrap();
+        write(&out, "benchmark", &files, &[], &wce_vfs::GameProfile::ROME_2, &model, &normals, &changes, attempt).unwrap();
     });
     measure("export_noop", || {
         let attempt = changes.lock().unwrap().begin_export_scoped(&out, &["terrain/battles/benchmark", "terrain_benchmark.pack"]).unwrap();
-        write(&out, "benchmark", &files, &wce_vfs::GameProfile::ROME_2, &model, &normals, &changes, attempt).unwrap();
+        write(&out, "benchmark", &files, &[], &wce_vfs::GameProfile::ROME_2, &model, &normals, &changes, attempt).unwrap();
     });
     assert!(std::fs::read(out.join("terrain/battles/benchmark/carried/large.bin")).unwrap() == files[1].1);
     // Newly generated pack headers may contain fresh metadata. Read every resource
@@ -142,7 +142,7 @@ fn large_synthetic_save_export_measurement() {
     let info = games.game(wce_vfs::GameProfile::ROME_2.key).unwrap();
     let mut pack = Pack::read_and_merge(&[out.join("terrain_benchmark.pack")], info, false, false, false).unwrap();
     assert_eq!(pack.files().len(), files.len());
-    for (name, bytes) in pack_files("benchmark", &files) {
+    for (name, bytes) in pack_files("benchmark", &files, &[]) {
         let actual = pack.files_mut().get_mut(&name).unwrap().cached().unwrap();
         assert!(actual == bytes, "pack resource {name}");
     }
