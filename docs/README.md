@@ -193,6 +193,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [terrain.md](re/terrain.md) (49 KB): Battle terrain: how the game draws it
 - [terry.md](re/terry.md) (56 KB): Terry: the kit's terrain tool
 - [thrones_renderer.md](re/thrones_renderer.md) (5 KB): Thrones of Britannia's battle renderer: what differs from Attila's
+- [three_kingdoms_renderer.md](re/three_kingdoms_renderer.md) (47 KB): Three Kingdoms' battle renderer: what differs from Attila's
 - [tile_links.md](re/tile_links.md) (7 KB): Tile links
 - [units.md](re/units.md) (13 KB): Units: skinning, meshes, shaders, animations and assembly (Attila, Rome 2; 2026-11-06 / 07)
 - [variant_editor.md](re/variant_editor.md) (1 KB): The Variant Editor's field of view; unit cards

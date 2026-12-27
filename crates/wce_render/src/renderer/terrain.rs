@@ -2015,7 +2015,9 @@ impl Renderer {
 
             if !ents.is_empty() {
                 null_ps_srvs(&self.ctx, 16);
+                self.mark_ground_cuts(&ents);
                 self.draw_terrain_3k(&ents);
+                self.restore_under_ground_cuts();
             }
 
             return;

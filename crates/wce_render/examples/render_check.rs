@@ -143,12 +143,25 @@ fn run(g: &mut Gate, env_path: &str) -> Result<(), String> {
         scene.environment.active = Some(env.clone());
         g.check(sm.buildings > 0, "the sample map placed buildings");
         let cam = orbit(0.6, 0.35, 120.0, Float3::new(0.0, 5.0, 0.0));
+        if env.three_kingdoms.is_some() {
+            // On an RTX 4070 Super the first use of the game's rigid shaders can give different G-buffer normals.
+            // Exercise the cold draw separately. Compare two fresh renderers on the same warmed device below.
+            let mut first = renderer()?;
+            let mut target = RenderTarget::new(&gpu.dev, W, H);
+            render_frames(&mut first, &scene, &cam, &mut target, 4);
+            g.check(first.draw_count() == scene.entities().len() && !read(&gpu, &target).rgba.is_empty(), "the first 3K draw completes");
+        }
+
         let (mut r1, mut r2) = (renderer()?, renderer()?);
         let (mut t1, mut t2) = (RenderTarget::new(&gpu.dev, W, H), RenderTarget::new(&gpu.dev, W, H));
         render_frames(&mut r1, &scene, &cam, &mut t1, 4);
         render_frames(&mut r2, &scene, &cam, &mut t2, 4);
         let (a, b) = (read(&gpu, &t1), read(&gpu, &t2));
         g.check(!a.rgba.is_empty() && a.rgba == b.rgba, "two renderers give the same pixels for the same fixed-step frames");
+        if env.three_kingdoms.is_some() {
+            let normals = r1.read_target("g0");
+            g.check(normals.is_some() && normals == r2.read_target("g0"), "the normal and gloss targets also match byte for byte");
+        }
         g.check(r1.draw_count() == scene.entities().len(), "every mesh and terrain entity has a draw");
 
         // The houses' shadows: some of the picture is much darker than with the shadows off, and not all of it.
@@ -261,6 +274,20 @@ fn run(g: &mut Gate, env_path: &str) -> Result<(), String> {
             g.check(moved > 0.0 && moved < tk.adaptation_speed_down * 2.5 / 60.0, "the exposure takes its time");
             scene.environment.active = Some(env.clone());
         }
+
+        // The VFX sample starts without a weather document. Compare it to explicitly selecting the game's editor preset.
+        if env.three_kingdoms.is_some() {
+            let bytes = vfs.read("weather/editor_default.environment").map_err(|e| e.to_string())?;
+            let doc = XmlDoc::parse(bytes).map_err(|e| e.to_string())?;
+            let mut preset = renderer()?;
+            scene.environment.active = Some(read_environment(&doc));
+            render_frames(&mut preset, &scene, &cam, &mut t1, 4);
+            let mut implicit = renderer()?;
+            scene.environment.active = None;
+            render_frames(&mut implicit, &scene, &cam, &mut t2, 4);
+            let a = read(&gpu, &t1);
+            g.check(!a.rgba.is_empty() && a.rgba == read(&gpu, &t2).rgba, "the sample scene uses the game's editor environment");
+        }
     }
 
     // ---- scene B: a hill (3 x 3 terrain patches at most) with overlays on and inside it
@@ -353,7 +380,12 @@ fn run(g: &mut Gate, env_path: &str) -> Result<(), String> {
 }
 
 fn main() {
-    let env_path = std::env::args().nth(1).unwrap_or_else(|| "weather/charlemagne/med_sp_land_day_dry.environment".to_owned());
+    let default = if GameProfile::from_env().key == GameProfile::THREE_KINGDOMS.key {
+        "weather/evening_04.environment"
+    } else {
+        "weather/charlemagne/med_sp_land_day_dry.environment"
+    };
+    let env_path = std::env::args().nth(1).unwrap_or_else(|| default.to_owned());
     let mut g = Gate::default();
     if let Err(e) = run(&mut g, &env_path) {
         println!("error: {e}");

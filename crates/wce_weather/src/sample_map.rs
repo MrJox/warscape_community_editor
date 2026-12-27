@@ -7,8 +7,9 @@
 
 use std::collections::BTreeMap;
 
-use rpfm_lib::files::rigidmodel::materials::MaterialType;
+use rpfm_lib::files::rigidmodel::materials::{MaterialType, TextureType};
 use rpfm_lib::files::rigidmodel::vertices::VertexFormat;
+use wce_foundation::game::GameProfile;
 use wce_foundation::math::{Float3, Float4x4, translation};
 use wce_foundation::std_random::{Mt19937, shuffle};
 use wce_scene::render_scene::{DocumentId, LayerId, MeshInstance, Payload, RenderScene, SourceRef, Terrain};
@@ -72,6 +73,10 @@ fn piece_info(files: &dyn Files, path: &str, errors: &mut Vec<String>) -> Option
         }
     };
 
+    // The Three Kingdoms building folders also contain untextured blockouts, including a gate and whole city blocks.
+    // A companion .wsmodel can supply a material even if the rigid model has no colour texture of its own.
+    let needs_colour = files.game().is_some_and(|g| g.key == GameProfile::THREE_KINGDOMS.key)
+        && !path.strip_suffix(".rigid_model_v2").is_some_and(|stem| files.exists(&format!("{stem}.wsmodel")));
     let mut out = PieceInfo { path: path.to_owned(), bmin: EMPTY_MIN, bmax: EMPTY_MAX };
     let mut any = false;
     for block in model.lods()[0].mesh_blocks() {
@@ -84,6 +89,15 @@ fn piece_info(files: &dyn Files, path: &str, errors: &mut Vec<String>) -> Option
             continue;
         }
 
+        if needs_colour
+            && !material
+                .textures()
+                .iter()
+                .any(|t| matches!(*t.tex_type(), TextureType::Diffuse | TextureType::BaseColor) && !t.path().is_empty())
+        {
+            continue;
+        }
+
         let (lo, hi) = (mesh.min_bb(), mesh.max_bb());
         out.bmin = min3(out.bmin, Float3::new(lo.x, lo.y, lo.z));
         out.bmax = max3(out.bmax, Float3::new(hi.x, hi.y, hi.z));
@@ -91,6 +105,19 @@ fn piece_info(files: &dyn Files, path: &str, errors: &mut Vec<String>) -> Option
     }
 
     any.then_some(out)
+}
+
+/// Three Kingdoms keeps ships, mountains, test blocks and individual roof and wall pieces in the building folders.
+/// On the sample map each model stands on its own. Use gates, towers and market buildings that need no surrounding prefab.
+fn sample_building_3k(folder: &str) -> bool {
+    let Some(name) = folder.strip_prefix("3k_") else { return false };
+    name.starts_with("citygate_")
+        || name == "citywall_towerfreestanding"
+        || name == "prop_city_bamboo_watermill"
+        || name.starts_with("globalprop_market_")
+        || name.starts_with("prop_global_market_")
+        || name.starts_with("prop_global_military_tent_")
+        || name.starts_with("prop_global_well_")
 }
 
 /// Fills `layer` (cleared first) with the ground and up to `count` houses chosen by `seed` from the building folders under `prefix`; returns
@@ -110,9 +137,14 @@ pub fn publish_sample_map(
     let ground = Terrain::flat(1000.0, texture, 8.0);
     scene.add(layer, Float4x4::IDENTITY, Payload::Terrain(ground), SourceRef { doc, item: 0 });
 
+    let sample_3k = prefix == BUILDINGS && files.game().is_some_and(|g| g.key == GameProfile::THREE_KINGDOMS.key);
     let mut folders = BTreeMap::<String, Vec<String>>::new();
     for p in files.list(prefix, ".rigid_model_v2") {
         let slash = p.rfind('/').unwrap_or(0);
+        if sample_3k && !sample_building_3k(p[..slash].rsplit('/').next().unwrap_or_default()) {
+            continue;
+        }
+
         let file = &p[slash + 1..];
         // The intact standing piece only: no other level, no animation mesh (`_destruct01_anim`), a two-state piece closed.
         let stem = file.strip_suffix(".rigid_model_v2").unwrap_or(file);
@@ -190,4 +222,19 @@ pub fn publish_sample_map(
 
     res.buildings = picked.len();
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sample_building_3k;
+
+    #[test]
+    fn three_kingdoms_sample_uses_freestanding_buildings() {
+        for name in ["3k_prop_global_market_tent_04", "3k_citygate_gatewater2", "3k_citywall_towerfreestanding"] {
+            assert!(sample_building_3k(name), "{name}");
+        }
+        for name in ["3k_blk_platform_stairs_01", "3k_set01_roof01side07m", "land_ship_small_display_2", "skybox_mtn_piece_01"] {
+            assert!(!sample_building_3k(name), "{name}");
+        }
+    }
 }
