@@ -926,6 +926,14 @@ impl Tool for TerrainTool {
             return self.cell_input(e, ev.kind);
         }
 
+        if self.armies.on && self.settlements.borders.on && ev.button == 0 && ev.kind != K::ContextMenu {
+            let (hex, region, lands) = (self.cursor_hex(), self.settlements.selected.clone(), self.settlements.lands(e, self.shown));
+            if let Some(said) = self.settlements.borders.input(e, self.shown, ev, hex, region.as_deref(), &lands) {
+                crate::armies::Armies::say(e, said);
+            }
+            return true;
+        }
+
         let thing = Some(ev.hit_source).filter(|s| self.selects() && s.doc == self.shown && ![0, u64::MAX].contains(&s.item));
         if ev.kind == K::ContextMenu {
             let figure = || e.viewport.ray(ev.x, ev.y).is_some_and(|r| self.figures.pick(r).is_some());
@@ -1072,6 +1080,9 @@ impl Tool for TerrainTool {
         if self.settlements.towns.dragging() {
             return Some("the town's move");
         }
+        if self.settlements.borders.painting() {
+            return Some("the brush stroke");
+        }
         (self.painting.is_some() || self.cells.stroke_open() || self.trees.painting()).then_some("the brush stroke")
     }
 
@@ -1102,6 +1113,9 @@ impl Tool for TerrainTool {
     /// The selected figure's or town's: it moves from hex to hex, and does not turn.
     fn tool_gizmo(&self, e: &Editor, _: bool) -> Option<wce_foundation::math::Float4x4> {
         if !self.armies.on || self.armies.placing || e.viewport.gizmo != wce_editor::viewport::GizmoMode::Translate {
+            return None;
+        }
+        if self.settlements.borders.on {
             return None;
         }
         self.armies.gizmo(&self.figures).or_else(|| self.settlements.towns.gizmo())
@@ -1171,7 +1185,7 @@ impl Tool for TerrainTool {
             || self.terry.claims_left_button()
             || self.trees.claims()
             || self.placements.claims()
-            || self.armies.on && self.armies.claims()
+            || self.armies.on && (self.armies.claims() || self.settlements.borders.on)
     }
 
     fn update(&mut self, e: &mut Editor) {
@@ -1328,6 +1342,9 @@ impl Tool for TerrainTool {
         let (places, region) = (self.figures.places(), self.settlements.selected.clone());
         let region = region.as_deref().filter(|_| self.armies.on);
         self.settlements.towns.follow(e, self.shown, region, places.as_deref(), frame.as_deref(), &|x, z| view.ground_at(x, z));
+        let hover = self.cursor_hex().filter(|_| e.viewport.hovered);
+        let borders = &mut self.settlements.borders;
+        borders.update(e, self.shown, region, hover, places.as_deref(), frame.as_deref(), &|x, z| view.ground_at(x, z));
         let town = self.settlements.towns.marks();
         self.armies.update(e, self.shown, &self.figures, frame.as_deref(), &|x, z| view.ground_at(x, z), &town);
         self.look_at_character(e);

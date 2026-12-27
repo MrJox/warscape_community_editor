@@ -152,6 +152,7 @@ impl Settlements {
         let mut acts = vec![];
         self.owner_rows(shown, lists, &s, &mut acts);
         self.towns.draw();
+        self.borders.draw(e, doc, &mut self.filters, &lands, &s.region);
         if lands.is_read() {
             self.land_rows(&table, &lands, &s, &mut acts);
         }

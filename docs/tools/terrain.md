@@ -94,8 +94,8 @@ step on the `start_pos_*` tables; the figures are drawn from the tables, so they
 
 ## Settlements
 
-The Campaign page too (its second list), over the same tables. The settlements there are can be edited and moved; their regions'
-borders can't yet (`docs/plans/terrain_finish.md`, Phase 5).
+The Campaign page too (its second list), over the same tables. The settlements there are can be edited and moved, and their regions'
+borders painted; new ones can't be made yet (`docs/plans/terrain_finish.md`, Phase 5).
 
 - **On the map:** click a settlement, or one of its slots, to select it; the hexes of what the gizmo moves are marked. A figure there
   is picked first. Right click has "Make it the capital".
@@ -107,6 +107,11 @@ borders can't yet (`docs/plans/terrain_finish.md`, Phase 5).
   the map" says where to paint it. Those of the start who stand where a building goes start beside it. TDD's slots all stand in the
   town itself: only the town and the port move. A landmark placed as a prop (TDD's Edoras) is a thing of the scene, and is moved as
   one.
+- **Borders** (`borders.rs`): "Paint its borders" in the Inspector turns the left button into a brush, its radius in hexes. The
+  region's outline is shown on the ground, and that of what a stroke would give in green; the hexes are the region's when the button is
+  let go, one step of the history. "Give to" is the settlement's region or a sea (seas have nothing to select on the map). Land goes to
+  land regions and sea to seas; a town keeps the hexes it stands on, and no region loses its last. Esc or another page leaves the
+  brush.
 - **Owner:** a faction or nobody. Those of the old owner's who start in it start on the nearest free hexes instead. If it was a
   capital, another settlement of the old owner's becomes it. Nobody's settlement is in ruins: its main building and port become the
   campaign's ruins and the rest go, as in every abandoned settlement of the game's and TDD's starts. Given to a faction, ruins become

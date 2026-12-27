@@ -54,6 +54,7 @@ impl TerrainTool {
     pub(crate) fn set_page(&mut self, page: Page) {
         self.page = page;
         self.armies.stop();
+        self.settlements.borders.stop();
         // The figures are picked wherever the left button is no other page's.
         self.armies.on = matches!(page, Page::Campaign | Page::View | Page::Export);
         self.paint.on = page == Page::Heights;
@@ -66,6 +67,7 @@ impl TerrainTool {
     pub(crate) fn leave_brush(&mut self, e: &Editor) {
         if self.selects() {
             self.armies.stop();
+            self.settlements.borders.stop();
         } else {
             self.go_home(e);
         }
@@ -91,6 +93,7 @@ impl TerrainTool {
     /// Something is on its way to being placed, or a page's brush is on.
     pub(super) fn in_mode(&self) -> bool {
         self.armies.placing
+            || self.settlements.borders.on
             || self.explicit.placing
             || self.terry.claims_left_button()
             || self.trees.claims()
@@ -102,6 +105,8 @@ impl TerrainTool {
         if self.armies.placing || self.armies.dragging() {
             self.armies.stop();
             self.figures.moved = None;
+        } else if self.settlements.borders.on {
+            self.settlements.borders.stop();
         } else if self.explicit.placing {
             self.explicit.placing = false;
         } else if self.trees.claims() || self.terry.claims_left_button() {

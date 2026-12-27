@@ -32,8 +32,8 @@ pub type Cell = (u32, u32);
 const DRAG_PIXELS: f32 = 5.0;
 
 /// The marks on the map: the selected character's hex, one a character may start on, one it may not (0xAABBGGRR).
-const SELECTED: u32 = 0xFFFF_FFFF;
-const FITS: u32 = 0xFF5A_E63C;
+pub const SELECTED: u32 = 0xFFFF_FFFF;
+pub const FITS: u32 = 0xFF5A_E63C;
 const DOES_NOT_FIT: u32 = 0xFF32_3CF0;
 
 /// The game's lists the characters are edited with.
@@ -702,21 +702,42 @@ pub fn frame_point(frame: &Frame, world: (f64, f64), at: (f64, f64)) -> (f64, f6
     frame.from_map.apply(at.0 / world.0 * f64::from(frame.map.width), (1.0 - at.1 / world.1) * f64::from(frame.map.height))
 }
 
-/// A hex's outline on the ground.
-fn hexagon(out: &mut Overlay, places: &Places, frame: &Frame, ground: &dyn Fn(f64, f64) -> f32, cell: Cell, rgba: u32) {
-    // Its corners in the grid's raw units: 8 across, 8 up (`attila::hex`).
-    const CORNERS: [(f64, f64); 6] = [(4.0, 0.0), (2.0, 4.0), (-2.0, 4.0), (-4.0, 0.0), (-2.0, -4.0), (2.0, -4.0)];
-    /// Points a side, for the ground's relief.
-    const STEPS: usize = 4;
+/// A hex's corners in the grid's raw units, from the east against the clock: 8 across, 8 up (`attila::hex`).
+const CORNERS: [(f64, f64); 6] = [(4.0, 0.0), (2.0, 4.0), (-2.0, 4.0), (-4.0, 0.0), (-2.0, -4.0), (2.0, -4.0)];
+
+/// Points `steps` to a part of a hex's outline on the ground, from a corner on.
+fn along(
+    places: &Places,
+    frame: &Frame,
+    ground: &dyn Fn(f64, f64) -> f32,
+    cell: Cell,
+    from: usize,
+    sides: usize,
+    steps: usize,
+) -> Vec<Float3> {
     let grid = places.grid();
     let ((sx, sy), centre) = (grid.scale(), grid.centre(cell));
-    let points: Vec<Float3> = (0..=6 * STEPS)
+    (0..=sides * steps)
         .map(|k| {
-            let (a, b, t) = (CORNERS[k / STEPS % 6], CORNERS[(k / STEPS + 1) % 6], (k % STEPS) as f64 / STEPS as f64);
+            let (a, b) = (CORNERS[(from + k / steps) % 6], CORNERS[(from + k / steps + 1) % 6]);
+            let t = (k % steps) as f64 / steps as f64;
             let at = (centre.0 + (a.0 + (b.0 - a.0) * t) * sx, centre.1 + (a.1 + (b.1 - a.1) * t) * sy);
             let (x, z) = frame_point(frame, grid.world, at);
             Float3::new(x as f32, ground(x, z).max(frame.sea_y()) + 1.0, z as f32)
         })
-        .collect();
+        .collect()
+}
+
+/// A side of a hex on the ground, as a line; the sides clockwise from the north, as `Grid::around`'s hexes.
+pub fn hex_edge(places: &Places, frame: &Frame, ground: &dyn Fn(f64, f64) -> f32, cell: Cell, side: usize) -> [Float3; 2] {
+    let p = along(places, frame, ground, cell, (7 - side % 6) % 6, 1, 1);
+    [p[0], p[1]]
+}
+
+/// A hex's outline on the ground.
+fn hexagon(out: &mut Overlay, places: &Places, frame: &Frame, ground: &dyn Fn(f64, f64) -> f32, cell: Cell, rgba: u32) {
+    /// Points a side, for the ground's relief.
+    const STEPS: usize = 4;
+    let points = along(places, frame, ground, cell, 0, 6, STEPS);
     out.lines.extend(points.windows(2).flat_map(|w| [w[0], w[1]]).map(|p| OverlayVertex { p, rgba }));
 }

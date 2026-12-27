@@ -1,6 +1,6 @@
 # Terrain tool: finishing it for Attila
 
-**Status (2026-12-27, branch `feature/terrain-editor-finish`):** Phase 0 done: the campaign readers' digest gate (`campaign_check`),
+**Status (2026-12-28, branch `feature/terrain-editor-finish`):** Phase 0 done: the campaign readers' digest gate (`campaign_check`),
 `attila::esf`, `attila::hex::HexGrid`, `attila::start::CampaignSource` (one source of files, schema and startpos for every campaign
 worker), `wce_foundation::worker` (an export, fill, read or view that dies no longer leaves the tool busy), the launch preflight and
 Proton folder shared with the Tile tool, one byte reader / DDS / TIFF decoder, `picker` and `tool.rs` split by job. The tool was run
@@ -14,23 +14,24 @@ startpos, tables, files, startpos with the same tables and the same view (`start
 works in game (step 5). Phase 4's code is done and checked unattended on both maps (below), not in game yet (with the rest, at the
 end). Phase 5, settlements: steps 1 (controls) and 2 (what the start's tables hold of the settlements) done, and names and provinces
 (taken out of step 6), not in game yet. Its steps 3 to 6 waited for CAIME's authors, who gave their permission on 2026-12-27 ("CAIME"
-below): **steps 3 (the map's source, `attila::map_source`, `map_source_check`) and 4 (moving towns, ports and slots) are done**,
-checked unattended on both maps; next are 5 and 6. Meanwhile, asked for by the user: the cell brush tells of the big tiles it breaks,
-names and provinces, and the factions at the start (Phase 6), and the props and trees (Phase 6b), all done and checked unattended on
-both maps, not in game yet. An edit now updates only what it touched (Phase 6c: no more "something changed, make it all again"), and
-the scene and what is added to it have the Tile tool's panels (Phase 6d). **Next: the in-game tests, together, with the user**, then
-Phase 7. TDD's start had crashed the load: four armies without a home had a history whose place name had an empty key and no text after
-it, which the game always reads after an empty key. The first `main_attila` one had crashed on an array item without children. rpfm's
-generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from the subculture's
-name, which no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and the AI took landless factions for hordes.
-The generator was then checked against the game's code (the symbolised Linux build): the start date and its season, starting effect
-bundles, building health, legion names, trade income and tributes, and eight columns that did nothing when edited (GDP, population,
-wealth, ...) are now written as the game does; starting prestige isn't, and the build warns of it. TDD's start was tried in game before
-that, and its pack made again after it. The rpfm side is the branch `startpos_crate` of a worktree (`../rpfm_startpos_crate`):
-`Cargo.toml` points at it until it is on rpfm's `develop`. To do with the user: that merge, and a look at TDD's new start and patch.
-Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`; `heights.sh`; `sp.sh`: `startpos_check` on
-both; the packs to try in `app/export/`), `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted
-`map_data.esf` and `startpos.esf`); the startpos lab notebook is `~/startpos_research/NOTES.md`.
+below): **steps 3 (the map's source, `attila::map_source`, `map_source_check`), 4 (moving towns, ports and slots) and 5 (the borders'
+brush, and the AI's ways over changed borders, `ai_ways`) are done**, checked unattended on both maps; next is 6. Meanwhile, asked for
+by the user: the cell brush tells of the big tiles it breaks, names and provinces, and the factions at the start (Phase 6), and the
+props and trees (Phase 6b), all done and checked unattended on both maps, not in game yet. An edit now updates only what it touched
+(Phase 6c: no more "something changed, make it all again"), and the scene and what is added to it have the Tile tool's panels (Phase
+6d). **Next: the in-game tests, together, with the user**, then Phase 7. TDD's start had crashed the load: four armies without a home
+had a history whose place name had an empty key and no text after it, which the game always reads after an empty key. The first
+`main_attila` one had crashed on an array item without children. rpfm's generator now refuses to write either (`check_readable`), for
+Attila. Also fixed: the armies' tradition sets came from the subculture's name, which no mod follows (now from
+`character_skill_node_sets`), spies had a bodyguard, and the AI took landless factions for hordes. The generator was then checked
+against the game's code (the symbolised Linux build): the start date and its season, starting effect bundles, building health, legion
+names, trade income and tributes, and eight columns that did nothing when edited (GDP, population, wealth, ...) are now written as the
+game does; starting prestige isn't, and the build warns of it. TDD's start was tried in game before that, and its pack made again after
+it. The rpfm side is the branch `startpos_crate` of a worktree (`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on
+rpfm's `develop`. To do with the user: that merge, and a look at TDD's new start and patch. Harness: `~/wce_re/scratch/terrain_finish/`
+(`check.sh`: both maps' digests against `base/`; `heights.sh`; `sp.sh`: `startpos_check` on both; the packs to try in `app/export/`),
+`~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab
+notebook is `~/startpos_research/NOTES.md`.
 
 Not a bug after all: the shroud's world bounds stay a constant for `main_attila_map`. The captured `g_campaign_world_bounds` ends at
 555.625, `map_data.esf`'s world at 556.144, so the map file does not give it; how the game gets it is unknown (other maps: half the
@@ -240,16 +241,16 @@ Steps, each ending with something that works:
 3. **The map's source**: `map_data.esf` extracted to the project as hex layers (region, ground, climate, attrition, roads, rivers) and
    a settlements file (slots, zones, port), and built back. Gate: with nothing changed, the same data on the four maps. Then the files
    that follow from it: `pathfinding.ppd`, `hlp_data.esf`, `borders.pbd` (the fit is ported), `trade_routes.ptd`, the lookup images.
-4. **Moving** a settlement within its region, and its slots; the port on a coast. In game: the first map built by the editor.
-5. **Region borders**: a brush that gives hexes to a region.
+4. **Moving** (done) a settlement within its region, and its slots; the port on a coast. In game: the first map built by the editor.
+5. **Region borders** (done): a brush that gives hexes to a region (`docs/tools/terrain.md`).
 6. **Creating** (a region, its rows in `regions`, `campaign_map_regions`, `campaign_map_settlements`, `region_to_province_junctions`,
    the start's tables, the names) and **deleting** (all of these, and what still points at it: armies in it, victory conditions,
    missions).
 
 `hlp_data.esf`: a campaign plays with the copy in its startpos, so a changed one can't be left to the game
-([campaign_map_source.md](../formats/campaign_map_source.md)). Moves keep the game's; steps 5 and 6 make the changed regions' parts of
-it again. If that isn't good enough, the game's command makes it, as CA did: RPFM's startpos build already runs the game for it
-(`process_hlp_spd_data`). Scripts naming a deleted region can't be repaired, only listed.
+([campaign_map_source.md](../formats/campaign_map_source.md)). The changed regions' parts of it are made again
+by the engine's rules (`ai_ways`), the rest kept. If that isn't good enough, the game's command makes it, as CA did: RPFM's startpos
+build already runs the game for it (`process_hlp_spd_data`). Scripts naming a deleted region can't be repaired, only listed.
 
 ### 6. Factions at the start
 
