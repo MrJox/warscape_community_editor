@@ -517,6 +517,8 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
   map): each of `_sp`, `_su`, `_au`, `_wi` (`get_season_shortname`) inserted before `_diffuse` loads, when the file exists, into the
   season's slot (`TEXTURE_PARAM_DIFFUSE_SP` .. `_WI`), `_sn` into `TEXTURE_PARAM_DIFFUSE_SNOW`, `_br` into `TEXTURE_PARAM_DIFFUSE_BURN`
   (burnt trees); the packs have no `_su`. Which slot a frame binds (summer without `_su`, snow) is the draw's: not traced.
+- **Heights of props and trees**: y is the ground's in the world's units: the LF's metres x 5/128 x the world's units a cell, plus the
+  relief of the tile there (the LF alone misses the kit's props by 0.56 at the median).
 - **Props' seasons**: `prop_marker.markers`' `seasons` / the `.terry`'s `ECSeasonMask`: main_attila_map's `fallen_leaves` and
   `fallen_leaves_medium` (7 838 decal patches) are autumn's alone, many animals spring's or winter's (`campaign_prop_seasons`); the
   game's spring frame draws no leaves. The view draws the props of its season (2026-11-19; the effects already were).
@@ -601,8 +603,6 @@ masks or blend modes in the project file.
 
 - The campaign render modes' use in the game: a geometry-layer tile (0x100) under a texture-only one (0x600), the sea added under a
   coast (0x300). The editor leaves the 0x100 ones out and draws the rest whole.
-- A campaign prop's y: the kit's follow the tiles' geometry (a line through the LF misses by 0.56 at the median); a new one takes the
-  line's.
 - Where the game's 736 normal chunks come from (and an encoder for them).
 - The falloff models' formulas (`Radius Sin`, `Radius Sin Sin`) and `OpSimpleChannel0`'s properties.
 - The BCA generator: the deployment masks (none in Thrones' kit: their file name is a runtime string, `deployment_mask.png` assumed), the

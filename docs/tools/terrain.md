@@ -20,13 +20,33 @@ two that paint. Esc stops what is being placed, then goes back to the first page
 - **Tiles:** *Paint* the cell layers, *Place* explicit tiles, or a built map's *Placements*, as the map has them.
   A brush or rectangle over a part of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and says how
   many of its cells would stay empty: painting any of it takes all of it away.
-- **Entities** (a battle map's first page): the `.terry` project's.
+- **Entities** (a battle map's first page): the `.terry` project's; on a campaign map, its props and effects, and its trees, below.
 - **View:** season, weather, the borders' faction, fog of war, roads at the start, the layout guide, how far things are drawn, and what
   the map has. It edits nothing.
 - **Export:** *Check the map*, *Export built files...* (also File > Export > Built files..., `terrain_export`) and *Launch in game*
   (`terrain_launch`, as the Tile tool's).
 
 `terrain_page` shows a page from a script.
+
+## Props, effects and trees of a campaign map
+
+The Entities page of a campaign map has two parts. The gizmo moves, turns and scales what is selected, a drag being one undo step;
+Ctrl+D duplicates it, Delete takes it away, and the Inspector has its values. Only the part shown can be clicked on the map.
+
+- **Props and effects** (`terry_ui.rs`): the map's landmarks (gates, beacons, statues, wonders), its effects and its lighting volumes.
+  A kit map's are its `.terry`'s; a pack map's are read out of `prop_marker.markers` (`built::markers`). *Select*, or a new prop (its
+  model out of the packs', turned at random if wanted), effect or lighting volume with a click on the ground. "To the ground" puts the
+  selected ones on the ground as drawn. The list goes by name. The marks of those without a model are drawn within 200 cells.
+- **Trees** (`trees.rs`): the map's tree list, whose items are clumps. *Select* one or more with clicks; *Plant* one; *Paint* with a
+  brush of the kinds chosen, spaced as asked and never in the sea; *Thin* or *Clear* under the brush. A tree turns by sixths of a
+  circle and has no size of its own: another size is another model. The Inspector has its model, its turn, its seasons and whether
+  farmland clears it.
+
+Moved things keep their height over the ground, and trees follow the land when its heights are edited. The trees are the game's until
+the first edit, then the project's: `working_data/campaign_maps/<map>/display/trees/trees.campaign_tree_list`. Export writes the props'
+and the trees' files when they are edited (the trees' also when the land is).
+
+A settlement's own buildings are not props: they come with its tiles and its start. Commands: `terrain_terry` and `terrain_trees`.
 
 ## Armies, navies and agents
 

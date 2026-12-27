@@ -116,6 +116,7 @@ pub struct TerrainTool {
 
     /// The `.terry` scene drawn and its creation modes.
     terry: crate::terry_view::TerryView,
+    trees: crate::trees::Trees,
     layout: crate::layout_view::LayoutView,
     placements: crate::placements::PlacementsPanel,
     props: crate::prop_models::PropModels,
@@ -210,6 +211,7 @@ impl Default for TerrainTool {
             big_tiles_of: None,
             explicit: Default::default(),
             terry: Default::default(),
+            trees: Default::default(),
             layout: Default::default(),
             placements: Default::default(),
             props: Default::default(),
@@ -515,6 +517,44 @@ impl TerrainTool {
         e.viewport.controller().set_camera(&wce_scene::camera::Camera { eye: target + Float3::new(0.0, 400.0, -300.0), target, ..cam });
     }
 
+    /// The Entities page shows the trees.
+    fn trees_shown(&self) -> bool {
+        self.page == Page::Entities && self.trees.on
+    }
+
+    /// The `.terry` height of the ground drawn at a point of a campaign map's scene.
+    fn scene_height(&self, d: &MapDocument, x: f64, z: f64) -> Option<f64> {
+        let t = d.terry_frame;
+        let (fx, fz) = t.to_frame(x, z);
+        t.y_from_lf.then(|| f64::from(self.view.ground_at(fx, fz)) * t.unit)
+    }
+
+    /// What the Entities page asked for that needs the view: the picked ones on its ground, the camera at one.
+    fn follow_scene(&mut self, e: &mut Editor) {
+        let view = &self.view;
+        if std::mem::take(&mut self.trees.put_down) | std::mem::take(&mut self.terry.ui.put_down) {
+            let items: Vec<u64> = e.selection.items().iter().filter(|s| s.doc == self.shown).map(|s| s.item).collect();
+            let done = e.docs.find_as_mut::<MapDocument>(self.shown).map(|d| d.put_down(&items, &|x, z| view.ground_at(x, z)));
+            if let Some(done) = done {
+                crate::armies::Armies::say(e, done.map(|n| format!("{n} put on the ground")));
+            }
+        }
+        // Trees of another model are other trees.
+        if let Some(moved) =
+            e.docs.find_as_mut::<MapDocument>(self.shown).map(|d| std::mem::take(&mut d.moved_trees)).filter(|m| !m.is_empty())
+        {
+            crate::terry_ui::select(e, self.shown, &moved);
+        }
+        let Some(item) = self.terry.ui.look_at.take() else { return };
+        let item = wce_scene::render_scene::SourceRef { doc: self.shown, item };
+        let Some(m) = e.docs.find(self.shown).and_then(|d| d.item_transform(item)) else { return };
+        let target = Float3::new(m.m[0][3], m.m[1][3], m.m[2][3]);
+        let cell = 128.0;
+        let cam = e.viewport.camera();
+        let eye = target + Float3::new(0.0, 16.0 * cell, -20.0 * cell);
+        e.viewport.controller().set_camera(&wce_scene::camera::Camera { eye, target, ..cam });
+    }
+
     /// The hex of the campaign map under the cursor.
     fn cursor_hex(&self) -> Option<(u32, u32)> {
         let (p, _) = self.cursor?;
@@ -654,8 +694,8 @@ impl Tool for TerrainTool {
             && let Some(d) = e.docs.find_as::<MapDocument>(self.shown)
         {
             let (x, z) = d.terry_frame.of_cell(i.cell.0 as f64 + 0.5, i.cell.1 as f64 + 0.5, d.placed.width, d.placed.height);
-            let at = [x, z];
-            if let Some(m) = self.terry.click(e, self.shown, at) {
+            let (at, y) = ([x, z], self.scene_height(d, x, z));
+            if let Some(m) = self.terry.click(e, self.shown, at, y) {
                 e.status(&m, false);
             }
         }
@@ -766,6 +806,19 @@ impl Tool for TerrainTool {
             return taken;
         }
 
+        if self.trees_shown() && self.trees.claims() {
+            let at = self.cursor.map(|(p, _)| (f64::from(p.x), f64::from(p.z)));
+            let (frame, view) = (self.view.frame(), &self.view);
+            let ground = |x: f64, z: f64| view.ground_at(x, z);
+            let land = frame.as_deref().zip(self.props.trees(self.shown));
+            let land = land.map(|(frame, trees)| crate::trees::Land { frame, trees, ground: &ground });
+            let (taken, said) = self.trees.input(e, self.shown, ev, at, land);
+            if let Some(said) = said {
+                crate::armies::Armies::say(e, said);
+            }
+            return taken;
+        }
+
         // A `.terry` creation click on the ground.
         if self.terry.claims_left_button() && ev.button == 0 {
             if ev.kind == wce_editor::tool::ViewportEventKind::Press {
@@ -773,8 +826,8 @@ impl Tool for TerrainTool {
                     && let Some(d) = e.docs.find_as::<MapDocument>(self.shown)
                 {
                     let (x, z) = d.terry_frame.from_frame(f64::from(p.x), f64::from(p.z));
-                    let at = [x, z];
-                    if let Some(m) = self.terry.click(e, self.shown, at) {
+                    let (at, y) = ([x, z], self.scene_height(d, x, z));
+                    if let Some(m) = self.terry.click(e, self.shown, at, y) {
                         e.status(&m, false);
                     }
                 }
@@ -869,7 +922,7 @@ impl Tool for TerrainTool {
         if self.armies.dragging() {
             return Some("the figure's move");
         }
-        (self.painting.is_some() || self.cells.stroke_open()).then_some("the brush stroke")
+        (self.painting.is_some() || self.cells.stroke_open() || self.trees.painting()).then_some("the brush stroke")
     }
 
     /// The gizmo's buttons: back to what they work on.
@@ -947,6 +1000,7 @@ impl Tool for TerrainTool {
             || self.cells.on
             || self.explicit.placing
             || self.terry.claims_left_button()
+            || self.trees_shown() && self.trees.claims()
             || self.placements.claims()
             || self.armies.on && self.armies.claims()
     }
@@ -1082,6 +1136,8 @@ impl Tool for TerrainTool {
         });
         let view = &self.view;
         self.props.sight = self.lines.sight.clone();
+        self.props.follow_land(e, self.shown, false);
+        self.props.pick_trees = self.trees_shown();
         self.props.update(e, self.shown, frame.clone(), &|x, z| view.ground_at(x, z), view.tiles_loaded());
         self.props.pose_animated(e, self.shown);
         wce_foundation::wce_prof!("terrain_tool.figures");
@@ -1095,6 +1151,7 @@ impl Tool for TerrainTool {
         };
         self.armies.update(e, self.shown, &self.figures, frame.as_deref(), &|x, z| view.ground_at(x, z), &marked);
         self.look_at_character(e);
+        self.follow_scene(e);
         self.follow_settlements(e);
     }
 

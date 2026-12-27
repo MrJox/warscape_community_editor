@@ -111,6 +111,13 @@ pub struct MapModel {
 
     /// A native built scene's original content and source associations. No record-edit bindings.
     pub built_scene: Option<Arc<BuiltSceneSource>>,
+
+    /// A built campaign map whose markers are the scene in `project`: the files as they were read.
+    pub campaign_markers: Option<Arc<CampaignMarkers>>,
+
+    /// A campaign map's trees: a file of the game's `campaign_maps/<map>`, not of the map's folder.
+    pub forest: Option<Arc<crate::forest::Forest>>,
+
     /// The XML settings read losslessly (`config.xml`, `masks.xml`, `map_info.xml`, ...).
     pub xml: Vec<Item<XmlDoc>>,
 
@@ -154,6 +161,19 @@ impl MapModel {
     pub fn decoded_bytes(&self) -> usize {
         self.lf.iter().map(|(_, f)| f.get().bytes()).sum::<usize>()
             + self.layers.iter().map(|(_, l)| l.get().cells().len() * 2).sum::<usize>()
+    }
+}
+
+/// The props', effects' and environment volumes' files of a built campaign map by their names, as they were read when the map was opened:
+/// a save puts the edited ones in their place, and the scene's entities are the records of these.
+#[derive(Clone, Default)]
+pub struct CampaignMarkers {
+    pub files: BTreeMap<String, Arc<[u8]>>,
+}
+
+impl std::fmt::Debug for CampaignMarkers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CampaignMarkers").field("files", &self.files.len()).finish_non_exhaustive()
     }
 }
 

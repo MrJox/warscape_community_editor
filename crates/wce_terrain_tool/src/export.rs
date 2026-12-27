@@ -173,6 +173,7 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
     let profile = e.game();
     let packs = e.files();
     let start = d.own_start().cloned();
+    let forest = d.own_forest();
     let (install, layouts) = (e.settings_ref().game_dir(), crate::tool::layouts_dir(e));
     let (metres, cells_wide) = (d.placed.lf_height, d.placed.width);
     let name = map.clone();
@@ -202,6 +203,11 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
                 .and_then(|mut b| {
                     let mut elsewhere =
                         if campaign { campaign_heights(&mut b, &model, bare, metres, cells_wide, packs.as_deref()) } else { vec![] };
+                    if let Some(forest) = &forest {
+                        let path = wce_terrain_io::attila::campaign_heights::tree_list(bare);
+                        elsewhere.retain(|(p, _)| *p != path);
+                        elsewhere.push((path, forest.bytes(&model)));
+                    }
                     if let Some((tables, path)) = start.as_ref().zip(startpos.clone()) {
                         let source = CampaignSource::open(packs.clone().ok_or("no game files")?, profile, install)?;
                         let made = crate::tool::make_start(&source, &source.start(bare)?, tables, &layouts)?;

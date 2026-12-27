@@ -30,6 +30,11 @@ impl StartPlaces {
             cache: layouts_dir(e),
         }
     }
+
+    /// The projects' `working_data`, where what a project has of the game's built files is.
+    pub(super) fn working(&self) -> PathBuf {
+        self.projects.with_file_name("working_data")
+    }
 }
 
 /// Where the layouts read out of the game's startposes are kept.

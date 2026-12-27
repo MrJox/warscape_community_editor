@@ -60,9 +60,9 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_tile_io` — tiles in/out of wce_tile_model per game format: TEd project, exported binary tile, compile/decompile, Rome 2;
   `src/lib.rs`, `src/attila/`, `src/rome2/`
 - `wce_terrain` — game-neutral battle/campaign map model: paged LF heights, cell layers, explicit tiles, .terry, BCA, a campaign's
-  start as tables, its characters, settlements and factions; `src/map.rs`, `src/terry.rs`, `src/cells.rs`,
+  start as tables, its characters, settlements and factions, its trees; `src/map.rs`, `src/terry.rs`, `src/cells.rs`,
   `src/campaign_characters.rs`, `src/campaign_settlements.rs`, `src/campaign_provinces.rs`, `src/campaign_factions.rs`,
-  `src/campaign_families.rs`
+  `src/campaign_families.rs`, `src/forest.rs`
 - `wce_terrain_io` — maps in/out of wce_terrain per game format (Attila battle/campaign folders, built maps), byte for byte;
   `src/lib.rs`, `src/attila/`, `src/built/`
 - `wce_audio_format` — Wwise .bnk/.wem, event_data.dat, .snd.meta triggers, campaign .amb; read/written byte for byte; `src/bank.rs`,
@@ -94,8 +94,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
   `src/scene.rs`, `src/export.rs`, `src/solver.rs`
 - `wce_siege` — siege AI layout from walls/no-go/buildings: street graph, wall edges, perimeter, deployment zones; pure geometry;
   `src/generate.rs`, `src/check.rs`
-- `wce_terrain_editor` — Terrain tool's document: a battle map open in the editor, its model, placements, locations; `src/document.rs`,
-  `src/terry.rs`
+- `wce_terrain_editor` — Terrain tool's document: a battle map open in the editor, its model, placements, locations, trees;
+  `src/document.rs`, `src/terry.rs`, `src/forest.rs`
 - `wce_map_view` — streams a battle map onto the scene around the camera for Tile/Terrain tools; lists the battle maps; `src/view.rs`,
   `src/maps.rs`
 
@@ -122,7 +122,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_tile_tool` — Tile and Prefab tools: tile viewport input, panels (Tile, Tiles, Scene, Create, Minimap), named commands;
   `src/tool.rs`, `src/commands/`, `src/prefab_tool.rs`
 - `wce_terrain_tool` — Terrain tool (Terry replacement): battle/campaign maps as documents, streamed with game terrain shaders, cell
-  paint, a campaign's armies and settlements; `src/tool.rs`, `src/map_panel.rs`, `src/armies.rs`, `src/settlements.rs`
+  paint, a campaign's armies, settlements, props and trees; `src/tool.rs`, `src/map_panel.rs`, `src/armies.rs`, `src/settlements.rs`,
+  `src/terry_ui.rs`, `src/trees.rs`
 - `wce_weather_tool` — Weather/Lighting tool: environment files as documents, live preview with cross-fades, variation DB editor;
   `src/tool.rs`, `src/commands.rs`
 - `wce_vfx_tool` — VFX tool: vfx/*.xml edited visually, played on the sample map, curves, viewport handles; `src/tool.rs`,

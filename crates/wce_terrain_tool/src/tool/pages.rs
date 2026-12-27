@@ -24,7 +24,7 @@ const PAGES: [(Page, &str, &str, &str); 6] = [
     (Page::Campaign, icons::SWORDS, "Campaign", "How the campaign starts: its armies, navies, agents and settlements"),
     (Page::Heights, icons::MOUNTAIN, "Heights", "The brush on the land's and the sea bed's heights"),
     (Page::Tiles, icons::GRID_3X3, "Tiles", "The map's tiles: painted by kind, or placed one by one"),
-    (Page::Entities, icons::BOX, "Entities", "Props, battle areas and the rest of the map's Terry project"),
+    (Page::Entities, icons::BOX, "Entities", "Props, effects and trees; battle areas and the rest of the map's Terry project"),
     (Page::View, icons::EYE, "View", "Season, weather, borders, how far things are drawn"),
     (Page::Export, icons::UPLOAD, "Export", "Check the map, build its files, launch it in the game"),
 ];
@@ -87,16 +87,20 @@ impl TerrainTool {
         self.armies.placing
             || self.explicit.placing
             || self.terry.claims_left_button()
+            || self.trees_shown() && self.trees.claims()
             || matches!(self.page, Page::Heights | Page::Tiles) && self.shown != 0
     }
 
     /// Esc: stops what is being placed, then leaves the page's brush.
-    fn cancel(&mut self, e: &Editor) {
+    fn cancel(&mut self, e: &mut Editor) {
         if self.armies.placing || self.armies.dragging() {
             self.armies.stop();
             self.figures.moved = None;
         } else if self.explicit.placing {
             self.explicit.placing = false;
+        } else if self.trees_shown() && self.trees.claims() {
+            self.trees.end(e, self.shown);
+            self.trees.act = crate::trees::Act::Select;
         } else if self.terry.claims_left_button() {
             self.terry.mode = crate::terry_view::Mode::Select;
         } else if self.in_mode() {
@@ -113,6 +117,17 @@ impl TerrainTool {
         }
         if pressed("terrain.cancel", false) {
             self.cancel(e);
+        }
+        if self.page == Page::Entities && !e.selection.is_empty() {
+            let said = if pressed("terrain.delete", false) {
+                crate::terry_ui::delete_selected(e, self.shown)
+            } else if pressed("terrain.duplicate", false) {
+                crate::terry_ui::duplicate_selected(e, self.shown)
+            } else {
+                return;
+            };
+            crate::armies::Armies::say(e, said);
+            return;
         }
         if !self.armies.on {
             return;
@@ -200,7 +215,7 @@ impl TerrainTool {
             }
             Page::Heights => self.draw_heights(e),
             Page::Tiles => self.draw_tiles(e),
-            Page::Entities => self.terry.draw_section(e, self.shown),
+            Page::Entities => self.draw_entities(e),
             Page::View => self.draw_view(e),
             Page::Export => {
                 self.draw_validation(e);
@@ -226,6 +241,26 @@ impl TerrainTool {
         }
         if let Some(page) = picked {
             self.set_page(page);
+        }
+    }
+
+    fn draw_entities(&mut self, e: &mut Editor) {
+        let has_trees = e.docs.find_as::<MapDocument>(self.shown).is_some_and(|d| d.forest().is_some());
+        if has_trees {
+            const TIPS: [&str; 2] = ["Models, effects and areas with a lighting of their own", "The map's forests"];
+            let width = gui::content_region_avail().x;
+            let names = ["Props and effects", "Trees"];
+            if let Some(i) = styled::segmented_tips("entities_of", &names, &TIPS, Some(usize::from(self.trees.on)), width) {
+                self.trees.on = i == 1;
+                self.terry.mode = crate::terry_view::Mode::Select;
+                e.selection.clear();
+            }
+        }
+        self.trees.on &= has_trees;
+        if self.trees.on {
+            self.trees.draw_section(e, self.shown);
+        } else {
+            self.terry.draw_section(e, self.shown);
         }
     }
 
@@ -334,7 +369,7 @@ pub(super) const SHORTCUTS: &[wce_editor::shortcuts::Action] = {
     }
     &[
         a("terrain.cancel", "Cancel: stop placing, or leave the brush", &["Escape"]),
-        a("terrain.delete", "Delete the selected army, navy or agent", &["Delete"]),
-        a("terrain.duplicate", "Duplicate the selected army, navy or agent", &["Ctrl+D"]),
+        a("terrain.delete", "Delete what is selected: an army or agent, props, trees", &["Delete"]),
+        a("terrain.duplicate", "Duplicate what is selected: an army or agent, props, trees", &["Ctrl+D"]),
     ]
 };

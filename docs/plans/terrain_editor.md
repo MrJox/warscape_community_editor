@@ -238,7 +238,7 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
 |---|---|---|
 | Attila / Thrones kit map, battle or campaign | `assembly_kit/raw_data/terrain/{battles,campaigns}/<map>`: land and sea TIFF, cell PNGs, explicit tiles, `.terry`, XML and opaque files; every edit above | Save to the projects' raw layout and reopen; Export builds loose files and a pack. The campaign height scale and offset come from the first layered tile database settings file that exists (#57), not from the saved map folder |
 | Built battle map (Rome 2) | the pack's `terrain/battles/<map>` or the projects' `working_data` copy: LF DDS, CHMF, tile list or v6 tile map, blm and deployments, normals | LF, placement and scene edits within the writers' guards; Save the working files, Export the differences from the packs. Never a made-up raw kit map |
-| Built campaign map | `terrain/campaigns/<map>` with the campaign tile database | view, placements and LF in the model; native props read and written losslessly (#59) but not editable in the tool; the save path exists, an edited campaign LF's export is not checked (open items) |
+| Built campaign map | `terrain/campaigns/<map>` with the campaign tile database | view, placements and LF in the model; props, effects and trees edited (`prop_marker.markers`, the tree list); the save path exists, an edited campaign LF's export is not checked (open items) |
 
 Lookup order: the projects' kit layout, then the Assembly Kits in the settings' order, then the packs; models and textures follow the
 mounted game sources. Placement edits are guarded by the writers: a tile list's bounds and overlaps; a v6 tile map made again needs the

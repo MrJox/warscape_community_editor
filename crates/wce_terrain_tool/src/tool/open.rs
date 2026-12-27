@@ -22,6 +22,9 @@ pub(super) struct Loaded {
     /// A campaign's start as the project's tables, or why they can't be read.
     pub(super) start: Result<Option<StartRead>, String>,
 
+    /// A campaign map's trees, or why they can't be read.
+    pub(super) forest: Result<Option<wce_terrain_editor::forest::ForestRead>, String>,
+
     /// Read from an autosave copy (`OpenInputs::restored_from`).
     pub(super) restored_from: Option<PathBuf>,
 
@@ -47,6 +50,11 @@ impl Loaded {
         } else {
             wce_terrain_editor::document::TerryFrame::BATTLE
         };
+        match self.forest {
+            Ok(Some(f)) => d.take_forest(f),
+            Ok(None) => {}
+            Err(err) => log::error(format!("terrain open {}: the trees: {err}", d.name)),
+        }
         Box::new(d)
     }
 }
@@ -393,7 +401,29 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
 
     let start = if model.is_some() { read_start(i, false) } else { Ok(None) };
     let restored_from = i.restored_from.clone();
-    Ok(Loaded { name: i.name.clone(), source, model, placed, locations, db, messages, fill, roads, movement, start, restored_from, world })
+    let forest = match &model {
+        Some(m) if kind == MapKind::Campaign => {
+            let game = |path: &str| i.files.as_ref()?.read(path).ok();
+            wce_terrain_editor::forest::ForestRead::new(map_kind(&i.name).1, m, &i.start.working(), restored_from.as_deref(), &game)
+        }
+        _ => Ok(None),
+    };
+    Ok(Loaded {
+        name: i.name.clone(),
+        source,
+        model,
+        placed,
+        locations,
+        db,
+        messages,
+        fill,
+        roads,
+        movement,
+        start,
+        forest,
+        restored_from,
+        world,
+    })
 }
 
 impl TerrainTool {

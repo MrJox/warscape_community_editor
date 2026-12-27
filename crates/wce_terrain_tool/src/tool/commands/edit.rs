@@ -269,8 +269,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("terrain_terry", "terrain_terry count | bca <x> <z> | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | points <id> <x> <z> ... | zone <x> <z> <x> <z> <x> <z> ... | delete <id> | duplicate <id> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>", "the Terrain tool: the shown kit map's .terry entities (metres from the map's centre, ids in hex; one step on the history each)", |e, a| {
-        let usage = "usage: terrain_terry count | bca <x> <z> | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | points <id> <x> <z> ... | zone <x> <z> ... | delete <id> | duplicate <id> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>";
+    c.add("terrain_terry", "terrain_terry count | bca <x> <z> | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | points <id> <x> <z> ... | zone <x> <z> <x> <z> <x> <z> ... | delete <id> | duplicate <id> | look <id> | ground <id> | turn <id> <degrees> | scale <id> <by> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>", "the Terrain tool: the shown kit map's .terry entities (metres from the map's centre, ids in hex; one step on the history each)", |e, a| {
+        let usage = "usage: terrain_terry count | bca <x> <z> | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | points <id> <x> <z> ... | zone <x> <z> ... | delete <id> | duplicate <id> | look <id> | ground <id> | turn <id> <degrees> | scale <id> <by> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>";
         let hex = |v: &String| u64::from_str_radix(v, 16).ok();
         let nums: Vec<f64> = a.iter().skip(1).filter_map(|v| v.parse().ok()).collect();
         with_terrain(e, |t, e| {
@@ -291,12 +291,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 (Some("bca"), 3) if nums.len() == 2 => crate::terry_view::new_bca(e, doc, [nums[0], nums[1]]),
                 (Some("prop"), 4 | 5) if a[1].parse::<f64>().is_ok() && a[2].parse::<f64>().is_ok() => {
                     let scale = a.get(4).and_then(|v| v.parse().ok()).unwrap_or(1.0);
-                    crate::terry_view::new_prop(e, doc, [nums[0], nums[1]], &a[3], scale)
+                    crate::terry_view::new_prop(e, doc, [nums[0], nums[1]], height(t, e, &nums), &a[3], scale, 0.0)
                 }
 
-                (Some("vfx"), 4) if a[1].parse::<f64>().is_ok() && a[2].parse::<f64>().is_ok() => crate::terry_view::new_vfx(e, doc, [nums[0], nums[1]], &a[3]),
+                (Some("vfx"), 4) if a[1].parse::<f64>().is_ok() && a[2].parse::<f64>().is_ok() => crate::terry_view::new_vfx(e, doc, [nums[0], nums[1]], height(t, e, &nums), &a[3]),
                 (Some("ev"), 6) if a[1].parse::<f64>().is_ok() && a[2].parse::<f64>().is_ok() => match (a[4].parse(), a[5].parse()) {
-                    (Ok(i), Ok(o)) => crate::terry_view::new_environment_volume(e, doc, [nums[0], nums[1]], &a[3], [i, o]),
+                    (Ok(i), Ok(o)) => crate::terry_view::new_environment_volume(e, doc, [nums[0], nums[1]], height(t, e, &nums), &a[3], [i, o]),
                     _ => Err(usage.to_owned()),
                 },
                 (Some("generate"), 1) => crate::terry_view::generate_bcas(e, doc),
@@ -315,7 +315,28 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 }
 
                 (Some("delete"), 2) => hex(&a[1]).ok_or_else(|| usage.to_owned()).and_then(|id| crate::terry_view::delete(e, doc, &[id])),
-                (Some("duplicate"), 2) => hex(&a[1]).ok_or_else(|| usage.to_owned()).and_then(|id| crate::terry_view::duplicate(e, doc, &[id])),
+                (Some("duplicate"), 2) => hex(&a[1]).ok_or_else(|| usage.to_owned()).and_then(|id| crate::terry_view::duplicate(e, doc, &[id]).map(|c| format!("copied: {c:x?}"))),
+                (Some("look"), 2) => hex(&a[1]).filter(|&id| e.docs.find_as::<MapDocument>(doc).and_then(|d| d.project()?.entity(id)).is_some()).ok_or_else(|| "no such entity".to_owned()).map(|id| {
+                    crate::terry_ui::select(e, doc, &[id]);
+                    t.terry.ui.look_at = Some(id);
+                    "selected, the camera on it".to_owned()
+                }),
+                (Some("ground"), 2) => hex(&a[1]).ok_or_else(|| usage.to_owned()).and_then(|id| {
+                    let (view, d) = (&t.view, e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?);
+                    d.put_down(&[id], &|x, z| view.ground_at(x, z)).map(|n| format!("{n} on the ground"))
+                }),
+                (Some("turn"), 3) => match (hex(&a[1]), a[2].parse::<f64>(), e.docs.find_as_mut::<MapDocument>(doc)) {
+                    (Some(id), Ok(degrees), Some(d)) => turn(d, wce_scene::render_scene::SourceRef { doc, item: id }, degrees),
+                    _ => Err(usage.to_owned()),
+                },
+                (Some("scale"), 3) => match (hex(&a[1]), a[2].parse::<f32>(), e.docs.find_as_mut::<MapDocument>(doc)) {
+                    (Some(id), Ok(by), Some(d)) => {
+                        let src = wce_scene::render_scene::SourceRef { doc, item: id };
+                        wce_editor_core::document::Document::scale_items(d, &[src], [by; 3], &wce_foundation::math::Float4x4::IDENTITY, 0x7e57_0003 ^ id);
+                        Ok("scaled".to_owned())
+                    }
+                    _ => Err(usage.to_owned()),
+                },
                 (Some("set"), 5) => match (hex(&a[1]), e.docs.find_as_mut::<MapDocument>(doc)) {
                     (Some(id), Some(d)) => {
                         let before = d.project().and_then(|p| p.entity(id).and_then(|x| p.component(x, &a[2])).and_then(|c| p.doc.get(c, &a[3])));
@@ -472,4 +493,31 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     });
+}
+
+/// The `.terry` height of the ground drawn at the point a command names.
+fn height(t: &TerrainTool, e: &Editor, at: &[f64]) -> Option<f64> {
+    t.scene_height(e.docs.find_as::<MapDocument>(t.shown)?, at[0], at[1])
+}
+
+/// An entity turned about its upright, as the gizmo turns it.
+fn turn(d: &mut MapDocument, item: wce_scene::render_scene::SourceRef, degrees: f64) -> Result<String, String> {
+    use wce_editor_core::document::Document;
+    use wce_foundation::math::Float4x4;
+    let at = d.item_transform(item).ok_or("no such entity")?;
+    let place = |x: f32, y: f32, z: f32| {
+        let mut m = Float4x4::IDENTITY;
+        (m.m[0][3], m.m[1][3], m.m[2][3]) = (x, y, z);
+        m
+    };
+    let (x, y, z) = (at.m[0][3], at.m[1][3], at.m[2][3]);
+    let (s, c) = degrees.to_radians().sin_cos();
+    let mut turn = Float4x4::IDENTITY;
+    (turn.m[0][0], turn.m[0][2], turn.m[2][0], turn.m[2][2]) = (c as f32, s as f32, -s as f32, c as f32);
+    d.transform_items(&[item], &(place(x, y, z) * turn * place(-x, -y, -z)), 0x7e57_0002 ^ item.item);
+    d.history_mut().break_merge();
+    Ok(format!(
+        "turned: {:?}",
+        d.project().and_then(|p| p.component(p.entity(item.item)?, "ECTransform").and_then(|c| p.doc.get(c, "rotation")))
+    ))
 }

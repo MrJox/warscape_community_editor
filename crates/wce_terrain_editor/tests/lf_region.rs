@@ -68,7 +68,7 @@ fn state(d: &MapDocument) -> (usize, usize, u64, bool, bool, u64) {
         d.history().version(),
         d.history().modified(),
         d.model().unwrap().lf(LfRole::Land).unwrap().edited(),
-        d.terry_revision.load(std::sync::atomic::Ordering::Relaxed),
+        d.terry_revision.now(),
     )
 }
 struct Scratch(PathBuf);

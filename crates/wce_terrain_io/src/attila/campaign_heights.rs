@@ -217,6 +217,58 @@ fn tilted_block(block: &[u8], d: &SlopeBlock) -> Option<[u8; 16]> {
     wce_tile_io::attila::ati_dxt::compress_dxt5(&bgra, 4, 4).try_into().ok()
 }
 
+/// The land's height at the built LF's size, kept to tell how far it was moved since.
+pub struct LandLevel {
+    w: u32,
+    h: u32,
+    v: Vec<u16>,
+}
+
+impl LandLevel {
+    /// The land of a kit map, or of one in its built form.
+    pub fn of(land: &PagedU16, built: bool) -> Self {
+        let (v, w, h) = if built { (land.to_vec(), land.width(), land.height()) } else { super::heights::campaign_level(land, 1) };
+        Self { w, h, v }
+    }
+
+    /// The land of a `lf_height_map.dds`.
+    pub fn shipped(dds: &[u8]) -> Option<Self> {
+        let (w, h, rows) = l16_rows(dds)?;
+        Some(Self { w, h, v: rows.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect() })
+    }
+}
+
+/// How far the trees of a map rise with its land since the land they were put on ([`trees`]' rule).
+pub struct TreeLift {
+    old: std::sync::Arc<LandLevel>,
+    new: Vec<u16>,
+    gain: f64,
+}
+
+impl TreeLift {
+    /// From `old` to `new`, whose full range is `metres`, on a map with `cell` world units a cell. None: no tree rises, the land being the
+    /// same, or not of the same size.
+    pub fn new(old: std::sync::Arc<LandLevel>, new: LandLevel, metres: f64, cell: f64) -> Option<Self> {
+        if (old.w, old.h) != (new.w, new.h) {
+            return None;
+        }
+        let mut v = new.v;
+        for (n, &o) in v.iter_mut().zip(&old.v) {
+            // The packs' LF is rounded where BOB's truncates (`derived`).
+            if n.abs_diff(o) <= 1 {
+                *n = o;
+            }
+        }
+        (v != old.v).then(|| Self { old, new: v, gain: metres / 65535.0 * UNITS_A_METRE * cell / UNITS_A_CELL })
+    }
+
+    /// At a place of the map, 0 .. 1 across and down: world units.
+    pub fn at(&self, u: f64, v: f64) -> f32 {
+        let c = LfChange { w: self.old.w, h: self.old.h, old: &self.old.v, new: &self.new };
+        (c.at(u, v) * self.gain) as f32
+    }
+}
+
 /// `trees.campaign_tree_list` after an edit of the LF: every tree over it raised with the ground, the rest of the file as it was. None
 /// when no tree moves or the file does not read (docs/re/terry.md, "Forests").
 pub fn trees(shipped: &[u8], c: &LfChange, metres: f64, cells_wide: u32) -> Option<Vec<u8>> {
@@ -412,6 +464,11 @@ pub fn data(shipped: &[u8], c: &LfChange, cells_wide: u32) -> Result<Option<Vec<
     Ok(changed.then(|| f.write()))
 }
 
+/// Where the game reads a campaign map's trees.
+pub fn tree_list(map: &str) -> String {
+    format!("campaign_maps/{map}/display/trees/trees.campaign_tree_list")
+}
+
 /// The files of an edited campaign map that lie on its heights, as paths of the game's data (`lf_normal.dds`, the tree list, the camera's
 /// map), and what could not be made. `land`: the map's LF, a kit map's or a built one's (`built`); `metres`: its full range; `read`: a
 /// file of the game's packs. Nothing for heights as the packs have them.
@@ -455,7 +512,7 @@ pub fn derived(
         None => messages.push(format!("{path}: in no pack: not made")),
     };
     file(format!("{terrain}/lf_normal.dds"), &|b| Ok(normals(b, &c, metres, cells_wide)));
-    file(format!("{display}/display/trees/trees.campaign_tree_list"), &|b| Ok(trees(b, &c, metres, cells_wide)));
+    file(tree_list(map), &|b| Ok(trees(b, &c, metres, cells_wide)));
     file(format!("{display}/camera_heightmap.png"), &|b| camera(b, &c));
     (files, messages)
 }

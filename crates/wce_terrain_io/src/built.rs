@@ -8,6 +8,8 @@
 //!   `tile_map_rebuild_check`; `tile_map.png` is not made again);
 //! - `locations.blm` (version 7) with `deployment/`: the battle locations and their deployments as a scene ([`MapModel::project`],
 //!   [`scene`]; the files carried too: written again only after an edit, the files no location names kept as they were);
+//! - a campaign map's `prop_marker.markers`, `particle_emitter_marker.markers` and `environment_collection.xml` as a scene too
+//!   ([`markers`]);
 //! - every other file carried as it is (the tile list or tile map, `locations.blm`, the deployment files, the sea LF, the normals...).
 //!
 //! Written back: the files as they were, but for an edited LF its DDS (the header kept, the samples the model's) and its CHMF
@@ -21,6 +23,7 @@
 //!
 //! A campaign map's edited LF has other coarse files (a sample a cell, a quarter-size DDS): `attila::campaign_heights`.
 
+mod markers;
 pub mod scene;
 
 use std::collections::BTreeMap;
@@ -40,6 +43,8 @@ const LIST: &str = "terrain.tile_list";
 
 /// The placements of a version 6 tile map (no file: the tile map is theirs).
 pub const TILE_MAP_VIEW: &str = "tile_map.tiles (placements)";
+
+pub use markers::{CAMPAIGN_SCENE, turn_and_scale};
 
 /// The scene's name (no file: the locations and deployments are its files).
 pub const SCENE: &str = "locations.blm (scene)";
@@ -91,6 +96,14 @@ pub fn read(name: &str, files: &MapFiles) -> Result<MapModel> {
     }
 
     crate::campaign_props::load(&mut m)?;
+    if m.project.is_none()
+        && let Some((p, files)) = markers::load(&m)?
+    {
+        m.project = Some(Item::new(markers::CAMPAIGN_SCENE, p, Blob::Bytes(Arc::from(&[][..]))));
+        m.campaign_markers = Some(files);
+        // The scene's now.
+        m.native_props = None;
+    }
     Ok(m)
 }
 
@@ -216,6 +229,7 @@ fn write_for(m: &MapModel, db: Option<&wce_tile::battle_map::tile_db::TileDataba
     let mut folder: BTreeMap<String, Blob> = m.carried.clone();
     crate::campaign_props::write(m, &mut folder)?;
     folder.extend(scene);
+    markers::write(m, &mut folder)?;
 
     if let Some(t) = &m.tile_list {
         if t.path == TILE_MAP_VIEW {
