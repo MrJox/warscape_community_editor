@@ -24,6 +24,7 @@ pub mod heights;
 pub mod hex;
 pub mod lands;
 pub mod lore;
+pub mod map_source;
 pub mod movement;
 pub mod normals;
 pub mod overlay;

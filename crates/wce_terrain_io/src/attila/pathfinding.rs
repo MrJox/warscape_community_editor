@@ -18,16 +18,16 @@
 //!   none), a u16 count of hex edges, each u16 column, u16 row, u8 edge mask (`LOGICAL_POSITION`: the hex map's column and row, row 0
 //!   the south edge);
 //! - version 2: the restrictions: u8 count, each a u32 count of edges, 5 bytes an edge;
-//! - 4 bytes no loader reads (a checksum?).
+//! - u32 CRC-32 of all before, which no loader reads.
 //!
 //! `main_attila_map` reads to its last byte this way.
 
 use wce_formats::bytes::{ByteReader, Short};
 
 /// The file's magic.
-const MAGIC: &[u8; 8] = b"\x89PPD\r\n\x1a\n";
+pub(super) const MAGIC: &[u8; 8] = b"\x89PPD\r\n\x1a\n";
 
-/// The bytes after the last section (`main_attila_map`: 4, no loader reads them).
+/// The bytes after the last section: the checksum.
 const TRAILER: usize = 4;
 
 /// A road: the region pairs whose road bonus sets its level and the hex edges it runs on.
@@ -128,7 +128,6 @@ impl Pathfinding {
             }
         }
 
-        // The last 4 bytes: read by none of the pathfinder's loaders (a checksum?), kept.
         if b.len() - r.p != TRAILER {
             return Err(format!("{} bytes after the last section, not {TRAILER}", b.len() - r.p));
         }
