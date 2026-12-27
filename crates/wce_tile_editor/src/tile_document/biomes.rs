@@ -4,10 +4,12 @@
 
 use std::any::Any;
 use std::hash::{DefaultHasher, Hasher};
+use std::sync::Arc;
 
 use wce_editor_core::command::Command;
 use wce_foundation::math::{Double3, Float4x4};
 use wce_scene::render_scene::{EntityId, MeshInstance, Payload, RenderScene, SourceRef};
+use wce_tile::biome_mask::{MASK_ATTR, OBJECTS_ATTR, StrengthMask};
 use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, Biome, SEED_ATTR};
 use wce_tile::ted_scene::TedScene;
 use wce_tile::vegetation_sets::VegetationSet;
@@ -56,7 +58,15 @@ impl BiomeItem {
 #[derive(Default)]
 pub(crate) struct BiomeAreasSeen {
     key: u64,
-    areas: Vec<(BiomeArea, u64)>,
+    patches: Vec<Patch>,
+}
+
+/// What an area's contents are made by: all of it, or a block of a painted one; and the signature of what they are made from.
+#[derive(Clone)]
+struct Patch {
+    area: Arc<BiomeArea>,
+    block: Option<[i32; 2]>,
+    signature: u64,
 }
 
 /// What the contents keep off (world metres): the real buildings (x, z, radius), the roads' pixels on the blend map (from its corner;
@@ -67,6 +77,12 @@ pub(super) struct KeepOff {
     buildings: Vec<[f64; 3]>,
     roads: Option<(wce_tile::texture_rules::Distances, (f64, f64), f64)>,
     clearings: Vec<Clearing>,
+}
+
+/// The heights the contents stand on and what they keep off, as a job takes them.
+pub(crate) struct BiomeGround {
+    fields: Option<wce_tile::texture_rules::Fields>,
+    keep_off: KeepOff,
 }
 
 /// A clearing's outline (world metres, x and z) and its bounds.
@@ -98,13 +114,36 @@ impl KeepOff {
     }
 }
 
-/// An area: its element, its biome's name, its seed and its polygon (world metres, x and z).
+/// A painted area's strength and its hash.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Strength {
+    pub mask: Arc<StrengthMask>,
+    pub(crate) hash: u64,
+}
+
+impl Strength {
+    #[must_use]
+    pub fn new(mask: StrengthMask) -> Self {
+        let mut h = DefaultHasher::new();
+        if let Some(b) = mask.bounds() {
+            b.iter().for_each(|v| h.write_u32(v.to_bits()));
+            mask.eat(b, &mut |bytes| h.write(bytes));
+        }
+
+        Self { mask: Arc::new(mask), hash: h.finish() }
+    }
+}
+
+/// An area: its element, its biome's name, its seed, its polygon (world metres, x and z), its strength when it was painted
+/// (`wce_tile::biome_mask`), and whether its contents were made objects of the tile (nothing is generated in it).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BiomeArea {
     pub elem: usize,
     pub biome: String,
     pub seed: u64,
     pub points: Vec<(f32, f32)>,
+    pub strength: Option<Strength>,
+    pub objects: bool,
 }
 
 impl Tile {
@@ -129,10 +168,43 @@ impl Tile {
             .filter_map(|e| {
                 let biome = sc.get(e, BIOME_ATTR).filter(|b| !b.is_empty())?;
                 let seed = sc.get(e, SEED_ATTR).and_then(|s| s.trim().parse().ok()).unwrap_or(e as u64);
-                let points = self.polygon_world_points(e).into_iter().map(|p| (p.x, p.z)).collect();
-                Some(BiomeArea { elem: e, biome, seed, points })
+                let points = self.polygon_world_points(e).into_iter().map(|p| (p.x, p.z)).collect::<Vec<_>>();
+                let strength = sc.get(e, MASK_ATTR).and_then(|text| self.strength_read(&text, &points));
+                let objects = sc.get(e, OBJECTS_ATTR).is_some_and(|v| v == "1");
+                Some(BiomeArea { elem: e, biome, seed, points, strength, objects })
             })
             .collect()
+    }
+
+    /// A strength's text for an area whose outline is `points` (none: no strength, or the outline was edited), kept once read.
+    fn strength_read(&self, text: &str, points: &[(f32, f32)]) -> Option<Strength> {
+        let mut h = DefaultHasher::new();
+        h.write(text.as_bytes());
+        for &(x, z) in points {
+            h.write_u32(x.to_bits());
+            h.write_u32(z.to_bits());
+        }
+
+        let mut kept = self.biome_masks.borrow_mut();
+        // Those of outlines since moved go at once: a drag makes one a frame.
+        if kept.len() > 256 {
+            kept.clear();
+        }
+
+        kept.entry(h.finish()).or_insert_with(|| StrengthMask::decode(text, points).map(Strength::new)).clone()
+    }
+
+    /// The biome areas as they show: the one a stroke is painting as it has it so far.
+    pub(super) fn biome_areas_now(&self) -> Vec<BiomeArea> {
+        let mut areas = self.biome_areas();
+        if let Some(live) = &self.biome_live {
+            match areas.iter_mut().find(|a| a.elem == live.elem) {
+                Some(a) => *a = live.clone(),
+                None => areas.push(live.clone()),
+            }
+        }
+
+        areas
     }
 
     /// A biome by name: the tile's copy, else the built-in one of that name.
@@ -167,6 +239,7 @@ impl Tile {
             changes,
             std::sync::Arc::as_ptr(&self.biome_sets) as usize as u64,
             u64::from(self.building_scale),
+            self.biome_live_changes,
         ] {
             eat(&v.to_le_bytes());
         }
@@ -189,10 +262,11 @@ impl Tile {
         h
     }
 
-    /// Each area's signature: what its contents are made from, its own only (an edit elsewhere leaves it): its points, biome and seed,
+    /// What the areas' contents are made by, each with its signature: what its contents are made from, its own only (an edit elsewhere
+    /// leaves it): its points (painted: its strength there), biome and seed,
     /// the biome, the heights under it, the real buildings whose keep-off reaches it, the clearings over it, the roads' layers, the sets
     /// given (`biome_sets`).
-    fn area_signatures(&self, areas: &[BiomeArea]) -> Vec<u64> {
+    fn biome_patches(&self, areas: Vec<BiomeArea>) -> Vec<Patch> {
         let fnv = |h: &mut u64, bytes: &[u8]| {
             for &b in bytes {
                 *h = (*h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
@@ -212,24 +286,45 @@ impl Tile {
         let clearings = if areas.is_empty() { vec![] } else { self.clearings() };
         let p = &self.project;
         let (mx, mz, border) = (p.mpp_x(), p.mpp_z(), p.border_m());
-        areas
-            .iter()
-            .map(|a| {
-                let mut h = shared;
-                fnv(&mut h, a.biome.as_bytes());
-                fnv(&mut h, &a.seed.to_le_bytes());
-                for &(x, z) in &a.points {
-                    fnv(&mut h, &x.to_le_bytes());
-                    fnv(&mut h, &z.to_le_bytes());
+        // An area's own, then where each of its patches reaches (metres; x0, z0, x1, z1).
+        let mut out = vec![];
+        for a in areas.into_iter().filter(|a| !a.objects) {
+            let mut h = shared;
+            fnv(&mut h, a.biome.as_bytes());
+            fnv(&mut h, &a.seed.to_le_bytes());
+            let biome = self.biome_named(&a.biome);
+            if let Some(b) = &biome {
+                fnv(&mut h, b.element_text("").as_bytes());
+            }
+
+            let a = Arc::new(a);
+            if let Some(s) = &a.strength {
+                let m = biome.as_ref().map_or(0.0, Biome::block_margin);
+                for block in s.mask.blocks() {
+                    let r = StrengthMask::block_rect(block);
+                    let r = [r[0] - m, r[1] - m, r[2] + m, r[3] + m];
+                    let mut h = h;
+                    fnv(&mut h, &block[0].to_le_bytes());
+                    fnv(&mut h, &block[1].to_le_bytes());
+                    s.mask.eat(r, &mut |bytes| fnv(&mut h, bytes));
+                    out.push((a.clone(), Some(block), h, r.map(f64::from)));
                 }
 
-                if let Some(b) = self.biome_named(&a.biome) {
-                    fnv(&mut h, b.element_text("").as_bytes());
-                }
+                continue;
+            }
 
-                let (x0, z0, x1, z1) = a.points.iter().fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |(x0, z0, x1, z1), &(x, z)| {
-                    (x0.min(f64::from(x)), z0.min(f64::from(z)), x1.max(f64::from(x)), z1.max(f64::from(z)))
-                });
+            for &(x, z) in &a.points {
+                fnv(&mut h, &x.to_le_bytes());
+                fnv(&mut h, &z.to_le_bytes());
+            }
+
+            let r = a.points.iter().map(|&(x, z)| (f64::from(x), f64::from(z)));
+            let r = r.fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |r, (x, z)| [r[0].min(x), r[1].min(z), r[2].max(x), r[3].max(z)]);
+            out.push((a.clone(), None, h, r));
+        }
+
+        out.into_iter()
+            .map(|(area, block, mut h, [x0, z0, x1, z1])| {
                 if let Some(hf) = p.height.as_ref()
                     && x0 <= x1
                 {
@@ -264,21 +359,20 @@ impl Tile {
                     }
                 }
 
-                h
+                Patch { area, block, signature: h }
             })
             .collect()
     }
 
-    /// The areas and their signatures, looked at again when what they depend on changed (`biome_key`).
-    fn seen_biome_areas(&mut self) -> &[(BiomeArea, u64)] {
+    /// The areas' patches, looked at again when what they depend on changed (`biome_key`).
+    fn seen_biome_patches(&mut self) -> &[Patch] {
         let key = self.biome_key();
         if self.biome_areas_seen.key != key {
-            let areas = self.biome_areas();
-            let signatures = self.area_signatures(&areas);
-            self.biome_areas_seen = BiomeAreasSeen { key, areas: areas.into_iter().zip(signatures).collect() };
+            let patches = self.biome_patches(self.biome_areas_now());
+            self.biome_areas_seen = BiomeAreasSeen { key, patches };
         }
 
-        &self.biome_areas_seen.areas
+        &self.biome_areas_seen.patches
     }
 
     /// Makes the contents of the areas whose own inputs changed again when the change stayed so for a look (the other areas keep theirs,
@@ -288,7 +382,16 @@ impl Tile {
             return;
         }
 
-        let order = self.seen_biome_areas().iter().map(|(a, s)| (a.elem, *s)).collect::<Vec<_>>();
+        // One being painted: the blocks being made are let finish, then those the stroke reached by then.
+        self.biome_parts.live = self.biome_live.is_some();
+        if self.biome_parts.live && !wait {
+            self.biome_parts.take(false);
+            if self.biome_parts.busy() {
+                return;
+            }
+        }
+
+        let order = self.seen_biome_patches().iter().map(|p| (p.area.elem, p.signature)).collect::<Vec<_>>();
         let mut parts = std::mem::take(&mut self.biome_parts);
         parts.refresh(order, wait, |missing| self.start_biomes(&missing));
         self.biome_parts = parts;
@@ -302,30 +405,39 @@ impl Tile {
 
     /// The job making the areas `missing` (element, signature).
     fn start_biomes(&self, missing: &[(usize, u64)]) -> super::jobs::Job<Vec<(u64, Vec<BiomeItem>)>> {
-        let areas = self.biome_areas_seen.areas.iter().filter(|(a, s)| missing.contains(&(a.elem, *s))).cloned().collect::<Vec<_>>();
+        let missing = missing.iter().collect::<std::collections::HashSet<_>>();
+        let patches = &self.biome_areas_seen.patches;
+        let patches = patches.iter().filter(|p| missing.contains(&(p.area.elem, p.signature))).cloned().collect::<Vec<_>>();
         let unit = self.unit();
         let sets = self.biome_sets.clone();
-        let biomes = areas.iter().map(|(a, _)| self.biome_named(&a.biome).map(|b| self.as_generated(b))).collect::<Vec<_>>();
-        let p = &self.project;
-        let (mx, mz) = (p.mpp_x(), p.mpp_z());
-        let fields = p.height.as_ref().map(|hf| wce_tile::texture_rules::Fields::from_height_field(hf, (mx, mz), unit));
-        let border = p.border_m();
-        let keep_off = self.keep_off();
+        let mut biomes = std::collections::HashMap::new();
+        for p in &patches {
+            biomes.entry(p.area.biome.clone()).or_insert_with(|| {
+                let b = self.as_generated(self.biome_named(&p.area.biome)?);
+                let sets = b.resolve(&sets);
+                Some((b, sets))
+            });
+        }
+
+        let border = self.project.border_m();
+        // A stroke starts many jobs, and nothing but it changes meanwhile.
+        let ground = match &self.biome_live {
+            Some(_) => self.biome_ground.borrow_mut().get_or_insert_with(|| self.biome_ground_now()).clone(),
+            None => self.biome_ground_now(),
+        };
         super::jobs::spawn("biomes", move || {
             wce_foundation::wce_prof!("tile.biomes");
+            let BiomeGround { fields, keep_off } = &*ground;
             let height = |x: f32, z: f32| fields.as_ref().map_or(0.0, |f| f.height(f64::from(x) + border, f64::from(z) + border) as f32);
             let mut out = vec![];
-            for ((a, signature), biome) in areas.iter().zip(&biomes) {
+            for Patch { area: a, block, signature } in &patches {
                 let mut items = vec![];
-                if let Some(biome) = biome {
-                    let made = wce_tile::biomes::generate(
-                        biome,
-                        &biome.resolve(&sets),
-                        &a.points,
-                        &height,
-                        &|x, z| keep_off.blocked(x, z),
-                        a.seed,
-                    );
+                if let Some(Some((biome, sets))) = biomes.get(&a.biome) {
+                    let off = |x: f32, z: f32| keep_off.blocked(x, z);
+                    let made = match &a.strength {
+                        Some(s) => wce_tile::biomes::generate_painted(biome, sets, &s.mask, *block, &height, &off, a.seed),
+                        None => wce_tile::biomes::generate(biome, sets, &a.points, &height, &off, a.seed),
+                    };
                     for (kind, list) in [
                         ("VEGETATION_INSTANCE", &made.trees),
                         ("VEGETATION_INSTANCE", &made.undergrowth),
@@ -344,6 +456,13 @@ impl Tile {
 
             out
         })
+    }
+
+    fn biome_ground_now(&self) -> Arc<BiomeGround> {
+        let p = &self.project;
+        let mpp = (p.mpp_x(), p.mpp_z());
+        let fields = p.height.as_ref().map(|hf| wce_tile::texture_rules::Fields::from_height_field(hf, mpp, self.unit()));
+        Arc::new(BiomeGround { fields, keep_off: self.keep_off() })
     }
 
     /// What biome areas' contents keep off: the real buildings, the roads' texture and the clearings.
@@ -381,7 +500,7 @@ impl Tile {
     }
 
     /// The areas' contents, in the scene's order of the areas.
-    fn biome_items(&self) -> impl Iterator<Item = &BiomeItem> {
+    pub(super) fn biome_items(&self) -> impl Iterator<Item = &BiomeItem> {
         self.biome_parts.items()
     }
 
@@ -522,35 +641,6 @@ impl TileDocument {
         if !std::sync::Arc::ptr_eq(&t.biome_sets, &sets) {
             t.biome_sets = sets;
         }
-    }
-
-    /// A brush stroke on the biome areas (`area_stroke`): `area` grown by circles of `radius` at `dabs` (or cut, `erase`), or (no area) a
-    /// new area of `biome` in the layer `into`. One undo entry; the areas after it.
-    ///
-    /// # Errors
-    ///
-    /// No such area, nothing to make (a stroke that makes no area), or the scene's edit failed.
-    pub fn biome_stroke(
-        &mut self,
-        area: Option<usize>,
-        into: usize,
-        biome: &str,
-        dabs: &[(f32, f32)],
-        radius: f32,
-        erase: bool,
-    ) -> Result<Vec<usize>, String> {
-        if let Some(e) = area
-            && !self.tile().biome_areas().iter().any(|a| a.elem == e)
-        {
-            return Err("not a biome area".to_owned());
-        }
-
-        let attrs = [(BIOME_ATTR, biome), (SEED_ATTR, &dabs.len().to_string()), ("name", biome)]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        let new = super::area_brush::NewArea { kind: AREA_TYPE, into, key: "", attrs: &attrs };
-        self.area_stroke(area, Some(new), dabs, radius, erase)
     }
 
     /// The areas' contents made now, waiting for those being made (an export; scripts).

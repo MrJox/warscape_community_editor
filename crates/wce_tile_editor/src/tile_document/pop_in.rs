@@ -77,10 +77,11 @@ impl PopIn {
         self.grow(scene, ids, foot, tree, None);
     }
 
-    /// As [`Self::start`] for a painted tree: only if the stroke's preview has one growing at that place, from the same moment.
-    pub(crate) fn go_on(&mut self, scene: &mut RenderScene, ids: std::ops::Range<EntityId>, foot: Float3) {
+    /// As [`Self::start`] for one that takes another's place (a painted tree its preview's): only if that one is still growing, from the
+    /// same moment.
+    pub(crate) fn go_on(&mut self, scene: &mut RenderScene, ids: std::ops::Range<EntityId>, foot: Float3, tree: bool) {
         if let Some((born, delay)) = self.growing.iter().find(|g| g.is_at(foot)).map(|g| (g.born, g.delay)) {
-            self.grow(scene, ids, foot, true, Some((born, delay)));
+            self.grow(scene, ids, foot, tree, Some((born, delay)));
         }
     }
 
@@ -155,7 +156,7 @@ impl Tile {
         let (ids, foot) = (first..first + EntityId::from(count), self.world_position(elem));
         match placed {
             Placed::New => self.pop_in.start(scene, ids, foot, true),
-            Placed::Painted => self.pop_in.go_on(scene, ids, foot),
+            Placed::Painted => self.pop_in.go_on(scene, ids, foot, true),
         }
     }
 }

@@ -3202,6 +3202,11 @@ impl wce_vfs::files::Files for PlantFiles {
     }
 }
 
+/// The biome's brush, half of it falloff.
+fn soft(radius: f32, erase: bool) -> wce_tile::biome_mask::Brush {
+    wce_tile::biome_mask::Brush { radius, softness: 0.5, strength: 1.0, erase }
+}
+
 /// A stroke on a biome area leaves the plants it does not touch in the scene as they are, and the whole as a new publish would.
 #[test]
 fn a_biome_stroke_swaps_only_the_plants_that_differ() {
@@ -3235,7 +3240,7 @@ fn a_biome_stroke_swaps_only_the_plants_that_differ() {
 
     let into = d.tile().tscene().find_all("LayerInstance")[0];
     let line = |x0: f32, x1: f32, z: f32| (0..=20).map(|k| (x0 + (x1 - x0) * k as f32 / 20.0, z)).collect::<Vec<_>>();
-    let area = d.biome_stroke(None, into, "Pine forest", &line(10.0, 50.0, 20.0), 8.0, false).unwrap()[0];
+    let area = d.biome_stroke(None, into, "Pine forest", &line(10.0, 50.0, 20.0), &soft(8.0, false)).unwrap()[0];
     let plants = |s: &RenderScene, e: usize| {
         let of = s.entities().iter().filter(|x| x.source.item == item_of(e) && x.kind() == wce_scene::render_scene::Kind::MeshInstance);
         of.map(|x| x.id).collect::<std::collections::BTreeSet<EntityId>>()
@@ -3244,7 +3249,7 @@ fn a_biome_stroke_swaps_only_the_plants_that_differ() {
     let before = plants(&scene, area);
     assert!(before.len() > 10, "{}", before.len());
 
-    let grown = d.biome_stroke(Some(area), into, "", &[(50.0, 30.0)], 6.0, false).unwrap()[0];
+    let grown = d.biome_stroke(Some(area), into, "", &[(50.0, 30.0)], &soft(6.0, false)).unwrap()[0];
     let popping = look(&mut d, &mut scene);
     let after = plants(&scene, grown);
     let kept = after.intersection(&before).count();
@@ -3284,6 +3289,103 @@ fn a_biome_stroke_swaps_only_the_plants_that_differ() {
     assert!(scene.entities().iter().all(|e| !before.contains(&e.id)));
 }
 
+/// A biome being painted shows its plants before the stroke ends; ended, they are the same ones; dropped, they go.
+#[test]
+fn a_biome_stroke_shows_as_it_is_painted_and_ends_as_what_it_showed() {
+    use wce_scene::render_scene::{EntityId, RenderScene};
+    use wce_tile::biome_mask::{MASK_ATTR, StrengthMask};
+    use wce_tile::biomes::{BIOME_ATTR, SEED_ATTR};
+
+    let (dir, _) = open();
+    let mut d = checked(TileProject::open(dir.path()).unwrap(), Some(std::sync::Arc::new(PlantFiles)));
+    let mut scene = RenderScene::default();
+    let layer = scene.add_layer(d.id(), "tile");
+    let eye = Float3::new(0.0, 100.0, 0.0);
+    d.publish(&mut scene, layer);
+    let original = text(&d);
+    let look = |d: &mut TileDocument, scene: &mut RenderScene| {
+        let dirty = d.history_mut().take_dirty();
+        d.republish(scene, layer, &dirty);
+        for _ in 0..2 {
+            d.update_view(scene, eye);
+            d.finish_biomes();
+        }
+
+        d.update_view(scene, eye);
+        scene.entities().iter().filter(|e| e.locked).map(|e| e.id).collect::<std::collections::BTreeSet<EntityId>>()
+    };
+    let none = look(&mut d, &mut scene).len();
+
+    let mut mask = StrengthMask::default();
+    mask.paint((20.0, 20.0), (60.0, 20.0), &soft(10.0, false));
+    d.show_biome_live(None, "Pine forest", 7, &mask);
+    let first = look(&mut d, &mut scene);
+    assert!(first.len() > none + 10, "{} shown", first.len());
+    mask.paint((60.0, 20.0), (150.0, 60.0), &soft(10.0, false));
+    d.show_biome_live(None, "Pine forest", 7, &mask);
+    let painted = look(&mut d, &mut scene);
+    assert!(painted.len() > first.len() + 10 && first.intersection(&painted).count() * 3 > first.len() * 2);
+    assert_eq!(text(&d), original, "nothing of it is the tile's yet");
+
+    // Dropped.
+    d.end_biome_live();
+    assert_eq!(look(&mut d, &mut scene).len(), none);
+
+    // Painted again and ended: the plants shown are the area's, the very ones.
+    d.show_biome_live(None, "Pine forest", 7, &mask);
+    let shown = look(&mut d, &mut scene);
+    assert_eq!(shown.len(), painted.len());
+    let into = d.tile().tscene().find_all("LayerInstance")[0];
+    let attrs = [(BIOME_ATTR, "Pine forest"), (SEED_ATTR, "7")].map(|(k, v)| (k.to_owned(), v.to_owned()));
+    let area = d.paint_biome(None, into, &BTreeMap::from(attrs), &mask).unwrap()[0];
+    d.end_biome_live();
+    assert_eq!(look(&mut d, &mut scene), shown);
+    let of_area = scene.entities().iter().filter(|e| e.locked && e.source.item == item_of(area)).count();
+    assert!(of_area + none >= shown.len(), "a click on them selects the area");
+
+    // Moved, the strength goes with the polygon.
+    let counts = d.tile().biome_item_counts();
+    let points = d.tile().biome_areas()[0].points.len();
+    assert!(d.tile().biome_areas()[0].strength.is_some() && points >= 3);
+    assert!(d.set_local(area, Some(wce_foundation::math::Double3::new(64.0, 0.0, 32.0)), None, 0));
+    let moved = d.tile().biome_areas().remove(0);
+    let at = |m: &StrengthMask, x: f32| m.at(x, 20.0);
+    let s = moved.strength.expect("still painted");
+    let by = (moved.points[0].0 - mask.pieces()[0].0[0].0, moved.points[0].1 - mask.pieces()[0].0[0].1);
+    assert!((s.mask.at(40.0 + by.0, 20.0 + by.1) - at(&mask, 40.0)).abs() < 0.1);
+    d.finish_biomes();
+    assert!(d.tile().biome_item_counts().0 * 2 > counts.0);
+
+    // Its strength is not the Assembly Kit's.
+    let has = |t: &[u8]| t.windows(MASK_ATTR.len()).any(|w| w == MASK_ATTR.as_bytes());
+    let wce = d.tile().tscene().save();
+    assert!(has(&wce) && !has(&wce_tile::project_files::to_ted(wce).unwrap().0));
+}
+
+#[test]
+fn a_biome_made_objects_is_the_tiles_and_one_undo_brings_it_back() {
+    let (_dir, mut d) = open();
+    let into = d.tile().tscene().find_all("LayerInstance")[0];
+    let area = d.biome_stroke(None, into, "Pine forest", &[(20.0, 20.0), (60.0, 40.0)], &soft(14.0, false)).unwrap()[0];
+    d.finish_biomes();
+    let (plants, rocks) = d.tile().biome_item_counts();
+    let before = text(&d);
+    let trees = d.tile().tscene().find_all("VEGETATION_INSTANCE").len();
+    let (layer, n) = d.biome_to_objects(area).unwrap();
+    assert_eq!(n, plants + rocks);
+    d.finish_biomes();
+    assert_eq!(d.tile().biome_item_counts(), (0, 0), "nothing generated over them");
+    let sc = d.tile().tscene();
+    assert_eq!((sc.name(layer), sc.find_all("VEGETATION_INSTANCE").len()), ("Pine forest".to_owned(), trees + plants));
+    assert_eq!(d.tile().biome_areas().len(), 1, "the area stays, for its textures");
+    let elem = d.tile().biome_areas()[0].elem;
+    assert!(d.biome_to_objects(elem).is_err());
+    d.history_mut().undo();
+    assert_eq!(text(&d), before);
+    d.finish_biomes();
+    assert_eq!(d.tile().biome_item_counts(), (plants, rocks));
+}
+
 #[test]
 fn a_biome_brush_makes_grows_cuts_and_takes_away_areas() {
     let (_dir, mut d) = open();
@@ -3293,7 +3395,7 @@ fn a_biome_brush_makes_grows_cuts_and_takes_away_areas() {
     let line = |x0: f32, x1: f32, z: f32| (0..=20).map(|k| (x0 + (x1 - x0) * k as f32 / 20.0, z)).collect::<Vec<_>>();
 
     // A new area along a stroke.
-    let made = d.biome_stroke(None, layer, "Pine forest", &line(10.0, 50.0, 20.0), 6.0, false).unwrap();
+    let made = d.biome_stroke(None, layer, "Pine forest", &line(10.0, 50.0, 20.0), &soft(6.0, false)).unwrap();
     assert_eq!(made.len(), 1);
     assert_eq!(d.history().size(), size + 1, "one undo entry");
     let areas = d.tile().biome_areas();
@@ -3303,20 +3405,20 @@ fn a_biome_brush_makes_grows_cuts_and_takes_away_areas() {
 
     // Grown across: it reaches the new place, and is still one area.
     let a = made[0];
-    let grown = d.biome_stroke(Some(a), layer, "", &[(30.0, 28.0)], 6.0, false).unwrap();
+    let grown = d.biome_stroke(Some(a), layer, "", &[(30.0, 28.0)], &soft(6.0, false)).unwrap();
     assert_eq!(grown.len(), 1);
     let poly = &d.tile().biome_areas()[0].points;
     assert!(wce_tile::biomes::inside(poly, 30.0, 32.0) && wce_tile::biomes::inside(poly, 12.0, 20.0));
 
     // Cut across at x = 20 (bottom to top): two areas of the same biome.
     let cut = (0..=30).map(|k| (20.0, k as f32 * 2.0)).collect::<Vec<_>>();
-    let parts = d.biome_stroke(Some(a), layer, "", &cut, 2.0, true).unwrap();
+    let parts = d.biome_stroke(Some(a), layer, "", &cut, &wce_tile::biome_mask::Brush { softness: 0.0, ..soft(6.0, true) }).unwrap();
     assert_eq!(parts.len(), 2, "{parts:?}");
     assert!(d.tile().biome_areas().iter().all(|x| x.biome == "Pine forest"));
 
     // All taken away from the first: it goes.
     let first = d.tile().biome_areas()[0].elem;
-    assert!(d.biome_stroke(Some(first), layer, "", &[(30.0, 25.0)], 100.0, true).unwrap().is_empty());
+    assert!(d.biome_stroke(Some(first), layer, "", &[(30.0, 25.0)], &soft(100.0, true)).unwrap().is_empty());
     assert_eq!(d.tile().biome_areas().len(), 1);
 
     // Back to the start, one stroke at a time.

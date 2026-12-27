@@ -126,6 +126,22 @@ impl TileDocument {
             outlines = outlines.iter().map(|o| super::lakes::smooth_outline(o)).collect();
         }
 
+        let name = if erase { "Area brush: take away" } else { "Area brush" };
+        self.set_area_pieces(e, &outlines, &[], name)
+    }
+
+    /// An area's outline replaced by `outlines`: the first its own, the others copies of it; none: it goes. With `strengths` (one a piece,
+    /// a painted biome area's) each piece takes its own and keeps the area's seed, what grows in it staying as it is. One undo entry; the
+    /// polygons after it.
+    pub(super) fn set_area_pieces(
+        &mut self,
+        e: usize,
+        outlines: &[Vec<(f32, f32)>],
+        strengths: &[String],
+        name: &str,
+    ) -> Result<Vec<usize>, String> {
+        let t = self.tile();
+        let lake = t.is_lake(e);
         let worlds = outlines
             .iter()
             .map(|o| o.iter().map(|&(x, z)| Float3::new(x, t.terrain_height(x, z), z)).collect::<Vec<_>>())
@@ -151,6 +167,10 @@ impl TileDocument {
                 self.set_area_points(e, first)?;
             }
 
+            if let Some(s) = strengths.first() {
+                self.tscene_mut().set_attr(e, wce_tile::biome_mask::MASK_ATTR, s);
+            }
+
             if let Some(s) = &mut steps {
                 s.push(Step::Came(e, self.tile().tscene().doc().subtree_size(e)));
             }
@@ -169,10 +189,14 @@ impl TileDocument {
                 }
 
                 let sc = self.tscene_mut();
+                if let Some(s) = strengths.get(k + 1) {
+                    sc.set_attr(n, wce_tile::biome_mask::MASK_ATTR, s);
+                }
+
                 let seeds = sc.doc().elements()[n]
                     .attrs
                     .iter()
-                    .filter(|a| a.name.ends_with("seed"))
+                    .filter(|a| strengths.is_empty() && a.name.ends_with("seed"))
                     .map(|a| (a.name.clone(), sc.get(n, &a.name).unwrap_or_default()))
                     .collect::<Vec<_>>();
                 for (name, v) in seeds {
@@ -194,8 +218,7 @@ impl TileDocument {
         }
 
         let sel = out.iter().map(|&e| super::item_of(e)).collect::<Vec<_>>();
-        let name = if erase { "Area brush: take away" } else { "Area brush" }.to_owned();
-        self.push_splice_renumbered(name, mark, vec![], sel, steps, list);
+        self.push_splice_renumbered(name.to_owned(), mark, vec![], sel, steps, list);
         Ok(out)
     }
 

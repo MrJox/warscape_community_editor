@@ -2669,6 +2669,20 @@ impl TileTool {
             self.image_brush_outline(t, image, &mut o);
         } else if (self.mode != TileMode::Select || veg || biome) && self.terrain_hit && e.viewport.hovered {
             let n = 64;
+            // A biome's: where its falloff starts too.
+            let core = if self.painting_biome(e) { radius * (1.0 - self.area_brush.softness) } else { 0.0 };
+            if core > 0.5 && core < radius * 0.98 {
+                let thin = overlay_colour(1.0, 0.85, 0.2, 0.45);
+                let at = |i: i32| {
+                    let a = i as f32 * std::f32::consts::TAU / n as f32;
+                    let (x, z) = (self.cursor.x + a.cos() * core, self.cursor.z + a.sin() * core);
+                    Float3::new(x, t.terrain_height(x, z) + 0.4, z)
+                };
+                for i in 0..n {
+                    o.line(at(i), at(i + 1), thin);
+                }
+            }
+
             let mut prev = Float3::default();
             for i in 0..=n {
                 let a = i as f32 * std::f32::consts::TAU / n as f32;
@@ -3670,6 +3684,8 @@ impl TileTool {
                 self.status = "box select cancelled".to_owned();
             } else if self.grabbing() {
                 self.end_grab(e, false);
+            } else if self.biome_stroke_held() {
+                self.end_gesture(e, End::Cancel);
             } else if self.drawing || self.placing.is_some() {
                 self.stop_making();
             } else if self.area_brush.reshape {

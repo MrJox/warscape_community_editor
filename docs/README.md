@@ -239,6 +239,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [auto_detail.md](plans/auto_detail.md) (12 KB): Tile editor: automatic detail
 - [auto_detail_2.md](plans/auto_detail_2.md) (5 KB): Tile editor: automatic detail, second round
 - [autosave.md](plans/autosave.md) (8 KB): Autosave
+- [biome_painting.md](plans/biome_painting.md) (2 KB): Tile editor: painting biomes with a soft brush
 - [building_splines.md](plans/building_splines.md) (3 KB): Tile editor: building splines
 - [campaign_environment.md](plans/campaign_environment.md) (10 KB): Campaign environment: plan
 - [campaign_tilemap.md](plans/campaign_tilemap.md) (20 KB): Campaign tilemap rendering: plan

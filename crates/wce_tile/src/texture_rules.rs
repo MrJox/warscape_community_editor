@@ -163,6 +163,49 @@ pub struct AreaMask {
     pub points: Vec<(f32, f32)>,
     pub edge: f32,
     pub water: Option<WaterBand>,
+
+    /// A painted area's strength instead of the polygon.
+    pub painted: Option<PaintedMask>,
+}
+
+/// A painted area's strength for its rules: they hold where it is strong, along an edge broken up by noise that reaches into the hollows
+/// and stops short on the humps. `border`: metres from the map's corner to the world's origin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaintedMask {
+    pub mask: std::sync::Arc<crate::biome_mask::StrengthMask>,
+    pub border: f32,
+    pub seed: u32,
+
+    /// Of its strengths, for a signature.
+    pub hash: u64,
+}
+
+/// How far (metres) the hollows a painted edge follows are looked for around a place.
+pub const PAINTED_HOLLOW: f64 = 5.0;
+
+impl PaintedMask {
+    fn weight(&self, fields: &Fields, wx: f64, wz: f64) -> f64 {
+        use crate::biome_mask::FRINGE;
+
+        let s = self.mask.at(wx as f32 - self.border, wz as f32 - self.border);
+        if s <= 0.0 {
+            return 0.0;
+        }
+
+        if s >= 0.999 {
+            return 1.0;
+        }
+
+        // 0 where the biome's edge band starts, 1 at full strength; the breakup is strongest between and nothing at either end.
+        let t = f64::from((s - FRINGE) / (1.0 - FRINGE));
+        let middle = f64::from(4.0 * s * (1.0 - s)).min(1.0);
+        let (ox, oz) = seed_offset(self.seed);
+        let patches = fractal_noise(wx / 9.0 + ox, wz / 9.0 + oz) + 0.8 * fractal_noise(wx / 2.6 + oz, wz / 2.6 + ox);
+        let hollow = (fields.hollow(wx, wz, PAINTED_HOLLOW) / 0.4).clamp(-1.0, 1.0);
+
+        // A long fade, broken into patches: neither a line nor a mist.
+        smooth(0.15 + 0.85 * t + middle * (0.6 * patches + 0.2 * hollow) - 0.15 * (1.0 - t))
+    }
 }
 
 /// A band along a water: the water (world metres), how far out from its edge the band reaches (metres), how far the map's corner is from
@@ -637,6 +680,24 @@ impl Fields {
         for i in 0..n {
             let (a, b) = (self.areas.get(i), old.areas.get(i));
             if a != b {
+                // One painted on: where its strength changed.
+                if let (Some(a), Some(b)) = (a, b)
+                    && let (Some(p), Some(q)) = (&a.painted, &b.painted)
+                    && (a.edge, p.border, p.seed) == (b.edge, q.border, q.seed)
+                {
+                    if let Some(r) = p.mask.changed(&q.mask) {
+                        add(r.map(|v| f64::from(v + p.border)));
+                    }
+
+                    continue;
+                }
+
+                for m in [a, b].into_iter().flatten().filter_map(|m| m.painted.as_ref()) {
+                    if let Some(r) = m.mask.bounds() {
+                        add(r.map(|v| f64::from(v + m.border)));
+                    }
+                }
+
                 for m in [a, b].into_iter().flatten() {
                     let (xs, zs) = (m.points.iter().map(|p| f64::from(p.0)), m.points.iter().map(|p| f64::from(p.1)));
                     let (x0, x1) = xs.fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
@@ -808,7 +869,10 @@ impl Rule {
         let cond = |r: &Option<Range>, v: &dyn Fn() -> f64| r.map_or(1.0, |r| r.weight(v() + n * f64::from(r.fade)));
         let mut w = f64::from(self.strength.clamp(0.0, 1.0)) * fields.main_ground_share(wx, wz);
         if let Some(a) = self.area {
-            w *= fields.areas.get(a).map_or(0.0, |m| m.weight(wx as f32, wz as f32));
+            w *= fields.areas.get(a).map_or(0.0, |m| match &m.painted {
+                Some(p) => p.weight(fields, wx, wz),
+                None => m.weight(wx as f32, wz as f32),
+            });
         }
 
         for (range, value) in [
@@ -1500,6 +1564,7 @@ mod tests {
             points: vec![(10.0, 10.0), (50.0, 10.0), (50.0, 50.0), (10.0, 50.0)],
             edge: 8.0,
             water: None,
+            painted: None,
         }]);
         let r = Rule { group: "forest".to_owned(), area: Some(0), ..Rule::default() };
         assert_eq!(r.weight(&f, 30.0, 30.0), 1.0, "inside past the edge band");
@@ -1588,7 +1653,7 @@ mod tests {
             cliffs: vec![],
             stretches: vec![],
         };
-        let m = AreaMask { points: vec![], edge: 2.0, water: Some(WaterBand::new(water, 6.0, 4.0)) };
+        let m = AreaMask { points: vec![], edge: 2.0, water: Some(WaterBand::new(water, 6.0, 4.0)), painted: None };
         let at = |z: f32| m.weight(54.0, z + 4.0);
         assert_eq!(at(50.0), 1.0, "on the water");
         assert_eq!(at(59.0), 1.0, "4 m out: inside, past the fade");
@@ -1607,7 +1672,7 @@ mod tests {
         assert_eq!(b.changed_area(&a, 3.0), Some([6.0, 16.0, 15.0, 25.0]));
 
         // An area drawn: its box; the main ground changed at one pixel: that pixel and one around.
-        let square = AreaMask { points: vec![(2.0, 2.0), (6.0, 2.0), (6.0, 5.0), (2.0, 5.0)], edge: 1.0, water: None };
+        let square = AreaMask { points: vec![(2.0, 2.0), (6.0, 2.0), (6.0, 5.0), (2.0, 5.0)], edge: 1.0, water: None, painted: None };
         assert_eq!(a.clone().with_areas(vec![square]).changed_area(&a, 3.0), Some([1.0, 1.0, 7.0, 6.0]));
         let mut share = vec![1.0; 32 * 32];
         let main = a.clone().with_main_ground(32, 32, (1.0, 1.0), share.clone());

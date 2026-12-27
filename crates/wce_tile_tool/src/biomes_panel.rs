@@ -7,10 +7,12 @@ use std::sync::Arc;
 
 use wce_editor::editor::Editor;
 use wce_editor::{gui, icons};
+use wce_scene::render_scene::SourceRef;
+use wce_tile::biome_mask::OBJECTS_ATTR;
 use wce_tile::biomes::{BIOME_ATTR, BUILTIN_FOLDER, Biome, Props, SEED_ATTR, presets_root};
 use wce_tile::texture_rules::Range;
 use wce_tile::vegetation_sets::{SetKind, VegetationSet};
-use wce_tile_editor::tile_document::Draft;
+use wce_tile_editor::tile_document::{Draft, item_of};
 
 use crate::styled;
 use crate::texture_rules_panel::{PresetAction, PresetTips, RuleView, preset_bar, preset_buttons_width};
@@ -167,6 +169,8 @@ impl TileTool {
             if crate::units::slider_m("##radius", &mut r, self.scene_unit, 2.0, 200.0, "%.1f m") {
                 self.area_brush.radius = r;
             }
+
+            self.biome_brush_rows(styled::row);
         }
 
         self.selected_area_rows(e, draft);
@@ -331,6 +335,58 @@ impl TileTool {
                 d.set_attribute(area.elem, SEED_ATTR, &seed);
             }
         }
+
+        self.area_change_buttons(e, &area);
+    }
+
+    /// What a biome area can be made: soft at its edge (one drawn as a polygon), and objects (or generated again).
+    fn area_change_buttons(&mut self, e: &mut Editor, area: &wce_tile_editor::tile_document::biomes::BiomeArea) {
+        let half = (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
+        if styled::wide_button(
+            &format!("{}  Soften its edge", icons::BRUSH),
+            half,
+            area.strength.is_none(),
+            "The biome thins out past the drawn outline and its textures break up there, as a painted one's; its middle stays as it is",
+        ) {
+            self.status = self.soften_biome_area(e, area.elem).unwrap_or_else(|err| err);
+        }
+
+        gui::same_line();
+        if area.objects {
+            if styled::wide_button(
+                &format!("{}  Generate again", icons::REFRESH_CW),
+                half,
+                true,
+                "The biome grows in the area again. The objects it was made into stay in their layer: delete that first",
+            ) && let Some(d) = document(e)
+            {
+                d.set_attribute(area.elem, OBJECTS_ATTR, "0");
+            }
+        } else if styled::wide_button(
+            &format!("{}  Make objects", icons::TREES),
+            half,
+            true,
+            "Its trees, plants and rocks become ordinary objects in a new layer, to be moved and deleted one by one. The area stays for its \
+             textures, and no longer follows its biome's trees",
+        ) {
+            self.status = self.biome_area_to_objects(e, area.elem).unwrap_or_else(|err| err);
+        }
+    }
+
+    pub(crate) fn soften_biome_area(&mut self, e: &mut Editor, elem: usize) -> Result<String, String> {
+        let id = document_id(e).ok_or("no tile is open")?;
+        let now = document(e).ok_or("no tile is open")?.soften_biome_edge(elem)?;
+        e.selection.clear();
+        e.selection.set(SourceRef { doc: id, item: item_of(now) });
+        Ok("the biome's edge is soft".to_owned())
+    }
+
+    pub(crate) fn biome_area_to_objects(&mut self, e: &mut Editor, elem: usize) -> Result<String, String> {
+        let id = document_id(e).ok_or("no tile is open")?;
+        let (layer, n) = document(e).ok_or("no tile is open")?.biome_to_objects(elem)?;
+        e.selection.clear();
+        e.selection.set(SourceRef { doc: id, item: item_of(layer) });
+        Ok(format!("{n} trees, plants and rocks are objects now, in a layer of their own"))
     }
 
     /// The selected area's biome (the draft given to it, or the tile's copy updated from the draft) and seed.
@@ -360,6 +416,8 @@ impl TileTool {
                 d.set_attribute(sel, SEED_ATTR, &seed);
             }
         }
+
+        self.area_change_buttons(e, &area);
     }
 }
 

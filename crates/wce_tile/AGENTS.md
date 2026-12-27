@@ -20,7 +20,8 @@ on it. No UI, no GPU, no undo stack (that is `wce_tile_editor`); data from packs
 - `prefabs.rs`, `prefab_refs.rs`, `prefab_terrain.rs`, `prefab_stage.rs` — TEd prefabs, references, their height layer, the stage.
 - `roads.rs`, `road_*.rs` — procedural roads (terrain effect, pieces, layout, route, fences, dirt).
 - `river_bed.rs`, `river_files.rs`, `river_tile_gen.rs`, `shores.rs`, `coast.rs` — rivers, river_spline xml, shores, sea coast.
-- `biomes.rs`, `texture_rules.rs`, `scatter.rs`, `placing.rs`, `vegetation_sets.rs` — generated detail.
+- `biomes.rs`, `biome_mask.rs` (a painted area's strength), `texture_rules.rs`, `scatter.rs`, `placing.rs`,
+  `vegetation_sets.rs` — generated detail.
 - `tile_gen/` — the tile generator: profiles (`tables/<game>/tile_gen.toml`), stages, claims, the record, the shared noise;
   `height_patch.rs` — a `WceHeightPatch`'s shapes and heights.
 - `vegetation/` — BOB's procedural vegetation port (trees, grass, static cover, MSVC sort); `battle_map/` — BOB's tile-map fill.

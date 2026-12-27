@@ -16,6 +16,7 @@
 
 pub mod ai_hint_checks;
 mod baked_river;
+mod biome_paint;
 pub mod biomes;
 pub mod brush;
 pub mod building_splines;
@@ -799,6 +800,15 @@ pub struct Tile {
     pub(crate) biome_parts: generated::Parts,
     pub(crate) biome_areas_seen: biomes::BiomeAreasSeen,
 
+    /// The biome area a stroke under way paints, as the stroke has it so far (`biome_paint.rs`), counted up as it changes; the painted
+    /// strengths as last read, by their text and their areas' outlines; that the grass waits for the stroke's end; and the ground the
+    /// stroke's plants are made on.
+    pub(crate) biome_live: Option<biomes::BiomeArea>,
+    pub(crate) biome_live_changes: u64,
+    pub(crate) biome_masks: RefCell<HashMap<u64, Option<biomes::Strength>>>,
+    pub(crate) grass_waits: bool,
+    pub(crate) biome_ground: RefCell<Option<Arc<biomes::BiomeGround>>>,
+
     /// The shores along the rivers and lakes (`shores.rs`): as the biome areas' contents, a part a water.
     pub(crate) shore_parts: generated::Parts,
 
@@ -1238,6 +1248,11 @@ impl TileDocument {
             texture_rules_inputs: None,
             biome_parts: generated::Parts::new("biomes"),
             biome_areas_seen: biomes::BiomeAreasSeen::default(),
+            biome_live: None,
+            biome_live_changes: 0,
+            biome_masks: RefCell::default(),
+            grass_waits: false,
+            biome_ground: RefCell::default(),
             shore_parts: generated::Parts::new("shores"),
             pop_in: pop_in::PopIn::default(),
             coastline_cache: RefCell::new(None),

@@ -3,6 +3,22 @@
 use super::*;
 use crate::settings::TileSettings;
 
+/// `f` on the biome area under a ground point (`a`: x, z), or the one selected.
+fn on_biome_area(e: &mut Editor, a: &[String], f: fn(&mut TileTool, &mut Editor, usize) -> Result<String, String>) -> CommandResult {
+    let at = a.first().and_then(|v| number(v)).zip(a.get(1).and_then(|v| number(v)));
+    with_tile(e, |t, e| {
+        let area = match at {
+            Some((x, z)) => document(e)
+                .and_then(|d| d.tile().biome_areas().into_iter().find(|b| wce_tile::biomes::inside(&b.points, x, z)).map(|b| b.elem)),
+            None => t.selected_biome_area(e).map(|b| b.elem),
+        };
+        match area {
+            Some(elem) => f(t, e, elem).map_or_else(fail, ok),
+            None => fail("no biome area there, and none selected"),
+        }
+    })
+}
+
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "brush",
@@ -1525,11 +1541,52 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "biome_brush",
-        "biome_brush <add|erase> <biome|-> <radius m> <x m> <z m> [<x m> <z m>]... | held <add|erase> <radius m> <x m> <z m>...",
+        "biome_brush <add|erase> <biome|-> <radius m> <x m> <z m> [<x m> <z m>]... | soft <softness 0-1> [strength 0-1] | \
+         held <add|erase> <radius m> <x m> <z m>... | move <x m> <z m>... | release | cancel",
         "one stroke of the biome brush through ground points: add grows the area under the first point (else makes one of the biome), \
-         erase takes from it; held: the Biomes window's stroke, left open",
+         erase takes from it; soft: how much of the brush is falloff, and the most it paints; held: the Biomes window's stroke, left open, \
+         move going on with it, release ending it, cancel giving it up",
         |e, a| {
             let usage = "usage: biome_brush <add|erase> <biome|-> <radius m> <x m> <z m> ... | biome_brush held <add|erase> <radius m> <x m> <z m> ...";
+
+            match a.first().map(String::as_str) {
+                Some("soft") => {
+                    let (Some(softness), strength) = (a.get(1).and_then(|v| number(v)), a.get(2).and_then(|v| number(v))) else {
+                        return fail(usage);
+                    };
+                    return with_tile(e, |t, _| {
+                        t.area_brush.softness = softness.clamp(0.0, 1.0);
+                        t.area_brush.strength = strength.unwrap_or(t.area_brush.strength).clamp(0.05, 1.0);
+                        ok(format!("biome brush: softness {}, strength {}", t.area_brush.softness, t.area_brush.strength))
+                    });
+                }
+
+                Some("move") => {
+                    let pts = a[1..].chunks(2).filter_map(|p| Some((number(p.first()?)?, number(p.get(1)?)?))).collect::<Vec<_>>();
+                    return with_tile(e, |t, e| {
+                        if !t.biome_stroke_held() {
+                            return fail("no stroke is held");
+                        }
+
+                        for &(x, z) in &pts {
+                            (t.cursor.x, t.cursor.z) = (x, z);
+                            t.area_dab(e);
+                        }
+
+                        ok(format!("biome brush: a stroke held ({})", t.area_stroke_state()))
+                    });
+                }
+
+                Some(how @ ("release" | "cancel")) => {
+                    let end = if how == "release" { crate::gesture::End::Confirm } else { crate::gesture::End::Cancel };
+                    return with_tile(e, |t, e| {
+                        t.end_gesture(e, end);
+                        ok(t.status.clone())
+                    });
+                }
+
+                _ => {}
+            }
 
             // The tool's own stroke through the points, left open (as while the mouse is held): what it shows on the way.
             if a.first().is_some_and(|w| w == "held") {
@@ -1570,6 +1627,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
             with_tile(e, |t, e| {
                 let biome = if name == "-" { None } else { t.biome_presets(e).iter().find(|b| b.name == name).cloned() };
+                t.area_brush.radius = radius;
+                let brush = t.biome_brush(what == "erase");
                 let Some(d) = document(e) else { return no_tile() };
                 let Some(into) = t.new_items_layer(d) else { return fail("no layer") };
                 let at = dabs[0];
@@ -1583,10 +1642,24 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     (_, Some(_)) => String::new(),
                     (None, None) => return fail("no area under the first point, and no biome to make one of"),
                 };
-                d.biome_stroke(area, into, &biome_name, &dabs, radius, what == "erase")
+                d.biome_stroke(area, into, &biome_name, &dabs, &brush)
                     .map_or_else(fail, |areas| ok(format!("biome brush: {} area(s) after the stroke", areas.len())))
             })
         },
+    );
+
+    c.add(
+        "biome_soften",
+        "biome_soften [<x m> <z m>]",
+        "the biome area selected, or under a ground point, drawn as a polygon: made to thin out past its outline, as a painted one",
+        |e, a| on_biome_area(e, a, TileTool::soften_biome_area),
+    );
+
+    c.add(
+        "biome_objects",
+        "biome_objects [<x m> <z m>]",
+        "the trees, plants and rocks of the biome area selected, or under a ground point, made objects of the tile in a new layer",
+        |e, a| on_biome_area(e, a, TileTool::biome_area_to_objects),
     );
 
     c.add("biomes_wait", "biomes_wait", "the biome areas' contents made now: how many areas, trees and plants, rocks", |e, _| {

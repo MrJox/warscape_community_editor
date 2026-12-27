@@ -1,12 +1,14 @@
 //! The area brush (`tile_document::area_brush`): every closed polygon can be painted instead of clicked. While a closed shape is drawn
 //! (the Create panel, a holder's buttons, a biome) **Paint** makes a left drag grow the shape of that kind under the mouse, or make a new
 //! one with the draft's values; Ctrl + drag takes away. A selected closed polygon's **Paint its shape** grows or cuts that one. The stroke
-//! shows the area as it will be, filled and outlined on the ground.
+//! shows the area as it will be, filled and outlined on the ground. A biome is painted with a soft brush instead (docs/plans/biome_painting.md):
+//! its plants and textures themselves show as the stroke goes.
 
 use wce_editor::editor::Editor;
 use wce_editor::{gui, icons};
 use wce_foundation::math::Float3;
 use wce_scene::render_scene::{Overlay, OverlayVertex, overlay_colour};
+use wce_tile::biome_mask::{Brush, StrengthMask};
 use wce_tile_editor::tile_document::TileDocument;
 use wce_tile_editor::tile_document::area_brush::{NewArea, paintable_kind, stroke_cell};
 
@@ -17,8 +19,10 @@ use crate::tool::{TileMode, TileTool, document, document_id, primary};
 /// The brush's radius at first, metres.
 pub const DEFAULT_RADIUS: f32 = 12.0;
 
+/// How much of a biome's brush is falloff, at first.
+const DEFAULT_SOFTNESS: f32 = 0.5;
+
 /// The area brush's state, shared by every closed type.
-#[derive(Default)]
 pub struct AreaBrushUi {
     /// Closed shapes being drawn are painted (else their points are clicked).
     pub paint: bool,
@@ -29,11 +33,28 @@ pub struct AreaBrushUi {
     /// The radius (0: the default).
     pub radius: f32,
 
+    /// A biome's brush: how much of its radius is falloff (0..1), and the most it paints (0..1).
+    pub softness: f32,
+    pub strength: f32,
+
     /// The selected lake's cliff banks are painted (docs/plans/shore_biomes.md, step 6: the cliff brush): a left drag along its shore
     /// makes it a cliff, Ctrl + drag takes it off.
     pub cliffs: bool,
 
     pub(crate) stroke: Option<AreaStroke>,
+}
+
+impl Default for AreaBrushUi {
+    fn default() -> Self {
+        Self { paint: false, reshape: false, radius: 0.0, softness: DEFAULT_SOFTNESS, strength: 1.0, cliffs: false, stroke: None }
+    }
+}
+
+/// A biome's stroke: the area's strength with it so far, and (a new area) the biome and the seed.
+struct SoftStroke {
+    mask: StrengthMask,
+    biome: String,
+    seed: u64,
 }
 
 /// A stroke: taking away or adding, the area it works on (none: a new one) and its outline when it began, the dabs so far (world metres),
@@ -46,6 +67,7 @@ pub(crate) struct AreaStroke {
     area: Option<usize>,
     points: Vec<(f32, f32)>,
     dabs: Vec<(f32, f32)>,
+    soft: Option<SoftStroke>,
     fill: Vec<OverlayVertex>,
     outline: Vec<OverlayVertex>,
 }
@@ -65,6 +87,22 @@ const LIFT: f32 = 0.3;
 impl TileTool {
     pub(crate) fn area_radius(&self) -> f32 {
         if self.area_brush.radius > 0.0 { self.area_brush.radius } else { DEFAULT_RADIUS }
+    }
+
+    /// The brush a biome is painted with (`erase`: taken away).
+    pub(crate) fn biome_brush(&self, erase: bool) -> Brush {
+        let b = &self.area_brush;
+        Brush { radius: self.area_radius(), softness: b.softness.clamp(0.0, 1.0), strength: b.strength.clamp(0.05, 1.0), erase }
+    }
+
+    /// Whether what the area brush paints now is a biome: the draft, or the selected area whose shape is painted.
+    pub(crate) fn painting_biome(&self, e: &Editor) -> bool {
+        if let Some(sel) = self.reshaped_area(e) {
+            let d = document_id(e).and_then(|id| e.docs.find_as::<TileDocument>(id));
+            return d.is_some_and(|d| d.tile().tscene().get(sel, wce_tile::biomes::BIOME_ATTR).is_some_and(|b| !b.is_empty()));
+        }
+
+        self.painting_draft() && self.draft.as_ref().is_some_and(|d| d.attrs.contains_key(wce_tile::biomes::BIOME_ATTR))
     }
 
     /// Whether the shape being drawn is a closed one that can be painted.
@@ -116,7 +154,16 @@ impl TileTool {
         let r = self.area_radius();
         // A lake's cliff brush: its shore under the brush.
         if let Some(lake) = self.cliff_lake(e) {
-            let stroke = AreaStroke { erase, cliff: true, area: Some(lake), points: vec![], dabs: vec![at], fill: vec![], outline: vec![] };
+            let stroke = AreaStroke {
+                erase,
+                cliff: true,
+                area: Some(lake),
+                points: vec![],
+                dabs: vec![at],
+                soft: None,
+                fill: vec![],
+                outline: vec![],
+            };
             self.area_brush.stroke = Some(stroke);
             self.gesture = Some(Gesture::AreaStroke);
             self.area_stroke_preview(e);
@@ -124,6 +171,8 @@ impl TileTool {
         }
 
         let reshaped = self.reshaped_area(e);
+        let painting_biome = self.painting_biome(e);
+        let brush = self.biome_brush(erase);
         let sel = primary(e);
         let Some(d) = document(e) else { return };
         let target = match reshaped {
@@ -133,7 +182,13 @@ impl TileTool {
                 let needs_holder = !wce_tile::parents::holders(&draft.kind).is_empty();
                 let within = if needs_holder { self.drawing_into(d, sel).ok() } else { None };
                 let biome = draft.attrs.contains_key(wce_tile::biomes::BIOME_ATTR);
-                let areas = d.tile().paint_targets(&draft.kind, biome, within);
+                let mut areas = d.tile().paint_targets(&draft.kind, biome, within);
+                // Nothing grows in an area whose contents were made objects: painting over it makes another.
+                if biome {
+                    let made = d.tile().biome_areas().into_iter().filter(|a| a.objects).map(|a| a.elem).collect::<Vec<_>>();
+                    areas.retain(|a| !made.contains(&a.0));
+                }
+
                 let edge = |p: &[(f32, f32)]| wce_tile::biomes::boundary_distance(p, at.0, at.1);
                 areas
                     .iter()
@@ -149,7 +204,20 @@ impl TileTool {
         }
 
         let (area, points) = target.map_or((None, vec![]), |(a, p)| (Some(a), p));
-        self.area_brush.stroke = Some(AreaStroke { erase, cliff: false, area, points, dabs: vec![at], fill: vec![], outline: vec![] });
+        let soft = painting_biome.then(|| {
+            let mut mask = area.and_then(|a| d.tile().biome_strength(a)).unwrap_or_default();
+            mask.paint(at, at, &brush);
+            let attr = |k: &str| self.draft.as_ref().and_then(|dr| dr.attrs.get(k)).cloned().unwrap_or_default();
+            let soft = SoftStroke {
+                mask,
+                biome: attr(wce_tile::biomes::BIOME_ATTR),
+                seed: attr(wce_tile::biomes::SEED_ATTR).parse().unwrap_or(1),
+            };
+            d.show_biome_live(area, &soft.biome, soft.seed, &soft.mask);
+            soft
+        });
+        let stroke = AreaStroke { erase, cliff: false, area, points, dabs: vec![at], soft, fill: vec![], outline: vec![] };
+        self.area_brush.stroke = Some(stroke);
         self.gesture = Some(Gesture::AreaStroke);
         self.area_stroke_preview(e);
     }
@@ -158,6 +226,21 @@ impl TileTool {
     pub(crate) fn area_dab(&mut self, e: &mut Editor) {
         let r = self.area_radius();
         let at = (self.cursor.x, self.cursor.z);
+        let brush = self.area_brush.stroke.as_ref().map(|s| self.biome_brush(s.erase));
+        if let Some(AreaStroke { soft: Some(soft), dabs, area, .. }) = self.area_brush.stroke.as_mut() {
+            // Painted along the way from the last place: a quick move leaves no gaps.
+            let last = *dabs.last().expect("the first dab");
+            if (last.0 - at.0).hypot(last.1 - at.1) >= (r * 0.1).max(0.5)
+                && let (Some(brush), Some(d)) = (brush, document(e))
+            {
+                soft.mask.paint(last, at, &brush);
+                dabs.push(at);
+                d.show_biome_live(*area, &soft.biome, soft.seed, &soft.mask);
+            }
+
+            return;
+        }
+
         if let Some(s) = self.area_brush.stroke.as_mut()
             && s.dabs.last().is_none_or(|l| (l.0 - at.0).hypot(l.1 - at.1) >= r * 0.25)
         {
@@ -172,6 +255,26 @@ impl TileTool {
             || "no stroke".to_owned(),
             |s| format!("{} dab(s), {} fill triangle(s), {} outline segment(s)", s.dabs.len(), s.fill.len() / 3, s.outline.len() / 2),
         )
+    }
+
+    /// The stroke under way on tile `id` given up. A biome's leaves nothing; another area's is put into the tile, as its release would
+    /// (what [`Self::end_area_stroke`] says).
+    pub(crate) fn cancel_area_stroke(&mut self, e: &mut Editor, id: wce_scene::render_scene::DocumentId) -> Result<String, String> {
+        if self.area_brush.stroke.as_ref().is_none_or(|s| s.soft.is_none()) {
+            return self.end_area_stroke(e);
+        }
+
+        self.area_brush.stroke = None;
+        if let Some(d) = e.docs.find_as_mut::<TileDocument>(id) {
+            d.end_biome_live();
+        }
+
+        Ok("biome brush: the stroke was given up".to_owned())
+    }
+
+    /// A biome's stroke under way, given up by its key.
+    pub(crate) fn biome_stroke_held(&self) -> bool {
+        self.area_brush.stroke.as_ref().is_some_and(|s| s.soft.is_some())
     }
 
     /// The stroke into the tile (`TileDocument::area_stroke`, one undo entry). A new area takes the draft's values, its seeds rolled again
@@ -193,12 +296,26 @@ impl TileTool {
         let id = document_id(e).ok_or("no tile is open")?;
         let d = document(e).ok_or("no tile is open")?;
         let out = match stroke.area {
+            Some(area) if let Some(soft) = &stroke.soft => {
+                let out = d.paint_biome(Some(area), 0, &Default::default(), &soft.mask);
+                d.end_biome_live();
+                out?
+            }
+
             Some(area) => d.area_stroke(Some(area), None, &stroke.dabs, radius, stroke.erase)?,
             None => {
-                let draft = self.draft.clone().ok_or("nothing is being drawn")?;
-                let into = self.drawing_into(d, sel)?;
-                let new = NewArea { kind: &draft.kind, into, key: &draft.key, attrs: &draft.attrs };
-                let out = d.area_stroke(None, Some(new), &stroke.dabs, radius, false)?;
+                let made = (|| {
+                    let draft = self.draft.clone().ok_or("nothing is being drawn")?;
+                    let into = self.drawing_into(d, sel)?;
+                    if let Some(soft) = &stroke.soft {
+                        return d.paint_biome(None, into, &draft.attrs, &soft.mask);
+                    }
+
+                    let new = NewArea { kind: &draft.kind, into, key: &draft.key, attrs: &draft.attrs };
+                    d.area_stroke(None, Some(new), &stroke.dabs, radius, false)
+                })();
+                d.end_biome_live();
+                let out = made?;
                 if let Some(dr) = self.draft.as_mut() {
                     let seeds = dr.attrs.keys().filter(|k| k.ends_with("seed")).cloned().collect::<Vec<_>>();
                     for k in seeds {
@@ -228,7 +345,7 @@ impl TileTool {
     fn area_stroke_preview(&mut self, e: &mut Editor) {
         let radius = self.area_radius();
         let Some(d) = document(e) else { return };
-        let Some(s) = self.area_brush.stroke.as_mut() else { return };
+        let Some(s) = self.area_brush.stroke.as_mut().filter(|s| s.soft.is_none()) else { return };
         let t = d.tile();
         let ground = |x: f32, z: f32| Float3::new(x, t.terrain_height(x, z) + LIFT, z);
 
@@ -310,6 +427,9 @@ impl TileTool {
 
         if self.area_brush.paint {
             self.area_radius_row(self.scene_unit);
+            if self.draft.as_ref().is_some_and(|d| d.attrs.contains_key(wce_tile::biomes::BIOME_ATTR)) {
+                self.biome_brush_rows(styled::inspector_row);
+            }
         }
     }
 
@@ -318,6 +438,23 @@ impl TileTool {
         self.area_brush.paint = paint;
         self.draw_pts.clear();
         self.area_brush.reshape = false;
+    }
+
+    /// A biome brush's softness and strength; `row_of`: the rows of the panel they are in.
+    pub(crate) fn biome_brush_rows(&mut self, row_of: fn(&str, &str) -> styled::Row) {
+        let row = row_of(
+            "Softness",
+            "How much of the brush fades out towards its rim: the biome thins out there, its trees first, its bushes last",
+        );
+        gui::set_next_item_width(row.width);
+        gui::slider_float("##biome_softness", &mut self.area_brush.softness, 0.0, 1.0, "%.2f");
+        let row = row_of(
+            "Strength",
+            "The most the brush paints: low, the biome is as thin and small as at its edge, however often it is gone over (Ctrl + drag: how \
+             much it takes away)",
+        );
+        gui::set_next_item_width(row.width);
+        gui::slider_float("##biome_strength", &mut self.area_brush.strength, 0.05, 1.0, "%.2f");
     }
 
     /// (`u`: the game's metres in a scene unit, `units.rs`.)
@@ -406,6 +543,9 @@ impl TileTool {
 
         if self.area_brush.reshape {
             self.area_radius_row(self.scene_unit);
+            if self.painting_biome(e) {
+                self.biome_brush_rows(styled::inspector_row);
+            }
         }
     }
 }

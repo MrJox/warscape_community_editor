@@ -21,6 +21,32 @@ away ([performance.md](../../performance.md)). What an edit puts where nothing s
 almost nothing to a tenth over its size and settles at it, in about 0.4 s, each plant a moment after another. Plants that only follow
 the ground, and those of a tile just opened, do not.
 
+### Painting a biome
+
+(`wce_tile::biome_mask`, `tile_document/biome_paint.rs`; `biome_brush`, `biome_soften`, `biome_objects`;
+[plans/biome_painting.md](../../plans/biome_painting.md)): a biome is painted with a soft brush, its plants and textures showing while the
+stroke goes. *Radius*, *Softness* (how much of the radius is falloff; the viewport's inner ring is where it starts) and *Strength* (the
+most it paints). A left drag adds to the biome area under the mouse, whatever its biome, or makes a new one; Ctrl + drag takes away; Esc
+gives the stroke up. Each stroke is one undo entry.
+
+What is painted is a strength from 0 to 1 on a grid of 2 m, kept on the area as `wce_biome_mask`
+([tile_wce.md](../../formats/tile_wce.md)). Up to 0.35 the biome thins out to nothing, its trees before its bushes; from there to 1 is the
+biome's own edge band (its `edge` in metres is then the falloff's width). The area's polygon runs round all of it with a few metres to
+spare, so every plant is inside the exclusion the game and BOB see; what a cut leaves in pieces becomes as many areas, with the same seed,
+so that nothing in them changes. The strength follows the polygon when it is moved, turned or scaled; when its points are edited by hand
+the area is that polygon, with its edge band, until it is painted again.
+
+The textures' edge follows the strength, broken into patches by noise, reaching into hollows and stopping short on humps
+(`texture_rules::PaintedMask`).
+
+An area drawn as a polygon stays one until it is painted on, or **Soften its edge** (its middle stays as it is). **Make objects** puts an
+area's trees, plants and rocks into a new layer as ordinary objects, to be edited one by one, and nothing is generated in the area any more
+(`wce_biome_objects`); the area stays for its textures and its exclusion. *Generate again* undoes that but leaves the objects. A stroke
+over such an area makes another area.
+
+A painted area is made in blocks of 48 m, so a stroke remakes only those it reaches, off the editor's thread; while it goes, each job is let
+finish before the next one takes the stroke as it is by then. The grass waits for the stroke's end.
+
 An edit of the Inspector's settings goes to the tile once no field is being edited (a drag is one undo entry), when the tile keeps a
 biome of that name: its areas and waters follow, and it is saved with the tile. A biome the tile does not keep stays a draft until it is
 drawn, given to an area or a water, or saved as a preset. `biomes set <field> <value>` edits the draft the same way (a `<BIOME>`
@@ -43,7 +69,8 @@ changes only the rocks' sizes, not where they stand. Shore biomes' buildings tak
 zones, deployment regions, EF polygons, go and no-go regions, lite building zones, siege AI Boundaries, vegetation exclusion polygons,
 zones, biome areas; not a siege AI node's Bounding Box, a rectangle, nor a capture location's circle or square) can be painted instead
 of clicked. While one is drawn, the Inspector's *Draw by* says *Click points* or *Paint* (kept for every type) and the radius;
-painting, a left drag grows the area of that type under the mouse (a biome's: only biome areas; a holder's shape: only in that holder),
+painting (a biome: with its soft brush, above), a left drag grows the area of that type under the mouse (a holder's shape: only in that
+holder),
 or makes a new one with the draft's values (its seeds rolled again for the next), and Ctrl + drag takes away; Esc or Enter stops. A
 selected closed polygon's **Paint its shape** (the Inspector's Shape section; Esc turns it off) grows or cuts that one. While a stroke
 goes, the area as it will be is shown filled and outlined on the ground. Each stroke is one undo entry; what a cut leaves in pieces

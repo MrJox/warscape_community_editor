@@ -75,11 +75,17 @@ pub(crate) struct Parts {
     job: Option<PartsJob>,
     made: u64,
     seen: u64,
+
+    /// A stroke is being painted: what changed is made at once, not when it stayed so for a look.
+    pub(crate) live: bool,
 }
 
 /// The element a sea coast's part stands for (it has none: docs/plans/shore_biomes.md, step 7). Its items' entities are the terrain's
 /// (a click on one selects nothing of the tile's), and renumbering the elements leaves it.
 pub(crate) const COAST_ELEM: usize = usize::MAX;
+
+/// The element a new biome area being painted stands for until the stroke ends (`biome_paint.rs`), as [`COAST_ELEM`].
+pub(crate) const LIVE_ELEM: usize = usize::MAX - 1;
 
 /// What a job's closure is given: the regions to make (element, signature), those whose parts are not kept.
 pub(crate) type Missing = Vec<(usize, u64)>;
@@ -132,7 +138,7 @@ impl Parts {
             return;
         }
 
-        if signature != self.seen && !wait {
+        if signature != self.seen && !wait && !self.live {
             self.seen = signature;
             return;
         }
@@ -218,7 +224,7 @@ impl Parts {
     /// Before the scene follows a renumbering (`map`): the entities of the parts whose region goes or is made again are `nobody`'s for
     /// now, so that they do not go with the region's (they are its source, so that a click on one selects the region).
     pub(crate) fn hold(&self, scene: &mut RenderScene, map: &super::shift::ElementMap, nobody: SourceRef) {
-        for p in self.parts.iter().filter(|p| p.elem != COAST_ELEM && map.map(p.elem).is_none()) {
+        for p in self.parts.iter().filter(|p| p.elem < LIVE_ELEM && map.map(p.elem).is_none()) {
             p.give_to(scene, nobody);
         }
     }
@@ -227,7 +233,7 @@ impl Parts {
     /// whose region was made again (or went) gives its entities back to it at the next look (if the region went, the next refresh takes
     /// the part away). A part whose region moved takes its new number, its entities kept (the scene renumbered them).
     pub(crate) fn shifted(&mut self, map: &super::shift::ElementMap) {
-        for p in self.parts.iter_mut().filter(|p| p.elem != COAST_ELEM) {
+        for p in self.parts.iter_mut().filter(|p| p.elem < LIVE_ELEM) {
             match map.map(p.elem) {
                 None => p.shown = false,
                 Some(n) if n != p.elem => {
@@ -277,7 +283,7 @@ impl Tile {
         }
 
         // Where something stood: what comes back there (the ground under it moved, its region's biome changed) is not placed.
-        let placed = self.history_version != 0;
+        let placed = self.history_version != 0 || self.biome_live.is_some();
         let stood = if placed { gone.iter().map(|g| g.place).collect::<HashSet<_>>() } else { HashSet::new() };
         let mut there: HashMap<u64, Vec<ShownItem>> = HashMap::with_capacity(gone.len());
         for g in gone {
@@ -287,7 +293,7 @@ impl Tile {
         for p in parts.parts.iter_mut().filter(|p| !p.shown) {
             p.shown = true;
             let fresh = std::mem::take(&mut p.fresh);
-            let source = self.source(if p.elem == COAST_ELEM { super::TERRAIN } else { super::item_of(p.elem) });
+            let source = self.source(if p.elem >= LIVE_ELEM { super::TERRAIN } else { super::item_of(p.elem) });
             if p.entities.len() != p.items.len() {
                 p.entities.clear();
                 for item in &p.items {
@@ -295,9 +301,15 @@ impl Tile {
                     let same = there.get_mut(&item.key).and_then(|l| l.iter().position(|s| s.tilt == tilt).map(|at| l.swap_remove(at)));
                     let shown = same.unwrap_or_else(|| {
                         let ids = self.show_item(scene, item, &tilt, source);
-                        if fresh && placed && !stood.contains(&item.place()) {
+                        if fresh && placed {
                             let [x, y, z] = item.position.map(|v| (v / self.unit()) as f32);
-                            self.pop_in.start(scene, ids.clone(), Float3::new(x, y, z), item.is_plant());
+                            let foot = Float3::new(x, y, z);
+                            if stood.contains(&item.place()) {
+                                // Another size of one still growing (the brush goes over its edge): it goes on.
+                                self.pop_in.go_on(scene, ids.clone(), foot, item.is_plant());
+                            } else {
+                                self.pop_in.start(scene, ids.clone(), foot, item.is_plant());
+                            }
                         }
 
                         ShownItem { ids, tilt }

@@ -77,6 +77,8 @@ it by default (`wce_render::gpu_adapter`: the high performance adapter unless `W
 * A biome area or shore made again swaps only the plants that differ, and takes the rest out in one pass
   (`tile_document/generated.rs`). They were all removed one by one, each removal going over the scene: a small stroke on a wood of
   23 000 plants on `terrain_rolling_hills/8x8/aa` was a frame of 4.4 s, on a marsh of 59 000 one of 27 s; now about 30 and 60 ms.
+  A painted area is made in blocks of 48 m (`biomes.rs`, `biome_patches`): a stroke under way remakes and compares only the blocks it
+  reaches, one job at a time, on the heights and the keep-off taken once a stroke (`BiomeGround`).
 * Markers (everything without a model) are grouped by type in structure-of-arrays form; draw-distance culling is a loop over three float arrays. Pick: a uniform grid over the ground plane and a
   ray walk through its cells instead of testing 77 000 spheres.
 * Opening: the scene parses while the tile database and the height map load; models are not read at open any more (the draw set requests them, the document learns from the model cache which
