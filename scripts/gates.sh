@@ -178,6 +178,9 @@ run tile_repair_campaign ex wce_tile tile_repair_check "$GAME/assembly_kit/raw_d
 # The packs' own lists as cells: unpainted, byte for byte; painted, only the tiles at the paint
 run pack_cells ex wce_terrain_io pack_cells_check "$GAME" campaigns/main_attila_map "${TMPDIR:-/tmp}/wce_pack_cells" 4
 run pack_cells_battle ex wce_terrain_io pack_cells_check "$GAME" battles/ad_decimum "${TMPDIR:-/tmp}/wce_pack_cells" 4
+# The shipped campaign maps' tiles agree with their movement maps, painted ones that don't are told of
+run movement ex wce_terrain_io movement_check "$GAME" main_attila_map 2
+run movement_cha ex wce_terrain_io movement_check "$GAME" cha_attila_map 0 2
 # What follows an edit of a campaign map's heights (its normals, trees, camera heights and coarse files), over the game's maps
 run campaign_heights ex wce_terrain_io campaign_heights_check "$GAME" main_attila_map
 run campaign_heights_cha ex wce_terrain_io campaign_heights_check "$GAME" cha_attila_map

@@ -566,7 +566,7 @@ impl TerrainTool {
         }
 
         gui::same_line();
-        gui::text_disabled("colours in no database, cells no tile fits, explicit tiles, tiles in no kit");
+        gui::text_disabled("colours in no database, cells no tile fits, explicit tiles, tiles in no kit, a campaign's land, sea and roads");
         let mut go = None;
         for (i, f) in self.findings.iter().enumerate() {
             let col = if f.severity == crate::validate::Severity::Error { [1.0, 0.45, 0.4, 1.0] } else { [1.0, 0.8, 0.3, 1.0] };

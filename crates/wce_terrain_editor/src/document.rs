@@ -86,6 +86,9 @@ pub struct MapDocument {
     /// ([`Self::shown_placed`]); `placed`, what is edited and saved, keeps the kit's.
     pub view_roads: Option<Arc<wce_terrain_io::attila::roads::CampaignRoads>>,
 
+    /// A campaign's movement map, for the check of its painted tiles.
+    pub movement: Option<Arc<wce_terrain_io::attila::movement::Movement>>,
+
     /// Whether the view draws the roads at the start's levels (else the kit's tiles).
     pub roads_at_start: bool,
 
@@ -233,6 +236,7 @@ impl MapDocument {
             terry_frame: TerryFrame::BATTLE,
             gesture: None,
             view_roads: None,
+            movement: None,
             roads_at_start: true,
             restored_from: None,
         }

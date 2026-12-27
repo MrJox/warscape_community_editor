@@ -147,7 +147,9 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
   region, deployment zones (in pairs, under a BCA), and on campaign maps props, VFX and environment volumes; delete, duplicate.
 - **Validation** (`validate`, "Check the map", `terrain_validate`): colours of no database entry, climate colours of no climate, the
   cells no tile fits, explicit tiles unknown, off the map or unreadable, tiles in no kit, settlement and port BCAs on no settlement or port
-  tile, zones of no BCA. Not checked: painted settlement sizes against `tile_upgrades.xml` (`tilemap_audit`, map pipeline item 3 below;
+  tile, zones of no BCA; on a campaign map the painted tiles against `map_data.esf`'s hex cells, which alone decide where armies walk and
+  sail (`attila::movement`: ground at sea, sea or coast on land, roads where there is none, and roads of 8 hexes or more left without
+  tiles; the shipped maps set the tolerances, one or two hexes). Not checked: painted settlement sizes against `tile_upgrades.xml` (`tilemap_audit`, map pipeline item 3 below;
   its rule to be settled with the user), BCAs whose infield holds restricted tiles.
 - **Built form** (the maps of a game without kit maps, Rome 2's, and the packs' campaign maps of any game, a mod's among them;
   `wce_terrain_io::built`, the model marked `built`; other pack maps open read-only): the LF painted (its DDS

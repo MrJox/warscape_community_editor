@@ -7,10 +7,11 @@ Proton folder shared with the Tile tool, one byte reader / DDS / TIFF decoder, `
 unattended on a battle and the campaign map afterwards; that found, and fixed, an export that panicked on every kit settlement map with
 an edited LF (its leftover 256 x 256 `normal.dds`). Phase 1 done but for the look in game: normals, trees, camera and coarse heights
 after an LF edit, kit and pack maps (`campaign_heights_check`). Phase 2 under way: the local refill (`terrain_editor.md`, "After a tile
-map edit") and the pack maps' cells ("A pack map's cells") are done; next, the check against the movement map. To do with the user:
-Phase 1's look in game, and a painted area on both maps. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests
-against `base/`; `heights.sh`), `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and
-`startpos.esf`); the startpos lab notebook is `~/startpos_research/NOTES.md`.
+map edit") and the pack maps' cells ("A pack map's cells") are done. "Check the map" tells of tiles that disagree with the armies' map
+(`attila::movement`). Phase 2 is done but for the look in game; next, Phase 3. To do with the user: Phase 1's look in game, and a
+painted area on both maps. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`; `heights.sh`),
+`~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab
+notebook is `~/startpos_research/NOTES.md`.
 
 Not a bug after all: the shroud's world bounds stay a constant for `main_attila_map`. The captured `g_campaign_world_bounds` ends at
 555.625, `map_data.esf`'s world at 556.144, so the map file does not give it; how the game gets it is unknown (other maps: half the
@@ -137,7 +138,8 @@ Each ends in a state that can be merged. "In game" steps are the user's, on a pr
    rest keep their placement. BOB's full fill stays as a command and as the oracle's path.
 2. Pack maps (Attila's lists; done, `pack_cells_check`): the cells' tile sets and climates derived from the placements as they ship,
    painted and refilled as a kit map's.
-3. A check that marks painted tiles disagreeing with the movement map (sea tiles on land cells, roads without a road).
+3. (Done, `movement_check`.) A check that marks painted tiles disagreeing with the movement map (sea tiles on land cells, roads without
+   a road).
 4. In game: a changed area on both maps.
 
 ### 3. The start as tables
