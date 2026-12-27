@@ -152,6 +152,14 @@ pub fn window_exists(name: &str) -> bool {
     call!(!sys::igFindWindowByName(n.as_ptr()).is_null())
 }
 
+pub fn window_pos() -> Vec2 {
+    call!(sys::igGetWindowPos())
+}
+
+pub fn window_size() -> Vec2 {
+    call!(sys::igGetWindowSize())
+}
+
 pub fn window_width() -> f32 {
     call!(sys::igGetWindowWidth())
 }

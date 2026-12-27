@@ -343,16 +343,17 @@ impl UnitTool {
     }
 
     fn card(&mut self, e: &mut Editor, entry: &Entry) -> Option<wce_editor::images::ImageRef> {
-        if entry.card.is_empty() {
-            return None;
-        }
+        if entry.card.is_empty() { None } else { self.card_image(e, &entry.card) }
+    }
 
+    /// A unit card of the packs, once read.
+    pub(super) fn card_image(&mut self, e: &mut Editor, path: &str) -> Option<wce_editor::images::ImageRef> {
         if self.cards.is_none() {
             let files: Arc<dyn wce_vfs::files::Files> = e.vfs().cloned()?;
             self.cards = Some(wce_editor::unit_cards::Cards::new(files));
         }
 
-        self.cards.as_mut()?.get(&mut e.images, &entry.card)
+        self.cards.as_mut()?.get(&mut e.images, path)
     }
 
     /// A faction for reading: its name on the screen, else its key.

@@ -64,7 +64,7 @@ impl UnitTool {
             Some(from) => vfs.read(from).map_err(|error| format!("{from}: {error}"))?,
             None => EMPTY.to_vec(),
         };
-        wce_foundation::files::write_replacing(&to, bytes).map_err(|error| format!("{path}: {error}"))?;
+        super::card::write_new(&to, bytes).map_err(|error| format!("{path}: {error}"))?;
         e.loose_changed(&path);
         self.listings = None;
         let (unit, faction) = if self.unit.is_empty() {

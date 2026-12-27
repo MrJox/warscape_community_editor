@@ -846,12 +846,12 @@ impl Renderer {
         null_ps_srvs(&self.ctx, 4);
     }
 
-    /// The final image (or a debug view) into the caller's target, with alpha 1.
+    /// The final image (or a debug view) into the caller's target, with alpha 1; cut out, with alpha 0 where nothing was drawn.
     pub(crate) fn pass_display(&mut self, target: &RenderTarget) {
         let (mode, src): (i32, _) = match self.settings.view {
-            View::Final => (3, self.post.final_.srv.clone()),
+            View::Final => (if self.settings.cut_out { 6 } else { 3 }, self.post.final_.srv.clone()),
             View::HdrRaw => (1, self.gbuffer.hdr.srv.clone()),
-            View::Albedo => (2, self.gbuffer.channels[1].srv.clone()),
+            View::Albedo => (if self.settings.cut_out { 6 } else { 2 }, self.gbuffer.channels[1].srv.clone()),
             View::Normal => (3, self.gbuffer.channels[0].srv.clone()),
             View::Specular => (3, self.gbuffer.channels[2].srv.clone()),
             View::Depth => (4, self.gbuffer.depth_srv()),
@@ -879,7 +879,7 @@ impl Renderer {
         self.ctx.vs_set_shader(self.res.fs_vs.as_ref());
         self.ctx.ps_set_shader(self.res.display_ps.as_ref());
         self.ctx.ps_set_constant_buffers(0, std::slice::from_ref(&self.res.display_cb));
-        self.ctx.ps_set_shader_resources(0, &[src, cube]);
+        self.ctx.ps_set_shader_resources(0, &[src, cube, self.gbuffer.depth_srv()]);
         self.ctx.ps_set_samplers(0, std::slice::from_ref(&self.states.s_clamp_linear));
         self.ctx.draw(3, 0);
     }

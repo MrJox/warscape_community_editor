@@ -134,6 +134,10 @@ impl UnitTool {
             self.lod_chip(e);
             gui::same_line_touching();
             self.sun_chip();
+            if !self.ship.on {
+                gui::same_line_touching();
+                self.card_chip(e);
+            }
         }
 
         gui::end_child();
@@ -179,6 +183,15 @@ impl UnitTool {
         gui::text_disabled("plays");
         gui::same_line();
         gui::text(&shown);
+        self.moment(LIST_WIDTH);
+        self.use_for(e, "unitchipuse");
+        self.put_back(e);
+        self.animation_list(e);
+        end_chip_popup();
+    }
+
+    /// Play or hold, and the moment shown.
+    pub(super) fn moment(&mut self, width: f32) {
         let icon = if self.playing { icons::PAUSE } else { icons::PLAY };
         if gui::button(&format!("{icon}##unitplaypause")) {
             self.playing = !self.playing;
@@ -191,16 +204,11 @@ impl UnitTool {
         gui::same_line();
         let round = self.models.first().map_or(0.0, |m| m.round()).max(0.01);
         let mut time = self.time.rem_euclid(round);
-        gui::set_next_item_width(LIST_WIDTH - gui::frame_height() - gui::item_spacing().x);
+        gui::set_next_item_width(width - gui::frame_height() - gui::item_spacing().x);
         if gui::slider_float("##unitplaytime", &mut time, 0.0, round, "%.2f s") {
             self.time = time;
             self.playing = false;
         }
-
-        self.use_for(e, "unitchipuse");
-        self.put_back(e);
-        self.animation_list(e);
-        end_chip_popup();
     }
 
     /// The unit's actions, then every clip made for the soldiers' skeleton; a click plays one.
@@ -399,6 +407,10 @@ impl UnitTool {
             let place = self.place_of(k, units);
             let mut theirs = vec![];
             for (j, (mount, posed)) in model.skeletons(self.time).into_iter().enumerate() {
+                if !self.draws(model, mount) {
+                    continue;
+                }
+
                 // The man's, what he holds, the mount's.
                 let colour = theme::u32(if mount {
                     palette.success
@@ -601,13 +613,23 @@ impl UnitTool {
             .unwrap_or_default();
         let (azimuth, elevation) = self.sun();
         format!(
-            "plays {}; skeleton {} {}; lod {} triangles {:?}; sun {azimuth} {elevation} {}",
+            "plays {}; skeleton {} {}; lod {} triangles {:?}; sun {azimuth} {elevation} {}; fov {}; mount {}",
             self.shown_animation(),
             if self.settings.skeleton { "on" } else { "off" },
             bones.join(", "),
             self.settings.lod.map_or_else(|| "auto".to_owned(), |l| l.to_string()),
             self.view.triangles,
             if self.view.sun.is_some() { "moved" } else { "the weather's" },
+            self.fov(),
+            match self.models.first() {
+                Some(m) if m.plays_mounted() =>
+                    if self.draws(m, true) {
+                        "shown"
+                    } else {
+                        "hidden"
+                    },
+                _ => "none",
+            },
         )
     }
 }

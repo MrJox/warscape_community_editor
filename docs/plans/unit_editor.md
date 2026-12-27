@@ -21,7 +21,9 @@ where the game has none, and *Use for...* on the game's clips too. Not tried in 
 list; `library.rs`, `figures.rs`, `panel.rs`), File > New definition, the viewport's chips moved to the top right, and the Preview panel
 folded into a chip there ("The unit's looks (DB)" went to the Inspector). Later, perhaps: an overview of the `.meta` files the project
 changed. Rome 2's and Thrones' unit cards are not checked: their packs aren't on this machine. The near plane
-comes close to the men, so that nothing is cut in a close-up.
+comes close to the men, so that nothing is cut in a close-up. Then: the Preview chip without unit and faction, with the field of view and
+the mount; and the window for unit cards and campaign portraits (`card.rs`), done and compared with the game's pictures, not seen in the
+game yet. Left there: naming a new character's portrait in `portrait_settings.bin` (there is a reader only).
 
 ## What it builds on
 

@@ -707,6 +707,10 @@ pub struct RenderSettings {
     /// and the tint; overlays are not picked either.
     pub game_view: bool,
 
+    /// The scene cut out of its surroundings: the final image's alpha is 0 where no geometry is, and no weather falls before it (the Unit
+    /// tool's unit cards).
+    pub cut_out: bool,
+
     /// The editor view's fog, a factor of the environment's distance and height fog strengths (1: as the game draws it). A deviation from
     /// the game's look the user allowed (2026-11-02): from high over a map the fog washes everything out. Never in the game view.
     pub fog_amount: f32,
@@ -789,6 +793,7 @@ impl Default for RenderSettings {
             render_scale: 1.0,
             sharpness: 0.5,
             game_view: false,
+            cut_out: false,
             fog_amount: 1.0,
             show_grid: false,
             grid_step: 10.0,
@@ -2216,7 +2221,10 @@ impl Renderer {
         self.gpu_timer.mark("faded");
         self.pass_faded();
 
-        self.pass_particles(scene, cam.eye, o, view_m, time_s, (width, height));
+        if !self.settings.cut_out {
+            self.pass_particles(scene, cam.eye, o, view_m, time_s, (width, height));
+        }
+
         self.ctx.set_viewports(&[main_vp]);
 
         null_ps_srvs(&self.ctx, 16);

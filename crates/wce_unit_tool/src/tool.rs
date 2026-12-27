@@ -37,6 +37,8 @@ use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, Payload, S
 use wce_vfs::files::Files;
 use wce_vfs::normalize;
 
+#[path = "card.rs"]
+mod card;
 #[path = "clips.rs"]
 mod clips;
 #[path = "figures.rs"]
@@ -79,7 +81,8 @@ pub const UNIT_TOOL_ID: &str = "unit";
 /// The camera in front of the soldiers (they face +z), a little to their right.
 fn aim(e: &mut Editor) {
     let units = e.scene.game_units.max(1e-3);
-    e.viewport.controller().set_orbit(std::f32::consts::PI + 0.6, 0.2, 4.5 / units, Float3::new(0.0, 1.0 / units, 0.0));
+    let away = preview::ONE_MAN * preview::farther(e.viewport.camera().fov_y);
+    e.viewport.controller().set_orbit(std::f32::consts::PI + 0.6, 0.2, away / units, Float3::new(0.0, 1.0 / units, 0.0));
 }
 
 /// Each game's default unit and faction, for a definition no unit wears.
@@ -110,6 +113,13 @@ struct UnitSettings {
 
     /// The LOD everything is shown at (`None`: by the distance).
     lod: Option<usize>,
+
+    /// The preview's vertical field of view, degrees (`None`: the Variant Editor's).
+    fov: Option<f32>,
+
+    /// How the last unit card and portraits were framed and lit (by `card::Kind::key`), and where portraits the game has none of go.
+    cards: BTreeMap<String, card::CardView>,
+    portrait_folder: String,
 
     /// A change of an animation's events is for all that use the same files, not for the previewed unit only.
     events_for_all: bool,
@@ -264,6 +274,9 @@ pub struct UnitTool {
     /// Only the selected node's parts.
     isolate: bool,
 
+    /// The mount isn't drawn, though they ride.
+    hide_mount: bool,
+
     selected: Option<NodePath>,
 
     models: Vec<UnitModel>,
@@ -351,6 +364,7 @@ pub struct UnitTool {
     panel: panel::Panel,
     cards: Option<wce_editor::unit_cards::Cards>,
     new_definition: Option<new_definition::NewDefinition>,
+    card_maker: Option<card::CardMaker>,
     preview_filters: wce_editor::pickers::Filters,
 
     /// The wardrobe shows parts of this kind only (`None`: all).
@@ -396,6 +410,8 @@ impl Default for UnitTool {
             pins: Pins::default(),
             show_selection: true,
             isolate: false,
+            hide_mount: false,
+            card_maker: None,
             selected: None,
             models: vec![],
             models_for: None,
@@ -1114,7 +1130,8 @@ impl UnitTool {
         let mut placed = vec![];
         for (k, model) in self.models.iter().enumerate() {
             let place = self.place_of(k, units);
-            for figure in model.instances(self.time, true) {
+            let mount = self.draws(model, true);
+            for figure in model.instances(self.time, true).into_iter().filter(|f| mount || !f.mount) {
                 let mut world = translation(place);
                 let s = figure.scale / units;
                 for row in 0..3 {
@@ -2512,6 +2529,8 @@ impl Tool for UnitTool {
         self.show_others(e);
         self.hush(e);
         e.viewport.set_close_up(None);
+        e.viewport.set_fov(None);
+        self.close_card(e);
         if let Some(from) = self.remove_bare_stage(e) {
             e.viewport.controller().set_camera(&from);
         }
@@ -2586,9 +2605,11 @@ impl Tool for UnitTool {
         self.poll();
         self.update_library(e);
         self.light(e);
+        e.viewport.set_fov(Some(self.fov().to_radians()));
         let Some(id) = e.docs.of_tool(UNIT_TOOL_ID).filter(|&id| e.docs.find_as::<VmdDocument>(id).is_some()) else {
             self.clear(e);
             self.clear_ship(e);
+            self.close_card(e);
             self.doc = 0;
             self.show_bare_stage(e);
             self.update_thumbs(e);
@@ -2637,6 +2658,7 @@ impl Tool for UnitTool {
             self.pose(e);
         }
 
+        self.update_card(e);
         self.come_close(e);
 
         self.wear_lods_model(e);
@@ -2649,6 +2671,7 @@ impl Tool for UnitTool {
         let mut actions = self.draw_structure(e);
         actions.extend(self.draw_units(e));
         self.draw_new_definition(e);
+        self.draw_card_maker(e);
         actions.extend(self.draw_problems());
         self.draw_timeline(e);
         self.apply(e, actions);
@@ -2886,8 +2909,8 @@ fn register(c: &mut CommandRegistry<Editor>) {
     );
     c.add(
         "unit_view",
-        "unit_view [skeleton <on|off> | lod <auto|N> | sun <direction> <height> | sun off | clips]",
-        "the viewport's chips: the skeletons, one LOD for everything, the preview's sun; clips: waits until those of the skeleton are \
+        "unit_view [skeleton <on|off> | lod <auto|N> | sun <direction> <height> | sun off | fov <degrees|default> | mount <on|off> | clips]",
+        "the viewport's chips: the skeletons, one LOD for everything, the preview's sun, field of view and mount; clips: waits until those of the skeleton are \
          listed; prints them",
         |e, a| {
             let args: Vec<String> = a.to_vec();
@@ -2902,6 +2925,9 @@ fn register(c: &mut CommandRegistry<Editor>) {
                         (Ok(d), Ok(h)) => t.set_sun(Some((d, h))),
                         _ => return fail("the sun's direction and height are degrees"),
                     },
+                    ["fov", "default"] => t.set_fov(e, None),
+                    ["fov", degrees] if degrees.parse::<f32>().is_ok() => t.set_fov(e, degrees.parse().ok()),
+                    ["mount", on @ ("on" | "off")] => t.hide_mount = *on == "off",
                     ["clips"] => {
                         return match t.clip_count(e) {
                             Some(n) => ok(format!("{n} clips for {}", t.skeleton())),
@@ -2909,13 +2935,15 @@ fn register(c: &mut CommandRegistry<Editor>) {
                         };
                     }
 
-                    _ => return fail("usage: unit_view [skeleton <on|off> | lod <auto|N> | sun <direction> <height> | sun off | clips]"),
+                    _ => return fail("usage: unit_view [skeleton | lod | sun | fov | mount | clips] ..."),
                 }
 
                 ok(t.view_state())
             })
         },
     );
+    card::commands(c);
+
     c.add("unit_seed", "unit_seed <n> [side by side]", "the first soldier's seed, and how many stand side by side", |e, a| {
         let Some(seed) = a.first().and_then(|s| s.parse().ok()) else { return fail("usage: unit_seed <n> [count]") };
         let grid = a.get(1).and_then(|s| s.parse().ok());

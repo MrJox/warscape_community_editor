@@ -43,6 +43,7 @@ TsMaps ts_maps_ps(VSOut i) {
 cbuffer display : register(b0) { int mode; float exposure; float2 pad; };
 Texture2D src : register(t0);
 TextureCube cube : register(t1);
+Texture2D depth : register(t2);
 SamplerState smp : register(s0);
 float4 display_ps(VSOut i) : SV_Target {
     float4 c = src.SampleLevel(smp, i.uv, 0);
@@ -55,6 +56,7 @@ float4 display_ps(VSOut i) : SV_Target {
     if (mode == 2) return float4(c.rgb * c.rgb, 1);          // albedo is stored as sqrt
     if (mode == 3) return float4(c.rgb, 1);
     if (mode == 4) return float4(frac(c.rrr * 50), 1);
+    if (mode == 6) return float4(c.rgb, depth.Load(int3(i.pos.xy, 0)).r < 1 ? 1 : 0);
     float2 a = i.uv * float2(6.2831853, 3.14159265);
     float3 d = float3(sin(a.y) * sin(a.x), cos(a.y), sin(a.y) * cos(a.x));
     return float4(pow(saturate(cube.SampleLevel(smp, d, 0).rgb), 1 / 2.2), 1);

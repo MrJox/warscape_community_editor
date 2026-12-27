@@ -1,15 +1,15 @@
-//! The viewport's Preview chip: whom the open definition is shown on (the unit and its faction), how many men stand there and who they are,
-//! and what is shown of the selected part. What they play, their skeleton, the LOD and the light have chips of their own beside it.
+//! The viewport's Preview chip: the field of view, how many men stand there and who they are, their mount, and what is shown of the
+//! selected part. What they play, their skeleton, the LOD and the light have chips of their own beside it.
 
 use wce_editor::chips::{begin_chip_popup, chip, end_chip_popup};
 use wce_editor::editor::Editor;
 use wce_editor::pickers::{Item, item_picker_of};
 use wce_editor::{gui, icons, styled, theme};
 use wce_foundation::math::Float3;
+use wce_render::unit_animation::UnitModel;
 use wce_render::unit_assembly::Pins;
-use wce_render::unit_catalog::variant_path;
 
-use super::{UnitTool, file_name};
+use super::{UNIT_TOOL_ID, UnitSettings, UnitTool, file_name};
 
 /// The most men shown.
 pub(super) const MOST_MEN: u64 = 16;
@@ -21,12 +21,17 @@ const WIDTH: f32 = 340.0;
 const GAP: f32 = 1.1;
 const RIDING_GAP: f32 = 2.2;
 
-/// How far the camera is from one man, metres.
-const ONE_MAN: f32 = 4.5;
+/// How far the camera is from one man, metres, at the default field of view.
+pub(super) const ONE_MAN: f32 = 4.5;
 
 /// What a man and what he holds or rides reach around the spot he stands on, metres: to a side, and up.
 const REACH: f32 = 2.5;
 const TALL: f32 = 4.0;
+
+/// The preview's field of view, vertical, degrees: what the Assembly Kit's Variant Editor starts with (docs/re/variant_editor.md), and the
+/// least and the most.
+const FOV: f32 = 60.0;
+const FOVS: (f32, f32) = (10.0, 120.0);
 
 /// The nearest the near plane comes, metres.
 const NEAREST: f32 = 0.05;
@@ -40,6 +45,11 @@ fn near_for(away: f32, units: f32) -> f32 {
 fn distance_to(p: Float3, (lo, hi): (Float3, Float3)) -> f32 {
     let out = |v: f32, lo: f32, hi: f32| (lo - v).max(v - hi).max(0.0);
     out(p.x, lo.x, hi.x).hypot(out(p.y, lo.y, hi.y)).hypot(out(p.z, lo.z, hi.z))
+}
+
+/// How many times as far the camera is for as much in the picture as at the default field of view.
+pub(super) fn farther(fov_y: f32) -> f32 {
+    (FOV.to_radians() * 0.5).tan() / (fov_y * 0.5).tan().max(1e-3)
 }
 
 /// The men side by side in a rank: a few in one, more in ranks behind.
@@ -96,7 +106,7 @@ impl UnitTool {
         let away = d.x.hypot(d.y).hypot(d.z).max(1e-3);
         let (yaw, pitch) = (d.x.atan2(-d.z), (d.y / away).clamp(-1.0, 1.0).asin());
         let target = Float3::new(0.0, 1.0, -deep * 0.5) * (1.0 / units);
-        e.viewport.controller().set_orbit(yaw, pitch, (ONE_MAN + wide * 0.8 + deep * 0.6) / units, target);
+        e.viewport.controller().set_orbit(yaw, pitch, (ONE_MAN + wide * 0.8 + deep * 0.6) * farther(camera.fov_y) / units, target);
     }
 
     /// The near plane kept in front of what is looked at: the game's battle camera has it 1 m from the eye on this stage, which cuts into a man seen from
@@ -125,8 +135,8 @@ impl UnitTool {
             format!("{}, {}", self.unit_name(&self.unit), self.faction_name(&self.faction))
         };
         let how = if self.worn_how.is_empty() || self.ship.on { String::new() } else { format!("\nThe file: {}", self.worn_how) };
-        let changed = self.isolate || self.men > 1 || self.pinned() > 0;
-        if chip(changed, icons::USERS, "unitpreview", &format!("Shown on {whom}{how}\nClick: another unit or faction, more men")) {
+        let changed = self.isolate || self.men > 1 || self.pinned() > 0 || self.hide_mount || self.settings.fov.is_some();
+        if chip(changed, icons::USERS, "unitpreview", &format!("Shown on {whom}{how}\nClick: the field of view, more men, the mount")) {
             gui::open_popup("unitchippreview");
         }
 
@@ -134,13 +144,17 @@ impl UnitTool {
             return;
         }
 
-        gui::text_disabled("shown on");
+        gui::text_disabled("preview");
         gui::dummy(gui::v2(WIDTH, 0.0));
         if self.ship.on {
             self.preview_ship(e);
         } else {
-            self.preview_unit(e);
             self.preview_men();
+        }
+
+        self.preview_lens(e);
+        if !self.ship.on {
+            self.preview_mount();
         }
 
         self.preview_selection();
@@ -171,50 +185,59 @@ impl UnitTool {
         }
     }
 
-    fn preview_unit(&mut self, e: &mut Editor) {
-        let Some(c) = self.catalog.clone() else {
-            gui::text_disabled("Reading the units...");
-            return;
-        };
-        let path = self.preview_path.clone();
-        let (unit, faction) = (self.unit.clone(), self.faction.clone());
-        let r = styled::row("Unit", "Who wears the definition: gives the skeleton, the animations, the mount and the size.");
-        let shown = self.unit_name(&unit);
-        let names = self.names.clone();
-        let named = |key: &str, of: &std::collections::HashMap<String, String>| Item {
-            key: key.to_owned(),
-            name: of.get(key).filter(|n| !n.trim().is_empty()).cloned().unwrap_or_else(|| key.to_owned()),
-        };
-
-        // Those that wear it first, then the rest by name.
-        let items = || {
-            let mut own: Vec<Item> = vec![];
-            let mut rest: Vec<Item> = vec![];
-            let wear: std::collections::HashSet<&str> =
-                c.entries.iter().filter(|u| variant_path(&u.variant) == path).map(|u| u.unit.as_str()).collect();
-            for u in c.units() {
-                if wear.contains(u) { &mut own } else { &mut rest }.push(named(u, &names.units));
-            }
-
-            own.sort_by_cached_key(|i| i.name.to_lowercase());
-            rest.sort_by_cached_key(|i| i.name.to_lowercase());
-            own.extend(rest);
-            own.into()
-        };
-        if let Some(u) = item_picker_of(&mut self.preview_filters, "preview_unit", &shown, items, r.width) {
-            self.set_preview(e, &path, u, faction.clone());
+    /// The preview's field of view, in place of the battle camera's.
+    fn preview_lens(&mut self, e: &mut Editor) {
+        let tip = "The camera's vertical field of view. The Assembly Kit's Variant Editor starts at 60\u{b0}, the game's battle camera has 65\u{b0}.";
+        let r = styled::row("Field of view", tip);
+        let reset = gui::button_width(icons::UNDO_2);
+        gui::set_next_item_width(r.width - reset - gui::item_spacing().x);
+        let mut fov = self.fov();
+        if gui::slider_float("##preview_fov", &mut fov, FOVS.0, FOVS.1, "%.0f\u{b0}") {
+            self.settings.fov = Some(fov.round());
         }
 
-        let r = styled::row("Faction", "Whose colours they wear, and which of the unit's looks when it has several.");
-        let shown = self.faction_name(&faction);
-        let items = || {
-            let mut items: Vec<Item> = c.colours.keys().map(|k| named(k, &names.factions)).collect();
-            items.sort_by_cached_key(|i| i.name.to_lowercase());
-            items.into()
-        };
-        if let Some(f) = item_picker_of(&mut self.preview_filters, "preview_faction", &shown, items, r.width) {
-            let unit = self.unit.clone();
-            self.set_preview(e, &path, unit, f);
+        let done = gui::is_item_deactivated_after_edit();
+        gui::same_line();
+        gui::begin_disabled(self.settings.fov.is_none());
+        let back = styled::icon_button(icons::UNDO_2, "preview_fov_back", "The Variant Editor's 60\u{b0} again.");
+        gui::end_disabled();
+        if done || back {
+            let fov = self.settings.fov.filter(|_| !back);
+            self.set_fov(e, fov);
+        }
+    }
+
+    /// Degrees.
+    pub(super) fn fov(&self) -> f32 {
+        self.settings.fov.unwrap_or(FOV).clamp(FOVS.0, FOVS.1)
+    }
+
+    /// `None`: the Variant Editor's.
+    pub(super) fn set_fov(&mut self, e: &mut Editor, fov: Option<f32>) {
+        let fov = fov.filter(|f| *f != FOV);
+        e.update_tool_settings::<UnitSettings>(UNIT_TOOL_ID, |s| s.fov = fov);
+        self.settings = e.tool_settings(UNIT_TOOL_ID);
+    }
+
+    /// Whether a figure of a soldier is drawn: a mount only under a man who rides it in what he plays, and not when it is hidden. The
+    /// mount that wears the open definition always is.
+    pub(super) fn draws(&self, model: &UnitModel, mount: bool) -> bool {
+        !mount || self.dressed_mount || (model.plays_mounted() && !self.hide_mount)
+    }
+
+    /// The mount's switch: there only while what they play has them ride one.
+    fn preview_mount(&mut self) {
+        if self.dressed_mount || !self.models.first().is_some_and(UnitModel::plays_mounted) {
+            return;
+        }
+
+        let mut shown = !self.hide_mount;
+        if gui::checkbox("Mount", &mut shown) {
+            self.hide_mount = !shown;
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The mount under the men; hidden, they keep riding without it.");
         }
     }
 

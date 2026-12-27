@@ -6,6 +6,7 @@ use wce_vfs::files::Files;
 /// The game's pictures of units (their cards), read from the packs on a worker as the panels ask for them and kept as images.
 pub struct Cards {
     files: std::sync::Arc<dyn Files>,
+    /// Being read, and those that can't be.
     asked: std::collections::HashSet<String>,
     requests: Option<std::sync::mpsc::Sender<String>>,
     done: Option<std::sync::mpsc::Receiver<(String, Option<(u32, u32, Vec<u8>)>)>>,
@@ -20,19 +21,25 @@ impl Cards {
         format!("unit_cards/{path}")
     }
 
+    /// A picture's file is another now: read again when it is next asked for, by every panel that shows it.
+    pub fn forget(images: &mut crate::images::ImageTextures, path: &str) {
+        images.forget(&Self::key(path));
+    }
+
     /// The picture at `path` (`ui/units/icons/...png`) once read; asks for it the first time.
     pub fn get(&mut self, images: &mut crate::images::ImageTextures, path: &str) -> Option<crate::images::ImageRef> {
         if let Some(rx) = &self.done {
             while let Ok((p, img)) = rx.try_recv() {
                 if let Some((w, h, px)) = img {
                     images.submit(&Self::key(&p), w, h, px);
+                    self.asked.remove(&p);
                 }
             }
         }
         if let Some(r) = images.get(&Self::key(path)) {
             return Some(r);
         }
-        if self.asked.insert(path.to_owned()) {
+        if !images.knows(&Self::key(path)) && self.asked.insert(path.to_owned()) {
             if self.requests.is_none() {
                 let (tx, rx) = std::sync::mpsc::channel::<String>();
                 let (dtx, drx) = std::sync::mpsc::channel();

@@ -24,12 +24,12 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
 - **New definition** (`new_definition.rs`; File > New definition..., the + in Units, *New from this...*): empty, or a copy of another
   one, written into the project's loose folder and opened. A name that exists is refused. No unit wears it until its row says so (*Wear
   the open file*, below) or another definition references it.
-- **Whom it is shown on** (`preview.rs`, the *Preview* chip): the unit and faction wearing the file give the skeleton, animations,
-  mount, size and colours; remembered per file (`[games.<id>.tools.unit] preview`), else a unit that wears it (searched on a thread for
-  a part's file), else the game's default. The unit's own definition (or its mount's) is replaced by the document; a part's file (a
+- **Whom it is shown on** (`preview.rs`): the unit and faction wearing the file give the skeleton, animations, mount, size and colours:
+  the one it was opened as in Units (*Open as*; remembered per file, `[games.<id>.tools.unit] preview`), else a unit that wears it
+  (searched on a thread for a part's file), else the game's default. The unit's own definition (or its mount's) is replaced by the document; a part's file (a
   helmet's, a shield's) is worn where the unit's definitions reference it, at any depth (`Pins::focus`), and alone when they never do,
   which is said under the chips.
-- **Men** (the same chip): 1 to 16, in one rank up to five and in ranks behind it from six on; the camera moves so that all are seen and
+- **Men** (the *Preview* chip): 1 to 16, in one rank up to five and in ranks behind it from six on; the camera moves so that all are seen and
   keeps its direction. The button beside it puts other men there (the next seeds, of the editor's generator, not the game's).
 - **Close up** (`come_close`; `Viewport::set_close_up`): the game's battle camera cuts what is nearer than 1 m. In this tool the near
   plane comes as near as 5 cm while the eye is by the men or the ship, and goes back to the game's a few metres off, so that far depth
@@ -107,7 +107,9 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   `loose/db/<table>_tables/!wce_unit_tool`; they sort before the game's, so they are read first.
 - **The viewport's chips** (`view.rs`; at the top right, left of snapping and the camera, as the Tile tool's). None of them changes a
   file of the game's; what isn't as the game would show it is said under them:
-  - *Preview*: whom the definition is shown on, how many men, and what is shown of the selection (above).
+  - *Preview*: how many men, what is shown of the selection (above), the **field of view** (10° to 120°; 60°, the Assembly Kit's Variant
+    Editor's, until it is changed; [re/variant_editor.md](../re/variant_editor.md)), and, while the animation is a rider's, the **mount**
+    shown or hidden. An animation on foot of a mounted unit shows none.
   - *Animation*: play or hold, the time, and a searchable list of the unit's actions and of every clip in `animations/` made for the
     soldiers' skeleton (the clips' headers are read on a thread when the list is first opened).
   - *Skeleton*: the soldiers' skeletons over them as they are posed, with their names: his own, his mount's, and that of what he holds
@@ -117,6 +119,21 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   - *Sun*: its direction and height, for the preview only; so does **Ctrl+L** held over the viewport with the mouse moved
     (`unit.sun_drag`). It stays when another weather is picked, until it is put back or the editor closes. Only the sun moves: the
     file's ambient light and sky stay.
+  - *Card and portraits*: the window below.
+- **Unit cards and portraits** (`card.rs`; the last chip): a window that draws the previewed soldier alone on a clear ground, in the size
+  the game has: a **unit card** (64 x 152), a **porthole** (180 x 240) or a **unit portrait** (64 x 152, or that of the picture it
+  replaces). Its camera and sun are its own, remembered for each kind; the ambient light is that of the stage's weather. Drag turns,
+  right drag moves, the wheel comes nearer; the sliders do the same, and *Frame* puts him as the game's pictures have him, or all of him
+  in it. *Armed* takes his weapons and shield away; *Look ahead* finds the moment of the animation at which his head is straight, which
+  a portrait starts with.
+  - **Use for the unit** writes the card into the project over the unit's own (`ui/units/icons/`); when other units share that one, a new
+    one of the unit's name, which its `unit_variants` row then names.
+  - **Use as portrait** writes the picture the game's `portrait_settings.bin` names for the open definition (a picker when it names
+    several), with its three masks; the picture is then without the faction's colours, which the masks bring back in the campaign. A mod's
+    picture with shared masks gets the colours of the previewed faction and those masks stay. For a definition the file doesn't name, a
+    new picture goes into the culture's folder that is picked, and the game shows it only once the file names it, which this tool doesn't
+    do ([formats/portrait_settings.md](../formats/portrait_settings.md)).
+  - **Save as PNG...** writes the same into a file of your choice.
 - **LODs** (`lods.rs`): *Generate LODs...* in the right-click menu of a part in the viewport, of a picture and of a row, and in a
   mesh's Inspector ([lods.md](lods.md)).
 - With nothing open the stage's ground is there already, under the stage's weather; another tool gets its own view back.
@@ -138,5 +155,5 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   - The speaker button plays the sounds with the soldier (`wce_audio::mix`): other variations each round, on the ground and in the
     armour that are the banks' defaults, louder than in the game. The game's banks are read when it is first turned on.
 - Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_set`, `unit_edit`, `unit_play`, `unit_event`,
-  `unit_clip`, `unit_isolate`, `unit_reorder`, `unit_click_part`, `unit_lods`, `unit_weather`, `unit_view`, `unit_list`, `unit_new`,
-  `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the soldiers), `unit_summary`.
+  `unit_clip`, `unit_isolate`, `unit_reorder`, `unit_click_part`, `unit_lods`, `unit_weather`, `unit_view`, `unit_card`, `unit_list`,
+  `unit_new`, `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the soldiers), `unit_summary`.

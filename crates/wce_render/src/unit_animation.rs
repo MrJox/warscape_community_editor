@@ -1465,6 +1465,13 @@ impl UnitModel {
         }
     }
 
+    /// Whether what he plays is made for a man on his mount: a `RIDER_` slot, a clip named by file (nothing tells there), or any slot of a
+    /// table without a rider's standing one (its men ride with the slots of a man on foot). Never for a man of a unit on foot.
+    pub fn plays_mounted(&self) -> bool {
+        let riding = |s: &Segment| s.body.starts_with("RIDER_") || s.body.starts_with(FILE_SLOT);
+        self.mount.is_some() && (!self.man.set.slots.contains_key("RIDER_STAND") || self.man.segments.iter().any(riding))
+    }
+
     /// The weapons his table has for him, in its order: not the riders' for a man of a unit on foot.
     pub fn weapons(&self) -> impl Iterator<Item = &Weapon> {
         self.man.set.weapons.iter().filter(|w| self.man.set.rides || !w.rider)
