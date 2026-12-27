@@ -104,6 +104,12 @@ pub struct TableCharacter {
     pub alive: bool,
     pub leader: bool,
 
+    /// The one its faction's family comes from.
+    pub progenitor: bool,
+
+    /// Its political party (empty: none).
+    pub party: String,
+
     /// Waiting to be hired: it can't lead a force.
     pub in_pool: bool,
     pub art_set: String,
@@ -125,6 +131,7 @@ pub struct NewCharacter {
     pub kind: String,
     pub names: [String; 4],
     pub age: u32,
+    pub female: bool,
     pub party: String,
     pub art_set: String,
     pub own_unit: String,
@@ -222,6 +229,8 @@ impl CampaignTables {
                     male: t.get(i, "is_male").is_none_or(|v| truth(&v)),
                     alive,
                     leader: text(t, i, "ministerial_position") == LEADER,
+                    progenitor: truth(&text(t, i, "progenitor")),
+                    party: text(t, i, "political_party"),
                     in_pool: truth(&text(t, i, "is_in_generals_pool")),
                     art_set: text(t, i, "portrait_id"),
                     own_unit,
@@ -254,7 +263,7 @@ impl CampaignTables {
         id.to_string()
     }
 
-    fn set_character(&mut self, id: &str, values: &[(&str, &str)]) -> Result<(), String> {
+    pub(crate) fn set_character(&mut self, id: &str, values: &[(&str, &str)]) -> Result<(), String> {
         let row = self.row_of(CHARACTERS, "ID", id).ok_or_else(|| format!("no character {id} in the start"))?;
         let t = self.table_mut(CHARACTERS);
         values.iter().for_each(|(c, v)| t.set(row, c, v));
@@ -290,7 +299,7 @@ impl CampaignTables {
             ("faction", new.faction.clone()),
             ("immortal", own("0")),
             ("is_in_generals_pool", own("0")),
-            ("is_male", own("1")),
+            ("is_male", own(if new.female { "0" } else { "1" })),
             ("legacy_override", own("")),
             ("loyalty", own("6")),
             ("ministerial_position", own("")),

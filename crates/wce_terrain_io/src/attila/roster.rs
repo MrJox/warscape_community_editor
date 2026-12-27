@@ -194,28 +194,28 @@ impl Roster {
         names.iter().filter_map(|n| self.name(n)).collect::<Vec<_>>().join(" ")
     }
 
-    /// The men's names a faction gives, of a kind ([`FORENAME`], [`FAMILY_NAME`]), by their text.
-    pub fn names_of<'a>(&'a self, faction: &str, kind: usize) -> impl Iterator<Item = &'a Name> + 'a {
+    /// The names a faction gives its men (`male`) or its women, of a kind ([`FORENAME`], [`FAMILY_NAME`]), by their text.
+    pub fn names_of<'a>(&'a self, faction: &str, male: bool, kind: usize) -> impl Iterator<Item = &'a Name> + 'a {
         let group = self.factions.get(faction).map(|f| f.name_group.clone()).unwrap_or_default();
-        self.names.iter().filter(move |n| n.male && n.kind == kind && n.group == group)
+        self.names.iter().filter(move |n| n.male == male && n.kind == kind && n.group == group)
     }
 
-    /// One of the faction's men's forenames, by `seed`; empty when it has none.
+    /// One of the faction's men's (`male`) or women's forenames, by `seed`; empty when it has none.
     #[must_use]
-    pub fn draw_forename(&self, faction: &str, seed: u64) -> String {
-        let names: Vec<&Name> = self.names_of(faction, FORENAME).collect();
+    pub fn draw_forename(&self, faction: &str, male: bool, seed: u64) -> String {
+        let names: Vec<&Name> = self.names_of(faction, male, FORENAME).collect();
         // A seed's neighbours far apart (Fibonacci hashing).
         let at = (seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize;
         names.get(at % names.len().max(1)).map(|n| n.id.clone()).unwrap_or_default()
     }
 
-    /// The looks the game would draw a faction's man of `agent` from: its own, its subculture's or its culture's.
+    /// The looks the game would draw a faction's man (`male`) or woman of `agent` from: its own, its subculture's or its culture's.
     #[must_use]
-    pub fn art_sets(&self, faction: &str, agent: &str) -> Vec<&str> {
+    pub fn art_sets(&self, faction: &str, male: bool, agent: &str) -> Vec<&str> {
         let Some(f) = self.factions.get(faction) else { return vec![] };
         self.art_sets
             .iter()
-            .filter(|s| s.agent == agent && s.male)
+            .filter(|s| s.agent == agent && s.male == male)
             .filter(|s| {
                 s.faction == faction
                     || s.faction.is_empty() && (s.subculture == f.subculture || s.subculture.is_empty() && s.culture == f.culture)
@@ -247,10 +247,10 @@ mod tests {
             names,
             ..Default::default()
         };
-        assert_eq!(r.names_of("f", FORENAME).map(|n| n.id.as_str()).collect::<Vec<_>>(), ["1", "5"]);
-        assert!((0..50).all(|s| ["1", "5"].contains(&r.draw_forename("f", s).as_str())));
-        assert_ne!((0..50).map(|s| r.draw_forename("f", s)).collect::<HashSet<_>>().len(), 1);
-        assert_eq!(r.draw_forename("none", 3), "");
+        assert_eq!(r.names_of("f", true, FORENAME).map(|n| n.id.as_str()).collect::<Vec<_>>(), ["1", "5"]);
+        assert!((0..50).all(|s| ["1", "5"].contains(&r.draw_forename("f", true, s).as_str())));
+        assert_ne!((0..50).map(|s| r.draw_forename("f", true, s)).collect::<HashSet<_>>().len(), 1);
+        assert_eq!(r.draw_forename("none", true, 3), "");
         assert_eq!(r.full_name(&["1".to_owned(), "4".to_owned(), String::new(), String::new()]), "N1 N4");
     }
 }

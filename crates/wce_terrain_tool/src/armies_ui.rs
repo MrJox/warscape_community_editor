@@ -12,6 +12,8 @@ use wce_terrain_io::attila::places::Places;
 use wce_terrain_io::attila::roster::{FAMILY_NAME, FORENAME};
 
 use crate::armies::{Armies, Lists, New, Shown, What};
+use crate::factions::Factions;
+use crate::kin::KinAct;
 use crate::settlements::Settlements;
 
 /// A unit card's size, pixels.
@@ -28,8 +30,8 @@ pub const ANY: &str = "Every faction";
 /// What the panels keep between frames.
 #[derive(Default)]
 pub struct UiState {
-    /// The page lists the settlements, not the characters.
-    pub settlements: bool,
+    /// What the page lists.
+    pub list: Listed,
     list_filter: String,
     list_faction: String,
     unit_filter: String,
@@ -43,6 +45,18 @@ pub struct UiState {
 
     /// The strength being dragged (unit, percent): one edit when let go.
     strength: Option<(String, i32)>,
+
+    /// The age being dragged (character, years): one edit when let go.
+    pub(crate) age: Option<(String, i32)>,
+}
+
+/// What the Campaign page lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Listed {
+    #[default]
+    Characters,
+    Settlements,
+    Factions,
 }
 
 /// An edit asked for in the panel, done once it is drawn.
@@ -74,6 +88,7 @@ fn about(c: &TableCharacter) -> String {
     let n = c.units.len() + 1;
     match c.force {
         Some(k) => format!("{}, {n} unit{}", k.name(), if n == 1 { "" } else { "s" }),
+        None if !c.alive => format!("{}, dead", c.kind),
         None if c.in_pool => format!("{}, to be hired", c.kind),
         None => c.kind.clone(),
     }
@@ -129,7 +144,7 @@ impl Armies {
     }
 
     /// The Terrain panel's page of the start. `busy`: something is being read.
-    pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId, settlements: &mut Settlements, busy: bool) {
+    pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId, settlements: &mut Settlements, factions: &mut Factions, busy: bool) {
         let Some(shown) = self.shown(e, doc) else {
             if !busy {
                 gui::text_wrapped("This campaign's start could not be read: the Log tells why.");
@@ -144,13 +159,23 @@ impl Armies {
         gui::text_wrapped(
             "Click a figure or a settlement on the map to select it; drag a figure to move it; right-click the map for more.",
         );
-        const LISTS: [&str; 2] = ["Armies and agents", "Settlements"];
-        if let Some(i) = styled::segmented("campaign_lists", &LISTS, Some(usize::from(self.ui.settlements)), gui::content_region_avail().x)
-        {
-            self.ui.settlements = i == 1;
+        const LISTS: [(Listed, &str); 3] =
+            [(Listed::Characters, "Armies"), (Listed::Settlements, "Settlements"), (Listed::Factions, "Factions")];
+        const TIPS: [&str; 3] = ["The armies, navies and agents", "", "Their treasury, relations, technologies and families"];
+        let (at, width) = (LISTS.iter().position(|(l, _)| *l == self.ui.list), gui::content_region_avail().x);
+        if let Some(i) = styled::segmented_tips("campaign_lists", &LISTS.map(|(_, n)| n), &TIPS, at, width) {
+            self.ui.list = LISTS[i].0;
         }
-        if self.ui.settlements {
-            return settlements.draw_list(e, doc, &shown, &self.lists.clone());
+        match self.ui.list {
+            Listed::Characters => {}
+            Listed::Settlements => return settlements.draw_list(e, doc, &shown, &self.lists.clone()),
+            Listed::Factions => {
+                if factions.draw_list(e, doc, &shown, &self.lists.clone()) {
+                    (self.selected, settlements.selected) = (None, None);
+                    e.pending_focus = Some("Inspector".to_owned());
+                }
+                return;
+            }
         }
         self.new_rows(&shown);
         self.list(&shown);
@@ -362,9 +387,17 @@ impl Armies {
         if c.force.is_some() {
             self.units(e, &shown, &c, &mut acts);
         }
+        let mut kin: Vec<KinAct> = vec![];
+        self.kin_rows(e, doc, &shown, &c, &mut kin);
         self.buttons(&c, &mut acts);
         self.units_popup(&shown, &c, &mut acts);
 
+        for act in kin {
+            let said = self.do_kin(e, doc, &c.id, act);
+            if said.as_ref().map_or(true, |m| !m.is_empty()) {
+                Self::say(e, said);
+            }
+        }
         for act in acts {
             let id = c.id.as_str();
             let said = match act {
@@ -406,7 +439,7 @@ impl Armies {
         gui::end_disabled();
 
         let names = |kind: usize, none: bool| {
-            let given = lists.roster.names_of(&key, kind).map(|n| Item { key: n.id.clone(), name: n.text.clone() });
+            let given = lists.roster.names_of(&key, c.male, kind).map(|n| Item { key: n.id.clone(), name: n.text.clone() });
             let none = none.then(|| Item { key: String::new(), name: "None".to_owned() });
             none.into_iter().chain(given).collect::<Vec<_>>()
         };
@@ -430,7 +463,7 @@ impl Armies {
         let row = styled::inspector_row("Looks", "Its art set: its figure on the map and its portrait");
         const DRAWN: &str = "Drawn by the game";
         let looks = || {
-            let sets = lists.roster.art_sets(&key, &c.kind).into_iter().map(|s| Item { key: s.to_owned(), name: s.to_owned() });
+            let sets = lists.roster.art_sets(&key, c.male, &c.kind).into_iter().map(|s| Item { key: s.to_owned(), name: s.to_owned() });
             std::iter::once(Item { key: String::new(), name: DRAWN.to_owned() }).chain(sets).collect::<Vec<_>>()
         };
         let now = if c.art_set.is_empty() { DRAWN } else { &c.art_set };
@@ -584,7 +617,7 @@ impl Armies {
         gui::separator();
         let width = gui::content_region_avail().x;
         let half = (width - gui::item_spacing().x) * 0.5;
-        let what = c.force.map_or("agent", ForceKind::name);
+        let what = c.force.map_or(if c.kind == GENERAL { "character" } else { "agent" }, ForceKind::name);
         if let Some(k) = c.force {
             let tip = "Its units go, and its general starts off the map, a man of his faction's court";
             if styled::wide_button(&format!("{}  Disband", icons::USER), half, true, tip) {
@@ -599,7 +632,12 @@ impl Armies {
             if styled::wide_button(&format!("{}  Delete the {}", icons::TRASH_2, k.name()), half, !c.leader, tip) {
                 acts.push(Act::Delete);
             }
-        } else if styled::wide_button(&format!("{}  Delete the {what}", icons::TRASH_2), width, !c.leader, "") {
+        } else if styled::wide_button(
+            &format!("{}  Delete the {what}", icons::TRASH_2),
+            width,
+            !c.leader,
+            "With its traits and its place in its family",
+        ) {
             acts.push(Act::Delete);
         }
     }

@@ -242,7 +242,7 @@ impl TerrainTool {
         self.props.forget_start();
         self.figures.forget_start();
         self.armies.stop();
-        self.settlements.selected = None;
+        (self.settlements.selected, self.factions.selected) = (None, None);
         if let Some(name) = e.docs.find_as::<MapDocument>(id).map(|d| map_kind(&d.name).1.to_owned()) {
             let faction = self.lines.faction.clone();
             self.lines.start(e, id, &name, faction);

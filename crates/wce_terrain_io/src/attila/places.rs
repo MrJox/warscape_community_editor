@@ -183,6 +183,8 @@ mod tests {
             male: true,
             alive: true,
             leader: false,
+            progenitor: false,
+            party: String::new(),
             in_pool: false,
             art_set: String::new(),
             own_unit: String::new(),

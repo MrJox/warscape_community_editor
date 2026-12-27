@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use wce_editor_core::command::Command;
 use wce_foundation::files::write_replacing;
 use wce_terrain::MapModel;
+use wce_terrain::campaign_factions::DIPLOMACY;
 use wce_terrain::campaign_provinces::JUNCTIONS;
 use wce_terrain::campaign_settlements::SETTLEMENT_TABLES;
 use wce_terrain::campaign_start::{CampaignTables, OBJECTIVES};
@@ -29,7 +30,7 @@ pub struct StartState {
     /// The startpos made of the tables, for the view's readers; none: the game's.
     pub made: Option<Arc<CampaignStart>>,
 
-    /// The settlements' tables `made` is of, with the regions' provinces (the game's own when it is none).
+    /// The settlements' tables `made` is of, with the regions' provinces and the trade agreements (the game's own when it is none).
     made_of: Vec<Option<TableXml>>,
 
     /// The files as last read or saved: another program's changes to them are asked about.
@@ -246,7 +247,7 @@ impl MapDocument {
 }
 
 fn settlement_tables(tables: &CampaignTables) -> Vec<Option<TableXml>> {
-    SETTLEMENT_TABLES.iter().chain([&JUNCTIONS]).map(|n| tables.tables.get(*n).cloned()).collect()
+    SETTLEMENT_TABLES.iter().chain([&JUNCTIONS, &DIPLOMACY]).map(|n| tables.tables.get(*n).cloned()).collect()
 }
 
 fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {

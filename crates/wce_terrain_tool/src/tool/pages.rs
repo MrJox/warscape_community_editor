@@ -102,7 +102,7 @@ impl TerrainTool {
         } else if self.in_mode() {
             self.go_home(e);
         } else {
-            (self.armies.selected, self.settlements.selected) = (None, None);
+            (self.armies.selected, self.settlements.selected, self.factions.selected) = (None, None, None);
         }
     }
 
@@ -196,7 +196,7 @@ impl TerrainTool {
         match self.page {
             Page::Campaign => {
                 let busy = !self.busy.is_empty();
-                self.armies.draw_section(e, self.shown, &mut self.settlements, busy);
+                self.armies.draw_section(e, self.shown, &mut self.settlements, &mut self.factions, busy);
             }
             Page::Heights => self.draw_heights(e),
             Page::Tiles => self.draw_tiles(e),
