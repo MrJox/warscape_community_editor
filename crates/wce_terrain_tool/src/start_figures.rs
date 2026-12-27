@@ -127,15 +127,23 @@ impl Default for StartFigures {
 
 /// The read, on a worker: the campaign's startpos, its characters, the map's settlement cells, the tables and each figure.
 /// A land army standing on water (the LF under the sea there) is at sea: its `sea_uniform` (a transport ship), as the game's.
-fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Option<String>) -> Arc<OnceLock<Option<Arc<Loaded>>>> {
+fn load(
+    e: &Editor,
+    doc: DocumentId,
+    name: String,
+    frame: Arc<Frame>,
+    winter: bool,
+    player: Option<String>,
+) -> Arc<OnceLock<Option<Arc<Loaded>>>> {
     let cell = Arc::new(OnceLock::new());
     let out = cell.clone();
     let game = e.game();
     let (standard, ship_scale) = (game.map.campaign_standard_banner, game.map.campaign_ship_scale_milli as f32 / 1000.0);
     let (files, dir) = (e.files(), e.settings_ref().game_dir());
+    let made = e.docs.find_as::<MapDocument>(doc).and_then(|d| d.start.made.clone());
     std::thread::spawn(move || {
         let loaded = (|| {
-            let source = CampaignSource::open(files?, game, dir).ok()?;
+            let source = CampaignSource::open(files?, game, dir).ok()?.with_start(made);
             let files = &source.files;
             let start = source.start(&name).ok()?;
             let mut chars = wce_terrain_io::attila::characters::read(&start.startpos).ok()?;
@@ -265,6 +273,11 @@ fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Optio
 }
 
 impl StartFigures {
+    /// The start changed: read again at the next update.
+    pub fn forget_start(&mut self) {
+        self.loaded = None;
+    }
+
     /// Waits up to `max` for the read (scripts: `terrain_settle`). False: still reading.
     pub fn wait(&self, max: std::time::Duration) -> bool {
         let Some((_, cell)) = &self.loaded else { return true };
@@ -289,7 +302,7 @@ impl StartFigures {
         }
         let key = (doc, winter, self.player.clone());
         if self.loaded.as_ref().is_none_or(|(id, _)| *id != key) {
-            let cell = load(e, name.to_owned(), frame.clone(), winter, self.player.clone());
+            let cell = load(e, doc, name.to_owned(), frame.clone(), winter, self.player.clone());
             self.clear(e);
             self.loaded = Some((key, cell));
         }

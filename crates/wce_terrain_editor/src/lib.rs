@@ -5,6 +5,7 @@ pub mod document;
 pub mod lf;
 pub mod lf_region;
 mod save_validation;
+pub mod start;
 pub mod terry;
 
 pub use document::{MapDocument, MapSource};

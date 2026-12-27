@@ -59,7 +59,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
   `src/raster.rs`
 - `wce_tile_io` — tiles in/out of wce_tile_model per game format: TEd project, exported binary tile, compile/decompile, Rome 2;
   `src/lib.rs`, `src/attila/`, `src/rome2/`
-- `wce_terrain` — game-neutral battle/campaign map model: paged LF heights, cell layers, explicit tiles, .terry, BCA; `src/map.rs`,
+- `wce_terrain` — game-neutral battle/campaign map model: paged LF heights, cell layers, explicit tiles, .terry, BCA, a campaign's start as
+  tables; `src/map.rs`,
   `src/terry.rs`, `src/cells.rs`
 - `wce_terrain_io` — maps in/out of wce_terrain per game format (Attila battle/campaign folders, built maps), byte for byte;
   `src/lib.rs`, `src/attila/`, `src/built/`

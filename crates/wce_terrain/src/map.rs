@@ -122,6 +122,10 @@ pub struct MapModel {
 
     /// A built map's battle field (`terrain.tile_list`): its placements, edited as they are (no fill).
     pub tile_list: Option<Item<wce_tile::battle_map::tile_list::TileList>>,
+
+    /// A campaign map's start as tables, once it is edited so: files of their own, beside the map's folder
+    /// ([`CampaignTables::folder`](crate::campaign_start::CampaignTables::folder)).
+    pub start: Option<crate::campaign_start::CampaignTables>,
 }
 
 impl MapModel {

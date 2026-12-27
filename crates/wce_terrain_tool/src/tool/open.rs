@@ -19,6 +19,9 @@ pub(super) struct Loaded {
     pub(super) roads: Option<Arc<wce_terrain_io::attila::roads::CampaignRoads>>,
     pub(super) movement: Option<Arc<wce_terrain_io::attila::movement::Movement>>,
 
+    /// A campaign's start as the project's tables, or why they can't be read.
+    pub(super) start: Result<Option<StartRead>, String>,
+
     /// Read from an autosave copy (`OpenInputs::restored_from`).
     pub(super) restored_from: Option<PathBuf>,
 
@@ -34,6 +37,11 @@ impl Loaded {
         d.view_roads = self.roads;
         d.movement = self.movement;
         d.restored_from = self.restored_from;
+        match self.start.and_then(|s| s.map(|s| s.give(&mut d)).transpose()) {
+            Ok(Some(said)) => log::info(format!("terrain open {}: {said}", d.name)),
+            Ok(None) => {}
+            Err(err) => log::error(format!("terrain open {}: the campaign's start: {err}", d.name)),
+        }
         d.terry_frame = if map_kind(&d.name).0 == MapKind::Campaign {
             wce_terrain_editor::document::TerryFrame::campaign(d.placed.width, d.placed.height, self.world)
         } else {
@@ -48,6 +56,7 @@ impl Loaded {
 pub(super) enum Job {
     Opened(Result<Loaded, String>),
     Built(DocumentId, Box<Streamer>),
+    Start(DocumentId, Result<Option<Box<StartRead>>, String>),
 }
 
 /// A kit campaign map's prefix in the map list (`campaigns/main_attila_map`).
@@ -188,6 +197,7 @@ pub(super) struct OpenInputs {
     /// The game and its install folder (a campaign's startpos and db: its roads at the start).
     pub(super) game: &'static wce_foundation::game::GameProfile,
     pub(super) install: Option<PathBuf>,
+    pub(super) start: StartPlaces,
 
     /// The map is read from an autosave copy (this folder, `raw` or `built` pointing into it): the document is modified until saved.
     pub(super) restored_from: Option<PathBuf>,
@@ -368,7 +378,7 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
         (m.lf_height, m.vertical_offset) = (h, o);
     }
 
-    let roads = if kind == MapKind::Campaign { campaign_roads(i) } else { None };
+    let roads = if kind == MapKind::Campaign { campaign_roads(i, None) } else { None };
     let movement = roads.as_ref().and_then(|r| {
         let source = wce_terrain_io::attila::start::CampaignSource::open(i.files.clone()?, i.game, i.install.clone()).ok()?;
         Some(Arc::new(wce_terrain_io::attila::movement::Movement::new(r.hex.clone(), &source)))
@@ -381,8 +391,9 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
         log::info(format!("terrain open {}: the world {world:?} (map_data.esf)", i.name));
     }
 
+    let start = if model.is_some() { read_start(i, false) } else { Ok(None) };
     let restored_from = i.restored_from.clone();
-    Ok(Loaded { name: i.name.clone(), source, model, placed, locations, db, messages, fill, roads, movement, restored_from, world })
+    Ok(Loaded { name: i.name.clone(), source, model, placed, locations, db, messages, fill, roads, movement, start, restored_from, world })
 }
 
 impl TerrainTool {
@@ -480,6 +491,7 @@ impl TerrainTool {
                 built,
                 game: e.game(),
                 install: e.settings_ref().game_dir(),
+                start: StartPlaces::of(e),
                 restored_from: None,
             });
         }
@@ -506,6 +518,7 @@ impl TerrainTool {
             built: None,
             game: e.game(),
             install: e.settings_ref().game_dir(),
+            start: StartPlaces::of(e),
             restored_from: None,
         })
     }
@@ -597,6 +610,7 @@ impl TerrainTool {
     pub(super) fn adopt(&mut self, e: &mut Editor, d: Box<MapDocument>) {
         let mut d = d;
         d.save_dir = save_dir(e, &d);
+        d.start.raw = Some(StartPlaces::of(e).projects);
         if let Err(err) = d.observe_save_destination() {
             self.status = err;
             return;
@@ -688,6 +702,8 @@ impl TerrainTool {
                     self.building = 0;
                 }
             }
+
+            Job::Start(id, read) => self.take_start(e, id, read),
         }
     }
 
@@ -705,6 +721,7 @@ impl TerrainTool {
         let i = self.inputs(e, name)?;
         let mut d = open_map(&i)?.document();
         d.save_dir = save_dir(e, &d);
+        d.start.raw = Some(StartPlaces::of(e).projects);
         d.observe_save_destination()?;
         self.take_start_season(&d);
         let summary = format!("{}: {}", d.name, d.summary());

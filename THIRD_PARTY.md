@@ -57,8 +57,8 @@ libraries.
 ## Rust dependencies
 
 The crates.io dependencies are listed in `Cargo.lock` (MIT, Apache-2.0 or zlib licensed, except a few of the updater's, below). Notable: serde, toml and directories (MIT or
-Apache-2.0) for the settings file and the system's folders; rpfm_lib (MIT) for the packs and
-game formats, windows-core / windows-bindgen (MIT or Apache-2.0) for the D3D11 bindings, and libz-sys (MIT or Apache-2.0) building its bundled
+Apache-2.0) for the settings file and the system's folders; rpfm_lib and rpfm_startpos (MIT) for the packs,
+game formats and campaign startposes, windows-core / windows-bindgen (MIT or Apache-2.0) for the D3D11 bindings, and libz-sys (MIT or Apache-2.0) building its bundled
 classic zlib (zlib licence) statically for the kit's PNG encoder. The UI uses dear-imgui-rs / dear-imgui-sys (MIT or Apache-2.0; they build
 Dear ImGui 1.93.1 docking and cimgui, MIT) and sdl3-sys (zlib licence), linked against the system SDL3 (the one DXVK-native presents through);
 the SDL3 platform backend is a port of Dear ImGui's `imgui_impl_sdl3.cpp` and the D3D11 renderer one of `imgui_impl_dx11.cpp` (both MIT).

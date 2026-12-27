@@ -109,13 +109,17 @@ pub(super) fn campaign_camera_limits(e: &Editor) -> Arc<std::sync::OnceLock<Camp
 }
 
 /// A campaign's roads at its start (`wce_terrain_io::attila::roads`): its map's `map_data.esf`, its campaign's startpos
-/// (`wce_terrain_io::attila::start`), `tile_upgrades.xml` (the first of the projects and the kits that has it, then the packs') and the db. None when one is missing (logged).
-pub(super) fn campaign_roads(i: &OpenInputs) -> Option<Arc<wce_terrain_io::attila::roads::CampaignRoads>> {
+/// (`wce_terrain_io::attila::start`), `tile_upgrades.xml` (the first of the projects and the kits that has it, then the packs') and the db. None when one is missing (logged). `made`: the
+/// start to show instead of the game's.
+pub(super) fn campaign_roads(
+    i: &OpenInputs,
+    made: Option<Arc<wce_terrain_io::attila::start::CampaignStart>>,
+) -> Option<Arc<wce_terrain_io::attila::roads::CampaignRoads>> {
     let started = std::time::Instant::now();
     let (_, name) = map_kind(&i.name);
     let r = (|| {
         let files = i.files.as_ref().ok_or("no game files")?;
-        let source = CampaignSource::open(files.clone(), i.game, i.install.clone())?;
+        let source = CampaignSource::open(files.clone(), i.game, i.install.clone())?.with_start(made);
         let start = source.start(name)?;
         log::info(format!("terrain open {}: the start of campaign {}", i.name, start.campaign));
         let tables = wce_terrain_io::attila::roads::RoadTables::read(&source, &start.campaign);

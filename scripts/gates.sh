@@ -181,6 +181,11 @@ run pack_cells_battle ex wce_terrain_io pack_cells_check "$GAME" battles/ad_deci
 # The shipped campaign maps' tiles agree with their movement maps, painted ones that don't are told of
 run movement ex wce_terrain_io movement_check "$GAME" main_attila_map 2
 run movement_cha ex wce_terrain_io movement_check "$GAME" cha_attila_map 0 2
+# A campaign's startpos to tables, to the kit's files, to a startpos again: the same tables, and the same view
+run startpos env WCE_STARTPOS_LAYOUTS="${TMPDIR:-/tmp}/wce_startpos_layouts" bash -c "$(declare -f ex); ROOT='$ROOT'; ex wce_terrain_io startpos_check '$GAME' main_attila_map"
+if [ -n "${WCE_CAMPAIGN_MODS:-}" ] && [ -n "${WCE_CAMPAIGN_MOD_MAP:-}" ]; then
+    run startpos_mod env WCE_MODS="$WCE_CAMPAIGN_MODS" WCE_STARTPOS_LAYOUTS="${TMPDIR:-/tmp}/wce_startpos_layouts" bash -c "$(declare -f ex); ROOT='$ROOT'; ex wce_terrain_io startpos_check '$GAME' '$WCE_CAMPAIGN_MOD_MAP'"
+fi
 # What follows an edit of a campaign map's heights (its normals, trees, camera heights and coarse files), over the game's maps
 run campaign_heights ex wce_terrain_io campaign_heights_check "$GAME" main_attila_map
 run campaign_heights_cha ex wce_terrain_io campaign_heights_check "$GAME" cha_attila_map

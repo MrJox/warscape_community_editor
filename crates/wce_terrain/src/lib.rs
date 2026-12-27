@@ -3,6 +3,7 @@
 
 pub mod bca;
 pub mod campaign_props;
+pub mod campaign_start;
 pub mod cell_edit;
 pub mod cells;
 pub mod deployment;
@@ -14,6 +15,7 @@ pub mod locations;
 pub mod map;
 pub mod paged;
 pub mod pyramid;
+pub mod table_xml;
 pub mod terry;
 
 pub use map::{Item, LayerRole, LfRole, MapKind, MapModel};

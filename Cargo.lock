@@ -1319,7 +1319,6 @@ dependencies = [
 [[package]]
 name = "rpfm_lib"
 version = "5.3.4"
-source = "git+https://github.com/Frodo45127/rpfm.git?branch=develop#f4d5f070ba255f4c396f5f6254612725ccc2825c"
 dependencies = [
  "base64 0.22.1",
  "bitflags",
@@ -1354,6 +1353,17 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "uuid",
  "zstd",
+]
+
+[[package]]
+name = "rpfm_startpos"
+version = "5.3.4"
+dependencies = [
+ "getset",
+ "ron",
+ "rpfm_lib",
+ "serde",
+ "serde_derive",
 ]
 
 [[package]]
@@ -2209,6 +2219,7 @@ version = "0.1.8"
 dependencies = [
  "rayon",
  "rpfm_lib",
+ "rpfm_startpos",
  "thiserror",
  "wce_formats",
  "wce_foundation",

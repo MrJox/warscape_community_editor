@@ -8,8 +8,12 @@ unattended on a battle and the campaign map afterwards; that found, and fixed, a
 an edited LF (its leftover 256 x 256 `normal.dds`). Phase 1 done but for the look in game: normals, trees, camera and coarse heights
 after an LF edit, kit and pack maps (`campaign_heights_check`). Phase 2 under way: the local refill (`terrain_editor.md`, "After a tile
 map edit") and the pack maps' cells ("A pack map's cells") are done. "Check the map" tells of tiles that disagree with the armies' map
-(`attila::movement`). Phase 2 is done but for the look in game; next, Phase 3. To do with the user: Phase 1's look in game, and a
-painted area on both maps. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`; `heights.sh`),
+(`attila::movement`). Phase 2 is done but for the look in game. Phase 3's code is done
+(steps 1 to 4): both `main_attila` and TDD go startpos, tables, files, startpos with the same tables and the same view
+(`startpos_check`); **next, step 5, with the user: an unedited start of each loaded in game, before Phase 4.** The rpfm side is the
+branch `startpos_crate` of a worktree (`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on rpfm's `develop`. To do with
+the user: that merge, step 5, Phase 1's look in game, and a painted area on both maps. Harness: `~/wce_re/scratch/terrain_finish/`
+(`check.sh`: both maps' digests against `base/`; `heights.sh`; `sp.sh`: `startpos_check` on both; the packs to try in `app/export/`),
 `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab
 notebook is `~/startpos_research/NOTES.md`.
 
@@ -144,14 +148,16 @@ Each ends in a state that can be merged. "In game" steps are the user's, on a pr
 
 ### 3. The start as tables
 
-1. RPFM: the startpos module usable without the rest of `rpfm_extensions` (decision 2); the extraction keeps `portrait_id`, character
-   ids and past events; loot and raze objectives' settlements reported as lost.
-2. `CampaignTables` (`wce_terrain_io::attila::tables`): the project's tables, else the kit's rows of the campaign, else extracted from
-   the startpos. Written as the kit's XML through `XmlDoc` (only edited spans change).
-3. The view (figures, settlements, borders, roads) drawn from the tables, so an edit shows. Check: the same characters, cells, units
-   and owners as today's startpos readers give.
-4. Export: tables to startpos, into the pack with the changed db tables and loc. Checks: extract(generate(tables)) = tables; against
-   the game's own build on `main_attila`.
+1. RPFM (done): the crate `rpfm_startpos`; the extraction keeps `portrait_id` and the character ids army names hang on, and tells the
+   objectives' settlements the startpos lost. Past events are not extracted: only what they leave, factions that know each other, as
+   neutral diplomacy rows. Garrisons follow the game's rule for named unit groups and upgraded units (TDD 143 of 143, Attila 174 of
+   175: Eildon's extra unit is unexplained).
+2. `CampaignTables` (done; `wce_terrain::campaign_start`, `wce_terrain_io::attila::tables`): the project's tables, else the kit's rows
+   of the campaign (the game's own campaigns; the same rows as BOB's, less 11 of `main_attila`'s that name another campaign's
+   settlements), else extracted from the startpos. Kept as the kit's XML text, a row at a time (`wce_terrain::table_xml`).
+3. The view drawn from the tables (done): its readers read the startpos made of them. Making it takes 10 to 16 s in a debug build; an
+   edit must show before that (Phase 4: a moved figure is moved at once, the startpos made again behind).
+4. Export (done but for changed db tables and loc, which nothing edits before Phase 5): the startpos into the pack.
 5. In game, **before any editing UI**: an unedited round trip of `main_attila`, then of TDD. If TDD fails here, that is solved first.
 
 ### 4. Armies

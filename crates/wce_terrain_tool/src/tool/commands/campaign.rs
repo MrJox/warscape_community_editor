@@ -36,6 +36,33 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     });
 
     c.add(
+        "terrain_campaign_start",
+        "terrain_campaign_start [edit]",
+        "the Terrain tool: takes the campaign's start in as tables (edit: the kit's, or read out of its startpos; terrain_wait waits for it); then what the map has",
+        |e, a| {
+            with_terrain(e, |t, e| {
+                match a.first().map(String::as_str) {
+                    Some("edit") => return t.edit_start(e).map_or_else(|err| CommandResult::fail(&err), CommandResult::success),
+                    None => {}
+                    Some(_) => return CommandResult::fail("usage: terrain_campaign_start [edit]"),
+                }
+
+                let Some(d) = e.docs.find_as::<MapDocument>(t.shown) else { return CommandResult::fail("no map shown") };
+                CommandResult::success(match d.start_tables() {
+                    Some(tables) => format!(
+                        "{}: {} tables, {} rows, startpos of {} KB",
+                        tables.campaign,
+                        tables.tables.len(),
+                        tables.tables.values().map(|t| t.len()).sum::<usize>(),
+                        d.start.made.as_ref().map_or(0, |m| m.startpos.len() / 1024)
+                    ),
+                    None => "the game's".to_owned(),
+                })
+            })
+        },
+    );
+
+    c.add(
         "terrain_season",
         "terrain_season [sp|su|au|wi]",
         "the Terrain tool: a campaign map's season in the view (its ground textures and snow mask); then which",

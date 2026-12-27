@@ -92,6 +92,9 @@ pub struct MapDocument {
     /// Whether the view draws the roads at the start's levels (else the kit's tiles).
     pub roads_at_start: bool,
 
+    /// A campaign's start as its tables make it (`crate::start`).
+    pub start: crate::start::StartState,
+
     /// Opened from an autosave copy (the folder it reads its files from: `Editor`'s session keeps it until the session ends): modified
     /// until saved into `save_dir`.
     pub restored_from: Option<PathBuf>,
@@ -238,6 +241,7 @@ impl MapDocument {
             view_roads: None,
             movement: None,
             roads_at_start: true,
+            start: Default::default(),
             restored_from: None,
         }
     }
@@ -279,6 +283,7 @@ impl MapDocument {
             .map_err(|e| format!("{}: {e}", to.display()))?;
         }
 
+        self.autosave_start(dir)?;
         std::fs::create_dir_all(&map).map_err(|e| format!("{}: {e}", map.display()))?;
         std::fs::write(dir.join(AUTOSAVE_REFS), refs).map_err(|e| format!("{}: {e}", dir.join(AUTOSAVE_REFS).display()))
     }
@@ -331,6 +336,10 @@ impl MapDocument {
     /// The map's files as data (a kit map; none for a map of the packs).
     pub fn model(&self) -> Option<&MapModel> {
         self.history.model().as_ref()
+    }
+
+    pub(crate) fn model_mut(&mut self) -> Option<&mut MapModel> {
+        self.history.model_mut().as_mut()
     }
 
     /// A field of the model to paint on (a kit map's LF; none for a map of the packs). The dabs of a stroke change it directly (the
@@ -514,7 +523,7 @@ impl Document for MapDocument {
     }
 
     fn modified(&self) -> bool {
-        self.history.modified() || self.restored_from.is_some()
+        self.history.modified() || self.restored_from.is_some() || self.start_unsaved()
     }
 
     fn revert(&mut self) -> Result<String, String> {
@@ -565,7 +574,11 @@ impl Document for MapDocument {
             return Err("Busy: this document is already saving or exporting".into());
         }
         let dir = if target.path.as_os_str().is_empty() { self.save_dir.as_ref().ok_or("no save destination")? } else { &target.path };
-        self.io_changes.lock().map_err(|e| e.to_string())?.reason(dir)
+        let changed = self.io_changes.lock().map_err(|e| e.to_string())?.reason(dir)?;
+        if changed.is_none() && self.is_save_dir(dir)? {
+            return self.start_changed();
+        }
+        Ok(changed)
     }
 
     fn source_key(&self) -> String {
@@ -913,6 +926,10 @@ impl MapDocument {
         }
         Ok(())
     }
+    fn is_save_dir(&self, dir: &Path) -> Result<bool, String> {
+        let own = self.save_dir.as_ref().map(|own| wce_foundation::save_path::key(own)).transpose()?;
+        Ok(own == Some(wce_foundation::save_path::key(dir)?))
+    }
     fn save_native(&mut self, target: &SaveTarget, overwrite: bool) -> Result<(), String> {
         let _lease = self.begin_io()?;
         let dir = if target.path.as_os_str().is_empty() {
@@ -953,6 +970,9 @@ impl MapDocument {
             }
         }
         attempt.borrow().recheck()?;
+        let owned = self.is_save_dir(&dir)?;
+        // The start's tables have a folder of their own: a copy of the map elsewhere goes without them.
+        let start = if owned { self.save_start(overwrite)? } else { 0 };
         // Preflight rejection leaves active/history/dirty state untouched. A successful save publishes a completed stroke only.
         self.normal_source_bytes.lock().map_err(|e| e.to_string())?.extend(normal_sources);
         let model = self.model().ok_or("no map model")?;
@@ -1001,8 +1021,6 @@ impl MapDocument {
         let written = report.published.len();
         let kept = retained.len() + report.retained.len();
 
-        let owned = self.save_dir.as_ref().map(|own| wce_foundation::save_path::key(own)).transpose()?
-            == Some(wce_foundation::save_path::key(&dir)?);
         {
             let mut changes = self.io_changes.lock().map_err(|e| e.to_string())?;
             if owned {
@@ -1015,7 +1033,13 @@ impl MapDocument {
             self.history.mark_saved();
             self.restored_from = None;
         }
-        self.message = Some(format!("{}: {written} files written, {kept} already there", dir.display()));
+        let mut message = format!("{}: {written} files written, {kept} already there", dir.display());
+        match self.start_tables().map(|t| &t.campaign) {
+            Some(campaign) if owned => message += &format!("; the start of {campaign}: {start} files written"),
+            Some(_) => message += "; without the campaign's start (it is the project's)",
+            None => {}
+        }
+        self.message = Some(message);
         Ok(())
     }
 }

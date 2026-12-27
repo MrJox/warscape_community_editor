@@ -499,6 +499,12 @@ impl Default for PropModels {
 }
 
 impl PropModels {
+    /// The start changed: its settlements are read again at the next update.
+    pub fn forget_start(&mut self) {
+        self.cities = None;
+        self.built = None;
+    }
+
     /// Waits up to `max` for the settlements' read (scripts: `terrain_settle`). False: still reading.
     pub fn wait_cities(&self, max: std::time::Duration) -> bool {
         let Some((_, cell)) = &self.cities else { return true };
@@ -571,9 +577,10 @@ impl PropModels {
             let game = e.game();
             let (files, dir) = (e.files(), e.settings_ref().game_dir());
             let out = cell.clone();
+            let made = d.start.made.clone();
             std::thread::spawn(move || {
                 let cities = (|| {
-                    let source = CampaignSource::open(files?, game, dir).ok()?;
+                    let source = CampaignSource::open(files?, game, dir).ok()?.with_start(made);
                     let tables = wce_terrain_io::attila::cities::DisplayTables::read(&source);
                     let map_data = source.map_file(&name, "map_data.esf").ok()?;
                     let start = source.start(&name).ok()?;

@@ -51,10 +51,11 @@ impl CampaignLinesView {
         let install = e.settings_ref().game_dir();
         let map = map.to_owned();
         let fog_on = self.fog_on;
+        let made = e.docs.find_as::<wce_terrain_editor::MapDocument>(id).and_then(|d| d.start.made.clone());
         let all_routes = e.game().map.campaign_all_trade_routes;
         self.worker = Some(Worker::spawn("campaign lines", move || {
             let r = (|| {
-                let source = CampaignSource::open(files, game, install)?;
+                let source = CampaignSource::open(files, game, install)?.with_start(made);
                 let (infos, default) = wce_terrain_io::attila::overlay::factions(&source, &map)?;
                 let pick = faction.or_else(|| default.clone());
                 let o = wce_terrain_io::attila::overlay::read(&source, &map, pick.as_deref(), all_routes)?;

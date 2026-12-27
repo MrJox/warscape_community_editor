@@ -26,6 +26,9 @@ use super::esf::{self, STARTPOS, child, leaf, str_of};
 pub struct CampaignStart {
     pub campaign: String,
     pub startpos: Vec<u8>,
+
+    /// It is a pack's, and so a mod's: the game's own startposes are loose files. The Assembly Kit has the tables of the game's alone.
+    pub modded: bool,
 }
 
 /// Where a campaign's files are read from: the packs (a mod's among them), the db's tables with the game's schema, and the game's `data`
@@ -34,7 +37,10 @@ pub struct CampaignStart {
 pub struct CampaignSource {
     pub files: Arc<dyn Files>,
     pub schema: Schema,
-    install: Option<PathBuf>,
+    pub(super) install: Option<PathBuf>,
+
+    /// The start to give instead of the game's: the one made of a project's tables ([`Self::with_start`]).
+    made: Option<Arc<CampaignStart>>,
 }
 
 impl CampaignSource {
@@ -46,7 +52,14 @@ impl CampaignSource {
     pub fn open(files: Arc<dyn Files>, game: &GameProfile, install: Option<PathBuf>) -> Result<Self, String> {
         let path = wce_foundation::settings::rpfm_schema_path(game).ok_or("no rpfm schema")?;
         let schema = Schema::load(&path, None).map_err(|e| e.to_string())?;
-        Ok(Self { files, schema, install })
+        Ok(Self { files, schema, install, made: None })
+    }
+
+    /// The source with a map's start made of its tables in place of the game's, for every reader of it.
+    #[must_use]
+    pub fn with_start(mut self, made: Option<Arc<CampaignStart>>) -> Self {
+        self.made = made;
+        self
     }
 
     /// A db table's rows by column name.
@@ -64,8 +77,8 @@ impl CampaignSource {
         self.files.read(&format!("campaign_maps/{map}/{file}")).map_err(|e| format!("{file}: {e}"))
     }
 
-    /// A startpos's bytes by its path (`campaigns/<key>/startpos.esf`).
-    fn startpos(&self, path: &str) -> Option<Vec<u8>> {
+    /// A file's bytes by its path in the packs, or in the game's `data` folder (its own campaigns' `campaigns/<key>/startpos.esf`).
+    pub fn read(&self, path: &str) -> Option<Vec<u8>> {
         self.files.read(path).ok().or_else(|| std::fs::read(self.install.as_ref()?.join("data").join(path)).ok())
     }
 
@@ -92,17 +105,23 @@ impl CampaignSource {
     ///
     /// There is none: what was tried.
     pub fn start(&self, map: &str) -> Result<CampaignStart, String> {
+        if let Some(made) = &self.made {
+            return Ok(CampaignStart::clone(made));
+        }
+
         let campaigns = self.campaigns_of(map);
         let mut tried = vec![];
         for campaign in &campaigns {
             let path = format!("campaigns/{campaign}/startpos.esf");
-            let Some(bytes) = self.startpos(&path) else {
+            let Some(bytes) = self.read(&path) else {
                 tried.push(format!("{path}: not found"));
                 continue;
             };
 
             match named(&bytes) {
-                Some((_, on)) if on.eq_ignore_ascii_case(map) => return Ok(CampaignStart { campaign: campaign.clone(), startpos: bytes }),
+                Some((_, on)) if on.eq_ignore_ascii_case(map) => {
+                    return Ok(CampaignStart { campaign: campaign.clone(), startpos: bytes, modded: self.files.exists(&path) });
+                }
                 Some((_, on)) => tried.push(format!("{path}: on {on}")),
                 None => tried.push(format!("{path}: no map named")),
             }
