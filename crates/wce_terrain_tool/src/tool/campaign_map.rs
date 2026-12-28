@@ -52,6 +52,31 @@ impl TerrainTool {
         self.hex_reading = Some(HexReading { id: self.shown, worker });
     }
 
+    /// What the right-click menu asked for.
+    pub(super) fn settlement_asked(
+        &mut self,
+        e: &mut Editor,
+        asked: crate::armies::Asked,
+        places: &wce_terrain_io::attila::places::Places,
+    ) -> Result<String, String> {
+        use crate::armies::Asked;
+        match asked {
+            Asked::New(at) => {
+                let shown = self.armies.shown(e, self.shown).ok_or("the campaign's start is not read")?;
+                let wanted = self.settlements.making.wanted.clone();
+                let said = self.settlements.create(e, self.shown, &shown, places, &wanted, at)?;
+                self.settlements.making.wanted.name.clear();
+                self.armies.selected = None;
+                e.pending_focus = Some("Inspector".to_owned());
+                Ok(said)
+            }
+            Asked::Delete(region) => {
+                let heir = self.settlements.heir(e, self.shown, &region).ok_or("the map's regions are still being read")?;
+                self.settlements.delete(e, self.shown, places, &region, &heir)
+            }
+        }
+    }
+
     /// A part of a region's town dragged to a hex with the gizmo, and let go (scripts).
     pub(super) fn drag_town(
         &mut self,

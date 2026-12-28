@@ -48,6 +48,9 @@ enum Act {
     Rename(Named, String),
     Province(String),
     NewProvince,
+
+    /// Its land to this region.
+    Delete(String),
 }
 
 pub fn number_name(n: Number) -> &'static str {
@@ -79,6 +82,7 @@ impl Settlements {
             gui::text_disabled("Reading the game's buildings...");
         }
 
+        self.new_rows(e, doc, shown, lists);
         gui::separator_text(&format!("{} in the start", table.all.len()));
         let row = styled::row("Faction", "Whose are listed");
         let items = || {
@@ -162,6 +166,7 @@ impl Settlements {
             self.building_rows(&table, shown, &s, places, &mut acts);
         }
         self.religion_rows(&s, &mut acts);
+        acts.extend(self.delete_rows(e, doc, &lands, &s.region).map(Act::Delete));
 
         for act in acts {
             let (region, wait) = (s.region.as_str(), || "the map's places are still being read".to_owned());
@@ -175,6 +180,7 @@ impl Settlements {
                 Act::Slide(Slider::Religion(r), v) => self.set_religion(e, doc, region, &r, v.max(0) as u32),
                 Act::Rename(what, name) => self.rename(e, doc, region, what, &name),
                 Act::Province(p) => self.move_to_province(e, doc, region, &p),
+                Act::Delete(heir) => places.ok_or_else(wait).and_then(|p| self.delete(e, doc, p, region, &heir)),
                 Act::NewProvince => self.make_province(e, doc, region, ""),
             };
             if said.as_ref().map_or(true, |m| !m.is_empty()) {

@@ -19,22 +19,40 @@ pub const MERCENARIES: &str = "province_to_mercenary_set_junctions";
 /// The seasons of the provinces made.
 pub const SEASONS: &str = "season_province_effect_bundles";
 
+/// The regions made, with their colours. Their names are among the texts.
+pub const REGIONS: &str = "regions";
+
+/// The regions of the campaign maps, the settlements on them, and what the regions made believe in.
+pub const MAP_REGIONS: &str = "campaign_map_regions";
+pub const MAP_SETTLEMENTS: &str = "campaign_map_settlements";
+pub const REGION_RELIGIONS: &str = "region_religions";
+
+/// The game's regions that the campaign's map has no more.
+pub const GONE: &str = "wce_gone_regions";
+
 /// The texts renamed, by their key in the game's localisation.
 pub const TEXTS: &str = "wce_texts";
 
-/// The tables the names and provinces are read from: [`CampaignTables::renamed`], `moved_regions`, `made_provinces`.
-pub const NAME_TABLES: [&str; 3] = [TEXTS, JUNCTIONS, PROVINCES];
+/// The tables the names and provinces are read from: [`CampaignTables::renamed`], `moved_regions`, `made_provinces`, `made_regions`,
+/// `gone_regions`.
+pub const NAME_TABLES: [&str; 5] = [TEXTS, JUNCTIONS, PROVINCES, REGIONS, GONE];
 
 /// The tables that are the game's, but for their rows.
-pub const LAND_TABLES: [&str; 4] = [JUNCTIONS, PROVINCES, MERCENARIES, SEASONS];
+pub const LAND_TABLES: [&str; 8] = [JUNCTIONS, PROVINCES, MERCENARIES, SEASONS, REGIONS, MAP_REGIONS, MAP_SETTLEMENTS, REGION_RELIGIONS];
+
+/// Those only a project's folder has.
+pub const OWN_TABLES: [&str; 2] = [TEXTS, GONE];
 
 /// The tables whose rows a province made takes from another.
 pub const PROVINCE_ROWS: [&str; 2] = [MERCENARIES, SEASONS];
 
+/// The tables whose rows a region made takes from another.
+pub const REGION_ROWS: [&str; 3] = [MAP_REGIONS, MAP_SETTLEMENTS, REGION_RELIGIONS];
+
 /// The most regions a province has.
 pub const MOST_REGIONS: usize = 4;
 
-/// The rows of a province in the tables of [`PROVINCE_ROWS`], by table: their columns and values.
+/// The rows of a province in the tables of [`PROVINCE_ROWS`], or of a region in those of [`REGION_ROWS`], by table: their columns and values.
 pub type ProvinceRows = Vec<(&'static str, Vec<Vec<(String, String)>>)>;
 
 impl CampaignTables {
@@ -92,7 +110,7 @@ impl CampaignTables {
     }
 
     /// Without the rows of a key. A table left with none goes: the campaign is as if it never had it.
-    fn drop_keyed(&mut self, table: &str, column: &str, key: &str) {
+    pub(crate) fn drop_keyed(&mut self, table: &str, column: &str, key: &str) {
         let Some(t) = self.tables.get_mut(table) else { return };
         t.retain(|t, i| t.get(i, column).as_deref() != Some(key));
         if t.is_empty() {

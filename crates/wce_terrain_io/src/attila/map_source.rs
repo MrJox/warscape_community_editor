@@ -8,7 +8,7 @@
 //! - [`trade_curves`]: `trade_routes.ptd`, the trade routes' lines;
 //! - [`border_lines`]: `borders.pbd`, the lines the borders are drawn along; [`lookup`]: the images that say which region is where;
 //! - [`import`] and [`import_routes`]: a `map.hex` from the game's files, for the maps whose source was not released;
-//! - [`edits`]: a town, its slots or its port moved, and regions' borders;
+//! - [`edits`]: a town, its slots or its port moved, and regions' borders; [`founding`]: regions with their towns made and taken away;
 //! - [`game_files`]: all of it together, a game's map opened as its source and a changed one's files.
 //!
 //! Ported from CAIME, the Campaign Map Toolkit (see THIRD_PARTY.md), with its authors' permission: each file names what it comes from.
@@ -19,6 +19,7 @@ pub mod areas;
 pub mod border_lines;
 pub mod connectivity;
 pub mod edits;
+pub mod founding;
 pub mod game_files;
 pub mod ground;
 pub mod import;

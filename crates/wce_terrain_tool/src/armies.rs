@@ -156,6 +156,12 @@ pub struct Menu {
     pub capital: bool,
 }
 
+/// What the right-click menu asks of the settlements.
+pub enum Asked {
+    New(Cell),
+    Delete(String),
+}
+
 #[derive(Default)]
 pub struct Armies {
     /// The figures are picked and moved on the map.
@@ -173,6 +179,7 @@ pub struct Armies {
     /// The right click whose menu is shown: the hex, the figure there; and whether it opens now.
     pub menu: Option<Menu>,
     pub menu_opens: bool,
+    pub asked: Option<Asked>,
 
     /// A character to bring the camera to.
     pub look_at_character: Option<String>,

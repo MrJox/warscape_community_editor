@@ -11,7 +11,7 @@ use wce_terrain::campaign_characters::{ForceKind, GENERAL, MAX_UNITS, Place, Tab
 use wce_terrain_io::attila::places::Places;
 use wce_terrain_io::attila::roster::{FAMILY_NAME, FORENAME};
 
-use crate::armies::{Armies, Lists, New, Shown, What};
+use crate::armies::{Armies, Asked, Lists, New, Shown, What};
 use crate::factions::Factions;
 use crate::kin::KinAct;
 use crate::settlements::Settlements;
@@ -334,6 +334,10 @@ impl Armies {
                             .map(|()| format!("{region} is its faction's capital")),
                     );
                 }
+                let key = wce_editor::shortcuts::label("terrain.delete");
+                if gui::menu_item(&format!("{}  Delete the settlement", icons::TRASH_2), key.as_deref(), false, true) {
+                    self.asked = Some(Asked::Delete(s.0.clone()));
+                }
                 gui::separator();
             }
 
@@ -360,6 +364,13 @@ impl Armies {
                 {
                     gui::set_tooltip(&why);
                 }
+            }
+            let land = places.region(menu.cell).is_some() && menu.settlement.is_none();
+            if gui::menu_item(&format!("{}  New settlement here", icons::CASTLE), None, false, land && !self.loading()) {
+                self.asked = Some(Asked::New(menu.cell));
+            }
+            if gui::is_item_hovered_allow_disabled() {
+                gui::set_tooltip("As the Settlements list's New has it. It takes the land around it");
             }
             said
         })();

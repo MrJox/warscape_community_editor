@@ -7,11 +7,12 @@ use wce_editor::{gui, styled};
 use wce_foundation::math::{Float3, Float4x4};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::campaign_characters::Place;
+use wce_terrain::campaign_start::CampaignTables;
 use wce_terrain::hex_grid::Grid;
 use wce_terrain::map_hex::MapHex;
 use wce_terrain_editor::MapDocument;
 use wce_terrain_io::attila::map_source::edits::{self, Part};
-use wce_terrain_io::attila::map_source::settlements::Settlement;
+use wce_terrain_io::attila::map_source::settlements::{Settlement, Slot};
 use wce_terrain_io::attila::places::{Places, Standing};
 use wce_tile_editor::tile_document::context::Frame;
 
@@ -112,6 +113,29 @@ fn plan(d: &MapDocument, region: &str, part: Part, to: Cell) -> Result<Vec<Cell>
     edits::move_part(&mut after, region, part, hex(g, to)?, game.is_stacked(region))?;
     let town = edits::town(&after, edits::region_index(&after, region)?).ok_or("the town would be lost")?;
     Ok(hexes_of(&town, part).into_iter().map(|h| cell(g, h)).collect())
+}
+
+/// Puts those of the start who stand where a town's buildings go on the nearest free hexes. How many.
+pub fn step_aside(
+    t: &mut CampaignTables,
+    shown: &Shown,
+    places: &Places,
+    region: &str,
+    m: &MapHex,
+    town: &Settlement,
+) -> Result<usize, String> {
+    let stands = |s: &Slot| s.positions.clone();
+    let cells: Vec<Cell> = town.slots.iter().chain([&town.port]).flat_map(stands).map(|h| cell(grid(m), h)).collect();
+    let after = places.with_town(region, &cells);
+    let mut out = 0;
+    for c in shown.characters.iter().filter(|c| c.alive && matches!(&c.place, Place::Cell(at) if cells.contains(at))) {
+        let Place::Cell(at) = c.place else { continue };
+        let standing = Standing::new(&t.characters(), &shown.settlements);
+        let near = after.near(at, &c.id, &c.faction, c.force, &standing);
+        t.place_character(&c.id, &near.unwrap_or(Place::OffMap))?;
+        out += 1;
+    }
+    Ok(out)
 }
 
 impl Towns {
@@ -256,18 +280,7 @@ impl Settlements {
             let roads = paved(m);
             let said = edits::move_part(m, region, part, hex(g, to)?, stacked)?;
             let town = edits::town(m, edits::region_index(m, region)?).ok_or("the town would be lost")?;
-            let stands = |s: &wce_terrain_io::attila::map_source::settlements::Slot| s.positions.clone();
-            let cells: Vec<Cell> = town.slots.iter().chain([&town.port]).flat_map(stands).map(|h| cell(g, h)).collect();
-
-            let after = places.with_town(region, &cells);
-            let mut out = 0;
-            for c in shown.characters.iter().filter(|c| c.alive && matches!(&c.place, Place::Cell(at) if cells.contains(at))) {
-                let Place::Cell(at) = c.place else { continue };
-                let standing = Standing::new(&t.characters(), &shown.settlements);
-                let near = after.near(at, &c.id, &c.faction, c.force, &standing);
-                t.place_character(&c.id, &near.unwrap_or(Place::OffMap))?;
-                out += 1;
-            }
+            let out = step_aside(t, shown, places, region, m, &town)?;
             Ok((said.into_iter().collect::<Vec<_>>(), out, paved(m) - roads))
         })?;
         if turned_out > 0 {
