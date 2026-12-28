@@ -121,6 +121,10 @@ pub struct NewCampaignEntity {
     pub model: String,
     pub scale: f32,
     pub vfx: String,
+
+    /// The effect's size, and its turn about its upright (degrees).
+    pub vfx_scale: f32,
+    pub vfx_turn: f64,
     pub lighting: String,
     pub radii: [f32; 2],
 
@@ -177,7 +181,7 @@ impl Default for TerryView {
             places: None,
             built: None,
             draft: 0,
-            new: NewCampaignEntity { scale: 0.3, radii: [100.0, 150.0], any_turn: true, ..Default::default() },
+            new: NewCampaignEntity { scale: 0.3, vfx_scale: 1.0, radii: [100.0, 150.0], any_turn: true, ..Default::default() },
             chance: Chance::default(),
             hover: None,
         }
@@ -448,17 +452,18 @@ impl TerryView {
 
     /// A click on the map at `at` (metres from the map's centre; `y` the drawn ground's there) in a creation mode. What happened, for the
     /// status line.
-    pub fn click(&mut self, e: &mut Editor, doc: DocumentId, at: [f64; 2], y: Option<f64>) -> Option<String> {
+    /// `rotation`: how what is made there is turned (a prop's or an effect's `ECTransform`).
+    pub fn click(&mut self, e: &mut Editor, doc: DocumentId, at: [f64; 2], y: Option<f64>, rotation: [f64; 3]) -> Option<String> {
         match self.mode {
             Mode::Select => None,
             Mode::EditPoints => Some(self.edit_point(e, doc, at).unwrap_or_else(|err| err)),
             Mode::NewBca => Some(new_bca(e, doc, at).unwrap_or_else(|err| err)),
             Mode::NewProp => Some({
-                let made = new_prop(e, doc, at, y, &self.new.model, self.new.scale, self.new.turn);
+                let made = new_prop(e, doc, at, y, &self.new.model, self.new.scale, rotation);
                 self.any_turn();
                 made.unwrap_or_else(|err| err)
             }),
-            Mode::NewVfx => Some(new_vfx(e, doc, at, y, &self.new.vfx).unwrap_or_else(|err| err)),
+            Mode::NewVfx => Some(new_vfx(e, doc, at, y, &self.new.vfx, self.new.vfx_scale, rotation).unwrap_or_else(|err| err)),
             Mode::NewEnvironmentVolume => {
                 Some(new_environment_volume(e, doc, at, y, &self.new.lighting, self.new.radii).unwrap_or_else(|err| err))
             }
@@ -472,6 +477,15 @@ impl TerryView {
                 self.points.push(at);
                 Some(format!("deployment zone: point {} (click the first point again, or Finish, to make it)", self.points.len()))
             }
+        }
+    }
+
+    /// The turn (degrees) and the size of what is placed, of a kind that has them.
+    pub fn turn_and_size(&mut self) -> Option<(&mut f64, &mut f32)> {
+        match self.mode {
+            Mode::NewProp => Some((&mut self.new.turn, &mut self.new.scale)),
+            Mode::NewVfx => Some((&mut self.new.vfx_turn, &mut self.new.vfx_scale)),
+            _ => None,
         }
     }
 
@@ -585,7 +599,7 @@ fn xml_attr(v: &str) -> String {
     v.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// A campaign prop: `ECMesh` of `model`, the transform (`turn` degrees about its upright, `scale` on every axis), on the landscape, every season, visible
+/// A campaign prop: `ECMesh` of `model`, the transform (`rotation` in degrees, `scale` on every axis), on the landscape, every season, visible
 /// everywhere but its destruction zone flags as the kit's defaults; named after the model's file.
 ///
 /// # Errors
@@ -598,18 +612,18 @@ pub fn new_prop(
     y: Option<f64>,
     model: &str,
     scale: f32,
-    turn: f64,
+    rotation: [f64; 3],
 ) -> Result<String, String> {
     if model.trim().is_empty() {
         return Err("a prop needs a model (RigidModels/campaign/...rigid_model_v2)".to_owned());
     }
 
     let s = wce_terrain::terry::number_text(f64::from(scale));
-    let turn = wce_terrain::terry::number_text((turn * 100.0).round() / 100.0);
+    let turn = rotation_text(rotation);
     let name = model.rsplit(['/', '\\']).next().unwrap_or(model).trim_end_matches(".rigid_model_v2").to_owned();
     let c = format!(
         "{{i}}{{i}}<ECMesh model_path=\"{}\" opacity=\"1\" glow_amount=\"0\" active=\"true\" burn=\"false\" burn_amount=\"0\"/>\n\
-{{i}}{{i}}<ECTransform rotation=\"0 {turn} 0\" scale=\"{s} {s} {s}\" active=\"true\" position=\"{{pos}}\"/>\n{{i}}{{i}}<ECLandscapeAbove active=\"true\"/>\n\
+{{i}}{{i}}<ECTransform rotation=\"{turn}\" scale=\"{s} {s} {s}\" active=\"true\" position=\"{{pos}}\"/>\n{{i}}{{i}}<ECLandscapeAbove active=\"true\"/>\n\
 {{i}}{{i}}<ECPropMesh visible_outside_snow_zone=\"true\" active=\"true\" visible_inside_destruction_zone=\"true\" visible_inside_snow_zone=\"true\" visible_outside_destruction_zone=\"true\"/>\n\
 {{i}}{{i}}<ECSeasonMask autumn=\"true\" winter=\"true\" active=\"true\" spring=\"true\" summer=\"true\"/>\n",
         xml_attr(model.trim())
@@ -618,18 +632,33 @@ pub fn new_prop(
     new_campaign_entity(e, doc, at, y, &name, "new prop", &c)
 }
 
-/// A campaign VFX: `ECVFX` of `vfx` (autoplay, visible everywhere, scale 1), the transform, every season; named after the effect.
-pub fn new_vfx(e: &mut Editor, doc: DocumentId, at: [f64; 2], y: Option<f64>, vfx: &str) -> Result<String, String> {
+/// An `ECTransform`'s rotation (degrees, to a hundredth).
+fn rotation_text(r: [f64; 3]) -> String {
+    r.map(|v| wce_terrain::terry::number_text((v * 100.0).round() / 100.0 + 0.0)).join(" ")
+}
+
+/// A campaign VFX: `ECVFX` of `vfx` (autoplay, visible everywhere, its size `scale`), the transform, every season; named after the effect.
+pub fn new_vfx(
+    e: &mut Editor,
+    doc: DocumentId,
+    at: [f64; 2],
+    y: Option<f64>,
+    vfx: &str,
+    scale: f32,
+    rotation: [f64; 3],
+) -> Result<String, String> {
     let vfx = vfx.trim();
     if vfx.is_empty() {
         return Err("a VFX needs an effect".to_owned());
     }
 
     let c = format!(
-        "{{i}}{{i}}<ECVFX vfx=\"{v}\" visible_outside_snow_zone=\"true\" instance_name=\"\" scale=\"1\" active=\"true\" visible_inside_destruction_zone=\"true\" visible_inside_snow_zone=\"true\" visible_outside_destruction_zone=\"true\" export_in_tile_marker_file=\"false\" autoplay=\"true\"/>\n\
-{{i}}{{i}}<ECTransform rotation=\"0 0 0\" scale=\"1 1 1\" active=\"true\" position=\"{{pos}}\"/>\n\
+        "{{i}}{{i}}<ECVFX vfx=\"{v}\" visible_outside_snow_zone=\"true\" instance_name=\"\" scale=\"{s}\" active=\"true\" visible_inside_destruction_zone=\"true\" visible_inside_snow_zone=\"true\" visible_outside_destruction_zone=\"true\" export_in_tile_marker_file=\"false\" autoplay=\"true\"/>\n\
+{{i}}{{i}}<ECTransform rotation=\"{turn}\" scale=\"1 1 1\" active=\"true\" position=\"{{pos}}\"/>\n\
 {{i}}{{i}}<ECSeasonMask autumn=\"true\" winter=\"true\" active=\"true\" spring=\"true\" summer=\"true\"/>\n",
-        v = xml_attr(vfx)
+        v = xml_attr(vfx),
+        s = wce_terrain::terry::number_text(f64::from(scale)),
+        turn = rotation_text(rotation)
     );
 
     new_campaign_entity(e, doc, at, y, vfx, "new VFX", &c)

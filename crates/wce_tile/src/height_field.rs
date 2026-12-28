@@ -66,6 +66,96 @@ impl Default for Brush {
     }
 }
 
+/// A height's place on a staircase of treads at whole `step`s, whose risers are halfway between them (`HeightField::terrace`). `sharpness` 1:
+/// the nearest tread; lower, each riser takes that much more of a step (a smoothstep); 0: a gentle wave.
+pub fn terrace_height(height: f64, step: f64, sharpness: f64) -> f64 {
+    let riser = (1.0 - sharpness.clamp(0.0, 1.0)).max(1.0e-6);
+    let t = height / step;
+    let (k, f) = (t.floor(), t - t.floor());
+    let up = ((f - 0.5) / riser + 0.5).clamp(0.0, 1.0);
+    (k + up * up * (3.0 - 2.0 * up)) * step
+}
+
+/// A dab of the pinch brush (`HeightField::pinch`) over a grid of samples, as they were before it.
+pub struct PinchPull {
+    before: Vec<f32>,
+
+    /// The samples it has: x0, y0, x1, y1 (inclusive).
+    of: (i32, i32, i32, i32),
+    centre: (f64, f64),
+    radius: f64,
+    normal: Option<(f64, f64)>,
+    amount: f64,
+    lift: f64,
+}
+
+impl PinchPull {
+    /// The dab of brush `b`, which reaches `reach` samples, on a `size` grid; `row` fills a run of samples of row y from x0 on. `None` off
+    /// the grid.
+    pub fn new(
+        size: (u32, u32),
+        b: &Brush,
+        reach: f64,
+        dir: Option<(f64, f64)>,
+        amount: f64,
+        lift: f64,
+        row: impl Fn(u32, u32, &mut [f32]),
+    ) -> Option<Self> {
+        // A little wider than the brush: a pull reaches past its edge.
+        let m = (reach * 0.5).ceil() as i32 + 2;
+        let bx0 = ((b.cx - reach).floor() as i32 - m).max(0);
+        let bx1 = ((b.cx + reach).ceil() as i32 + m).min(size.0 as i32 - 1);
+        let by0 = ((b.cy - reach).floor() as i32 - m).max(0);
+        let by1 = ((b.cy + reach).ceil() as i32 + m).min(size.1 as i32 - 1);
+        if bx1 < bx0 || by1 < by0 {
+            return None;
+        }
+
+        let bw = (bx1 - bx0 + 1) as usize;
+        let mut before = vec![0.0; bw * (by1 - by0 + 1) as usize];
+        for (y, out) in (by0..=by1).zip(before.chunks_exact_mut(bw)) {
+            row(y as u32, bx0 as u32, out);
+        }
+
+        // The line's normal; a sample's signed distance from the line is along it.
+        let normal = dir.and_then(|(dx, dy)| {
+            let len = dx.hypot(dy);
+            (len > 1e-9).then_some((-dy / len, dx / len))
+        });
+        Some(Self { before, of: (bx0, by0, bx1, by1), centre: (b.cx, b.cy), radius: b.radius, normal, amount, lift })
+    }
+
+    /// The height before the dab at a point between the samples.
+    fn at(&self, x: f64, y: f64) -> f64 {
+        let (bx0, by0, bx1, by1) = self.of;
+        let bw = (bx1 - bx0 + 1) as usize;
+        let x = x.clamp(f64::from(bx0), f64::from(bx1));
+        let y = y.clamp(f64::from(by0), f64::from(by1));
+        let (x0, y0) = (x.floor() as i32, y.floor() as i32);
+        let (x1, y1) = ((x0 + 1).min(bx1), (y0 + 1).min(by1));
+        let (fx, fy) = (x - f64::from(x0), y - f64::from(y0));
+        let v = |x: i32, y: i32| f64::from(self.before[(y - by0) as usize * bw + (x - bx0) as usize]);
+        let top = v(x0, y0) + (v(x1, y0) - v(x0, y0)) * fx;
+        let bottom = v(x0, y1) + (v(x1, y1) - v(x0, y1)) * fx;
+        top + (bottom - top) * fy
+    }
+
+    /// What a sample becomes, at the brush's weight `w` there, from `cur`.
+    pub fn height(&self, x: i32, y: i32, w: f64, cur: f64) -> f64 {
+        let (dx, dy) = (f64::from(x) - self.centre.0, f64::from(y) - self.centre.1);
+        let (h, near) = match self.normal {
+            Some((nx, ny)) => {
+                let d = dx * nx + dy * ny;
+                let k = (self.amount * w).clamp(-0.5, 0.5);
+                (self.at(f64::from(x) + nx * d * k, f64::from(y) + ny * d * k), (1.0 - d.abs() / self.radius).max(0.0))
+            }
+
+            None => (cur, (1.0 - dx.hypot(dy) / self.radius).max(0.0)),
+        };
+        h + self.lift * w * near
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Record {
     x0: u32,
@@ -484,12 +574,8 @@ impl HeightField {
         }
 
         let base = self.base;
-        let riser = (1.0 - sharpness.clamp(0.0, 1.0)).max(1.0e-6);
         self.apply(b, |_, _, _, w, cur| {
-            let t = (base + cur) / step;
-            let (k, f) = (t.floor(), t - t.floor());
-            let up = ((f - 0.5) / riser + 0.5).clamp(0.0, 1.0);
-            let target = (k + up * up * (3.0 - 2.0 * up)) * step - base;
+            let target = terrace_height(base + cur, step, sharpness) - base;
             cur + (target - cur) * w.min(1.0)
         })
     }
@@ -504,54 +590,13 @@ impl HeightField {
     ///
     /// No edit is open.
     pub fn pinch(&mut self, b: &Brush, dir: Option<(f64, f64)>, amount: f64, lift: f64) -> Result<()> {
-        // The samples before the dab, a little wider than the brush (a pull reaches past its edge).
-        let m = (b.radius * 0.5).ceil() as i32 + 2;
-        let bx0 = ((b.cx - b.radius).floor() as i32 - m).max(0);
-        let bx1 = ((b.cx + b.radius).ceil() as i32 + m).min(self.w as i32 - 1);
-        let by0 = ((b.cy - b.radius).floor() as i32 - m).max(0);
-        let by1 = ((b.cy + b.radius).ceil() as i32 + m).min(self.h as i32 - 1);
-        if bx1 < bx0 || by1 < by0 {
-            return Ok(());
-        }
-
-        let bw = (bx1 - bx0 + 1) as usize;
-        let mut before = Vec::with_capacity(bw * (by1 - by0 + 1) as usize);
-        for y in by0..=by1 {
-            let row = y as usize * self.w as usize;
-            before.extend_from_slice(&self.v[row + bx0 as usize..=row + bx1 as usize]);
-        }
-
-        let at = |x: f64, y: f64| {
-            let x = x.clamp(f64::from(bx0), f64::from(bx1));
-            let y = y.clamp(f64::from(by0), f64::from(by1));
-            let (x0, y0) = (x.floor() as i32, y.floor() as i32);
-            let (x1, y1) = ((x0 + 1).min(bx1), (y0 + 1).min(by1));
-            let (fx, fy) = (x - f64::from(x0), y - f64::from(y0));
-            let v = |x: i32, y: i32| f64::from(before[(y - by0) as usize * bw + (x - bx0) as usize]);
-            let top = v(x0, y0) + (v(x1, y0) - v(x0, y0)) * fx;
-            let bottom = v(x0, y1) + (v(x1, y1) - v(x0, y1)) * fx;
-            top + (bottom - top) * fy
+        let w = self.w as usize;
+        let row = |y: u32, x0: u32, out: &mut [f32]| {
+            let from = y as usize * w + x0 as usize;
+            out.copy_from_slice(&self.v[from..from + out.len()]);
         };
-
-        // The line's normal; a sample's signed distance from the line is along it.
-        let normal = dir.and_then(|(dx, dy)| {
-            let len = dx.hypot(dy);
-            (len > 1e-9).then_some((-dy / len, dx / len))
-        });
-        let (cx, cy, r) = (b.cx, b.cy, b.radius);
-        self.apply(b, |_, x, y, w, cur| {
-            let (dx, dy) = (f64::from(x) - cx, f64::from(y) - cy);
-            let (h, near) = match normal {
-                Some((nx, ny)) => {
-                    let d = dx * nx + dy * ny;
-                    let k = (amount * w).clamp(-0.5, 0.5);
-                    (at(f64::from(x) + nx * d * k, f64::from(y) + ny * d * k), (1.0 - d.abs() / r).max(0.0))
-                }
-
-                None => (cur, (1.0 - dx.hypot(dy) / r).max(0.0)),
-            };
-            h + lift * w * near
-        })
+        let Some(pull) = PinchPull::new((self.w, self.h), b, b.radius, dir, amount, lift, row) else { return Ok(()) };
+        self.apply(b, |_, x, y, w, cur| pull.height(x, y, w, cur))
     }
 
     /// Flattens to the height at the brush centre.

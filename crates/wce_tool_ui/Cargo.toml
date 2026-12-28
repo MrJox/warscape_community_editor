@@ -1,0 +1,17 @@
+[package]
+name = "wce_tool_ui"
+description = "What the tools' viewports do the same way: the sculpt brushes (their chip, their settings in the Inspector, the falloff window, the image brush, each brush's own settings) and the turning and sizing of what is placed. Shared by the Tile tool and the Terrain tool."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+wce_editor = { path = "../wce_editor" }
+wce_foundation = { path = "../wce_foundation" }
+wce_scene = { path = "../wce_scene" }
+wce_tile = { path = "../wce_tile" }
+wce_tile_editor = { path = "../wce_tile_editor" }
+
+[lints]
+workspace = true

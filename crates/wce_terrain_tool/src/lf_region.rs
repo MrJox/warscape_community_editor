@@ -5,13 +5,15 @@ use std::path::Path;
 use wce_terrain::lf_region::LfRegion;
 
 pub(super) struct Panel {
+    /// Its window is shown.
+    pub(super) open: bool,
     samples: [i32; 4],
     path: PathBuf,
 }
 
 impl Default for Panel {
     fn default() -> Self {
-        Self { samples: [0, 0, 64, 64], path: PathBuf::from("land_lf_region.png") }
+        Self { open: false, samples: [0, 0, 64, 64], path: PathBuf::from("land_lf_region.png") }
     }
 }
 
@@ -68,8 +70,21 @@ impl TerrainTool {
         })
     }
 
-    pub(super) fn draw_lf_region_section(&mut self, e: &mut Editor) {
-        gui::separator_text("A part of the land as a picture");
+    /// Map > Heights as a picture.
+    pub(super) fn draw_lf_region_window(&mut self, e: &mut Editor) {
+        if !self.lf_region.open {
+            return;
+        }
+        let mut open = true;
+        gui::set_next_window_size(gui::v2(380.0, 0.0), gui::COND_APPEARING);
+        if gui::begin("Heights as a picture", Some(&mut open), gui::WINDOW_NO_DOCKING) {
+            self.draw_lf_region(e);
+        }
+        gui::end();
+        self.lf_region.open = open;
+    }
+
+    fn draw_lf_region(&mut self, e: &mut Editor) {
         let Some(d) = e.docs.find_as::<MapDocument>(self.shown) else {
             return;
         };

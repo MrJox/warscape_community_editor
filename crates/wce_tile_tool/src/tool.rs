@@ -25,6 +25,8 @@ use wce_tile_editor::tile_document::{
     piece_of,
 };
 
+use wce_tool_ui::{Brushes, SculptBrush};
+
 use crate::gesture::{End, Gesture, Grab};
 use crate::settings::{PACKS_SOURCE, RECENT_KEEP, SETTINGS_ID, TileRef, TileSettings, source_of};
 use crate::styled;
@@ -191,7 +193,22 @@ impl TileMode {
 
     /// Whether it is a sculpt brush (the heights').
     pub fn sculpts(self) -> bool {
-        matches!(self.brush(), Some(k) if !matches!(k, BrushKind::Paint(_) | BrushKind::Ground(_)))
+        self.sculpt().is_some()
+    }
+
+    /// Its sculpt brush, if it is one.
+    pub fn sculpt(self) -> Option<SculptBrush> {
+        SculptBrush::from_name(MODE_NAMES[self.index()])
+    }
+
+    /// The mode of a sculpt brush.
+    pub fn of_sculpt(b: SculptBrush) -> Self {
+        Self::from_index(MODE_NAMES.iter().position(|n| *n == b.name()).unwrap_or(0))
+    }
+
+    /// Its brush's name in the settings (`Brushes`); none in Select.
+    pub fn brush_name(self) -> Option<&'static str> {
+        (self != Self::Select).then(|| MODE_NAMES[self.index()])
     }
 
     /// The brush of a terrain mode (the channel of a paint brush is the tool's, `TileTool::brush_kind`).
@@ -491,17 +508,11 @@ pub struct TileTool {
     pub(crate) profile: Profile,
     pub(crate) layers: crate::layers_panel::LayersUi,
     pub(crate) mode: TileMode,
-    pub(crate) brush: BrushSettings,
-
-    /// Each brush's own settings (`brush_slots.rs`): the other modes' brushes by their names, the mode whose brush `brush` is (Select:
-    /// none yet), whether the saved ones were read, and what was saved last.
-    pub(crate) brush_slots: HashMap<&'static str, crate::brush_slots::BrushSlot>,
-    pub(crate) brush_mode: TileMode,
-    pub(crate) brush_slots_read: bool,
+    /// The terrain brush in use, its falloff curve and picture, and each brush's own settings (`wce_tool_ui`).
+    pub(crate) brushes: Brushes,
 
     /// Where the last brush stroke on a tile ended: Ctrl + Shift + a click with a brush strokes a straight line from there (`stroke_line`).
     pub(crate) last_stroke_end: Option<(DocumentId, Float3)>,
-    pub(crate) brushes_saved: std::collections::BTreeMap<String, crate::settings::SavedBrush>,
     pub(crate) snap_grid: bool,
     pub(crate) grid_m: f32,
 
@@ -547,9 +558,6 @@ pub struct TileTool {
 
     /// While placing with Alt held: what is placed stays where it was when Alt went down and turns with the mouse (`AltTurn`).
     pub(crate) alt_turn: Option<crate::create_panel::AltTurn>,
-
-    /// A terrain brush being turned (Alt) or resized (Ctrl + Alt) with the mouse (`TileTool::alt_adjust_brush`).
-    pub(crate) brush_alt: Option<crate::image_brush::BrushAlt>,
 
     /// What the left button (or G) is doing in the viewport: a grab, a stroke, a handle's drag, a turn (`gesture::Gesture`); one at a
     /// time, ended in one place (`end_gesture_in`).
@@ -607,7 +615,7 @@ pub struct TileTool {
     pub(crate) stroke_dir: Option<[f32; 2]>,
 
     /// While Shift is held with a sculpt brush: the brush Smooth stands in for (`shift_smooth`).
-    pub(crate) shift_smoothing: Option<TileMode>,
+    pub(crate) shift_smoothing: wce_tool_ui::brushes::ShiftSmooth<TileMode>,
 
     /// The game's metres in a scene unit of the open tile (`units.rs`), as of this frame's update: for the rows that show lengths.
     pub(crate) scene_unit: f32,
@@ -619,16 +627,6 @@ pub struct TileTool {
 
     /// The tile in view and its viewport settings as kept (`view_memory.rs`).
     pub(crate) view_memory: crate::view_memory::ViewMemory,
-
-    /// The brushes' falloff curve (read from the settings when first needed), the Brush Falloff window, the point dragged in it, and
-    /// whether the curve changed since it was last saved (a drag going on).
-    pub(crate) curve: Option<crate::settings::BrushCurve>,
-    pub(crate) falloff_open: bool,
-    pub(crate) falloff_drag: Option<usize>,
-    pub(crate) falloff_unsaved: bool,
-
-    /// The image brush setting (read from the settings when first needed).
-    pub(crate) image_brush: Option<crate::settings::ImageBrush>,
 
     /// The Create panel's thumbnails.
     pub(crate) thumbs: crate::thumbnails::Thumbnails,
@@ -1160,12 +1158,8 @@ impl Default for TileTool {
             profile: Profile::Tile,
             layers: Default::default(),
             mode: TileMode::Select,
-            brush: BrushSettings::default(),
-            brush_slots: HashMap::new(),
-            brush_mode: TileMode::Select,
-            brush_slots_read: false,
+            brushes: Brushes::default(),
             last_stroke_end: None,
-            brushes_saved: Default::default(),
             snap_grid: false,
             grid_m: 6.0,
             snap_tolerance: 0.0,
@@ -1182,7 +1176,6 @@ impl Default for TileTool {
             grab_normal_offset: 0.0,
             angle_step: 15.0,
             alt_turn: None,
-            brush_alt: None,
             gesture: None,
             working_layer: None,
             prefabs: None,
@@ -1198,17 +1191,12 @@ impl Default for TileTool {
             cursor: Float3::default(),
             paint_channel: 0,
             paint_erase: false,
-            shift_smoothing: None,
+            shift_smoothing: Default::default(),
             scene_unit: 1.0,
             stroke_dir: None,
             ground_type: 1,
             view_before_ground: None,
             view_memory: Default::default(),
-            curve: None,
-            falloff_open: false,
-            falloff_drag: None,
-            falloff_unsaved: false,
-            image_brush: None,
             thumbs: Default::default(),
             view_name: String::new(),
             box_select: Default::default(),
@@ -1476,7 +1464,7 @@ impl TileTool {
             slope: self.filter_slope_on.then_some(self.filter_slope),
         };
 
-        self.brush.filter = f.is_active().then_some(f);
+        self.brushes.brush.filter = f.is_active().then_some(f);
     }
 
     /// The brush the left button strokes with: the mode's, a paint brush with its channel (channel 0 while erasing).
@@ -1491,7 +1479,7 @@ impl TileTool {
     /// The brush's settings as a stroke takes them: Smooth textures is the paint brush in `PaintMode::Smooth`, everywhere (the paint
     /// brush's filters are its own).
     pub(crate) fn stroke_brush(&self) -> BrushSettings {
-        let mut b = self.brush.clone();
+        let mut b = self.brushes.brush.clone();
         b.stroke_dir = self.stroke_dir;
         b.pinch_spread = self.paint_erase && self.mode == TileMode::Pinch;
         if self.mode == TileMode::SmoothTextures {
@@ -1506,7 +1494,7 @@ impl TileTool {
     /// the Inspector for its settings: the texture rules, the biomes and Flip close (Paint mode's Edit opens the rules over it afterwards).
     pub fn set_mode(&mut self, m: TileMode) {
         self.mode = m;
-        self.switch_brush(m);
+        self.brushes.switch(m.brush_name());
         if m != TileMode::Select {
             self.stop_making();
             self.close_detail_panels();
@@ -2641,60 +2629,15 @@ impl TileTool {
         (length(c.eye - c.target) * 0.012).max(0.8)
     }
 
-    /// The image brush at the cursor as the strokes lay it: the square its picture spans (dim) and the outline of where it weighs a
-    /// quarter or more (marching squares on a 48 x 48 grid), turned by the brush's turn, on the ground.
+    /// The image brush at the cursor as the strokes lay it, on the ground.
     fn image_brush_outline(&self, t: &wce_tile_editor::tile_document::Tile, image: &wce_tile::brush_image::BrushImage, o: &mut Overlay) {
-        const N: usize = 48;
-        const LEVEL: f64 = 0.25;
-        let r = f64::from(self.brush.radius_m);
-        let angle = f64::from(self.brush.image_angle).to_radians();
-        let at = self.brush_centre();
-        let (cx, cz) = (at.x, at.z);
+        let at = self.brushes.centre(self.cursor);
         let on_ground = |dx: f64, dz: f64| {
-            let (x, z) = (cx + dx as f32, cz + dz as f32);
+            let (x, z) = (at.x + dx as f32, at.z + dz as f32);
             Float3::new(x, t.terrain_height(x, z) + 0.4, z)
         };
-
-        // The square, turned as the picture is (`BrushImage::at` turns the offset the other way to sample).
-        let (s, c) = angle.sin_cos();
-        let corner = |u: f64, v: f64| on_ground(u * r * c - v * r * s, u * r * s + v * r * c);
-        let dim = overlay_colour(1.0, 0.85, 0.2, 0.35);
-        let corners = [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
-        for i in 0..4 {
-            o.line(corners[i], corners[(i + 1) % 4], dim);
-        }
-
-        // The weights on a grid over the square (world offsets), then the level's crossings cell by cell.
-        let step = 2.0 * r / N as f64;
-        let at = |i: usize, j: usize| (-r + i as f64 * step, -r + j as f64 * step);
-        let w = (0..=N).flat_map(|j| (0..=N).map(move |i| (i, j))).map(|(i, j)| {
-            let (dx, dz) = at(i, j);
-            image.at(dx, dz, r, angle)
-        });
-        let w = w.collect::<Vec<_>>();
-        let val = |i: usize, j: usize| w[j * (N + 1) + i];
-        let gold = overlay_colour(1.0, 0.85, 0.2, 1.0);
-        for j in 0..N {
-            for i in 0..N {
-                // The cell's corners in order round it, and where the level crosses each edge.
-                let k = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
-                let mut crossings = Vec::with_capacity(4);
-                for e in 0..4 {
-                    let (a, b) = (k[e], k[(e + 1) % 4]);
-                    let (va, vb) = (val(a.0, a.1), val(b.0, b.1));
-                    if (va >= LEVEL) != (vb >= LEVEL) {
-                        let f = (LEVEL - va) / (vb - va);
-                        let (pa, pb) = (at(a.0, a.1), at(b.0, b.1));
-                        crossings.push((pa.0 + (pb.0 - pa.0) * f, pa.1 + (pb.1 - pa.1) * f));
-                    }
-                }
-
-                // Two crossings: one line; four (a saddle): two, paired along the cell's edges.
-                for pair in crossings.chunks_exact(2) {
-                    o.line(on_ground(pair[0].0, pair[0].1), on_ground(pair[1].0, pair[1].1), gold);
-                }
-            }
-        }
+        let b = &self.brushes.brush;
+        wce_tool_ui::image::image_outline(image, f64::from(b.radius_m), f64::from(b.image_angle).to_radians(), &on_ground, o);
     }
 
     fn tool_overlay(&self, e: &Editor, d: &TileDocument) -> Overlay {
@@ -2714,10 +2657,11 @@ impl TileTool {
         } else if biome {
             self.area_radius()
         } else {
-            self.brush.radius_m
+            self.brushes.brush.radius_m
         };
         // An image brush (the height and paint brushes): its own shape, not the circle.
-        let image = self.brush.image.as_ref().filter(|_| !veg && !biome && !matches!(self.mode, TileMode::Select | TileMode::Ground));
+        let image =
+            self.brushes.brush.image.as_ref().filter(|_| !veg && !biome && !matches!(self.mode, TileMode::Select | TileMode::Ground));
         if let Some(image) = image
             && self.terrain_hit
             && e.viewport.hovered
@@ -2728,7 +2672,7 @@ impl TileTool {
             let mut prev = Float3::default();
             for i in 0..=n {
                 let a = i as f32 * std::f32::consts::TAU / n as f32;
-                let at = if veg || biome { self.cursor } else { self.brush_centre() };
+                let at = if veg || biome { self.cursor } else { self.brushes.centre(self.cursor) };
                 let mut p = Float3::new(at.x + a.cos() * radius, 0.0, at.z + a.sin() * radius);
                 p.y = t.terrain_height(p.x, p.z) + 0.4;
                 if i != 0 {
@@ -2748,7 +2692,7 @@ impl TileTool {
             && self.terrain_hit
             && e.viewport.hovered
         {
-            let to = self.brush_centre();
+            let to = self.brushes.centre(self.cursor);
             let n = ((to.x - from.x).hypot(to.z - from.z) / 2.0).ceil().clamp(1.0, 400.0) as usize;
             let at = |f: f32| {
                 let (x, z) = (from.x + (to.x - from.x) * f, from.z + (to.z - from.z) * f);
@@ -3663,8 +3607,7 @@ impl TileTool {
     /// steps); a stroke going on keeps
     /// its brush until it ends.
     fn shift_smooth(&mut self) {
-        let io = gui::io();
-        self.shift_smooth_held(io.KeyShift && !io.KeyCtrl && !io.KeyAlt && !io.WantTextInput);
+        self.shift_smooth_held(wce_tool_ui::brushes::ShiftSmooth::<TileMode>::held());
     }
 
     /// [`Self::shift_smooth`] with Shift held or not.
@@ -3673,22 +3616,8 @@ impl TileTool {
             return;
         }
 
-        match self.shift_smoothing {
-            None if held && self.mode.sculpts() && self.mode != TileMode::Smooth => {
-                self.shift_smoothing = Some(self.mode);
-                self.set_mode(TileMode::Smooth);
-            }
-
-            Some(was) if !held => {
-                self.shift_smoothing = None;
-
-                // Another brush picked meanwhile stays.
-                if self.mode == TileMode::Smooth {
-                    self.set_mode(was);
-                }
-            }
-
-            _ => {}
+        if let Some(m) = self.shift_smoothing.step(held, self.mode, self.mode.sculpts(), TileMode::Smooth) {
+            self.set_mode(m);
         }
     }
 
@@ -5110,7 +5039,7 @@ impl TileTool {
         let width = if river { avail } else { (avail - gui::item_spacing().x) * 0.5 };
         if styled::wide_button(&format!("{}  Level the ground", icons::RULER), width, true, crate::actions::LEVEL_ALONG_TIP) {
             return Some(
-                d.level_along(s, &self.brush)
+                d.level_along(s, &self.brushes.brush)
                     .map_or_else(|why| (why, true), |n| (format!("ground levelled along the spline: {n} dabs"), false)),
             );
         }
@@ -5621,7 +5550,7 @@ impl TileTool {
             // Ctrl erases a paint brush; with Shift it is the straight stroke instead.
             self.paint_erase = ev.ctrl && !ev.shift;
             let kind = self.brush_kind().expect("a brush mode");
-            self.turn_image_brush();
+            self.brushes.turn_by_chance(|| self.random.unit());
             let dt = e.clock.dt();
             let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
             if self.terrain_hit && d.project().has_height() {
@@ -5812,7 +5741,7 @@ impl TileTool {
                 self.on_hover(e, ev);
                 let dt = e.clock.dt();
                 let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
-                self.turn_image_brush();
+                self.brushes.turn_by_chance(|| self.random.unit());
                 if let (true, Some(kind)) = (self.terrain_hit, self.brush_kind()) {
                     // The direction from the dab before (kept while the mouse has not moved).
                     if let Some((_, last)) = self.last_stroke_end.filter(|&(doc, _)| doc == id) {
@@ -6024,7 +5953,7 @@ impl Tool for TileTool {
         let old = std::mem::take(self);
         *self = Self {
             mode: old.mode,
-            brush: old.brush,
+            brushes: Brushes::new(old.brushes.brush),
             snap_grid: old.snap_grid,
             grid_m: old.grid_m,
             snap_tolerance: old.snap_tolerance,
@@ -6392,9 +6321,7 @@ impl Tool for TileTool {
         self.weather.follow_campaign(e, campaign.as_deref());
         self.weather.update(e);
 
-        self.sync_brush_slots(e);
-        self.sync_brush_curve(e);
-        self.sync_image_brush(e);
+        self.brushes.sync::<TileSettings>(e, self.mode.brush_name());
         self.update_water_depth(e, id);
         self.thumbs.update(e);
         self.update_view_memory(e, id);
@@ -6575,7 +6502,7 @@ impl Tool for TileTool {
         self.draw_separate_confirm(e);
         self.draw_tile_database(e);
         self.draw_height_import_dialog(e);
-        self.draw_falloff_window(e);
+        self.brushes.draw_falloff_window::<TileSettings>(e);
         self.draw_extract_prompt(e);
         self.draw_bake_prompt(e);
         self.draw_kit_prompt(e);
@@ -7089,7 +7016,7 @@ impl Tool for TileTool {
             top,
         );
         self.draw_measure_labels(e, origin);
-        self.draw_brush_turn(e, origin);
+        self.brushes.draw_turn(e, origin, (1.0, 1.0));
         self.box_select.draw(origin);
         self.draw_context_menu(e);
         self.context.draw_minimap(e, origin, size);
@@ -7146,7 +7073,7 @@ impl Tool for TileTool {
         let painting_trees = self.painting_trees(e);
         let set = self.scratch_set.as_ref().map(|s| s.entries.len());
         let brush = (self.mode != TileMode::Select).then(|| {
-            let b = &self.brush;
+            let b = &self.brushes.brush;
             format!("{:?} {} {} {} {} {} {:?}", self.mode, b.radius_m, b.strength, b.falloff, b.flatten_height, b.opacity, b.paint_mode)
         });
 

@@ -391,6 +391,17 @@ impl Trees {
         }
     }
 
+    /// The next tree's turn (degrees), of the sixths of a circle a tree has.
+    pub fn next_turn(&mut self) -> Option<f32> {
+        self.next().map(|(_, t)| f32::from(t) * 360.0 / f32::from(TURNS))
+    }
+
+    pub fn set_next_turn(&mut self, deg: f32) {
+        if let Some((_, turn)) = &mut self.next {
+            *turn = (deg * f32::from(TURNS) / 360.0).round().rem_euclid(f32::from(TURNS)) as u8;
+        }
+    }
+
     /// What is planted and how, in the Inspector while it is. Whether a setting that is kept changed.
     pub fn draw_settings(&mut self) -> bool {
         let width = gui::content_region_avail().x;

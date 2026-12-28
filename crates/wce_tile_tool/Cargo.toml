@@ -24,6 +24,7 @@ wce_tile_editor = { path = "../wce_tile_editor" }
 wce_walls = { path = "../wce_walls" }
 wce_terrain_io = { path = "../wce_terrain_io" }
 wce_tile_io = { path = "../wce_tile_io" }
+wce_tool_ui = { path = "../wce_tool_ui" }
 wce_tile_model = { path = "../wce_tile_model" }
 wce_siege = { path = "../wce_siege" }
 wce_vfs = { path = "../wce_vfs" }

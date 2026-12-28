@@ -11,12 +11,10 @@ kit layout (`assembly_kit/raw_data/terrain/battles`, `.../campaigns`), a built m
 
 ## The Terrain panel's pages
 
-The page is also what the left button does over the map (`tool/pages.rs`): there is no other switch. The mode strip has a chip for the
-two that paint. Esc stops what is being placed, then goes back to the first page.
+The page is also what the left button does over the map (`tool/pages.rs`), unless a sculpt brush is on ("The heights"). The mode strip
+has a chip for the sculpt brushes and one for the tiles. Esc stops what is being placed, then goes back to the first page.
 
 - **Campaign** (campaign maps, their first page): the start's armies, navies, agents, settlements and factions, below.
-- **Heights:** the brush on the land's or the sea bed's LF, the tiles' height patches (`lf_mask.tif`), and a part of the land as a
-  16-bit PNG.
 - **Tiles:** *Paint* the cell layers, *Place* explicit tiles, or a built map's *Placements*, as the map has them. What the button takes
   is outlined on the ground before the click (`cell_marks`): the cells of the brush, the area or the fill in green (a fill's number of
   cells at the cursor, up to 40,000 outlined), big tiles that would break in red, a tile to place in green or red, those placed in
@@ -37,6 +35,18 @@ two that paint. Esc stops what is being placed, then goes back to the first page
 
 The mouse is the Tile tool's on every page: the left button selects and works, the right one turns the camera, the middle one moves it.
 
+## The heights
+
+The sculpt brushes are the Tile tool's, from the same code (`wce_tool_ui`; [tile/editing_and_controls.md](tile/editing_and_controls.md)
+says how they work): the Sculpt chip and its flyout, the brush in the Inspector, the falloff curve, image brushes, each brush's
+settings kept, Shift for Smooth, Ctrl + Shift + click for a straight stroke and Alt / Ctrl + Alt to turn and size it. They work on the
+map's LF (`tool/paint.rs`; `lf_edit.rs` does the arithmetic, tested against the tiles' `HeightField`). The Inspector adds what a map
+needs: *Land* or *Sea bed*, *Stretch*, *Rotation* and *Spacing*. The strokes along a selected line are the Tile tool's only. The
+settings are kept apart from the tiles', as a map's brush is far larger.
+
+The **Map** menu has what is done to the heights without a brush: *Heights as a picture...* (a part of the land as a 16-bit PNG, out
+and in) and *Apply the tiles' height patches* (`lf_mask.tif`). Commands: `terrain_brush` picks a brush, `terrain_paint` paints with it.
+
 ## The Scene and Create panels
 
 They are the Tile tool's, drawn by the same code (`wce_editor::scene_tree` the rows, `wce_editor::create_list` the list, its rail,
@@ -51,16 +61,20 @@ out of `prop_marker.markers` (`built::markers`). Armies, settlements and faction
   seen, and an edit updates the rows it touched, not the list (`Outline::follow`).
 - **Create** (`create_panel.rs`): Vegetation, Models, Effects and Lighting on a campaign map, Gameplay on a battle map. Entries that
   the map already has are green. A "forest: ..." entry is a whole forest's mix. The thing being placed is drawn under the mouse as it
-  will stand; clicks place it, R / Shift+R turn it, Esc stops, and the Inspector has its settings meanwhile. A model that is on the map
-  starts at its size there. Space over the map opens the search at the mouse. *Place more like it* is in a thing's right-click menu.
-- **Trees with the brush:** a chip chooses between one tree a click and the brush, which paints the kinds chosen (Ctrl+click in the
-  list adds one), spaced as asked and never in the sea; Ctrl+drag clears under it, and the Inspector has its radius, spacing and
+  will stand; clicks place it, Esc stops, and the Inspector has its settings meanwhile. As in the Tile tool, R / Shift+R turn it, Alt
+  holds it where it is and turns it with the mouse, Ctrl + Alt sizes it (Shift: by steps), and a click then places it there. A tree
+  turns by sixths and has no size. The chips at the viewport's top right choose what it stands on (the ground, or whatever is under the
+  mouse) and, for a model, whether it is tilted to that. A model that is on the map starts at its size there. Space over the map opens
+  the search at the mouse. *Place more like it* is in a thing's right-click menu.
+- **Trees with the brush:** a chip there chooses between one tree a click and the brush, which paints the kinds chosen (Ctrl+click in
+  the list adds one), spaced as asked and never in the sea; Ctrl+drag clears under it, and the Inspector has its radius, spacing and
   *Thin*.
 
-On the map, on every page but Heights and Tiles (theirs is the left button): a click selects whatever is under it, tree or prop, a drag
-that starts on one moves it, a drag that starts on nothing (or one after B) draws a box; Shift adds, Ctrl takes away. Trees and props
-are selected, moved, duplicated (Ctrl+D) and deleted together (`picked.rs`), a gesture being one undo step. A tree turns by sixths of a
-circle and has no size of its own: another size is another model. "To the ground" puts the selected ones on the ground as drawn.
+On the map, on every page but Tiles, and with no brush on (theirs is the left button): a click selects whatever is under it, tree or
+prop, a drag that starts on one moves it, a drag that starts on nothing (or one after B) draws a box; Shift adds, Ctrl takes away.
+Trees and props are selected, moved, duplicated (Ctrl+D) and deleted together (`picked.rs`), a gesture being one undo step. A tree
+turns by sixths of a circle and has no size of its own: another size is another model. "To the ground" puts the selected ones on the
+ground as drawn.
 
 An effect moved takes what it has in the air along (`Particles::carry`), the bursts it started too: a cloud lives for 40 s, and the
 next bursts come up to a minute later. One deleted stops, and what it has in the air lives out its time.

@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 pub use wce_launch::{LaunchArmy, TileWeather};
+pub use wce_tool_ui::settings::{BrushCurve, ImageBrush, SavedBrush};
 
 /// The table's name.
 pub const SETTINGS_ID: &str = wce_launch::launch::PROTON_SETTINGS;
@@ -110,7 +111,7 @@ pub struct TileSettings {
     /// The image brush.
     pub brush_image: ImageBrush,
 
-    /// Each terrain brush's own settings as last used, by its mode's name (`MODE_NAMES`: raise, smooth, paint...; `brush_slots.rs`).
+    /// Each terrain brush's own settings as last used, by its mode's name (`MODE_NAMES`: raise, smooth, paint...; `wce_tool_ui::brushes`).
     /// `brush_curve` and `brush_image` are the last curve and image of any brush: where a brush first starts from.
     pub brushes: BTreeMap<String, SavedBrush>,
 
@@ -132,6 +133,22 @@ pub struct TileSettings {
 
     /// Tile > Export > To mod pack's dialog, by the tile's folder (`pack_export.rs`).
     pub pack_exports: BTreeMap<String, crate::pack_export::PackExport>,
+}
+
+impl wce_tool_ui::settings::BrushTable for TileSettings {
+    const ID: &'static str = SETTINGS_ID;
+
+    fn curve(&mut self) -> &mut BrushCurve {
+        &mut self.brush_curve
+    }
+
+    fn image(&mut self) -> &mut ImageBrush {
+        &mut self.brush_image
+    }
+
+    fn brushes(&mut self) -> &mut BTreeMap<String, SavedBrush> {
+        &mut self.brushes
+    }
 }
 
 /// Where Launch in game puts the tile.
@@ -227,70 +244,6 @@ pub struct VegBrush {
 impl Default for VegBrush {
     fn default() -> Self {
         Self { on: false, radius: 15.0, spacing: 4.0, clearance: 1.0, fill: 0.6, scale_min: 0.85, scale_max: 1.15, random_yaw: true }
-    }
-}
-
-/// The brushes' falloff curve: whether it replaces the falloff slider, and its points (distance from the centre, weight; both 0..1).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct BrushCurve {
-    pub on: bool,
-    pub points: Vec<[f32; 2]>,
-}
-
-impl Default for BrushCurve {
-    fn default() -> Self {
-        Self { on: false, points: wce_tile::falloff::FalloffCurve::default().points }
-    }
-}
-
-/// The image brush (`image_brush.rs`): on or off, its picture, its turn in degrees, or a turn at random at every step.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ImageBrush {
-    pub on: bool,
-    pub path: String,
-    pub angle: f32,
-    pub random_angle: bool,
-}
-
-/// A terrain brush's settings as kept (`brush_slots.rs`): `BrushSettings`' numbers, its falloff curve and its image brush.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SavedBrush {
-    pub radius_m: f32,
-    pub strength: f32,
-    pub falloff: f32,
-    pub flatten_height: f32,
-    pub opacity: f32,
-    pub smooth_strength: f32,
-    pub noise_scale_m: f32,
-    pub stamp_height_m: f32,
-    pub terrace_step_m: f32,
-    pub terrace_sharpness: f32,
-    pub pinch_crease: f32,
-    pub curve: BrushCurve,
-    pub image: ImageBrush,
-}
-
-impl Default for SavedBrush {
-    fn default() -> Self {
-        let b = wce_tile_editor::tile_document::BrushSettings::default();
-        Self {
-            radius_m: b.radius_m,
-            strength: b.strength,
-            falloff: b.falloff,
-            flatten_height: b.flatten_height,
-            opacity: b.opacity,
-            smooth_strength: b.smooth_strength,
-            noise_scale_m: b.noise_scale_m,
-            stamp_height_m: b.stamp_height_m,
-            terrace_step_m: b.terrace_step_m,
-            terrace_sharpness: b.terrace_sharpness,
-            pinch_crease: b.pinch_crease,
-            curve: BrushCurve::default(),
-            image: ImageBrush::default(),
-        }
     }
 }
 
