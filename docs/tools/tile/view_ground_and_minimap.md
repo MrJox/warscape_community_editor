@@ -64,7 +64,9 @@ as BOB does, `terrain_outlines::no_go_outlines`), worked out with the water dept
 `water_fields`, `water_view.rs`) once it has settled after an edit, and outlined in red on the ground. The chip's popup (laid out as
 the other chips': View, Water depth, Water, Vegetation, Checks) also has the *Blended ground* check box and says what is shown or why
 the plain tiled texture is used (no blend map, no database entry, no textures), and which game shaders did not load; the chip is lit
-while the blend is off too. (The Tile panel's *Ground* section that held these is gone.) Changing climate or season rebuilds the
+while the blend is off too. *Disable leaf culling*, under Vegetation, is there only when a loaded mod's leaf shaders leave out the
+leaves near the camera (The Dawnless Days' do, docs/re/vegetation.md): on, the editor draws them (`RenderSettings::near_leaves`; off by
+default, kept in the settings, `tile_near_leaves [on|off]`). (The Tile panel's *Ground* section that held these is gone.) Changing climate or season rebuilds the
 texture arrays. Commands: `tile_terrain blended|flat [climate] [season]`, `tile_ground_view colour|groups|ground|protection|water`,
 `tile_auto_nogo [on|off]`; test `assert_ground blended|flat [textures n] [climate]`.
 

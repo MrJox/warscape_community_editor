@@ -9,6 +9,8 @@ license.workspace = true
 bytemuck = { version = "1", features = ["derive"] }
 # The ship flags' pictures (PNG); the same crate as wce_ui_model's.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# The checksum of a shader's code (`leaf_cut.rs`); the same crate as wce_tile's.
+md-5 = "0.11"
 rayon = "1"
 rpfm_lib.workspace = true
 wce_assets = { path = "../wce_assets" }

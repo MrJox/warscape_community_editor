@@ -361,6 +361,15 @@ The leaf and billboard shaders read `g_tint_colours` for the per-instance tint: 
   sit at manager+0x60bf8 / +0x63420 (manager `FUN_1178c460`). The draw also writes `g_billboard_params` (through `FUN_11883540`); it
   was 0 in the captures.
 
+## The Dawnless Days' leaf cut (2026-12-28)
+
+`tdd_pack7_movie_v1.2.0_rev.2.pack` replaces 1,313 of the game's shaders. All of its `rigidleaf_v3` / `rigidleafwet_v3` pixel shaders (the
+G-buffer, `_ms`, `forward_lit_oit` / `_aoit`) and `rigidleafcommon_v3`'s `ps30_gbuffer_zprefill`, 27 in all, start by discarding every
+pixel nearer to the camera than 1000 (`sqrt; lt r, r, 1000; discard_nz`); no vanilla one does. The branches, billboards, grass and the leaves'
+shadow shader are not cut, so trees near the camera are bare trunks that cast a leafy shadow. The editor draws the same unless
+`RenderSettings::near_leaves` is set: then `wce_render`'s `leaf_cut.rs` finds that sequence in a leaf shader's code, makes its distance 0
+and works out the container's checksum again (checked against 146 of the game's and the mod's shaders); the rest of the mod's shader stays.
+
 ## Open
 
 - **Leaf density.** Settled in part (2026-10-30, RenderDoc captures of Rome): the game draws the leaves and branches two-sided

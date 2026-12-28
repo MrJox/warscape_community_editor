@@ -14,7 +14,7 @@ use wce_tile_editor::tile_document::TileDocument;
 
 pub(crate) use wce_editor::chips::{begin_chip_popup, chip};
 
-use crate::tool::{PAINT_WATER_TIP, TileTool, WATER_VIEW_TIP, document_id, set_sea_state};
+use crate::tool::{PAINT_WATER_TIP, TileTool, WATER_VIEW_TIP, document_id, set_near_leaves, set_sea_state};
 
 /// The views of the ground the viewport and the minimap share: the view, its name, what it shows.
 pub(crate) const GROUND_VIEWS: [(TerrainView, &str, &str); 5] = [
@@ -224,6 +224,23 @@ impl TileTool {
             note(&text);
         }
 
+        // A mod's leaf shaders may cut the leaves near the camera (The Dawnless Days' do): only then is there something to turn off.
+        if let Some(r) = e.renderer()
+            && r.cuts_near_leaves()
+        {
+            let mut off = r.settings.near_leaves;
+            if gui::checkbox("Disable leaf culling##ground", &mut off) {
+                set_near_leaves(e, off);
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip(
+                    "A loaded mod's shaders leave out the leaves of the trees near the camera. On: the editor draws them; the game still leaves them out. Kept in the settings.",
+                );
+            }
+        }
+
+        let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
         let mut grass = d.tile().display().show_grass;
         if gui::checkbox("Grass##ground", &mut grass) {
             d.tile_mut().display_mut().show_grass = grass;

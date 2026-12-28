@@ -19,7 +19,8 @@ tile, terrain or tool crates: those fill the scene, the renderer draws it. No Im
 - `renderer/post.rs` — SSAO, tone mapping, hdr_to_screen, lens flare, debug displays; `dof.rs`, `oit.rs`, `nis.rs` (render scale).
 - `renderer/editor.rs` — selection outline, overlay pass (scene overlays, grid), entity picking, ground tints.
 - `renderer/draws.rs`, `draw_set.rs` — the scene as culling items and instanced draw sets.
-- `shader_lib.rs` — game shaders by name (`ShaderLibrary::get`), bound by reflected names; `own` for the editor's own shaders.
+- `shader_lib.rs` — game shaders by name (`ShaderLibrary::get`), bound by reflected names; `own` for the editor's own shaders; `leaf_cut.rs` takes
+  a mod's cut of the leaves near the camera out of a leaf shader (`RenderSettings::near_leaves`).
 - `cbuffers.rs` — the game shaders' constant buffers; `environment_apply.rs` — environment values into them.
 - `model_cache.rs` — GPU resources from scene payloads (textures, rigid models, terrain meshes) by VFS path; `texture.rs` DDS upload.
 - `particles.rs` — GPU particles (`particle_vfx_*.hlsl`); `vfx_rome2/` — Rome 2's CPU particles and their sort.

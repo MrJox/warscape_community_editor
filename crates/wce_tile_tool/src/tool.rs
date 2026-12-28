@@ -5391,6 +5391,15 @@ pub fn set_sea_state(e: &mut Editor, key: &str) {
     e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| s.sea_state = key.to_owned());
 }
 
+/// Draws the leaves near the camera even if a mod's shaders cut them, or not, and keeps it in the settings.
+pub fn set_near_leaves(e: &mut Editor, on: bool) {
+    if let Some(r) = e.renderer() {
+        r.settings.near_leaves = on;
+    }
+
+    e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| s.near_leaves = on);
+}
+
 /// The Tile tool's keys (Settings > Shortcuts).
 const SHORTCUTS: &[wce_editor::shortcuts::Action] = {
     use wce_editor::shortcuts::{Action, Scope};
@@ -6211,11 +6220,12 @@ impl Tool for TileTool {
             Self::show_tiles(e);
         }
 
-        let key = e.tool_settings::<TileSettings>(SETTINGS_ID).sea_state;
-        if !key.is_empty()
-            && let Some(r) = e.renderer()
-        {
-            r.settings.sea_state = key;
+        let settings = e.tool_settings::<TileSettings>(SETTINGS_ID);
+        if let Some(r) = e.renderer() {
+            r.settings.near_leaves = settings.near_leaves;
+            if !settings.sea_state.is_empty() {
+                r.settings.sea_state = settings.sea_state;
+            }
         }
     }
 

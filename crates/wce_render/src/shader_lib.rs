@@ -69,11 +69,25 @@ pub struct ShaderLibrary {
     /// The shaders that could not be made, and why: not looked for again (an optional one missing from a game's packs was read and failed
     /// on every frame). A new library (a remount makes the renderer again) tries them again.
     failed: BTreeMap<String, RenderError>,
+
+    /// The leaf shaders with their cut of the leaves near the camera taken out (`leaf_cut`; the same shader if it has none). Beside the
+    /// ones in `cache`, never in their place: the renderer knows a shader by its address.
+    uncut: BTreeMap<String, Rc<GameShader>>,
+
+    /// Leaf shaders come without that cut.
+    pub near_leaves: bool,
 }
 
 impl ShaderLibrary {
     pub fn new(dev: &ID3D11Device) -> Self {
-        Self { dev: dev.clone(), cache: BTreeMap::new(), layouts: BTreeMap::new(), failed: BTreeMap::new() }
+        Self {
+            dev: dev.clone(),
+            cache: BTreeMap::new(),
+            layouts: BTreeMap::new(),
+            failed: BTreeMap::new(),
+            uncut: BTreeMap::new(),
+            near_leaves: false,
+        }
     }
 
     /// A shader by fxc file name without folder and extension (`dx11_sm_3_0_skydome.hlsl_ps_ps30_skygen`), declaring its constant
@@ -83,6 +97,36 @@ impl ShaderLibrary {
     ///
     /// Fails if the file can't be read or decoded, reflected, or created.
     pub fn get(&mut self, read: &FileReader, cbs: &mut ConstantBuffers, name: &str) -> Result<Rc<GameShader>, RenderError> {
+        let shader = self.packed(read, cbs, name)?;
+        if !self.near_leaves || !name.contains("rigidleaf") {
+            return Ok(shader);
+        }
+
+        if let Some(uncut) = self.uncut.get(name) {
+            return Ok(uncut.clone());
+        }
+
+        let uncut = match crate::leaf_cut::without_cut(&shader.bytecode).map(|code| self.create(cbs, name, code)) {
+            Some(Ok(uncut)) => uncut,
+            Some(Err(error)) => {
+                wce_foundation::log::error(format!("the leaves near the camera stay cut: {}", error.0));
+                shader
+            }
+
+            None => shader,
+        };
+
+        self.uncut.insert(name.to_owned(), uncut.clone());
+        Ok(uncut)
+    }
+
+    /// Whether a shader already got cuts the leaves near the camera, as the packs have it.
+    pub fn cuts_near_leaves(&self, name: &str) -> bool {
+        self.cache.get(name).is_some_and(|s| crate::leaf_cut::without_cut(&s.bytecode).is_some())
+    }
+
+    /// [`Self::get`], as the packs have it.
+    fn packed(&mut self, read: &FileReader, cbs: &mut ConstantBuffers, name: &str) -> Result<Rc<GameShader>, RenderError> {
         if let Some(shader) = self.cache.get(name) {
             return Ok(shader.clone());
         }
@@ -95,8 +139,9 @@ impl ShaderLibrary {
             .map_err(RenderError)
             .and_then(|bytes| Fxc::decode(&mut Cursor::new(&bytes), &None).map_err(|error| RenderError(format!("{name}: {error}"))))
             .and_then(|fxc| self.create(cbs, name, fxc.shader().clone()));
-        if let Err(error) = &made {
-            self.failed.insert(name.to_owned(), error.clone());
+        match &made {
+            Ok(shader) => _ = self.cache.insert(name.to_owned(), shader.clone()),
+            Err(error) => _ = self.failed.insert(name.to_owned(), error.clone()),
         }
 
         made
@@ -118,11 +163,13 @@ impl ShaderLibrary {
         }
 
         let code = compile()?;
-        self.create(cbs, name, code)
+        let shader = self.create(cbs, name, code)?;
+        self.cache.insert(name.to_owned(), shader.clone());
+        Ok(shader)
     }
 
     /// A shader from its bytecode.
-    fn create(&mut self, cbs: &mut ConstantBuffers, name: &str, bytecode: Vec<u8>) -> Result<Rc<GameShader>, RenderError> {
+    fn create(&self, cbs: &mut ConstantBuffers, name: &str, bytecode: Vec<u8>) -> Result<Rc<GameShader>, RenderError> {
         let mut s = GameShader { name: name.to_owned(), bytecode, ..Default::default() };
 
         // SAFETY: the reflection reads the bytecode, alive during the block; descriptions are locals.
@@ -205,9 +252,7 @@ impl ShaderLibrary {
             }
         }
 
-        let shader = Rc::new(s);
-        self.cache.insert(name.to_owned(), shader.clone());
-        Ok(shader)
+        Ok(Rc::new(s))
     }
 
     /// The input layout of a vertex shader, cached per shader and layout id.

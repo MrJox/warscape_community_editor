@@ -2164,6 +2164,7 @@ version = "0.1.8"
 dependencies = [
  "bytemuck",
  "image",
+ "md-5",
  "rayon",
  "rpfm_lib",
  "thiserror",
