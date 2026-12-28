@@ -141,3 +141,61 @@ fn an_explicit_line_is_placed_and_kept() {
     let (back, _) = repair_list(&db, &images(&cells), None, &made, &[]);
     assert!(there(&back).is_none_or(|t| t.0.starts_with("plains")));
 }
+
+#[test]
+fn a_repair_at_the_edit_is_the_whole_maps() {
+    use crate::battle_map::placed_cells::change_between;
+    use crate::battle_map::{bare_cells, repair_at, repair_shipped};
+
+    const W: u32 = 200;
+    const H: u32 = 150;
+    let db = database();
+    let mut cells = vec![PLAIN; (W * H) as usize];
+    for y in 20..90 {
+        cells[(y * W + 60) as usize] = ROAD;
+    }
+    let of = |cells: &[[u8; 3]], f: &mut dyn FnMut(&MapImages)| {
+        f(&MapImages {
+            width: W,
+            height: H,
+            tile_map: cells,
+            climate_map: None,
+            explicit_tiles: Some("150,100,woods_1\\v3,90\n"),
+            lf: None,
+            lf_u16: None,
+            campaign: false,
+        });
+    };
+    let mut list = TileList::default();
+    of(&cells, &mut |i| list = fill_list(&db, i, None).0);
+
+    // The middle, the map's corners and edges, and beside the road and the explicit tile.
+    for (k, (x, y, side)) in
+        [(100, 70, 3), (0, 0, 2), (199, 149, 1), (61, 40, 4), (149, 99, 1), (60, 90, 1), (120, 0, 6)].into_iter().enumerate()
+    {
+        let colour = [WOOD, ROAD, [0; 3], [7, 7, 7]][k % 4];
+        let mut changed = vec![];
+        for c in (y..(y + side).min(H)).flat_map(|y| (x..(x + side).min(W)).map(move |x| (y * W + x) as usize)) {
+            if cells[c] != colour {
+                cells[c] = colour;
+                changed.push(c);
+            }
+        }
+
+        of(&cells, &mut |i| {
+            let (whole, messages) = repair_shipped(&db, i, None, &list, &changed);
+            let at = repair_at(&db, i, None, &list, &changed, &[], true).expect("a small edit");
+            assert_eq!(at.list, whole, "edit {k}");
+            assert_eq!(change_between(&list, &whole).as_ref(), Some(&at.change), "edit {k}");
+            assert_eq!(messages.len(), bare_cells(&db, i, &whole).len());
+            // A kit map's: the same tiles, in the list's order.
+            let kit = repair_at(&db, i, None, &list, &changed, &[], false).expect("a small edit");
+            assert_eq!(placed(&kit.list), placed(&repair_list(&db, i, None, &list, &changed).0), "edit {k}");
+            assert!(!at.change.added.is_empty() || !at.change.gone.is_empty());
+            // Undone: the change the other way round.
+            let back = change_between(&at.list, &list).expect("the same but for the change");
+            assert_eq!((back.gone, back.added), (at.change.added, at.change.gone));
+            list = whole;
+        });
+    }
+}

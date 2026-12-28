@@ -362,7 +362,8 @@ impl TerrainTool {
                 {
                     e.status(&format!("Terrain: {err}"), true);
                 }
-                if let Some(told) = crate::big_tiles::text(&self.big_tiles) {
+                let told = crate::big_tiles::text(&self.big_tiles).unwrap_or_else(|| self.fill_told.clone());
+                if !told.is_empty() && self.pointed_cell(e).is_some() {
                     // At the cursor, over the map.
                     gui::set_tooltip(&told);
                 }

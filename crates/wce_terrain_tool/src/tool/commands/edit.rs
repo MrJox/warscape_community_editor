@@ -174,6 +174,29 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         })
     });
 
+    c.add(
+        "terrain_brush_cells",
+        "terrain_brush_cells brush|rect|fill|pick <radius> <r> <g> <b> [<degrees> | flat]",
+        "the Terrain tool: the Tiles page's tool, radius and colour, on the tile map, and the slopes it is kept to",
+        |e, a| {
+            let mode = a.first().and_then(|m| ["brush", "rect", "fill", "pick"].iter().position(|k| k == m));
+            let n: Vec<i32> = a.iter().skip(1).filter_map(|v| v.parse().ok()).collect();
+            let (Some(mode), [radius, r, g, b, slope @ ..]) = (mode, &n[..]) else {
+                return CommandResult::fail("usage: terrain_brush_cells brush|rect|fill|pick <radius> <r> <g> <b> [<degrees> | flat]");
+            };
+            with_terrain(e, |t, _| {
+                t.set_page(Page::Tiles);
+                (t.cells.mode, t.cells.radius) = (mode as i32, (*radius).clamp(0, 64));
+                t.cells.colour = [*r as u8, *g as u8, *b as u8, 255];
+                t.cells.slopes.on = !slope.is_empty();
+                if let Some(from) = slope.first() {
+                    t.cells.slopes.from = *from as f32;
+                }
+                CommandResult::success("")
+            })
+        },
+    );
+
     c.add("terrain_placements", "terrain_placements count | select <x> <y> | place <x> <y> <tile> [variation] [degrees] | move <x> <y> | turn | remove | variation <k>", "the Terrain tool: a built map's placements (Rome 2's pack maps; cells; on the selected one; one step on the history each)", |e, a| {
         use crate::placements::{Mode, PlacementsPanel};
         let usage = "usage: terrain_placements count | select <x> <y> | place <x> <y> <tile> [variation] [degrees] | move <x> <y> | turn | remove | variation <k>";

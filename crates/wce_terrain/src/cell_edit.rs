@@ -106,7 +106,7 @@ impl CellStroke {
     }
 
     /// The cells (x0, y0, x1, y1; end exclusive, clipped) changed by painting `colour` where `inside` says, over `area`.
-    fn paint_where(&mut self, l: &mut CellLayer, area: [i64; 4], colour: Rgba, inside: impl Fn(i64, i64) -> bool) -> Option<[u32; 4]> {
+    pub fn paint_where(&mut self, l: &mut CellLayer, area: [i64; 4], colour: Rgba, inside: impl Fn(i64, i64) -> bool) -> Option<[u32; 4]> {
         let i = l.index_of(colour)?;
         let (x0, y0) = (area[0].max(0), area[1].max(0));
         let (x1, y1) = (area[2].min(i64::from(l.width())), area[3].min(i64::from(l.height())));
@@ -132,6 +132,25 @@ impl CellStroke {
     /// A rectangle of cells (x0, y0, x1, y1; end exclusive). The cells it changed.
     pub fn rect(&mut self, l: &mut CellLayer, rect: [i64; 4], colour: Rgba) -> Option<[u32; 4]> {
         self.paint_where(l, rect, colour, |_, _| true)
+    }
+
+    /// The cells [`Self::flood`] from (x, y) paints, whatever the colour; none when they are more than `most`.
+    pub fn flooded(l: &CellLayer, x: u32, y: u32, most: usize) -> Option<std::collections::HashSet<(i64, i64)>> {
+        let from = (x < l.width() && y < l.height()).then(|| l.index(x, y))?;
+        let mut out = std::collections::HashSet::from([(i64::from(x), i64::from(y))]);
+        let mut todo = vec![(x, y)];
+        while let Some((x, y)) = todo.pop() {
+            for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+                if nx < l.width() && ny < l.height() && l.index(nx, ny) == from && out.insert((i64::from(nx), i64::from(ny))) {
+                    todo.push((nx, ny));
+                }
+            }
+            if out.len() > most {
+                return None;
+            }
+        }
+
+        Some(out)
     }
 
     /// The flood fill from cell (x, y): every cell of its colour reached across edges (4-connected) painted `colour`. The cells it changed.

@@ -268,7 +268,7 @@ impl TerrainTool {
         let placed = d.placed.clone();
         let field = d.lf_field_mut(LfRole::Land).ok_or("this map is from the game's packs: open the kit's map to patch its LF")?;
         let per_cell = field.width() / placed.width.max(1);
-        let mut masks: std::collections::HashMap<(String, String), Option<lf_patch::LfPatch>> = std::collections::HashMap::new();
+        let mut masks: std::collections::HashMap<(Arc<str>, Arc<str>), Option<lf_patch::LfPatch>> = std::collections::HashMap::new();
         let mut stroke = LfStroke::default();
         let (mut laid, mut outside, mut written, mut changed) = (0usize, 0usize, 0usize, 0usize);
         for p in &placed.placements {
@@ -351,6 +351,9 @@ impl TerrainTool {
                     .is_some_and(|(r, _)| matches!(r, wce_terrain::LayerRole::TileMap | wce_terrain::LayerRole::Climate))
         };
         self.refill_wanted |= touched.iter().any(|(k, _)| fill_reads(*k));
+        if !touched.is_empty() {
+            self.cells.cells_changed();
+        }
         let drape = !self.cells.painting();
         let layout = d.model().and_then(|m| m.layers.iter().position(|(r, _)| *r == wce_terrain::LayerRole::Layout));
         for (k, rect) in touched {
@@ -483,13 +486,58 @@ impl TerrainTool {
         });
     }
 
+    /// The map cell the mouse is over, in the viewport or in the Map panel.
+    pub(super) fn pointed_cell(&self, e: &Editor) -> Option<(i64, i64)> {
+        self.map_panel.input.map(|i| i.cell).or_else(|| self.cursor_cell().filter(|_| e.viewport.hovered || self.cells.painting()))
+    }
+
+    /// The Tiles page's outlines on the ground: what the button takes, the tiles placed one by one, the big tiles that would break.
+    pub(super) fn follow_cell_marks(&mut self, e: &mut Editor) {
+        use crate::cell_marks::Shape;
+        let mut marks = vec![];
+        self.fill_told.clear();
+        if self.page == Page::Tiles && self.shown != 0 {
+            let at = self.pointed_cell(e);
+            if self.cells.on && self.cells.steepness.is_none() {
+                self.cells.steepness = self.steepness();
+            }
+            if let Some(d) = e.docs.find_as::<MapDocument>(self.shown) {
+                if let Some(t) = at.filter(|_| self.cells.on).and_then(|at| self.cells.taken(d, at)) {
+                    marks.extend(t.of.map(|of| (of, crate::armies::SELECTED)));
+                    marks.push((t.cells, if self.cells.mode == 3 { crate::armies::SELECTED } else { crate::armies::FITS }));
+                    self.fill_told = t.told;
+                }
+                let placed = if self.tiles_by == pages::TilesBy::Place { self.explicit.marks(d) } else { vec![] };
+                marks.extend(placed.into_iter().map(|(rect, c)| (Shape::Rect(rect), u32::from_le_bytes(c))));
+            }
+            marks.extend(self.big_tiles.iter().map(|b| (Shape::Cells(b.cells.clone()), crate::big_tiles::COLOUR)));
+        }
+        let frame = self.view.frame();
+        self.cell_marks.show(e, self.shown, marks, frame.as_deref(), &|x, z| self.view.ground_at(x, z));
+    }
+
+    /// How steep the cells of the shown map are: the land's heights across each, as the view has them.
+    fn steepness(&self) -> Option<crate::cell_paint::Steepness> {
+        let (lf, frame) = (self.pick.as_ref()?.lf.clone(), self.view.frame()?);
+        Some(Arc::new(move |(x, y)| {
+            let values = lf.values.read();
+            let at = |dx: f64, dy: f64| {
+                let (fx, fz) = frame.from_map.apply(x as f64 + dx, y as f64 + dy);
+                Float3::new(fx as f32, lf.height_in(&values, fx as f32, fz as f32), fz as f32)
+            };
+            // The mean slope over the cell, each way.
+            let rise = |a: [Float3; 2], b: [Float3; 2]| {
+                let along = (b[0].x - a[0].x).hypot(b[0].z - a[0].z).max(1e-6);
+                ((b[0].y + b[1].y) - (a[0].y + a[1].y)) * 0.5 / along
+            };
+            let [a, b, c, d] = [at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0), at(1.0, 1.0)];
+            rise([a, c], [b, d]).hypot(rise([a, b], [c, d])).atan().to_degrees()
+        }))
+    }
+
     /// The brush's ring on the ground at the cursor (an overlay on a layer of the tool's), or none.
     pub(super) fn update_ring(&mut self, e: &mut Editor) {
         let ring = (|| {
-            if !self.big_tiles.is_empty() {
-                let frame = self.view.frame()?;
-                return crate::big_tiles::outlines(&self.big_tiles, &frame, &|x, z| self.view.ground_at(x, z));
-            }
             if self.trees.brush() {
                 let ((p, _), frame) = (self.cursor?, self.view.frame()?);
                 let (cx, cy) = frame.cell_of(f64::from(p.x), f64::from(p.z));

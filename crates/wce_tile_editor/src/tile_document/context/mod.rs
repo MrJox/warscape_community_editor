@@ -142,7 +142,7 @@ pub struct ContextRequest {
 pub type TileProvider = Arc<dyn Fn(&str, &str) -> Result<PathBuf, String> + Send + Sync>;
 
 /// A tile location, variation and climate.
-pub type TileKey = (String, String, String);
+pub type TileKey = (Arc<str>, Arc<str>, String);
 
 /// A plain material's base and its id.
 type PlainBase = (Option<Arc<TerrainMaterial>>, u64);
@@ -619,7 +619,106 @@ struct MapIndex {
     extent: HashMap<ChunkKey, [i32; 4]>,
 }
 
+/// A chunk's own cells in a map of `w` x `h`, `[x0, y0, x1, y1)`.
+fn chunk_cells(key: ChunkKey, w: i32, h: i32) -> [i32; 4] {
+    [key.0 * CHUNK, key.1 * CHUNK, ((key.0 + 1) * CHUNK).min(w), ((key.1 + 1) * CHUNK).min(h)]
+}
+
 impl MapIndex {
+    /// The index of `map`, made of this one, `old`'s, by taking away the placements `gone` (their indices there) and putting in `added`
+    /// (theirs in `map`): what [`Self::new`] makes of it without an open tile, but for a reach that only grows.
+    fn changed(self, old: &PlacedMap, map: &PlacedMap, gone: &[usize], added: &[usize]) -> Self {
+        let Self { mut owner, mut climate, by_chunk, reach, mut extent } = self;
+        let (w, h) = (map.width as i32, map.height as i32);
+        let cw = (w + CHUNK - 1) / CHUNK;
+        let chunk_of = |p: &MapPlacement| (p.x.div_euclid(CHUNK), p.y.div_euclid(CHUNK));
+
+        // Where the kept ones are now.
+        let (mut out, mut new) = (gone.iter().copied().peekable(), added.iter().copied().peekable());
+        let mut at = 0;
+        let now: Vec<usize> = (0..old.placements.len())
+            .map(|i| {
+                if out.next_if_eq(&i).is_some() {
+                    return usize::MAX;
+                }
+                while new.next_if_eq(&at).is_some() {
+                    at += 1;
+                }
+                at += 1;
+                at - 1
+            })
+            .collect();
+        let mut by_chunk: HashMap<ChunkKey, Vec<usize>> =
+            by_chunk.into_iter().map(|(k, v)| (k, v.into_iter().map(|i| now[i]).filter(|&i| i != usize::MAX).collect())).collect();
+        let changed = || gone.iter().map(|&i| &old.placements[i]).chain(added.iter().map(|&i| &map.placements[i]));
+        let origins: std::collections::HashSet<ChunkKey> = changed().map(chunk_of).collect();
+        for &i in added {
+            by_chunk.entry(chunk_of(&map.placements[i])).or_default().push(i);
+        }
+        for k in &origins {
+            if let Some(v) = by_chunk.get_mut(k) {
+                v.sort_unstable();
+            }
+        }
+        by_chunk.retain(|_, v| !v.is_empty());
+
+        // The chunks those with a changed origin reach, and what the ones under a change's cells hold, made again.
+        for &key in &origins {
+            let own = [key.0 * CHUNK, key.1 * CHUNK, (key.0 + 1) * CHUNK, (key.1 + 1) * CHUNK];
+            let list = by_chunk.get(&key).map_or(&[][..], Vec::as_slice);
+            let e = list
+                .iter()
+                .map(|&i| map.placements[i].rect())
+                .fold(own, |e, r| [e[0].min(r[0]), e[1].min(r[1]), e[2].max(r[2]), e[3].max(r[3])]);
+            if e == own {
+                extent.remove(&key);
+            } else {
+                extent.insert(key, e);
+            }
+        }
+
+        let reach = changed().map(|p| p.rect()).fold(reach, |a, r| a.max(r[2] - r[0]).max(r[3] - r[1]));
+        let mut cells: std::collections::HashSet<ChunkKey> = std::collections::HashSet::new();
+        for r in changed().map(|p| p.rect()) {
+            let x = r[0].max(0).div_euclid(CHUNK)..=(r[2].min(w) - 1).div_euclid(CHUNK);
+            cells
+                .extend((r[1].max(0).div_euclid(CHUNK)..=(r[3].min(h) - 1).div_euclid(CHUNK)).flat_map(|y| x.clone().map(move |x| (x, y))));
+        }
+        let near = (reach + CHUNK - 1) / CHUNK;
+        for key in cells {
+            let own = chunk_cells(key, w, h);
+            let mut over: Vec<usize> = (key.1 - near..=key.1)
+                .flat_map(|y| (key.0 - near..=key.0).map(move |x| (x, y)))
+                .filter_map(|k| by_chunk.get(&k))
+                .flatten()
+                .copied()
+                .collect();
+            over.sort_unstable();
+            let row = |y: i32| (y * w + own[0]) as usize..(y * w + own[2]) as usize;
+            for y in own[1]..own[3] {
+                owner[row(y)].fill(0);
+                climate[row(y)].fill(NO_CLIMATE);
+            }
+            for p in over.into_iter().map(|i| &map.placements[i]) {
+                let (r, k) = (p.rect(), chunk_of(p));
+                let known = map.climate_of(p).is_some();
+                for y in r[1].max(own[1])..r[3].min(own[3]) {
+                    for x in r[0].max(own[0])..r[2].min(own[2]) {
+                        let c = (y * w + x) as usize;
+                        if owner[c] == 0 {
+                            owner[c] = (k.1 * cw + k.0) as u32 + 2;
+                        }
+                        if known && climate[c] == NO_CLIMATE {
+                            climate[c] = p.climate;
+                        }
+                    }
+                }
+            }
+        }
+
+        Self { owner, climate, by_chunk, reach, extent }
+    }
+
     fn new(map: &PlacedMap, open: [i32; 4]) -> Self {
         // The first to cover a cell owns it (the open tile, then the placements in the map's order).
         let (w, h) = (map.width as i32, map.height as i32);
@@ -746,8 +845,8 @@ impl Frame {
     pub fn new(rq: &ContextRequest, files: Option<Arc<dyn Files>>) -> Self {
         let map = rq.map.clone();
         let me = MapPlacement {
-            location: String::new(),
-            variation: String::new(),
+            location: Arc::default(),
+            variation: Arc::default(),
             x: rq.spot.x,
             y: rq.spot.y,
             w: rq.cells.0,
@@ -832,7 +931,31 @@ impl Frame {
     /// The same frame over other placements of the same map (the Terrain tool's fill run again after an edit): its LF maps, climates
     /// and materials kept, the placements' chunks and cells worked out again (a while on the campaign map: away from the UI thread).
     pub fn with_map(&self, map: Arc<PlacedMap>) -> Self {
-        let MapIndex { owner, climate, by_chunk, reach, extent } = MapIndex::new(&map, self.open);
+        let index = MapIndex::new(&map, self.open);
+        self.with_index(map, index)
+    }
+
+    /// [`Self::with_map`] of its own map without the placements `gone` (indices, in order) and with those of `map` at `added`, the others
+    /// the same (`PlacedMap::changed`): only what they touch is worked out again.
+    pub fn with_change(&self, map: Arc<PlacedMap>, gone: &[usize], added: &[usize]) -> Self {
+        let open = self.open;
+        if open[0] < open[2] && open[1] < open[3] {
+            return self.with_map(map);
+        }
+
+        let index = MapIndex {
+            owner: self.owner.clone(),
+            climate: self.climate.clone(),
+            by_chunk: self.by_chunk.clone(),
+            reach: self.reach,
+            extent: self.extent.clone(),
+        };
+        let index = index.changed(&self.map, &map, gone, added);
+        self.with_index(map, index)
+    }
+
+    fn with_index(&self, map: Arc<PlacedMap>, index: MapIndex) -> Self {
+        let MapIndex { owner, climate, by_chunk, reach, extent } = index;
         Self {
             map,
             unit: self.unit,
@@ -2199,5 +2322,47 @@ pub fn publish(
         if let Some(en) = scene.find_mut(e) {
             en.locked = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+
+    #[test]
+    fn an_index_changed_is_the_one_made_new() {
+        // A map of tiles of 1 to 11 cells over each other, in no order of place.
+        let tile = |k: usize| MapPlacement {
+            location: format!("t{}", k % 7).into(),
+            x: (k * 37 % 90) as i32,
+            y: (k * 53 % 70) as i32,
+            w: 1 + (k % 11) as i32,
+            h: 1 + (k % 4) as i32,
+            rotation: [0x10, 0x20, 0x40, 0x80][k % 4],
+            climate: (k % 3) as u8,
+            ..Default::default()
+        };
+        let old = PlacedMap {
+            width: 90,
+            height: 70,
+            climates: vec!["a".to_owned(), "b".to_owned()],
+            placements: (0..300).map(tile).collect(),
+            ..Default::default()
+        };
+        let gone = [0, 5, 6, 120, 299];
+        let added = [0, 1, 40, 200, 297, 298];
+        let map = old.changed(&gone, added.iter().map(|&at| (at, tile(at + 1000))));
+        assert_eq!(map.placements.len(), 300 - 5 + 6);
+        assert!(added.iter().all(|&at| map.placements[at] == tile(at + 1000)));
+        let kept: Vec<&MapPlacement> = (0..map.placements.len()).filter(|i| !added.contains(i)).map(|i| &map.placements[i]).collect();
+        assert!(kept.into_iter().eq((0..300).filter(|i| !gone.contains(i)).map(|i| &old.placements[i])));
+
+        let made = MapIndex::new(&old, [0; 4]).changed(&old, &map, &gone, &added);
+        let new = MapIndex::new(&map, [0; 4]);
+        assert_eq!(made.owner, new.owner);
+        assert_eq!(made.climate, new.climate);
+        assert_eq!(made.by_chunk, new.by_chunk);
+        assert_eq!(made.extent, new.extent);
+        assert!(made.reach >= new.reach);
     }
 }

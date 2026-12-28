@@ -95,10 +95,50 @@ pub fn cells_of(db: &TileDatabase, list: &TileList) -> PlacedCells {
     out
 }
 
+/// The cells `asked` for that no placement stands on (a shared geometry is not one).
+pub(super) fn uncovered(db: &TileDatabase, list: &TileList, asked: impl Fn(usize) -> bool) -> Vec<usize> {
+    let [w, h] = list.battle_size;
+    let mut covered = vec![false; w as usize * h as usize];
+    let tiles = tiles_of(db, list);
+    for p in list.placements.iter().filter(|p| p.flags & LAYERS != GEOMETRY) {
+        let Some(tile) = tiles.get(p.name).copied().flatten().map(|t| &db.tiles[t]) else { continue };
+        for sy in 0..tile.height {
+            for sx in 0..tile.width {
+                if tile.masked() && !tile.subtile_masked_valid(sx, sy) {
+                    continue;
+                }
+
+                let (dx, dy) = rotate_in_tile_space(tile.width, tile.height, p.flags & 0xf0, sx, sy);
+                let (x, y) = (i32::from(p.x) + dx, i32::from(p.y) + dy);
+                if x >= 0 && y >= 0 && x < w as i32 && y < h as i32 {
+                    covered[y as usize * w as usize + x as usize] = true;
+                }
+            }
+        }
+    }
+
+    (0..covered.len()).filter(|&c| !covered[c] && asked(c)).collect()
+}
+
 /// `repaired` (made from `shipped` by `repair_list`) as the shipped list with only the placements that changed replaced: its header, its
 /// names (new ones after them) and every placement that stayed as they were, those of tiles the database lacks (`fill::local` leaves them
 /// out) in their places. The indices of the new placements too.
 pub fn splice(db: &TileDatabase, shipped: &TileList, repaired: &TileList) -> (TileList, Vec<usize>) {
+    let all: Vec<usize> = (0..shipped.placements.len()).collect();
+    let (list, change) = splice_part(db, shipped, &all, repaired);
+    (list, change.added)
+}
+
+/// What two lists differ by: the indices of the first's placements that are gone, and of the second's that are new (both in order). The
+/// others are the same, in the same order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListChange {
+    pub gone: Vec<usize>,
+    pub added: Vec<usize>,
+}
+
+/// [`splice`] where `repaired` stands for the placements `part` of the list alone (their indices, in order): the others stay.
+pub fn splice_part(db: &TileDatabase, shipped: &TileList, part: &[usize], repaired: &TileList) -> (TileList, ListChange) {
     let known: Vec<bool> = tiles_of(db, shipped).iter().map(Option::is_some).collect();
     let mut out = TileList { placements: Vec::with_capacity(shipped.placements.len()), ..shipped.clone() };
     let mut names: HashMap<String, usize> = HashMap::new();
@@ -124,8 +164,9 @@ pub fn splice(db: &TileDatabase, shipped: &TileList, repaired: &TileList) -> (Ti
 
     // The shipped placements that stay, in the shipped order; the repaired ones that are not among them after the shipped placement that
     // comes before them (row by row, as BOB writes them).
-    let mut kept = vec![];
-    for p in &shipped.placements {
+    let mut gone = vec![];
+    for &i in part {
+        let p = &shipped.placements[i];
         let stay = match stays.get_mut(&key(p.name, p)) {
             Some(n) if *n > 0 => {
                 *n -= 1;
@@ -133,8 +174,8 @@ pub fn splice(db: &TileDatabase, shipped: &TileList, repaired: &TileList) -> (Ti
             }
             _ => !known.get(p.name).copied().unwrap_or(false),
         };
-        if stay {
-            kept.push(p.clone());
+        if !stay {
+            gone.push(i);
         }
     }
 
@@ -158,18 +199,63 @@ pub fn splice(db: &TileDatabase, shipped: &TileList, repaired: &TileList) -> (Ti
 
     let mut added = vec![];
     let mut new = new.into_iter().peekable();
-    for p in kept {
-        while let Some(n) = new.next_if(|n| at(n) < at(&p)) {
+    let mut skip = gone.iter().copied().peekable();
+    for (i, p) in shipped.placements.iter().enumerate() {
+        if skip.next_if_eq(&i).is_some() {
+            continue;
+        }
+
+        while let Some(n) = new.next_if(|n| at(n) < at(p)) {
             added.push(out.placements.len());
             out.placements.push(n);
         }
 
-        out.placements.push(p);
+        out.placements.push(p.clone());
     }
 
     added.extend(out.placements.len()..out.placements.len() + new.len());
     out.placements.extend(new);
-    (out, added)
+    (out, ListChange { gone, added })
+}
+
+/// What `b` changed of `a`, one made from the other by [`splice_part`] (the names both have have the same indices); none when it is not
+/// placements gone and new alone.
+pub fn change_between(a: &TileList, b: &TileList) -> Option<ListChange> {
+    let n = a.names.len().min(b.names.len());
+    if a.names[..n] != b.names[..n] {
+        return None;
+    }
+
+    let same =
+        |p: &TileListPlacement, q: &TileListPlacement| (p.name, p.x, p.y, p.flags, p.climate) == (q.name, q.x, q.y, q.flags, q.climate);
+    let (pa, pb) = (&a.placements, &b.placements);
+    let start = pa.iter().zip(pb).take_while(|(p, q)| same(p, q)).count();
+    let end = pa[start..].iter().rev().zip(pb[start..].iter().rev()).take_while(|(p, q)| same(p, q)).count();
+    let (ma, mb) = (&pa[start..pa.len() - end], &pb[start..pb.len() - end]);
+    let key = |p: &TileListPlacement| (p.name, p.x, p.y, p.flags, p.climate);
+    let missing = |of: &[TileListPlacement], from: &[TileListPlacement]| {
+        let mut there: HashMap<_, usize> = HashMap::new();
+        for p in from {
+            *there.entry(key(p)).or_default() += 1;
+        }
+        let gone: Vec<usize> = (0..of.len())
+            .filter(|&i| match there.get_mut(&key(&of[i])) {
+                Some(n) if *n > 0 => {
+                    *n -= 1;
+                    false
+                }
+                _ => true,
+            })
+            .collect();
+        gone
+    };
+    let (gone, added) = (missing(ma, mb), missing(mb, ma));
+    let left = |of: &[TileListPlacement], out: &[usize]| -> Vec<_> {
+        let mut out = out.iter().copied().peekable();
+        (0..of.len()).filter(|i| out.next_if_eq(i).is_none()).map(|i| key(&of[i])).collect()
+    };
+    let shift = |v: Vec<usize>| v.into_iter().map(|i| i + start).collect();
+    (left(ma, &gone) == left(mb, &added)).then(|| ListChange { gone: shift(gone), added: shift(added) })
 }
 
 /// The samples under a placement (none: its tile is unknown, or it lies off the map).

@@ -338,7 +338,7 @@ impl ContextUi {
         if self.placements.is_empty() {
             // Another variation of the tile is placed: its spot (the variations share the tile's size and links); else the map's centre.
             let other = map.find_tile(&info.location).first().map(|&i| &map.placements[i]);
-            self.placed_variation = other.map(|p| p.variation.clone());
+            self.placed_variation = other.map(|p| p.variation.to_string());
             self.manual = match other {
                 Some(p) => [
                     p.x,

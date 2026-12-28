@@ -1,11 +1,13 @@
 //! The Map panel: the active map seen from above, one cell a texel. Its layers: the LF (shaded as the overview map), the placements (each
 //! placed tile in its tile set's colour: a map of the packs has no tile map image, its placements stand for it) and a kit map's cell
 //! layers (tile map, climate, culture, snow, season masks, layout). The wheel zooms around the cursor, the middle button pans, a click
-//! moves the camera over the cell; the cell under the cursor is named (its colour in the tile database, the placement over it). With the
+//! moves the camera over the cell; the cell under the cursor is named at the cursor (its colour in the tile database, the placement over it). With the
 //! cell paint on, the left button paints instead (`input`, for the tool); a painted layer's picture is written where it changed.
 
+use wce_editor::chips::{begin_chip_popup, chip, end_chip_popup};
 use wce_editor::editor::Editor;
 use wce_editor::gui::{self, Vec2, col32, v2};
+use wce_editor::{icons, styled, theme};
 use wce_map_view::MapView;
 use wce_map_view::maps::minimap_pixels;
 use wce_scene::render_scene::DocumentId;
@@ -41,8 +43,8 @@ pub struct MapPanel {
     pan_from: Option<Vec2>,
     wheel_owned: bool,
 
-    /// The cell under the cursor, said.
-    hover: String,
+    /// The fit pill's size, for its place at the corner.
+    fit_size: Vec2,
 
     /// The picture's texels (for the ground), its id (a new picture, a new id), and whether it lies over the ground and how strong.
     texels: Option<std::sync::Arc<Vec<u8>>>,
@@ -72,11 +74,11 @@ pub struct MapInput {
 
 /// The layers a map has, with their names.
 fn layers(d: &MapDocument) -> Vec<(Layer, String)> {
-    let mut out = vec![(Layer::Lf, "LF heights".to_owned()), (Layer::Placements, "placements (tile sets)".to_owned())];
+    let mut out = vec![(Layer::Lf, "Heights".to_owned()), (Layer::Placements, "Tiles placed".to_owned())];
     if let Some(m) = d.model() {
-        for (k, (role, item)) in m.layers.iter().enumerate() {
+        for (k, (role, _)) in m.layers.iter().enumerate() {
             let name = role_name(role);
-            out.push((Layer::Cells(k), format!("{name} - {}", item.path)));
+            out.push((Layer::Cells(k), name[..1].to_uppercase() + &name[1..]));
         }
     }
 
@@ -95,13 +97,12 @@ fn picture(d: &MapDocument, layer: &Layer) -> Option<(u32, u32, Vec<u8>)> {
                 p.copy_from_slice(&[18, 18, 22, 255]);
             }
 
+            let mut colours: std::collections::HashMap<&str, [f32; 3]> = std::collections::HashMap::new();
             for p in &m.placements {
-                let c =
-                    d.db.tiles
-                        .iter()
-                        .find(|t| t.location.eq_ignore_ascii_case(&p.location))
-                        .and_then(|t| t.set)
-                        .map_or([200.0, 0.0, 200.0], |s| d.db.sets[s].colour);
+                let c = *colours.entry(&p.location).or_insert_with(|| {
+                    let tile = d.db.tiles.iter().find(|t| t.location.eq_ignore_ascii_case(&p.location));
+                    tile.and_then(|t| t.set).map_or([200.0, 0.0, 200.0], |s| d.db.sets[s].colour)
+                });
                 let r = p.rect();
                 for y in r[1].max(0)..r[3].min(h as i32) {
                     for x in r[0].max(0)..r[2].min(w as i32) {
@@ -251,6 +252,72 @@ impl MapPanel {
         dock
     }
 
+    /// The chips of what is shown and of its copy on the ground; false while the cursor is over them.
+    fn draw_chips(&mut self, lo: Vec2, list: &[(Layer, String)]) -> bool {
+        gui::set_cursor_screen_pos(v2(lo.x + 6.0, lo.y + 6.0));
+        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
+        let mut over = false;
+        if gui::begin_pill("##terrainmapchip") {
+            let tip = format!("Shows: {}\nClick: another picture of the map", list[self.layer].1);
+            if chip(self.layer != 0, icons::LAYERS, "terrainmaplayer", &tip) {
+                gui::open_popup("terrainmaplayer");
+            }
+
+            over |= gui::is_item_hovered();
+            if begin_chip_popup("terrainmaplayer") {
+                gui::separator_text("Map");
+                for (k, (_, name)) in list.iter().enumerate() {
+                    if gui::radio_button(&format!("{name}##terrainmap{k}"), self.layer == k) {
+                        self.layer = k;
+                    }
+                }
+
+                end_chip_popup();
+            }
+
+            gui::same_line_touching();
+            let tip = format!("On the ground: {}\nClick: this picture over the viewport's ground", if self.drape { "yes" } else { "no" });
+            if chip(self.drape, icons::GLOBE, "terrainmapground", &tip) {
+                gui::open_popup("terrainmapground");
+            }
+
+            over |= gui::is_item_hovered();
+            if begin_chip_popup("terrainmapground") {
+                gui::separator_text("On the ground");
+                if styled::toggle_chip("terrainmapdrape", "Show it there", self.drape, 200.0, "This picture over the viewport's ground") {
+                    self.drape = !self.drape;
+                }
+                gui::set_next_item_width(200.0);
+                gui::slider_float("##terrainmapopacity", &mut self.opacity, 0.05, 1.0, "Opacity %.2f");
+                end_chip_popup();
+            }
+        }
+
+        gui::end_child();
+        gui::pop_style_color(1);
+        !over
+    }
+
+    /// The fit pill at the map's bottom right (`hi`); false while the cursor is over it.
+    fn draw_fit(&mut self, hi: Vec2) -> bool {
+        gui::set_cursor_screen_pos(v2(hi.x - self.fit_size.x - 6.0, hi.y - self.fit_size.y - 6.0));
+        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
+        let mut over = false;
+        if gui::begin_pill("##terrainmapfit") {
+            if chip(false, icons::FOCUS, "terrainmapfit", "Fit: the whole map in the panel again") {
+                (self.zoom, self.centre) = (1.0, None);
+            }
+
+            over = gui::is_item_hovered();
+        }
+
+        gui::end_child();
+        let (l, h) = gui::item_rect();
+        self.fit_size = v2(h.x - l.x, h.y - l.y);
+        gui::pop_style_color(1);
+        !over
+    }
+
     /// True when the cursor is over the map.
     fn draw_body(&mut self, e: &mut Editor, doc: DocumentId, view: &MapView) -> bool {
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else {
@@ -260,12 +327,6 @@ impl MapPanel {
 
         let list = layers(d);
         self.layer = self.layer.min(list.len() - 1);
-        let names: Vec<&str> = list.iter().map(|(_, n)| n.as_str()).collect();
-        let mut k = self.layer as i32;
-        if gui::combo("layer", &mut k, &names) {
-            self.layer = k.max(0) as usize;
-        }
-
         let layer = list[self.layer].0.clone();
         let role = match &layer {
             Layer::Cells(k) => d.model().and_then(|m| m.layers.get(*k)).map(|(r, _)| r.clone()),
@@ -291,20 +352,8 @@ impl MapPanel {
             }
         }
 
-        gui::checkbox("on the ground", &mut self.drape);
-        if self.drape {
-            gui::same_line();
-            gui::set_next_item_width(120.0);
-            gui::slider_float("opacity", &mut self.opacity, 0.05, 1.0, "%.2f");
-        }
-
         let d = e.docs.find_as::<MapDocument>(doc).expect("found above");
         let (mw, mh) = (f64::from(d.placed.width.max(1)), f64::from(d.placed.height.max(1)));
-        if !self.hover.is_empty() {
-            gui::text_wrapped(&self.hover);
-        } else {
-            gui::text_disabled("wheel: zoom, middle button: pan, click: the camera there");
-        }
 
         let avail = gui::content_region_avail();
         if avail.x < 32.0 || avail.y < 32.0 {
@@ -312,6 +361,8 @@ impl MapPanel {
         }
 
         let origin = gui::cursor_screen_pos();
+        // The chips are over it.
+        gui::set_next_item_allow_overlap();
         gui::invisible_button("##terrain map", avail, gui::BUTTON_LEFT | gui::BUTTON_MIDDLE);
         let (hovered, active) = (gui::is_item_hovered(), gui::is_item_active());
         let (lo, hi) = (origin, v2(origin.x + avail.x, origin.y + avail.y));
@@ -388,8 +439,12 @@ impl MapPanel {
 
         dl.pop_clip_rect();
 
+        // The chips over the map, as the Tile tool's minimap has them: what it shows at the top left, fit at the bottom right.
+        let free = self.draw_chips(lo, &list);
+        let hovered = self.draw_fit(hi) && free && hovered;
+        let d = e.docs.find_as::<MapDocument>(doc).expect("found above");
+
         // The cell under the cursor; a click moves the camera over it (paints, with the cell paint on).
-        self.hover.clear();
         self.input = None;
         if hovered || (self.paint && active) {
             let c = to_cell(mouse, centre, scale);
@@ -406,7 +461,7 @@ impl MapPanel {
             let (x, y) = (c[0].floor(), c[1].floor());
             if x >= 0.0 && y >= 0.0 && x < mw && y < mh {
                 let (x, y) = (x as i32, y as i32);
-                let mut s = format!("cell {x}, {y}");
+                let mut s = format!("Cell {x}, {y}");
                 if let Layer::Cells(k) = &layer
                     && let Some((_, item)) = d.model().and_then(|m| m.layers.get(*k))
                 {
@@ -414,22 +469,21 @@ impl MapPanel {
                     if (x as u32) < l.width() && (y as u32) < l.height() {
                         let col = l.colour(x as u32, y as u32);
                         let name = colour_name(d, role.as_ref(), col);
-                        s += &format!(
-                            "  colour {}, {}, {}{}",
-                            col[0],
-                            col[1],
-                            col[2],
-                            if name.is_empty() { String::new() } else { format!(": {name}") }
-                        );
+                        s += &if name.is_empty() {
+                            format!("\nColour {}, {}, {}", col[0], col[1], col[2])
+                        } else {
+                            format!("\nPainted: {name}")
+                        };
                     }
                 }
 
                 if let Some(&i) = d.placed.in_rect([x, y, x + 1, y + 1]).first() {
                     let p = &d.placed.placements[i];
-                    s += &format!("  placement {}\\{} at {}, {}", p.location, p.variation, p.x, p.y);
+                    s += &format!("\nTile: {}\\{} at {}, {}", p.location, p.variation, p.x, p.y);
                 }
 
-                self.hover = s;
+                let left = if self.paint { "left: paints or places" } else { "left: the camera there" };
+                gui::set_tooltip(&format!("{s}\n{left}, wheel: zoom, middle: pan"));
             }
 
             if gui::is_mouse_clicked(0)

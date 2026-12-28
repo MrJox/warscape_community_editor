@@ -73,8 +73,17 @@ pub fn note() -> String {
     format!("heap {} MB (peak {} MB)", live() >> 20, peak() >> 20)
 }
 
-/// The machine's physical memory (bytes), none when the system does not say.
-pub fn physical() -> Option<u64> {
+/// The machine's memory.
+#[derive(Clone, Copy, Debug)]
+pub struct Physical {
+    pub total: u64,
+
+    /// What programs can still take without others being pushed to the disk (what the system keeps files in counts as free).
+    pub available: u64,
+}
+
+/// The machine's physical memory (bytes) now, none when the system does not say.
+pub fn physical() -> Option<Physical> {
     #[cfg(windows)]
     {
         #[repr(C)]
@@ -107,14 +116,17 @@ pub fn physical() -> Option<u64> {
         };
         // SAFETY: a MEMORYSTATUSEX with its length set, as the call requires.
         let ok = unsafe { GlobalMemoryStatusEx(&raw mut s) } != 0;
-        ok.then_some(s.total_phys)
+        ok.then_some(Physical { total: s.total_phys, available: s.avail_phys })
     }
 
     #[cfg(target_os = "linux")]
     {
         let info = std::fs::read_to_string("/proc/meminfo").ok()?;
-        let kb: u64 = info.lines().find_map(|l| l.strip_prefix("MemTotal:"))?.trim().trim_end_matches("kB").trim().parse().ok()?;
-        Some(kb * 1024)
+        let bytes = |name: &str| -> Option<u64> {
+            let kb: u64 = info.lines().find_map(|l| l.strip_prefix(name))?.trim().trim_end_matches("kB").trim().parse().ok()?;
+            Some(kb * 1024)
+        };
+        Some(Physical { total: bytes("MemTotal:")?, available: bytes("MemAvailable:")? })
     }
 
     #[cfg(not(any(windows, target_os = "linux")))]
@@ -127,7 +139,7 @@ pub fn physical() -> Option<u64> {
 mod physical_tests {
     #[test]
     fn physical_memory_is_known_and_plausible() {
-        let bytes = super::physical().expect("the system says");
-        assert!(bytes > 1 << 30, "{bytes} bytes");
+        let m = super::physical().expect("the system says");
+        assert!(m.total > 1 << 30 && m.available > 0 && m.available <= m.total, "{m:?}");
     }
 }

@@ -95,8 +95,8 @@ fn tile_map(db: &TileDatabase, folder: &str) -> Result<PlacedMap, String> {
         width: w as u32,
         height: h as u32,
         placements: vec![MapPlacement {
-            location: location.replace('/', "\\"),
-            variation: variation.to_owned(),
+            location: location.replace('/', "\\").into(),
+            variation: variation.into(),
             x: 0,
             y: 0,
             w,

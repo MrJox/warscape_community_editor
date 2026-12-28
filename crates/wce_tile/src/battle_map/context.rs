@@ -11,6 +11,8 @@
 //! `lf_influence_map.png` are 1 everywhere, and the map's LF texture is its `lf_heights.tif` (BOB's lf_height_map.dds differs from it in 237
 //! of 46.7 million pixels on the campaign map).
 
+use std::sync::Arc;
+
 use super::tile_db::TileDatabase;
 use super::tile_list::TileList;
 use super::tile_map::TileMap;
@@ -113,9 +115,10 @@ pub fn in_battle(x: f64, z: f64) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct MapPlacement {
-    /// The tile's location (`terrain\tiles\battle\<set>\<size>`) and the variation's.
-    pub location: String,
-    pub variation: String,
+    /// The tile's location (`terrain\tiles\battle\<set>\<size>`) and the variation's, shared by the placements of a tile (a campaign
+    /// map has half a million).
+    pub location: Arc<str>,
+    pub variation: Arc<str>,
 
     /// The origin cell.
     pub x: i32,
@@ -311,7 +314,7 @@ fn split_name(name: &str) -> (String, String) {
 }
 
 /// A name split into (location, variation) and the tile's size when the database knows it.
-type SplitName = (String, String, Option<(i32, i32)>, bool);
+type SplitName = (Arc<str>, Arc<str>, Option<(i32, i32)>, bool);
 
 /// Tile sizes and first variations by normalised location, and the split names already seen.
 #[derive(Default)]
@@ -372,7 +375,7 @@ impl PlacedMap {
 
             let size =
                 sizes.by_variation.get(&norm(&format!(r"{location}\{first}"))).or_else(|| sizes.by_location.get(&norm(&location))).copied();
-            sizes.names.insert(name.to_owned(), (location, first, size, any));
+            sizes.names.insert(name.to_owned(), (location.into(), first.into(), size, any));
         }
 
         let (location, mut variation_name, size, mut any_variation) = sizes.names[name].clone();
@@ -380,13 +383,13 @@ impl PlacedMap {
             && let Some(k) = variation
             && let Some(v) = sizes.variations.get(&norm(&location))
         {
-            variation_name.clone_from(&v[usize::from(k).min(v.len() - 1)]);
+            variation_name = v[usize::from(k).min(v.len() - 1)].as_str().into();
             any_variation = false;
         }
 
         let variation = variation_name;
-        if size.is_none() && !self.unknown.contains(&location) {
-            self.unknown.push(location.clone());
+        if size.is_none() && !self.unknown.iter().any(|u| **u == *location) {
+            self.unknown.push(location.to_string());
         }
 
         let (w, h) = size.unwrap_or((1, 1));
@@ -445,6 +448,52 @@ impl PlacedMap {
         }
 
         m
+    }
+
+    /// The placements `which` of a version 11 list (their indices; not geometry-only ones) as [`Self::from_tile_list`] makes them.
+    pub fn some_of(list: &TileList, db: &TileDatabase, which: impl Iterator<Item = usize>) -> Self {
+        let part = TileList {
+            version: list.version,
+            battle_size: list.battle_size,
+            names: list.names.clone(),
+            placements: which.map(|i| list.placements[i].clone()).collect(),
+            ..Default::default()
+        };
+        Self::from_tile_list("", &part, db, None)
+    }
+
+    /// The map with the placements `gone` (indices, in order) taken away and `added` put in (each with its index in the new map, in order);
+    /// the rest as they are, in their order.
+    pub fn changed(&self, gone: &[usize], added: impl Iterator<Item = (usize, MapPlacement)>) -> Self {
+        let mut placements = Vec::with_capacity(self.placements.len() + 64);
+        let mut added = added.peekable();
+        let mut from = 0;
+        for end in gone.iter().copied().chain([self.placements.len()]) {
+            // Those kept up to the next one gone, the new ones between them.
+            while from < end {
+                while let Some((_, p)) = added.next_if(|(at, _)| *at == placements.len()) {
+                    placements.push(p);
+                }
+                let room = added.peek().map_or(usize::MAX, |(at, _)| at - placements.len());
+                let n = room.min(end - from);
+                placements.extend_from_slice(&self.placements[from..from + n]);
+                from += n;
+            }
+            from = end + 1;
+        }
+        placements.extend(added.map(|(_, p)| p));
+        Self {
+            name: self.name.clone(),
+            lf_height: self.lf_height,
+            vertical_offset: self.vertical_offset,
+            width: self.width,
+            height: self.height,
+            placements,
+            lf: self.lf.clone(),
+            sea_lf: self.sea_lf.clone(),
+            unknown: self.unknown.clone(),
+            climates: self.climates.clone(),
+        }
     }
 
     /// From a saved tile map (the campaign's `tile_map.tiles`): the origin cells of both layers, not the geometry-only ones
@@ -565,8 +614,8 @@ impl PlacedMap {
     /// the open tile's own cells.
     pub fn context(&self, spot: &Spot, w: i32, h: i32, radius: i32) -> Context {
         let me = MapPlacement {
-            location: String::new(),
-            variation: String::new(),
+            location: Arc::default(),
+            variation: Arc::default(),
             x: spot.x,
             y: spot.y,
             w,
@@ -663,8 +712,8 @@ mod tests {
 
     fn placed(x: i32, y: i32, w: i32, h: i32, rotation: u16) -> MapPlacement {
         MapPlacement {
-            location: String::new(),
-            variation: String::new(),
+            location: Arc::default(),
+            variation: Arc::default(),
             x,
             y,
             w,
@@ -807,7 +856,7 @@ mod tests {
         for m in [PlacedMap::from_tile_list("t", &list(true), &db, None), PlacedMap::from_tile_map("t", &map, &db, None)] {
             // Their northernmost rows: 10 rows less the row and what the tile covers (2, turned 3, and 8).
             assert_eq!(m.placements.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>(), [(0, 7), (4, 6), (0, 0)]);
-            let tiles: Vec<_> = m.placements.iter().map(|p| (p.location.as_str(), p.variation.as_str(), p.w, p.h)).collect();
+            let tiles: Vec<_> = m.placements.iter().map(|p| (p.location.as_ref(), p.variation.as_ref(), p.w, p.h)).collect();
             assert_eq!(tiles, [(r"battle\set", "3x2", 3, 2), (r"battle\set", "3x2", 3, 2), (r"battle\sea\8x8", "", 8, 8)]);
             assert!(m.placements.iter().all(|p| m.climate_of(p) == Some("tropical")), "by its name, not by its number");
         }
