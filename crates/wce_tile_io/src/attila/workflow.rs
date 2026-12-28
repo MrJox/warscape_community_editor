@@ -3,9 +3,10 @@
 //! the editor opens like a kit tile; a project is compiled (stages A, B and C) into an exported tile folder, with the tile database in
 //! effect plus the project's entry. docs/formats/tile_workflow.md.
 
+use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use rpfm_lib::files::tile_database::TileDatabase;
 use rpfm_lib::files::{Decodeable, Encodeable};
@@ -541,7 +542,12 @@ pub fn save_exported_with(
     let kind = kind_of(&folder);
     match (entry_xml, game.data.database(&kind)) {
         (Some(entry), Some(base)) => {
-            let settings = game.kit_settings(&kind)?;
+            // The project's own settings, when it has them: a tile set made for it is only there.
+            let own = project_raw.join(format!("terrain/tiles/{kind}/_tile_database/_settings.xml"));
+            let settings = match std::fs::read(&own) {
+                Ok(bytes) => bytes,
+                Err(_) => game.kit_settings(&kind)?,
+            };
             let mut db = merge_entries(base, &String::from_utf8_lossy(&settings), &[&entry])?;
             // A decompiled project's entry has the height range of its height map (and its density); while the terrain is as decompiled
             // (but maybe its rivers), the row keeps the database's.
@@ -745,6 +751,8 @@ pub fn neighbour_root(game: &Game, root: &Path) -> Result<PathBuf, String> {
 pub fn neighbour_tile(game: &Game, raw: &Path, location: &str, variation: &str) -> Result<PathBuf, String> {
     let folder = format!("{}/{variation}", location.replace('\\', "/").trim_end_matches('/')).to_lowercase();
     let dir = raw.join(&folder);
+    // The variations of a tile share its entry.
+    let _making = Making::wait(dir.parent().unwrap_or(&dir));
     // A tile decompiled before the common maps were read (a sea tile without its blend map) is decompiled again.
     let mut stale = !game.common_maps(&folder).is_empty() && !dir.join("blend_map.tif").is_file();
     // A custom-mesh tile (the cliffs: BOB's `custom_mesh.rigid_model_v2` and no scene; Rome 2's campaign ones ship nothing else) opens
@@ -785,6 +793,34 @@ pub fn neighbour_tile(game: &Game, raw: &Path, location: &str, variation: &str) 
     wce_foundation::files::write_replacing(dir.join(DECOMPILE_STAMP), DECOMPILE_VERSION.as_bytes())
         .map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(dir)
+}
+
+/// The tiles' folders being decompiled into ([`neighbour_tile`]).
+static MAKING: (Mutex<BTreeSet<PathBuf>>, Condvar) = (Mutex::new(BTreeSet::new()), Condvar::new());
+
+/// A tile's folder that one thread makes while the others that want it wait. A map wants a tile once for each climate it lies in, side by
+/// side: without this the second found the first's folder without its stamp, took it for an old one and removed it, and the first's tile
+/// opened with what was left (white ground).
+struct Making(PathBuf);
+
+impl Making {
+    fn wait(dir: &Path) -> Self {
+        let (making, done) = &MAKING;
+        let mut making = making.lock().unwrap_or_else(PoisonError::into_inner);
+        while !making.insert(dir.to_path_buf()) {
+            making = done.wait(making).unwrap_or_else(PoisonError::into_inner);
+        }
+
+        Self(dir.to_path_buf())
+    }
+}
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        let (making, done) = &MAKING;
+        making.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.0);
+        done.notify_all();
+    }
 }
 
 /// The file in a tile decompiled for a map's neighbours that says which decompile made it ([`DECOMPILE_VERSION`]).
@@ -953,6 +989,28 @@ mod tests {
         assert_eq!((at("mine/first"), at("mine/now"), at("game/small"), at("game/big")), (Some(4), Some(6), Some(3), Some(8)));
         assert!(has_other_entries(&game, &pack, "terrain/tiles/battle/mine/now"));
         assert!(!has_other_entries(&game, &database(&[("game/big", 8), ("mine/now", 4)]), "terrain/tiles/battle/mine/now"));
+    }
+
+    #[test]
+    fn a_tile_is_decompiled_by_one_thread_at_a_time() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let (inside, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    let _making = Making::wait(Path::new("/same/tile"));
+                    most.fetch_max(inside.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    inside.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        assert_eq!(most.into_inner(), 1);
+
+        // Another tile doesn't wait.
+        let _one = Making::wait(Path::new("/one/tile"));
+        let _other = Making::wait(Path::new("/other/tile"));
     }
 
     #[test]

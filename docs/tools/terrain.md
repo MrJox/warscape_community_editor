@@ -22,7 +22,8 @@ two that paint. Esc stops what is being placed, then goes back to the first page
   cells at the cursor, up to 40,000 outlined), big tiles that would break in red, a tile to place in green or red, those placed in
   blue. *Only on slopes* keeps any of the tools to ground steeper than an angle, as the map is seen, and off roads, rivers, coasts and
   tiles of several cells (*Keep roads, rivers and mountains*): the whole brush is then outlined in white, the cells it paints in green.
-  `terrain_brush_cells` sets all of it from a script.
+  `terrain_brush_cells` sets all of it from a script. For rock on plain hills there are no sets in the game: `campaign_rock_tiles` (a
+  `wce_tile_io` example) makes three, light to heavy, and a pack with them for the mod the map is played with.
 - **The Map panel** has its controls as chips over the map: what it shows (heights, the tiles placed, a cell layer), its copy on the
   viewport's ground with its opacity, and fit. The cell under the cursor is described at the cursor. A brush or rectangle over a part
   of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and says how many of its cells would stay empty:
