@@ -8,6 +8,7 @@ use wce_editor::tool::{ViewportEvent, ViewportEventKind};
 use wce_editor::{gui, shortcuts};
 use wce_foundation::math::Float3;
 use wce_scene::render_scene::DocumentId;
+use wce_tile::blend_field::three_kingdoms_texture;
 use wce_tile::ground_types::GROUND_TYPES;
 use wce_tile_editor::tile_document::{Draft, GROUND_ERASE, TileDocument};
 
@@ -79,17 +80,17 @@ impl TileTool {
 
                 let Some(px) = t.blend_pixel_at(x, z) else { return "Eyedropper: no blend map there".to_owned() };
                 let (channel, weight) = px.iter().enumerate().max_by_key(|(_, w)| **w).map_or((0, 0), |(c, w)| (c, *w));
+                let eight = t.three_kingdoms_textures();
                 self.paint_channel = channel as u8;
                 if self.mode == TileMode::SmoothTextures {
                     self.set_mode(TileMode::Paint);
                 }
 
-                format!(
-                    "Eyedropper: texture group {}, variation {} ({:.0} % there)",
-                    channel / 4 + 1,
-                    channel % 4 + 1,
-                    f32::from(weight) * 100.0 / 65535.0
-                )
+                let there = f32::from(weight) * 100.0 / 65535.0;
+                match eight.zip(three_kingdoms_texture(channel)) {
+                    Some((names, texture)) => format!("Eyedropper: texture {} ({there:.0} % there)", names[texture]),
+                    None => format!("Eyedropper: texture group {}, variation {} ({there:.0} % there)", channel / 4 + 1, channel % 4 + 1),
+                }
             }
 
             TileMode::Ground => {

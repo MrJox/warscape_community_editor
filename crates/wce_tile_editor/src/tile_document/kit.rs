@@ -777,8 +777,12 @@ pub struct WallSources<'a> {
 
 impl TileDocument {
     /// The manual trees the game will not have: those outside every vegetation exclusion polygon, which BOB leaves out
-    /// (`wce_tile::vegetation::trees_outside_exclusions`).
+    /// (`wce_tile::vegetation::trees_outside_exclusions`). None of a Three Kingdoms tile's: its own tree lists go back into its export.
     pub fn trees_outside_exclusions(&self) -> Vec<usize> {
+        if crate::tk_ground::is_three_kingdoms(&self.project().dir) {
+            return vec![];
+        }
+
         wce_tile::vegetation::trees_outside_exclusions(self.tile().tscene())
     }
 }

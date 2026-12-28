@@ -349,6 +349,32 @@ fn a_road_is_made_in_a_three_kingdoms_tile_which_has_no_ground_type_map() {
     assert!(!dir.path().join("ground_type_map.png").exists(), "none is written before a save");
 }
 
+#[test]
+fn a_three_kingdoms_tile_is_painted_in_the_textures_it_has() {
+    let (dir, mut d) = open_with_three_kingdoms_ground();
+    let whole = |d: &mut TileDocument, channel: u8| d.paint_whole_tile(BrushKind::Paint(channel), &BrushSettings::default());
+
+    // no entry and no database here: numbered; the first map's are the groups' first variations, the second one's their second ones
+    let names = d.tile().three_kingdoms_textures().unwrap();
+    assert_eq!(names, std::array::from_fn(|i| format!("texture {}", i + 1)));
+    assert!(whole(&mut d, 13).unwrap(), "texture 8");
+    let e = whole(&mut d, 2).unwrap_err();
+    assert!(e.contains("no texture there"), "a group's third variation is none: {e}");
+    let version = d.history().version();
+    d.brush_step(BrushKind::Paint(2), 10.0, 10.0, BrushSettings::default(), 0.1);
+    assert_eq!(d.history().version(), version, "nor does the brush lay it");
+
+    // a tile of four textures
+    std::fs::remove_file(dir.path().join("decompiled_terrain/blend1.dds")).unwrap();
+    assert_eq!(d.tile().three_kingdoms_textures().unwrap()[4..], ["", "", "", ""]);
+    assert!(whole(&mut d, 1).is_err(), "it has no texture 5");
+    assert_eq!(d.tile().no_such_texture(4), None, "its second");
+
+    // another game's tile has every variation
+    let (_dir, d) = open();
+    assert!(d.tile().three_kingdoms_textures().is_none() && d.tile().no_such_texture(15).is_none());
+}
+
 /// An inspector that records the rows and applies one scripted edit.
 #[derive(Default)]
 struct Rows {

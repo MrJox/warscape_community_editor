@@ -1,7 +1,7 @@
 //! Three Kingdoms' ground as the game's terrain shaders take it: a decompiled 3K tile has no `blend_map.tif` but
 //! `decompiled_terrain/blend0.dds` and `blend1.dds` (DXT5), the weights of its variation's eight textures (r g b a of blend0, then of
-//! blend1). They become the [`TerrainMaterial`] of Attila's pipeline: texture `i` is its `three_kingdoms_slot` (group i / 2, variation
-//! i % 2), reduced to the blend and index maps as BOB's 16 weights are (`blend_field::reduce_pixel`); a slot's file is
+//! blend1). They become the [`TerrainMaterial`] of Attila's pipeline: texture `i` is its `three_kingdoms_slot` (group i % 4, variation
+//! i / 4), reduced to the blend and index maps as BOB's 16 weights are (`blend_field::reduce_pixel`); a slot's file is
 //! `terrain/textures/<kind>/<climate prefix>_<texture>[_<season>]_base_colour.dds`. The eight names are the variation's in the packs' 3K
 //! database (the decompiled entry's TEXTURE_GROUP keeps the first four).
 
@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use wce_formats::dds_decode::dds_decode_mip;
 use wce_formats::three_kingdoms_tile_database::ThreeKingdomsTileDatabase;
+use wce_formats::tile_entry::TileTextureGroup;
 use wce_scene::render_scene::{TerrainImage, TerrainMaterial, TkArray};
 use wce_tile::blend_field::{reduce_pixel, three_kingdoms_slot};
 use wce_vfs::files::Files;
@@ -102,6 +103,40 @@ pub fn is_three_kingdoms(dir: &Path) -> bool {
     dir.join("decompiled_terrain").join("blend0.dds").is_file()
 }
 
+/// The eight textures of the variation at `location`, from the packs' database, the first four as the tile's entry has them now, where
+/// they can be changed. None for a tile the packs don't have.
+fn names(location: &str, db: &Database, entry: &TileTextureGroup) -> Option<[String; 8]> {
+    let mut names = db.textures.get(location)?.clone();
+    let entry = [&entry.red, &entry.green, &entry.blue, &entry.alpha];
+    for (name, now) in names.iter_mut().zip(entry).filter(|(_, now)| !now.is_empty()) {
+        name.clone_from(now);
+    }
+
+    Some(names)
+}
+
+/// The names of a decompiled 3K tile's eight ground textures (empty: it has none there), the first four its entry's. Of a tile that is not
+/// in the packs' database those its blend maps have a channel for are numbered (`texture 5`), where the entry has no names.
+pub fn textures(folder: &Path, entry: &TileTextureGroup, files: Option<&dyn Files>) -> [String; 8] {
+    let recorded = files.zip(location_of(folder)).and_then(|(f, (at, kind))| names(&at, database(f, &kind).ok()?.as_ref(), entry));
+    recorded.unwrap_or_else(|| {
+        let second = folder.join("decompiled_terrain").join("blend1.dds").is_file();
+        let entry = [&entry.red, &entry.green, &entry.blue, &entry.alpha];
+        let named = entry.iter().any(|name| !name.is_empty());
+        std::array::from_fn(|i| match entry.get(i) {
+            Some(name) if named => (*name).clone(),
+            None if !second => String::new(),
+            _ => format!("texture {}", i + 1),
+        })
+    })
+}
+
+/// The picture of a ground texture (its base colour's file) as the tile in `folder` shows it in a look.
+pub fn picture(folder: &Path, look: &TerrainLook, name: &str, files: &dyn Files) -> Option<String> {
+    let (_, kind) = location_of(folder)?;
+    Some(texture(files, &kind, look, name, "base_colour")).filter(|path| !path.is_empty())
+}
+
 /// The texture file of a 3K ground texture for a look: the climate's (with the season's, else without), else the temperate one's, else
 /// the generic one's, else the Nanman climate's (the ground of its tiles that no other climate has a file for: `large_rock_01`).
 fn texture(files: &dyn Files, kind: &str, look: &TerrainLook, name: &str, suffix: &str) -> String {
@@ -165,13 +200,7 @@ pub fn material(rq: &MaterialRequest, files: &dyn Files) -> Result<(TerrainMater
 
     let (location, kind) = location_of(&rq.folder).ok_or("the tile's folder is not under terrain/tiles/<kind>")?;
     let db = database(files, &kind)?;
-    let mut textures = db.textures.get(&location).ok_or_else(|| format!("{location}: not in the packs' 3K {kind} tile database"))?.clone();
-    // The first four as the tile's entry has them now, where they can be changed.
-    let entry = [&rq.groups.red, &rq.groups.green, &rq.groups.blue, &rq.groups.alpha];
-    for (name, now) in textures.iter_mut().zip(entry).filter(|(_, now)| !now.is_empty()) {
-        name.clone_from(now);
-    }
-
+    let textures = names(&location, &db, &rq.groups).ok_or_else(|| format!("{location}: not in the packs' 3K {kind} tile database"))?;
     let mut m = TerrainMaterial {
         id: rq.id,
         x0: rq.x0,
@@ -267,7 +296,7 @@ fn detail(files: &dyn Files, kind: &str, look: &TerrainLook, suffix: &str) -> St
 }
 
 /// The metres a 3K ground texture repeats over when the climate records do not say (the records' usual 12).
-const REPEAT_M: f64 = 12.0;
+pub(crate) const REPEAT_M: f64 = 12.0;
 
 /// What 3K's battle terrain blend pass reads for the placed tiles (`ps40_blend8_battle`, as a RenderDoc capture of a battle
 /// has it): the texture arrays' slices (a base colour and a normal / roughness / occlusion file each, one slice per distinct pair) and
@@ -359,8 +388,10 @@ fn battle_slots(
 #[cfg(test)]
 mod tests {
     use wce_formats::three_kingdoms_tile_database::{ClimateRecord, SETTINGS_FILE, Settings, TextureRecord};
+    use wce_formats::tile_climate::ClimateList;
 
     use super::*;
+    use crate::terrain_bake::{BakeRequest, bake_terrain_colour};
 
     /// Files in memory: the settings and tile files of a small battle database, and textures (by name alone).
     struct Packs {
@@ -423,6 +454,34 @@ mod tests {
         assert_eq!(of("temperate", "large_rock_01"), "nanman_large_rock01", "no other climate has one");
         assert_eq!(detail(&files, "battle", &look("nanman"), "colour"), "terrain/textures/battle/nanman_medium_detail_colour.dds");
         assert_eq!(detail(&files, "battle", &look("cold"), "colour"), "terrain/textures/battle/tem_medium_detail_colour.dds");
+    }
+
+    #[test]
+    fn the_baked_ground_is_of_the_tiles_own_textures() {
+        // a DXT5 block of one colour (R5 G6 B5), its alpha 0
+        let dds = |colour: u16| {
+            let mut f = vec![0u8; 128];
+            for (at, v) in [(0, *b"DDS "), (12, [4, 0, 0, 0]), (16, [4, 0, 0, 0]), (28, [1, 0, 0, 0]), (80, [4, 0, 0, 0]), (84, *b"DXT5")] {
+                f[at..at + 4].copy_from_slice(&v);
+            }
+
+            f.extend([0; 8]);
+            f.extend(colour.to_le_bytes().repeat(2));
+            f.extend([0; 4]);
+            f
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("terrain/tiles/battle/a/b");
+        std::fs::create_dir_all(folder.join("decompiled_terrain")).unwrap();
+        // red: the first texture alone
+        std::fs::write(folder.join("decompiled_terrain/blend0.dds"), dds(0xf800)).unwrap();
+        let mut files = Packs::with_textures(&[]);
+        files.files.insert("terrain/textures/battle/gen_mud0_base_colour.dds".to_owned(), dds(0x07e0));
+        let groups = TileTextureGroup { red: "mud0".to_owned(), ..Default::default() };
+        let request = BakeRequest { folder, groups, w_m: 8.0, h_m: 8.0, look: look("temperate"), ..Default::default() };
+        let baked = bake_terrain_colour(&request, None, &ClimateList::default(), &files).unwrap();
+        assert_eq!((baked.layers, baked.missing), (1, 0), "{}", baked.report);
+        assert!(baked.rgba.chunks(4).all(|p| p == [0, 255, 0, 255]), "the mud's green");
     }
 
     #[test]

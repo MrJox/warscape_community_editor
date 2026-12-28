@@ -38,6 +38,17 @@ All files of a tile share one frame, x east and z north while the tile is not tu
   rotations, meet within 0.3 m so, and 72 to 76 % of them any other way; the heights the game gives at 441 points of a battle in
   Changsha and in Chengdu are the turned height map's (r 0.998 and 0.994).
 
+## The ground's textures
+
+The database entry names up to eight textures, `red0` to `alpha0` and `red1` to `alpha1`, each a single one: there are no variations as
+in Attila's four groups. `blend0.dds` weighs the first four and `blend1.dds` the others; 59 of the 706 battle tiles with a `blend0.dds`
+have no second map. Without a `blend0.dds` the game keeps the first texture only.
+
+The editor's blend map has 16 channels (a texture group times 4 plus its variation). A tile's first four textures are the groups' first
+variations there, the others their second ones (`blend_field::three_kingdoms_slot`). The paint brush offers the textures the tile has;
+a river's bed and a texture rule take a group's own. The first four can be changed in the Tile panel, the others are as the packs have
+them.
+
 ## The height of an object
 
 An object's `height_mode` says what its y is. The counts are of the `bmd_data.bin` of the packs' 766 battle tiles:
@@ -73,18 +84,8 @@ another file `wce_district_ref`), and the project carries where each stood (`dec
   prefab's file has its lights, sounds, trees and other variants. One on the ground stays on it, or gets a height of its own where it
   was lifted off. A copy of the group is written as single objects.
 - A building slot's objects, which the game places from the settlement's buildings, are shown only (a group a slot).
-
-## A tile's other object files
-
-`bmd_data.bin` names them in its `LAYER_INSTANCE_LIST` (`bmd_data.<layer>.bin` beside it), each with tags:
-
-- `settlement_district_*`, a settlement's houses by region and district (840 files of 100 tiles). The tags say which one it is.
-- `override.<name>` (12 files of nine tiles: the temple of `resource_han_temple_a`, the towns of two gate battles, six Nanman
-  settlements). Its flag, the game's `override_tags`, is set: the layer's tags (`building_level_5`, `settlement_district_ea`) hold for
-  its objects in place of the battle's variant (`wce_own_tags` on its buildings).
-
-The decompile shows the districts in one layer and each `override` file in one of its name. These layers are not exported, as their
-objects are written back into their own files; the viewport's Game view shows them all the same.
+- What else the editor can add or change (trees, lights, effects, zones, AI hints and so on) is not written, and the export's note
+  names it. For the trees the project carries where they stood (`decompiled_objects/trees.txt`).
 
 ## Rivers
 
@@ -114,6 +115,18 @@ Consecutive rows can share a centre at either end, even where the width changes.
 export keeps the original river files and reports that the edits were omitted.
 
 A campaign tile's river model (under `terrain/tiles/campaign`) is drawn, not decompiled: its scale is not known.
+
+## A tile's other object files
+
+`bmd_data.bin` names them in its `LAYER_INSTANCE_LIST` (`bmd_data.<layer>.bin` beside it), each with tags:
+
+- `settlement_district_*`, a settlement's houses by region and district (840 files of 100 tiles). The tags say which one it is.
+- `override.<name>` (12 files of nine tiles: the temple of `resource_han_temple_a`, the towns of two gate battles, six Nanman
+  settlements). Its flag, the game's `override_tags`, is set: the layer's tags (`building_level_5`, `settlement_district_ea`) hold for
+  its objects in place of the battle's variant (`wce_own_tags` on its buildings).
+
+The decompile shows the districts in one layer and each `override` file in one of its name. These layers are not exported, as their
+objects are written back into their own files; the viewport's Game view shows them all the same.
 
 ## Settlements
 

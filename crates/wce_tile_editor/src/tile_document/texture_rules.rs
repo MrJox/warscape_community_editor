@@ -12,6 +12,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use wce_editor_core::command::Command;
+use wce_tile::blend_field::three_kingdoms_texture;
 use wce_tile::roads::WaterMap;
 use wce_tile::terrain_layers::{Blend, Ground as TerrainGround, Stack, TerrainLayers};
 use wce_tile::texture_rules::{self, Distances, Feature, Fields, OWNER, RuleSet};
@@ -116,6 +117,34 @@ impl Tile {
         self.project.entry.as_ref().map(|e| e.texture_group()).map(|g| vec![g.red, g.green, g.blue, g.alpha]).unwrap_or_default()
     }
 
+    /// The names of a Three Kingdoms tile's eight ground textures (empty: it has none there), the first four the slots'; None for the other
+    /// games' tiles, whose groups have four variations each.
+    #[must_use]
+    pub fn three_kingdoms_textures(&self) -> Option<[String; 8]> {
+        self.project.three_kingdoms_ground().then(|| {
+            let entry = self.project.entry.as_ref().map(|e| e.texture_group()).unwrap_or_default();
+            crate::tk_ground::textures(&self.project.dir, &entry, self.files.as_deref())
+        })
+    }
+
+    /// Why a blend channel (a texture group times 4 plus its variation) can't be painted here: a Three Kingdoms tile has no such texture.
+    #[must_use]
+    pub fn no_such_texture(&self, channel: usize) -> Option<String> {
+        let names = self.three_kingdoms_textures()?;
+        if three_kingdoms_texture(channel).is_some_and(|t| !names[t].is_empty()) {
+            return None;
+        }
+
+        let has = names.iter().filter(|n| !n.is_empty()).map(String::as_str).collect::<Vec<_>>().join(", ");
+        Some(format!("the tile's ground has no texture there: it has {has}"))
+    }
+
+    /// The blend channel of a texture group's variation; on a Three Kingdoms tile without that texture the group's own.
+    pub(crate) fn blend_channel(&self, group: usize, variation: usize) -> usize {
+        let (group, variation) = (group.min(3) * 4, variation.min(3));
+        if variation > 0 && self.no_such_texture(group + variation).is_some() { group } else { group + variation }
+    }
+
     /// What the distance conditions need of the scene, worked out again only when the scene or its models changed.
     /// Every rule the layer lays: the tile's, then each biome area's biome's bound to it (docs/plans/auto_detail.md, C), with the areas'
     /// masks (metres from the map's corner).
@@ -146,6 +175,12 @@ impl Tile {
             masks.push(mask);
             rules.extend(biome_rules.into_iter().map(|r| texture_rules::Rule { area: Some(i), ..r }));
         }
+
+        // Three Kingdoms' groups are one texture each: a rule lays the one it names.
+        if self.project.three_kingdoms_ground() {
+            rules.iter_mut().for_each(|r| r.variation = 0.0);
+        }
+
         (rules, masks)
     }
 

@@ -429,7 +429,7 @@ impl Tile {
                     bump: number(e, "road_bump", 0.25),
                     max_grade: number(e, "road_max_grade", 10.0).clamp(0.5, 60.0),
                     max_side: number(e, "road_max_side", 30.0).clamp(1.0, 80.0),
-                    channel: (number(e, "road_group", 0.0) as usize).min(3) * 4 + (number(e, "road_variation", 0.0) as usize).min(3),
+                    channel: self.blend_channel(number(e, "road_group", 0.0) as usize, number(e, "road_variation", 0.0) as usize),
                     ground,
                     // Without the game's pieces for a bridge the road fords.
                     bridges: self.lays_pieces() && doc.get(e, "road_bridges").is_none_or(|v| v != "false"),

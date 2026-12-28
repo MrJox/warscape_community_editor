@@ -279,6 +279,7 @@ impl TileTool {
         let (groups, heights, unit, no_water) = document(e)
             .map(|d| (d.texture_group_slots(), tile_heights(d), d.tile().unit() as f32, d.tile().texture_rules_found_no_water()))
             .unwrap_or((vec![], (0.0, 10.0), 1.0, false));
+        let variations = document(e).is_none_or(|d| !d.project().three_kingdoms_ground());
         let ui = &mut self.rules_ui;
         let advanced = ui.advanced;
         let Some((_, Some(set))) = ui.draft.as_mut() else { return };
@@ -298,7 +299,7 @@ impl TileTool {
                 ui.show_area = !ui.show_area;
             }
 
-            let view = RuleView { groups: &groups, swatches: &swatches, heights, advanced, unit, no_water };
+            let view = RuleView { groups: &groups, swatches: &swatches, variations, heights, advanced, unit, no_water };
             edited |= rule_fields("selected", r, &view);
         }
 
@@ -485,6 +486,9 @@ pub(crate) fn rule_list(
 pub(crate) struct RuleView<'a> {
     pub groups: &'a [String],
     pub swatches: &'a HashMap<(String, u8), u64>,
+
+    /// The groups have four variations each; a Three Kingdoms tile's are single textures.
+    pub variations: bool,
     pub heights: (f32, f32),
     pub advanced: bool,
 
@@ -740,7 +744,7 @@ fn texture_rows(r: &mut Rule, view: &RuleView) -> bool {
         }
     }
 
-    if let Some(g) = slot.map(|i| groups[i].clone()) {
+    if let Some(g) = slot.filter(|_| view.variations).map(|i| groups[i].clone()) {
         let row = styled::row("Variation", "Which of the group's four textures");
         let size = styled::swatch_size(4, row.width, 64.0);
         let whole = (r.variation.fract() == 0.0).then_some(r.variation as usize);
@@ -765,7 +769,9 @@ fn texture_rows(r: &mut Rule, view: &RuleView) -> bool {
         );
         gui::set_next_item_width(row.width);
         edited |= gui::input_text("##group", Some("rock|rock_b|mountain"), &mut r.group, 128, 0);
+    }
 
+    if view.advanced && view.variations {
         let row = styled::row("Mix", "Between two textures, a mix of both (2.3: 70 % of the second, 30 % of the third)");
         gui::set_next_item_width(row.width);
         let mut shown = r.variation + 1.0;

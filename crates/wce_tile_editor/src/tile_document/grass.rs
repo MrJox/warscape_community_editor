@@ -73,7 +73,7 @@ impl Tile {
     /// Why the grass can't be generated; None when it can.
     pub fn grass_unavailable(&self) -> Option<&'static str> {
         if vegetation::grass_params_path(&self.project).is_none() {
-            Some("no Assembly Kit max_grass.xml (Rome 2's kit has none)")
+            Some("no Assembly Kit max_grass.xml (Rome 2's and Three Kingdoms' kits have none)")
         } else if self.project.raw_root.is_none() {
             Some("the tile is not under an Assembly Kit's raw_data")
         } else if vegetation::grass_seed(self.tscene()).is_none() {

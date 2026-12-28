@@ -356,7 +356,7 @@ impl Tile {
     /// Why the trees can't be generated; None when they can.
     pub fn trees_unavailable(&self) -> Option<&'static str> {
         if self.generation_params().is_none() {
-            Some("no Assembly Kit vegetation parameters (Rome 2's kit has none)")
+            Some("no Assembly Kit vegetation parameters (Rome 2's and Three Kingdoms' kits have none)")
         } else if self.project.raw_root.is_none() {
             Some("the tile is not under an Assembly Kit's raw_data")
         } else if vegetation::seeds(self.tscene()).is_none() {

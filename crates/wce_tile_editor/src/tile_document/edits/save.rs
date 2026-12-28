@@ -222,7 +222,7 @@ impl Tile {
                 continue;
             }
 
-            let file = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+            let file = std::fs::read(path).map_err(|e| format!("{name}, the tile's map of the painted texture: {e}"))?;
             let opened = self.opened_blend_maps.entry(name).or_insert_with(|| file.clone());
             let dds = encode(opened, &bgra, w as usize, h as usize).unwrap_or_else(|| opened.clone());
             if dds != file {

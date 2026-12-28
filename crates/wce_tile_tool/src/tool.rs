@@ -4599,16 +4599,19 @@ impl TileTool {
     }
 
     /// The pictures of the tile's texture groups' four textures each, by group and variation, for the texture rules' and the biomes'
-    /// windows. One is made per frame, as [`Self::ground_thumbs`].
+    /// windows; a Three Kingdoms tile's eight textures', each its own first variation. One is made per frame, as [`Self::ground_thumbs`].
     pub(crate) fn ground_swatches(&mut self, e: &mut Editor) -> HashMap<(String, u8), u64> {
         let Some(id) = document_id(e) else { return HashMap::new() };
         let Some(d) = e.docs.find_as::<TileDocument>(id) else { return HashMap::new() };
-        let groups = d.texture_group_slots();
+        let (groups, variations) = match d.tile().three_kingdoms_textures() {
+            Some(eight) => (eight.to_vec(), 1),
+            None => (d.texture_group_slots(), 4),
+        };
         let (t, mut budget) = (d.tile(), true);
         let look = t.terrain_look();
         let (mut shown, mut made) = (HashMap::new(), vec![]);
         for group in groups.iter().filter(|g| !g.is_empty()) {
-            for v in 0..4u8 {
+            for v in 0..variations {
                 let k = format!("ground_thumb/{}/{}/{group}/{v}", look.climate, look.season);
                 if let Some(image) = e.images.get(&k) {
                     shown.insert((group.clone(), v), image.id);

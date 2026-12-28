@@ -103,8 +103,9 @@ impl TileTool {
         let (groups, heights, no_water) = document(e)
             .map(|d| (d.texture_group_slots(), crate::texture_rules_panel::tile_heights(d), d.tile().texture_rules_found_no_water()))
             .unwrap_or((vec![], (0.0, 10.0), false));
-        let view =
-            RuleView { groups: &groups, swatches: &swatches, heights, advanced: self.biomes.advanced, unit: self.scene_unit, no_water };
+        let variations = document(e).is_none_or(|d| !d.project().three_kingdoms_ground());
+        let (advanced, unit) = (self.biomes.advanced, self.scene_unit);
+        let view = RuleView { groups: &groups, swatches: &swatches, variations, heights, advanced, unit, no_water };
         let changed =
             if draft.shore { self.shore_fields(e, &mut draft, &sets, &view) } else { self.biome_fields(e, &mut draft, &sets, &view) };
         if changed {
