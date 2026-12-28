@@ -12,6 +12,7 @@ use wce_terrain_io::attila::places::Places;
 
 use crate::armies::{Armies, Lists, Shown};
 use crate::armies_ui::{ANY, LIST_HEIGHT, faction_items, picker};
+use crate::picker::list_height;
 use crate::provinces::{Named, provinces_of, settlements_of};
 use crate::settlements::{Settlements, Table};
 
@@ -114,7 +115,7 @@ impl Settlements {
             .collect();
         found.sort_by(|a, b| a.1.cmp(&b.1));
         let mut clicked = None;
-        if gui::begin_child("##settlements_list", gui::v2(0.0, LIST_HEIGHT), 1, 0) {
+        if gui::begin_child("##settlements_list", gui::v2(0.0, list_height(LIST_HEIGHT, 0.0)), 1, 0) {
             if found.is_empty() {
                 gui::text_disabled("Nothing matches");
             }

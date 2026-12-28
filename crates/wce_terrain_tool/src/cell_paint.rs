@@ -264,6 +264,7 @@ impl CellPaint {
         }
 
         if m.built {
+            self.picker.end();
             return false;
         }
 
@@ -274,7 +275,9 @@ impl CellPaint {
              from the images: the whole map changes, and the tiles chosen here before are dropped",
             if own { "this map's own tiles" } else { "the tiles BOB chooses" }
         );
-        styled::wide_button(&format!("{}  Choose every tile again", icons::REFRESH_CW), width, true, &tip)
+        let again = styled::wide_button(&format!("{}  Choose every tile again", icons::REFRESH_CW), width, true, &tip);
+        self.picker.end();
+        again
     }
 
     /// The rows of [`Slopes`].

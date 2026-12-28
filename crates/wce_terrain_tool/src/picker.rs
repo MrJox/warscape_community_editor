@@ -15,20 +15,30 @@ pub fn swatch(c: [u8; 4]) {
     gui::same_line();
 }
 
+/// The height of a list that takes what is left of its panel: `after` is what is drawn under it. Never under `least`: a panel too short
+/// for that scrolls.
+pub fn list_height(least: f32, after: f32) -> f32 {
+    (gui::content_region_avail().y - after).floor().max(least)
+}
+
 /// A list with a filter over it.
 #[derive(Default)]
 pub struct Picker {
     filter: String,
+    /// Where the list ended this frame, and the height of what was drawn under it in the last one.
+    bottom: f32,
+    after: f32,
 }
 
 impl Picker {
-    /// Draws the filter (`hint` in it while empty) and, `height` pixels high, the entries it leaves: each its name and, a palette's, its
-    /// colour as a swatch; `current` says which is chosen now. The entry clicked.
+    /// Draws the filter (`hint` in it while empty) and the entries it leaves: each its name and, a palette's, its colour as a swatch;
+    /// `current` says which is chosen now. The list takes the height the panel has left, `least` pixels at the fewest;
+    /// [`Self::end`] is called once what goes under it is drawn. The entry clicked.
     pub fn draw<'a>(
         &mut self,
         id: &str,
         hint: &str,
-        height: f32,
+        least: f32,
         entries: impl Iterator<Item = (&'a str, Option<[u8; 4]>)>,
         current: impl Fn(usize) -> bool,
     ) -> Option<usize> {
@@ -38,7 +48,7 @@ impl Picker {
         let found: Vec<(usize, (&str, Option<[u8; 4]>))> =
             entries.enumerate().filter(|(_, (n, _))| needle.is_empty() || n.to_lowercase().contains(&needle)).collect();
         let mut picked = None;
-        if gui::begin_child(&format!("{id} list"), gui::v2(0.0, height), 1, 0) {
+        if gui::begin_child(&format!("{id} list"), gui::v2(0.0, list_height(least, self.after)), 1, 0) {
             for &(i, (name, colour)) in found.iter().take(LIST_MAX) {
                 gui::push_id_int(i as i32);
                 if let Some(c) = colour {
@@ -58,7 +68,13 @@ impl Picker {
         }
 
         gui::end_child();
+        self.bottom = gui::cursor_screen_pos().y;
         picked
+    }
+
+    /// All that goes under the list is drawn: the list leaves that much room.
+    pub fn end(&mut self) {
+        self.after = gui::cursor_screen_pos().y - self.bottom;
     }
 }
 
