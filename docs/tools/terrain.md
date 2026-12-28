@@ -22,10 +22,11 @@ has a chip for the sculpt brushes and one for the tiles. Esc stops what is being
   tiles of several cells (*Keep roads, rivers and mountains*): the whole brush is then outlined in white, the cells it paints in green.
   `terrain_brush_cells` sets all of it from a script. For rock on plain hills there are no sets in the game: `campaign_rock_tiles` (a
   `wce_tile_io` example) makes three, light to heavy, and a pack with them for the mod the map is played with.
-- **The Map panel** has its controls as chips over the map: what it shows (heights, the tiles placed, a cell layer), its copy on the
-  viewport's ground with its opacity, and fit. The cell under the cursor is described at the cursor. A brush or rectangle over a part
-  of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and says how many of its cells would stay empty:
-  painting any of it takes all of it away.
+- **The Map panel** has two chips over the map: what it shows (heights, the tiles placed, a cell layer) and whether the viewport's
+  ground has it too, with its opacity; and fit. While a layer other than the tile map is painted (the climates), it shows that layer,
+  on the ground too, and goes back to what it showed afterwards (`MapPanel::follow_paint`). The cell under the cursor is described at
+  the cursor. A brush or rectangle over a part of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and
+  says how many of its cells would stay empty: painting any of it takes all of it away.
 - **Export** (a battle map's first page): *Check the map*, *Export built files...* (also File > Export > Built files...,
   `terrain_export`) and *Launch in game* (`terrain_launch`, as the Tile tool's); for a battle map, *Generate battle catchment areas*.
 

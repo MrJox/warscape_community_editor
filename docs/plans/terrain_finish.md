@@ -353,6 +353,8 @@ Asked for before the in-game tests: the heights and the placing had a UI of thei
   tilted props, and `prop_marker.markers` has their whole matrix.
 - **Done: no View page.** What it had is in chips over the viewport ("How the map is shown" in `docs/tools/terrain.md`); the season,
   climate and weather ones are made with the Tile tool's, and the climate stage is new. A battle map opens at Export.
+- **Done: one chip on the Map panel** for its picture and the ground's copy of it; a painted layer other than the tile map (the climates)
+  is shown over the ground while it is painted.
 - **Next:** more adjustments, once the user has looked at these. The Tiles page and the placing of armies and settlements are as before.
 
 ### 7. Release
