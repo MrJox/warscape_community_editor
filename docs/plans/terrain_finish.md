@@ -20,7 +20,8 @@ unattended on both maps, not in game yet; Phase 6e is done. Meanwhile, asked for
 tells of the big tiles it breaks, names and provinces, and the factions at the start (Phase 6), and the props and trees (Phase 6b), all
 done and checked unattended on both maps, not in game yet. An edit now updates only what it touched (Phase 6c: no more "something
 changed, make it all again"), and the scene and what is added to it have the Tile tool's panels (Phase 6d). Phase 6f gives the heights and the
-placing the Tile tool's controls: its three steps are done, not committed, the user looks at them. **Next: their further adjustments,
+placing the Tile tool's controls: its three steps are done, and the
+View page is chips over the viewport. **Next: their further adjustments,
 then the in-game tests, together**, then Phase 7. TDD's start had crashed the load: four armies without a home had a history whose place name
 had an empty key and no text after it, which the game always reads after an empty key. The first `main_attila` one had crashed on an
 array item without children. rpfm's generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies'
@@ -350,6 +351,8 @@ Asked for before the in-game tests: the heights and the placing had a UI of thei
 - **Done: no Heights page**; its settings are in the Inspector, the rest in the Map menu.
 - **Done: one way of placing** for props, effects and single trees. The game keeps a campaign prop's tilt: CA's own `.terry` has 271
   tilted props, and `prop_marker.markers` has their whole matrix.
+- **Done: no View page.** What it had is in chips over the viewport ("How the map is shown" in `docs/tools/terrain.md`); the season,
+  climate and weather ones are made with the Tile tool's, and the climate stage is new. A battle map opens at Export.
 - **Next:** more adjustments, once the user has looked at these. The Tiles page and the placing of armies and settlements are as before.
 
 ### 7. Release

@@ -43,6 +43,7 @@ mod open;
 mod output;
 mod pages;
 mod paint;
+mod view_chips;
 
 use campaign::{CampaignCamera, campaign_camera_limits, campaign_roads, campaign_sea, campaign_snow};
 use campaign_start::{StartPlaces, StartRead, read_start};
@@ -98,6 +99,14 @@ pub struct TerrainTool {
 
     /// A campaign map's weather (a lighting or environment file of its folder); none: the map's global lighting of the season.
     weather: Option<String>,
+
+    /// A campaign map's climate stage in the view (none: the start's).
+    climate_stage: Option<u32>,
+
+    /// The view's chips: the widths of the pill at the top left and of those at the top right, and the faction picker's filter.
+    look_chips_width: f32,
+    view_chips_width: f32,
+    view_filters: wce_editor::pickers::Filters,
 
     /// A campaign map's lighting spheres, blended at the camera every frame (none: one file lights the view).
     lighting: Option<crate::lighting::CampaignLighting>,
@@ -237,6 +246,10 @@ impl Default for TerrainTool {
             camera_limits: None,
             season: "su".to_owned(),
             weather: None,
+            climate_stage: None,
+            look_chips_width: 0.0,
+            view_chips_width: 0.0,
+            view_filters: Default::default(),
             lighting: None,
             skybox: None,
             lines: crate::lines::CampaignLinesView::default(),
@@ -389,7 +402,9 @@ impl TerrainTool {
         }
         self.light(e, id);
         e.scene.campaign_sea = campaign_sea(e, id, &s);
-        e.scene.campaign_snow = campaign_snow(e, id, &s, &self.season);
+        let start = e.docs.find_as::<MapDocument>(id).and_then(|d| d.view_roads.as_ref()?.climate_stage);
+        let stage = self.climate_stage.or(start).unwrap_or(0);
+        e.scene.campaign_snow = campaign_snow(e, id, &s.frame(), &self.season, stage);
         let lift = s.frame().lift(0.0, 0.0);
         let start = s.frame().lf.as_ref().and_then(|lf| land_near_centre(lf));
         // The fields on their own lattices are what is picked and painted (a campaign map draws views of them as the game reads them:
@@ -1113,7 +1128,8 @@ impl Tool for TerrainTool {
     }
 
     fn viewport_overlay(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
-        self.draw_placement_chips(e, origin, size);
+        self.draw_view_chips(e, origin, size);
+        self.draw_placement_chips(e, origin, gui::v2(size.x - self.view_chips_width - 4.0, size.y));
         // What the mouse does to a brush or a thing placed, beside it.
         if let Some(said) = self.said.take() {
             gui::set_tooltip(&said);

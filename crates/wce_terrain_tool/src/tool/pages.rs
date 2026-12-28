@@ -12,16 +12,14 @@ pub(crate) enum Page {
     Campaign,
     Tiles,
 
-    /// What is drawn, and what the map has. It edits nothing.
+    /// Checking and building the map. It edits nothing under the mouse.
     #[default]
-    View,
     Export,
 }
 
-const PAGES: [(Page, &str, &str, &str); 4] = [
+const PAGES: [(Page, &str, &str, &str); 3] = [
     (Page::Campaign, icons::SWORDS, "Campaign", "How the campaign starts: its armies, navies, agents and settlements"),
     (Page::Tiles, icons::GRID_3X3, "Tiles", "The map's tiles: painted by kind, or placed one by one"),
-    (Page::View, icons::EYE, "View", "Season, weather, borders, how far things are drawn"),
     (Page::Export, icons::UPLOAD, "Export", "Check the map, build its files, launch it in the game"),
 ];
 
@@ -37,13 +35,13 @@ pub(crate) enum TilesBy {
 }
 
 impl TerrainTool {
-    fn campaign_shown(&self, e: &Editor) -> bool {
+    pub(super) fn campaign_shown(&self, e: &Editor) -> bool {
         e.docs.find_as::<MapDocument>(self.shown).is_some_and(|d| map_kind(&d.name).0 == MapKind::Campaign)
     }
 
     /// The page a map opens at, and Esc goes back to: what is picked there turns nothing under the mouse into a stroke.
     fn home(&self, e: &Editor) -> Page {
-        if self.campaign_shown(e) { Page::Campaign } else { Page::View }
+        if self.campaign_shown(e) { Page::Campaign } else { Page::Export }
     }
 
     pub(crate) fn go_home(&mut self, e: &Editor) {
@@ -57,7 +55,7 @@ impl TerrainTool {
         self.settlements.borders.stop();
         self.settlements.making.stop();
         // The figures are picked wherever the left button is no other page's.
-        self.armies.on = matches!(page, Page::Campaign | Page::View | Page::Export);
+        self.armies.on = matches!(page, Page::Campaign | Page::Export);
         self.paint.on = false;
         self.terry.mode = crate::terry_view::Mode::Select;
         self.trees.act = crate::trees::Act::Select;
@@ -264,7 +262,6 @@ impl TerrainTool {
                 self.armies.draw_section(e, self.shown, &mut self.settlements, &mut self.factions, busy);
             }
             Page::Tiles => self.draw_tiles(e),
-            Page::View => self.draw_view(e),
             Page::Export => {
                 self.draw_battle_areas(e);
                 self.draw_validation(e);
@@ -278,15 +275,12 @@ impl TerrainTool {
         // The Campaign page is a campaign map's.
         let pages: Vec<_> = PAGES.iter().filter(|p| p.0 != Page::Campaign || self.campaign_shown(e)).collect();
         let mut picked = None;
-        for (row, pages) in pages.chunks(if pages.len() == 4 { 2 } else { 3 }).enumerate() {
-            let labels: Vec<String> = pages.iter().map(|p| format!("{}  {}", p.1, p.2)).collect();
-            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-            let tips: Vec<&str> = pages.iter().map(|p| p.3).collect();
-            let at = pages.iter().position(|p| p.0 == self.page);
-            let width = gui::content_region_avail().x;
-            if let Some(i) = styled::segmented_tips(&format!("terrain_pages{row}"), &labels, &tips, at, width) {
-                picked = Some(pages[i].0);
-            }
+        let labels: Vec<String> = pages.iter().map(|p| format!("{}  {}", p.1, p.2)).collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let tips: Vec<&str> = pages.iter().map(|p| p.3).collect();
+        let at = pages.iter().position(|p| p.0 == self.page);
+        if let Some(i) = styled::segmented_tips("terrain_pages", &labels, &tips, at, gui::content_region_avail().x) {
+            picked = Some(pages[i].0);
         }
         if let Some(page) = picked {
             self.set_page(page);
@@ -358,48 +352,6 @@ impl TerrainTool {
             TilesBy::Place => self.explicit.draw_section(e, self.shown),
             TilesBy::Built => self.placements.draw_section(e, self.shown),
         }
-    }
-
-    fn draw_view(&mut self, e: &mut Editor) {
-        self.draw_roads_control(e);
-        self.layout.draw_controls(e, self.shown);
-
-        if let Some(campaign) = e.docs.find_as::<MapDocument>(self.shown).filter(|d| d.project().is_some()).map(|d| d.terry_frame.y_from_lf)
-        {
-            self.terry.draw_marks(campaign);
-        }
-
-        gui::separator_text("Drawn around the camera, in map cells");
-        let mut rings = false;
-        for (id, label, tip, value, most) in [
-            ("near", "Full detail", "Everything the tiles hold", &mut self.rings.near, 128),
-            ("mid", "Buildings", "The tiles' ground and buildings", &mut self.rings.mid, 512),
-            ("ground", "Tile ground", "The tiles' ground alone", &mut self.rings.ground, 1024),
-            ("far", "Far ground", "The map's heights without its tiles", &mut self.rings.far, 1024),
-        ] {
-            styled::row(label, tip);
-            gui::set_next_item_width(-1.0);
-            rings |= gui::slider_int(&format!("##ring_{id}"), value, 1, most);
-        }
-        if rings {
-            self.rings_edited[usize::from(self.rings_campaign)] = true;
-            self.view.set_rings(&self.rings);
-        }
-        if self.view.far_view() > self.rings.far {
-            gui::text_disabled(&format!("far ground to the camera's view: {} cells", self.view.far_view()));
-        }
-
-        let whole = e
-            .docs
-            .find_as::<MapDocument>(self.shown)
-            .map_or(GAME_FAR_PLANE * 4.0, |d| (d.placed.width.max(d.placed.height) as f32 * CELL as f32).max(GAME_FAR_PLANE));
-        styled::row("View distance", "How far the camera sees");
-        gui::set_next_item_width(-1.0);
-        gui::slider_float("##view_distance", &mut self.rings.view_distance, GAME_FAR_PLANE, whole, "%.0f");
-        styled::toggle_row("rings_follow", "Follow the camera", &mut self.rings.follow, "Off: what is drawn stays where it is");
-
-        gui::separator_text("The map");
-        self.draw_status(e);
     }
 }
 
