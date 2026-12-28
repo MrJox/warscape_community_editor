@@ -17,7 +17,7 @@ use wce_scene::render_scene::SourceRef;
 use wce_tile::ted_scene::TedScene;
 use wce_tile_editor::tile_document::{TileDocument, elem_of, item_of};
 
-use crate::entity_types::{EXPORT_TYPES, effective_export, export_icon, export_label, own_export, type_icon};
+use crate::entity_types::{EXPORT_TYPES, effective_export, export_icon, export_label, own_export, own_file, shows_own_file, type_icon};
 use crate::tool::{TileTool, TreeRow, document_id, selected};
 
 /// The icon columns at the right edge: the type, the export, the eye and the cursor arrow.
@@ -942,6 +942,13 @@ impl Rows for TileRows<'_> {
 
         let (export, decided_by) = effective_export(sc, el);
         let own = sc.type_of(el) == "LayerInstance";
+        // A Three Kingdoms tile's other object files are shown in layers that are not exported, but written back all the same.
+        let back = match export.as_str() {
+            "Off" if own => shows_own_file(sc, el)
+                .then(|| "Moved and removed objects go back into the files they are from; added ones are not exported".to_owned()),
+            "Off" => own_file(sc, el).map(|file| format!("Goes back into its own file, {file}")),
+            _ => None,
+        };
         gui::set_cursor_screen_pos(v2(p0.x + avail - 3.0 * ICON_WIDTH, p0.y));
         if gui::invisible_button("##export", v2(ICON_WIDTH, row_h), gui::BUTTON_LEFT) && own {
             gui::open_popup("exportmenu");
@@ -955,7 +962,8 @@ impl Rows for TileRows<'_> {
             };
 
             let click = if own { "\nClick to change it" } else { "" };
-            gui::set_tooltip(&format!("{}{by}{click}", export_label(&export)));
+            let what = back.clone().unwrap_or_else(|| format!("{}{by}", export_label(&export)));
+            gui::set_tooltip(&format!("{what}{click}"));
         }
 
         if gui::begin_popup("exportmenu") {
@@ -964,9 +972,10 @@ impl Rows for TileRows<'_> {
         }
 
         let inherited = decided_by != Some(el);
-        let base = if export == "Off" { theme::error() } else { theme::text() };
+        let base = if export == "Off" && back.is_none() { theme::error() } else { theme::text() };
         let ecol = if inherited { theme::mix(base, theme::palette_background(), 0.45) } else { base };
-        draw_icon(dl, v2(p0.x + avail - 2.5 * ICON_WIDTH, cy), export_icon(&export), theme::u32(ecol));
+        let mark = export_icon(if back.is_some() { "Normal" } else { &export });
+        draw_icon(dl, v2(p0.x + avail - 2.5 * ICON_WIDTH, cy), mark, theme::u32(ecol));
     }
 
     fn menu(&mut self, i: usize) {

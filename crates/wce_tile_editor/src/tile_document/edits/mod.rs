@@ -491,13 +491,16 @@ impl Tile {
         Ok((changed, moved))
     }
 
-    /// The landscape instances within `area` (x0, z0, x1, z1 metres; none: all), where they stand (x, z) and the ground's height under
-    /// each now: what follows a height edit ([`Self::follow_ground`]).
+    /// The landscape instances within `area` (x0, z0, x1, z1 metres; none: all), and the groups the game stands on the ground (a Three
+    /// Kingdoms tile's prefab instances), where they stand (x, z) and the ground's height under each now: what follows a height edit
+    /// ([`Self::follow_ground`]).
     pub(crate) fn ground_followers(&self, area: Option<[f32; 4]>) -> Vec<(usize, f32, f32, f32)> {
-        self.instances
-            .iter()
-            .copied()
-            .filter(|&e| self.placement(e) == Placement::Landscape)
+        let doc = self.tscene().doc();
+        let on_ground = |&g: &usize| doc.find_attr(g, wce_tile::project_files::ON_GROUND_ATTR).is_some();
+        // the groups first: what is in one is placed from where it went
+        let groups = doc.elements_named("UserInstanceGroup").iter().copied().filter(on_ground);
+        groups
+            .chain(self.instances.iter().copied().filter(|&e| self.placement(e) == Placement::Landscape))
             .filter_map(|e| {
                 let p = self.world_position(e);
                 let inside = area.is_none_or(|[x0, z0, x1, z1]| p.x >= x0 && p.x <= x1 && p.z >= z0 && p.z <= z1);
@@ -520,11 +523,21 @@ impl Tile {
             let after = self.local_for_world_y(e, f64::from(self.world_position(e).y) + f64::from(dh));
             let before_text = self.tscene().get(e, "position");
             self.project.scene.set_position(e, after);
-            moved.push(Follow { elem: e, before: old, after, before_text });
+            let items = if self.tscene().is_layer(e) { self.items_below(e) } else { vec![item_of(e)] };
+            moved.push(Follow { elem: e, before: old, after, items, before_text });
         }
 
         for k in first..moved.len() {
-            self.index_edited(moved[k].elem);
+            self.index_followed(moved[k].elem);
+        }
+    }
+
+    /// Indexes a follower again, a group with what is below it.
+    fn index_followed(&mut self, elem: usize) {
+        if self.tscene().is_layer(elem) {
+            self.index_subtree_moved(elem);
+        } else {
+            self.index_edited(elem);
         }
     }
 
@@ -548,7 +561,7 @@ impl Tile {
                 _ => self.project.scene.set_position(f.elem, if after { f.after } else { f.before }),
             }
 
-            self.index_edited(f.elem);
+            self.index_followed(f.elem);
         }
     }
 

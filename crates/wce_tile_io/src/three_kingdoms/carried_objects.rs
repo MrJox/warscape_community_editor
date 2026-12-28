@@ -34,21 +34,18 @@ pub(crate) fn put(out: &mut Tile, name: &str, data: Vec<u8>) {
 }
 
 /// Carries the object files of an exported tile (`files`: all of its files, by name) with the fingerprint of the scene decompiled from
-/// them. False: it has none.
+/// them, by which the compile knows the tile for Three Kingdoms' when it has none. False: it has none.
 pub fn carry<'a>(out: &mut Tile, files: impl IntoIterator<Item = (&'a String, &'a Blob)>) -> bool {
     let before = out.files.len();
     let objects = files.into_iter().filter(|(n, _)| is_object_file(n));
     out.files.extend(objects.map(|(name, data)| OpaqueFile { path: format!("{CARRIED_DIR}/{name}"), data: data.clone() }));
-    if out.files.len() == before {
-        return false;
-    }
-
+    let any = out.files.len() > before;
     let prints = carry::text(&BTreeMap::from([(OBJECTS, fingerprint(out))]));
     put(out, carry::FINGERPRINTS, prints.into_bytes());
-    true
+    any
 }
 
-/// Whether the project carries 3K object files.
+/// Whether the project is a decompiled 3K tile ([`carry`]).
 pub fn carries(raw: &Tile) -> bool {
     raw.files.iter().any(|f| f.path.starts_with(&format!("{CARRIED_DIR}/")))
 }
@@ -87,6 +84,8 @@ mod tests {
 
         raw.scene.as_mut().unwrap().children[0].children.push(Node::new("BUILDING_INSTANCE"));
         assert_eq!(files(&raw), Ok((want, true)));
-        assert!(!carry(&mut Tile::default(), exported[2..].iter().map(|(n, b)| (n, b))), "no object file");
+        let mut none = Tile::default();
+        assert!(!carry(&mut none, exported[2..].iter().map(|(n, b)| (n, b))) && carries(&none), "no object file");
+        assert_eq!(files(&none), Ok((vec![], false)));
     }
 }

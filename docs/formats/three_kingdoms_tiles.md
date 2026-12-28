@@ -10,7 +10,7 @@ What a 3K tile folder in the packs holds, and how WCE reads and writes it. Statu
 | `blend0.dds`, `blend1.dds` | DXT5 RGBA: the weights of the variation's 8 textures | carried, painted in the editor |
 | `normal.dds` | DDS | made again when the heights change |
 | `overlay_color.dds`, `ground_types.dds` | DDS | carried |
-| `bmd_data.bin`, `bmd_nogo_data.bin`, `catchment__bmd.bin` | BMD 35, read as a tree | objects decompiled (prefabs inlined, variant filtered); files carried, written back with the scene's edits (below) |
+| `bmd_data.bin`, `bmd_nogo_data.bin`, `catchment__bmd.bin` | BMD 35, read as a tree | objects decompiled (a prefab instance's in a group, variant filtered); files carried, written back with the scene's edits (below) |
 | `<climate>.tree_list.bin`, `<climate>.grass_list.bin` | tree list v3 (3K's layout), grass list v2 | read and written byte for byte (rpfm) |
 | `river_mesh.wsmodel` (+ `.rigid_model_v2`) and the outfield's | river meshes, vertex format 13 | carried |
 
@@ -38,6 +38,22 @@ All files of a tile share one frame, x east and z north while the tile is not tu
   rotations, meet within 0.3 m so, and 72 to 76 % of them any other way; the heights the game gives at 441 points of a battle in
   Changsha and in Chengdu are the turned height map's (r 0.998 and 0.994).
 
+## The height of an object
+
+An object's `height_mode` says what its y is. The counts are of the `bmd_data.bin` of the packs' 766 battle tiles:
+
+| `height_mode` | Objects | Its y | In the scene |
+|---|---|---|---|
+| `BHM_ABSOLUTE` | 93,422 | its height | `MSM_FREEFORM` |
+| `BHM_TERRAIN` | 21,900 | 0 in every record: it stands on the ground at its x and z | `MSM_LANDSCAPE`, at the ground's height |
+| `BHM_IGNORE` | 4, in one tile | its height | `MSM_FREEFORM` |
+| `BHM_PARENT` | only in prefabs | its height above the instance that places the prefab | `MSM_FREEFORM` |
+
+A prop has the same as a flag, `clamp_to_surface`. A prefab instance stands on the ground too where it is `BHM_TERRAIN` (one in six);
+its group has `wce_on_ground` then, and a height edit moves it with the ground below its origin, as it moves what is
+`MSM_LANDSCAPE`. A prefab inside another has no group of its own: where it is `BHM_TERRAIN`, what is at its origin is
+`MSM_LANDSCAPE`.
+
 ## The scene's edits in the BMDs
 
 The BMDs hold much that the scene does not show (lights, sounds, no-go lines, the other variants' objects), so the export writes the
@@ -46,14 +62,17 @@ another file `wce_district_ref`), and the project carries where each stood (`dec
 
 - A building or prop: its transform and its model are written, its node removed when it is gone. The building links name buildings and
   prefab instances by their numbers; they are counted again after a removal, a link to a removed one is -1.
+- What the scene has on the landscape is written `BHM_TERRAIN` with height 0, the rest `BHM_ABSOLUTE` at its height.
 - An added one, or a copy, is written to `bmd_data.bin` without tags (it shows in every variant). The scene shows none of a record's
   other settings, so it has those of nearly all of the game's: a building is whole (`starting_damage_unary` 0; 1 is a ruin), a decal
   lies on the ground alone, once over its box. A copied prop or decal of that file has its original's. `is_prop_in_outfield`
   (buildings) and `allow_in_outfield` (props) are as the file's first object of the kind has them: nearly all files have them on all
   their objects or on none.
-- A prefab instance: moved when all its objects moved as one, removed when all of them are gone. Edited in part it stays as it was and
-  the export says so: only the prefab's file has its lights, sounds, trees and other variants.
-- A building slot's objects, which the game places from the settlement's buildings, are shown only.
+- A prefab instance is a group with the prefab's name, its objects in it (those of prefabs inside it too). It is written when it moved
+  or turned whole, and removed when all its objects are gone. Edited in part it stays as it was and the export says so: only the
+  prefab's file has its lights, sounds, trees and other variants. One on the ground stays on it, or gets a height of its own where it
+  was lifted off. A copy of the group is written as single objects.
+- A building slot's objects, which the game places from the settlement's buildings, are shown only (a group a slot).
 
 ## A tile's other object files
 

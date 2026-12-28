@@ -571,6 +571,10 @@ pub const DISTRICT_REF_ATTR: &str = "wce_district_ref";
 /// The tag values an object of such a file has whatever the battle's variant is, by spaces (`building_level_5 settlement_district_ea`).
 pub const OWN_TAGS_ATTR: &str = "wce_own_tags";
 
+/// On the group of a Three Kingdoms prefab instance (`"true"`): the game stands the instance on the ground, so an edit of the heights
+/// under it carries it.
+pub const ON_GROUND_ATTR: &str = "wce_on_ground";
+
 /// The project folder a decompiled Three Kingdoms tile's object files are carried in, and the file there with the variant its settlement
 /// was extracted in (its tag values, one a line).
 pub const TK_OBJECTS_DIR: &str = "decompiled_objects";

@@ -255,9 +255,9 @@ impl TileTool {
     }
 
     /// A copy whose contents the Scene tree does not list and whose contents a click does not select: every copy but the opened one (and the
-    /// copies inside it).
+    /// copies inside it). An instance of a Three Kingdoms tile's own files is one too (`prefab_refs::of_tile_files`).
     pub(crate) fn closed_prefab(&self, d: &TileDocument, elem: usize) -> bool {
-        if self.prefab_of(d, elem).is_none() {
+        if self.prefab_of(d, elem).is_none() && !wce_tile::prefab_refs::of_tile_files(d.tile().tscene().doc(), elem) {
             return false;
         }
 

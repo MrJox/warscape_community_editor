@@ -506,12 +506,15 @@ pub struct PlacementCounts {
     pub other: usize,
 }
 
-/// A landscape instance that follows a height stroke: its local position before and after.
+/// A landscape instance, or a group on the ground, that follows a height stroke: its local position before and after.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Follow {
     pub elem: usize,
     pub before: Double3,
     pub after: Double3,
+
+    /// What is published again: it, and what is below a group.
+    pub items: Vec<u64>,
 
     /// The position attribute as it was: undo puts these bytes back.
     pub before_text: Option<String>,

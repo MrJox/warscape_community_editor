@@ -125,6 +125,69 @@ fn a_stroke_interrupted_by_another_edit_is_two_entries_with_their_own_heights() 
     assert_eq!(heights()(&d), h0);
 }
 
+/// A group the game stands on the ground (a Three Kingdoms prefab instance) goes up and down with it, with what has a height of its own in
+/// it; any other group stays.
+#[test]
+fn a_group_the_game_stands_on_the_ground_follows_a_height_edit_with_all_in_it() {
+    use wce_scene::render_scene::RenderScene;
+
+    let house = |name: &str, x: i32, mode: &str| {
+        format!(
+            r#"<BUILDING_INSTANCE flags=" OIF_VISIBLE|OIF_ACTIVE" lf_offset="0" position="vector({x},1,0)" name="{name}" surface_mode="{mode}" orientation="euler(0,0,0)" key="house"/>"#
+        )
+    };
+    let group = |name: &str, x: i32, mark: &str| {
+        let houses = house("own height", 2, "MSM_FREEFORM") + &house("on the ground", -2, "MSM_LANDSCAPE");
+        format!(
+            r#"<UserInstanceGroup flags=" OIF_VISIBLE|OIF_ACTIVE" position="vector({x},3.50,40)" name="{name}" orientation="euler(0,0,0)"{mark}><children>{houses}</children></UserInstanceGroup>"#
+        )
+    };
+    let groups = group("stands", 40, r#" wce_on_ground="true""#) + &group("floats", 44, "");
+    let (dir, _) = open();
+    let open_text = |ted: &[u8]| {
+        std::fs::write(dir.path().join("tile.ted"), ted).unwrap();
+        checked(TileProject::open(dir.path()).unwrap(), Some(std::sync::Arc::new(HouseFiles)))
+    };
+    let mut d = open_text(TED.replace("<AI_HINT_POLYGON_INSTANCE", &format!("{groups}<AI_HINT_POLYGON_INSTANCE")).as_bytes());
+    let original = text(&d);
+    let sc = d.tile().tscene();
+    let (groups, houses) = (sc.find_all("UserInstanceGroup"), sc.find_all("BUILDING_INSTANCE"));
+    let heights = |d: &TileDocument| [groups[0], houses[1], groups[1], houses[3]].map(|e| d.tile().world_position(e).y);
+    let at = d.tile().world_position(groups[0]);
+    let ground = |d: &TileDocument| d.tile().terrain_height(at.x, at.z);
+
+    let mut scene = RenderScene::default();
+    let layer = scene.add_layer(d.id(), "tile");
+    d.publish(&mut scene, layer);
+    d.history_mut().take_dirty();
+    let (was, before) = (heights(&d), ground(&d));
+    for _ in 0..2 {
+        d.brush_step(BrushKind::Raise, at.x + 1.0, at.z, BrushSettings::default(), 0.05);
+    }
+
+    d.end_stroke();
+    let up = ground(&d) - before;
+    assert!(up > 0.1, "{up}");
+    let went = |now: [f32; 4]| was.iter().zip(now).map(|(was, now)| now - was).collect::<Vec<_>>();
+    let as_far = |now: [f32; 4]| went(now).iter().zip([up, up, 0.0, 0.0]).all(|(went, up)| (went - up).abs() < 1e-3);
+    assert!(as_far(heights(&d)), "{:?}, the ground {up}", went(heights(&d)));
+
+    // What is shown of it is what a new publish shows.
+    let dirty = d.history_mut().take_dirty();
+    assert!(!dirty.all);
+    d.republish(&mut scene, layer, &dirty);
+    let mut new = RenderScene::default();
+    let layer = new.add_layer(d.id(), "tile");
+    d.publish(&mut new, layer);
+    assert_eq!(items_shown(&scene), items_shown(&new));
+
+    let edited = text(&d);
+    d.history_mut().undo();
+    assert_eq!(text(&d), original);
+    assert_eq!(heights(&d), was);
+    assert!(as_far(heights(&open_text(&edited))), "as the file has it");
+}
+
 #[test]
 fn a_stroke_that_changes_nothing_does_not_undo_the_stroke_before_it() {
     let (_dir, mut d) = open();

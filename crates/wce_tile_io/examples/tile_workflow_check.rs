@@ -5,7 +5,9 @@
 //!   cargo run --release -p wce_tile_io --example tile_workflow_check -- <game folder> <scratch dir> <tile folder> [<tile folder> ...]
 //!
 //! `$WCE_GAME_KEY` chooses the game (`rome_2`; Attila by default). `WCE_WORKFLOW_EDIT=1` edits a tree and the heights before saving;
-//! `WCE_WORKFLOW_RIVER=1` moves the first river 5 m and compares the saved meshes with the packs' but for their river block.
+//! `WCE_WORKFLOW_RIVER=1` moves the first river 5 m and compares the saved meshes with the packs' but for their river block. Three
+//! Kingdoms: `WCE_WORKFLOW_OBJECT=<edit>` edits an object or all (`edit_object`), `WCE_WORKFLOW_AGAIN=1` opens the saved tile again and
+//! compares where its objects stand.
 //!
 //! A tile folder is the packs' path, `terrain/tiles/battle/farm_western/1x1/aa`. The scratch dir gets `workspace/` and `out/`.
 
@@ -58,8 +60,9 @@ fn edit(dir: &std::path::Path) -> Result<(), String> {
 }
 
 /// Three Kingdoms: an edit of the first object there is of its kind, as the editor would save it. `what`: `move`, `copy` or `delete` a
-/// building of the tile's own BMD, `district` moves one of a settlement district, `prefab` an inlined prefab of several objects, `part` one
-/// of its objects, `prefab_delete` removes it. Returns the object's key and reference.
+/// building of the tile's own BMD, `district` moves one of another file's; of a prefab instance with several objects `prefab` moves the
+/// group, `lift` puts it 3 up, `prefab_delete` removes it, `part` moves one object. `all` moves everything that has a node of its own.
+/// Returns the object's name and reference.
 fn edit_object(dir: &std::path::Path, what: &str) -> Result<String, String> {
     fn reference(n: &Node) -> Option<&str> {
         use wce_tile::project_files::{BMD_REF_ATTR, DISTRICT_REF_ATTR};
@@ -74,53 +77,99 @@ fn edit_object(dir: &std::path::Path, what: &str) -> Result<String, String> {
         }
     }
 
-    fn each(n: &Node, f: &mut dyn FnMut(&Node)) {
-        f(n);
-        n.children.iter().for_each(|c| each(c, f));
+    fn shift(n: &mut Node, by: [f64; 3]) {
+        if let Some(Value::Vec3(at)) = n.get("position").cloned() {
+            n.set("position", Value::Vec3(std::array::from_fn(|i| at[i] + by[i])));
+        }
     }
 
-    /// The prefab instance of an inlined object's reference, `I<k>`.
-    fn instance(r: &str) -> &str {
-        r.split(':').next().unwrap_or_default()
-    }
-
-    fn shift(n: &mut Node, by: f64) {
-        if let Some(Value::Vec3([x, y, z])) = n.get("position").cloned() {
-            n.set("position", Value::Vec3([x + by, y, z]));
+    /// Moves what has a node in the tile's files (not what fills a building slot): how many.
+    fn shift_all(n: &mut Node) -> usize {
+        match reference(n).map(|r| r.rsplit('#').next().unwrap_or(r).starts_with('S')) {
+            Some(slot) => {
+                shift(n, if slot { [0.0; 3] } else { [10.0, 0.0, 0.0] });
+                usize::from(!slot)
+            }
+            None => n.children.iter_mut().map(shift_all).sum(),
         }
     }
 
     let files = TileFiles::from_kit_dir(dir).map_err(|e| e.to_string())?;
     let (mut p, _) = TedProject.read(&files).map_err(|e| e.to_string())?;
-    let scene = p.scene.as_mut().ok_or("no scene")?;
-    let mut inlined = vec![];
-    each(scene, &mut |n| inlined.extend(reference(n).filter(|r| r.starts_with('I')).map(|r| instance(r).to_owned())));
-    let several = inlined.iter().find(|k| inlined.iter().filter(|o| o == k).count() > 1).cloned();
-    let wanted = |r: &str| match what {
-        "district" => r.contains("#B"),
-        "prefab" | "part" | "prefab_delete" => several.as_deref() == Some(instance(r)),
-        _ => r.starts_with('B'),
+    let save = |p: &wce_tile_model::Tile| {
+        let (written, _) = TedProject.write(p).map_err(|e| e.to_string())?;
+        written.write_to(dir, None).map_err(|e| e.to_string())
     };
-    let (parent, k) = find(scene, &|n| reference(n).is_some_and(wanted)).ok_or("no such object")?;
+    let scene = p.scene.as_mut().ok_or("no scene")?;
+    if what == "all" {
+        let moved = shift_all(scene);
+        save(&p)?;
+        return Ok(format!("{moved} moved"));
+    }
+
+    let several = |n: &Node| n.children.first().is_some_and(|c| c.children.len() > 1);
+    let wanted = |n: &Node| {
+        reference(n).is_some_and(|r| match what {
+            "district" => r.contains("#B"),
+            "prefab" | "lift" | "prefab_delete" | "part" => r.starts_with('I') && several(n),
+            _ => r.starts_with('B'),
+        })
+    };
+    let (mut parent, mut k) = find(scene, &wanted).ok_or("no such object")?;
+    if what == "part" {
+        (parent, k) = (&mut parent.children[k].children[0], 0);
+    }
+
     let objects = &mut parent.children;
-    let own = reference(&objects[k]).unwrap_or_default().to_owned();
-    let said = format!("{:?} {own}", objects[k].get("key"));
+    let said = format!("{:?} {}", objects[k].get("name"), reference(&objects[k]).unwrap_or_default());
     match what {
-        "delete" => drop(objects.remove(k)),
+        "delete" | "prefab_delete" => drop(objects.remove(k)),
         "copy" => {
             let mut copy = objects[k].clone();
-            shift(&mut copy, 20.0);
+            shift(&mut copy, [20.0, 0.0, 0.0]);
             objects.push(copy);
         }
-        "prefab" => objects.iter_mut().filter(|o| reference(o).is_some_and(wanted)).for_each(|o| shift(o, 10.0)),
-        "prefab_delete" => objects.retain(|o| !reference(o).is_some_and(wanted)),
-        "move" | "district" | "part" => shift(&mut objects[k], 10.0),
+        "lift" => shift(&mut objects[k], [0.0, 3.0, 0.0]),
+        "move" | "district" | "prefab" | "part" => shift(&mut objects[k], [10.0, 0.0, 0.0]),
         _ => return Err(format!("no edit \"{what}\"")),
     }
 
-    let (written, _) = TedProject.write(&p).map_err(|e| e.to_string())?;
-    written.write_to(dir, None).map_err(|e| e.to_string())?;
+    save(&p)?;
     Ok(said)
+}
+
+/// Three Kingdoms: whether the objects of a project stand where the saved tile, opened again as the project `again`, has them. Says how
+/// many do, and the first that do not; one on the ground has no height of its own.
+fn compare_objects(project: &std::path::Path, again: &std::path::Path) -> Result<(), String> {
+    let placed = |dir: &std::path::Path| -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
+        let files = TileFiles::from_kit_dir(dir).map_err(|e| e.to_string())?;
+        let (mut p, _) = TedProject.read(&files).map_err(|e| e.to_string())?;
+        // the list the decompile carries, made of the scene as it is now
+        p.files.clear();
+        wce_tile_io::three_kingdoms::objects::carry(&mut p, None, &[]);
+        let list = p.files.iter().find(|f| f.path.ends_with("objects.txt")).ok_or("no objects")?;
+        let text = String::from_utf8_lossy(&list.data.bytes().map_err(|e| e.to_string())?).into_owned();
+        let line = |l: &str| l.split_once('\t').map(|(r, at)| (r.to_owned(), at.split('\t').map(str::to_owned).collect()));
+        Ok(text.lines().filter_map(line).collect())
+    };
+    let numbers = |s: &str| s.split(' ').filter_map(|v| v.parse::<f64>().ok()).collect::<Vec<_>>();
+    let (ours, theirs) = (placed(project)?, placed(again)?);
+    let there = |r: &String, a: &Vec<String>| {
+        let Some(b) = theirs.get(r) else { return false };
+        let (mut p, mut q) = (numbers(&a[1]), numbers(&b[1]));
+        if a[4] == "ground" {
+            (p[1], q[1]) = (0.0, 0.0);
+        }
+
+        a[0] == b[0] && a[4] == b[4] && p.iter().zip(&q).all(|(x, y)| (x - y).abs() < 0.02)
+    };
+    let off: Vec<_> = ours.iter().filter(|(r, a)| !there(r, a)).collect();
+    println!("  opened again: {} objects, {} not where the project has them", ours.len(), off.len());
+    for (r, a) in off.iter().take(5) {
+        println!("    {r}: {a:?}, again {:?}", theirs.get(*r));
+    }
+
+    Ok(())
 }
 
 /// A river edit as the editor would save it: every point of the first river file moved 5 m along x.
@@ -212,6 +261,14 @@ fn main() -> Result<(), String> {
                 Ok(_) => differ.push(name.clone()),
                 Err(_) => missing.push(name.clone()),
             }
+        }
+
+        // WCE_WORKFLOW_AGAIN=1 (Three Kingdoms): the saved tile opened again, its objects against the project's.
+        if std::env::var_os("WCE_WORKFLOW_AGAIN").is_some() {
+            let files = TileFiles::from_dir(&dir).map_err(|e| e.to_string())?;
+            let again = scratch.join("again");
+            let (again, _) = open_exported_variant(&game, &files, folder, &again, variant.as_deref())?;
+            compare_objects(&project, &again)?;
         }
 
         let extra = saved.keys().filter(|n| !files.folder.keys().any(|k| k.to_lowercase() == **n)).cloned().collect::<Vec<_>>();

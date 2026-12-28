@@ -868,7 +868,7 @@ impl Command<Tile> for BrushStepCommand {
     }
 
     fn dirty_items(&self) -> Vec<u64> {
-        std::iter::once(TERRAIN).chain(self.moved.iter().map(|f| item_of(f.elem))).collect()
+        std::iter::once(TERRAIN).chain(self.moved.iter().flat_map(|f| f.items.iter().copied())).collect()
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -1154,7 +1154,7 @@ impl Command<Tile> for HeightFillCommand {
     }
 
     fn dirty_items(&self) -> Vec<u64> {
-        std::iter::once(TERRAIN).chain(self.moved.iter().map(|f| item_of(f.elem))).collect()
+        std::iter::once(TERRAIN).chain(self.moved.iter().flat_map(|f| f.items.iter().copied())).collect()
     }
 
     fn as_any(&self) -> &dyn Any {

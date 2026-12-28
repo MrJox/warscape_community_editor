@@ -47,6 +47,11 @@ season, climate. An extracted tile has those of one, chosen in the Tile panel's 
 applies when a tile is extracted: *Extract again...* extracts the open one anew, asking first (above). The export leaves the other
 variants' objects as they are.
 
+A house, a gate or a camp of the game's tile is an instance of a prefab: a group with the prefab's name. A click in the viewport
+selects it whole, to be moved, turned or removed; a second click selects the object in it, as in a prefab's copy
+([prefabs.md](prefabs.md)). The export writes these instances whole: one edited in part stays as the game has it, and the export's note
+counts them. What stands on the building slots is a group a slot and shown only.
+
 A drawn river is the water and its bed, a drawn road its strip in the ground. The pieces the editor lays by itself in Attila's tiles
 are Attila's (*Tables in files* below), so in this game's a river has no shore, a road no fences and no bridges (it fords the water),
 and lakes, walls and the built-in biomes aren't offered (`GameFeatures::piece_tables`).

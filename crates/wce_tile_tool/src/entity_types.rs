@@ -2,6 +2,7 @@
 //! contents for (`export_type`, TEd's "Export" property of a layer) as an icon and TEd's label.
 
 use wce_editor::icons;
+use wce_tile::project_files::DISTRICT_REF_ATTR;
 use wce_tile::ted_scene::TedScene;
 
 /// The icon of an element type; a type not listed gets a question mark.
@@ -138,4 +139,56 @@ pub fn effective_export(sc: &TedScene, elem: usize) -> (String, Option<usize>) {
     }
 
     ("Normal".to_owned(), None)
+}
+
+/// Three Kingdoms: the object file an element goes back into when that isn't the tile's `bmd_data.bin` (a settlement's districts, a resource
+/// tile's buildings). The export writes what was moved or removed there, though the layers of these files are not exported
+/// (`wce_tile_io::three_kingdoms::objects`). None for what fills a building slot, which the game places.
+pub fn own_file(sc: &TedScene, elem: usize) -> Option<String> {
+    let doc = sc.doc();
+    let mut e = Some(elem);
+    while let Some(x) = e {
+        if let Some(reference) = doc.get(x, DISTRICT_REF_ATTR) {
+            let (file, object) = reference.split_once('#')?;
+            return (!object.starts_with('S')).then(|| file.to_owned());
+        }
+
+        e = doc.elements()[x].parent;
+    }
+
+    None
+}
+
+/// Whether a layer shows objects of such a file ([`own_file`]).
+pub fn shows_own_file(sc: &TedScene, layer: usize) -> bool {
+    let (doc, els) = (sc.doc(), sc.doc().elements());
+    let mut items = els[layer].children.iter().filter(|&&c| els[c].name == "children").flat_map(|&c| &els[c].children);
+    items.any(|&c| doc.find_attr(c, DISTRICT_REF_ATTR).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_goes_back_into_a_file_of_its_own_is_known() {
+        let layer = |name: &str, items: &str| {
+            format!(r#"<LayerInstance name="{name}" export_type="LayerExportType_Off"><children>{items}</children></LayerInstance>"#)
+        };
+        let building = |key: &str, reference: &str| format!(r#"<BUILDING_INSTANCE key="{key}"{reference}/>"#);
+        let own = |r: &str| format!(r#" wce_district_ref="bmd_data.override.town.bin#{r}""#);
+        let house = format!("<UserInstanceGroup{}><children>{}</children></UserInstanceGroup>", own("I0"), building("in_house", ""));
+        let town = layer("town", &[house, building("in_slot", &own("S0:1")), building("new", "")].concat());
+        let users = layer("users", &building("tiles", r#" wce_bmd_ref="B0""#));
+        let sc = TedScene::parse_any(format!("<SCENE><children>{town}{users}</children></SCENE>").into_bytes()).unwrap();
+        let find = |attr: &str, value: &str| {
+            (0..sc.doc().elements().len()).find(|&e| sc.doc().get(e, attr).as_deref() == Some(value)).expect("in the scene")
+        };
+        assert_eq!(own_file(&sc, find("key", "in_house")).as_deref(), Some("bmd_data.override.town.bin"));
+        for key in ["in_slot", "new", "tiles"] {
+            assert_eq!(own_file(&sc, find("key", key)), None, "{key}");
+        }
+
+        assert_eq!(["town", "users"].map(|layer| shows_own_file(&sc, find("name", layer))), [true, false]);
+    }
 }
