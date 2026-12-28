@@ -522,7 +522,7 @@ impl GameProfile {
         ],
         campaign_battle_map: "terrain/battles/3k_main_map",
         default_environment: "weather/blue_01.environment",
-        // `variation_db`: the packs have `warscape_asset_variation_db/`, version 3 of the format, which is not read yet.
+        // `variation_db`: the Weather tool does not work on this game's database (version 3) yet; the Tile tool lights its tiles by it.
         features: GameFeatures {
             kit_tiles: false,
             civilians: false,

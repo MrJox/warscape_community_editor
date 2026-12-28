@@ -388,6 +388,7 @@ fn note(text: &str) {
 pub(crate) fn season_name(season: &str) -> &'static str {
     match season {
         "sp" => "spring",
+        "ha" => "harvest",
         "au" => "autumn",
         "wi" => "winter",
         _ => "summer",

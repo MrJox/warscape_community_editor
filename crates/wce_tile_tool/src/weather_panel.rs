@@ -17,7 +17,7 @@ use std::io::Cursor;
 use std::path::Path;
 
 use rpfm_lib::files::Decodeable;
-use rpfm_lib::files::asset_variation_db::AssetVariationDb;
+use rpfm_lib::files::asset_variation_db::{AssetVariationDb, VariationMatches, VariationQuery};
 use wce_editor::chips::{begin_chip_popup, chip};
 use wce_editor::editor::Editor;
 use wce_editor::{gui, icons, theme};
@@ -98,6 +98,7 @@ fn value_name(category: &str, value: &str) -> String {
         ("map", "default_map") => "any other: the main campaign (TDD's too), custom battles",
         ("season", "sp") => "spring",
         ("season", "su") => "summer",
+        ("season", "ha") => "harvest",
         ("season", "au") => "autumn",
         ("season", "wi") => "winter",
         ("snow_attrition", "snow_attrition_on") => "on",
@@ -126,8 +127,21 @@ fn any_tip(category: &str) -> &'static str {
 const CHIPS: [(&str, &str, &str); 2] =
     [(icons::CLOUD_RAIN, "precipitation", "precipitation"), (icons::CLOCK, "time_of_day", "time of day")];
 
-/// The game's four battle seasons, as the terrain look and the weather database spell them.
-const SEASONS: [&str; 4] = ["sp", "su", "au", "wi"];
+/// The battle seasons, as the terrain look and the weather database spell them: four, and Three Kingdoms' harvest (`ha`) where the
+/// database has it.
+fn battle_seasons(env: Option<&AssetVariationDb>) -> Vec<&'static str> {
+    let harvest = env.and_then(|env| env.category("season")).is_some_and(|season| season.values().iter().any(|v| v == "ha"));
+    ["sp", "su", "ha", "au", "wi"].into_iter().filter(|s| *s != "ha" || harvest).collect()
+}
+
+/// The environments the game picks from under `query`. Three Kingdoms' database has every battle's in the namespace `battle`, beside those
+/// of single maps in namespaces of their own.
+fn environments_for<'a>(env: &'a AssetVariationDb, query: &VariationQuery) -> VariationMatches<'a> {
+    match env.entry_in("battle", "environment") {
+        Some(_) => env.matches_in("battle", "environment", query),
+        None => env.matches("environment", query),
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct WeatherUi {
@@ -182,8 +196,9 @@ impl WeatherUi {
         self.campaign = None;
         let remembered = e.tool_settings::<TileSettings>(SETTINGS_ID).weathers.get(&self.tile).cloned();
         self.choice = remembered.unwrap_or_else(|| {
-            let mut query = BTreeMap::from([("map".to_owned(), "default_map".to_owned())]);
-            for (category, value) in [("climate", &look.climate), ("season", &look.season)] {
+            // Only what the database has: a value it lacks matches nothing (Three Kingdoms' has no maps).
+            let mut query = BTreeMap::new();
+            for (category, value) in [("map", "default_map"), ("climate", &look.climate), ("season", &look.season)] {
                 if let Some(v) = self.value_of(category, value) {
                     query.insert(category.to_owned(), v);
                 }
@@ -281,7 +296,7 @@ impl WeatherUi {
     fn passing(&self) -> Vec<String> {
         let Some(env) = &self.env else { return vec![] };
         let query = self.choice.query.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect();
-        env.matches("environment", &query).variations.iter().map(|v| v.filename().clone()).collect()
+        environments_for(env, &query).variations.iter().map(|v| v.filename().clone()).collect()
     }
 
     /// The first dry weather without snow under the tile's filters: among the files the game picks with precipitation `dry` (else the files
@@ -291,7 +306,7 @@ impl WeatherUi {
         let query: BTreeMap<String, String> =
             self.choice.query.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect();
         let files = |query: &BTreeMap<String, String>| {
-            env.matches("environment", query).variations.iter().map(|v| v.filename().clone()).collect::<Vec<_>>()
+            environments_for(env, query).variations.iter().map(|v| v.filename().clone()).collect::<Vec<_>>()
         };
         let named = |f: &String, word: &str| f.to_lowercase().contains(word);
         let mut dry = self
@@ -435,7 +450,7 @@ impl WeatherUi {
     pub(crate) fn matching(&self) -> (Vec<(String, usize)>, bool) {
         let Some(env) = &self.env else { return (vec![], false) };
         let query = self.choice.query.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect();
-        let res = env.matches("environment", &query);
+        let res = environments_for(env, &query);
         let mut files: Vec<(String, usize)> = vec![];
         for file in res.variations.iter().map(|v| v.filename()).filter(|f| matches_words(f, &self.search)) {
             let key = normalize(file);
@@ -451,7 +466,7 @@ impl WeatherUi {
     /// Every weather file of the list (the kit's environment map, else the packs' variation database), each once, sorted.
     pub(crate) fn environments(&self) -> Vec<String> {
         let Some(env) = &self.env else { return vec![] };
-        let res = env.matches("environment", &BTreeMap::new());
+        let res = environments_for(env, &BTreeMap::new());
         let mut files: Vec<String> = res.variations.iter().map(|v| v.filename().clone()).collect();
         files.sort_by_key(|f| normalize(f));
         files.dedup_by(|a, b| normalize(a) == normalize(b));
@@ -554,8 +569,9 @@ impl WeatherUi {
 
         let mut filter_changed = None;
         for (label, category, tip) in FILTERS.into_iter().filter(|f| POPUP_FILTERS.contains(&f.1)) {
+            // Three Kingdoms' database has no maps.
+            let Some(vals) = env.category(category).map(|m| m.values().clone()) else { continue };
             let value = self.choice.query.get(category).cloned().unwrap_or_default();
-            let vals = env.category(category).map(|m| m.values().clone()).unwrap_or_default();
             let r = styled::row(&capitalised(label), &format!("{tip}\n{}", any_tip(category)));
             if category == "snow_attrition" {
                 // A few short values: segmented, any first.
@@ -684,7 +700,7 @@ impl WeatherUi {
             query.insert(category.to_owned(), value.to_owned());
         }
 
-        !env.matches("environment", &query).variations.is_empty()
+        !environments_for(env, &query).variations.is_empty()
     }
 
     /// A climate or season chip: its value's name in the tooltip, its popup listing `items` (value, name); a value no weather file has is
@@ -728,7 +744,7 @@ impl WeatherUi {
             .collect()
     }
 
-    /// The climate and season chips: the tile's terrain look (the climates of its tile database, the four battle seasons); the weather
+    /// The climate and season chips: the tile's terrain look (the climates of its tile database, the battle seasons); the weather
     /// follows a change (`follow_look`).
     fn draw_look_chips(&mut self, e: &mut Editor) {
         let Some(id) = crate::tool::document_id(e) else { return };
@@ -740,7 +756,10 @@ impl WeatherUi {
             climates = values.into_iter().map(|v| (v.clone(), v)).collect();
         }
 
-        let seasons = SEASONS.map(|s| (s.to_owned(), crate::ground_views::season_name(s).to_owned()));
+        let seasons = battle_seasons(self.env.as_ref())
+            .into_iter()
+            .map(|s| (s.to_owned(), crate::ground_views::season_name(s).to_owned()))
+            .collect::<Vec<_>>();
         let climate = self.look_chip(icons::GLOBE, "climate", &look.climate, &climates);
         let season = self.look_chip(icons::LEAF, "season", &look.season, &seasons);
         if climate.is_none() && season.is_none() {
@@ -774,7 +793,8 @@ impl WeatherUi {
             }
         }
 
-        // The climate change phase, and its auto (a phase every AUTO_PHASE_S, the tile lit with a file of each).
+        // The climate change phase (where the database has them), and its auto (a phase every AUTO_PHASE_S, the tile lit with a file of
+        // each).
         let cc = "climate_change_index";
         let value = self.choice.query.get(cc).cloned().unwrap_or_default();
         let values = env.category(cc).map(|m| m.values().clone()).unwrap_or_default();
@@ -791,7 +811,7 @@ impl WeatherUi {
              or with the leading player's imperium). Click: pick one, or auto."
         );
         let mut cc_auto = None;
-        if popup_chip(auto || !value.is_empty(), icons::CLOUD_FOG, "cc", &tip) {
+        if !values.is_empty() && popup_chip(auto || !value.is_empty(), icons::CLOUD_FOG, "cc", &tip) {
             let items = self.filter_values(cc, &values, &value, auto, "No weather file has this phase with the other filters as they are.");
             if let Some(k) = value_rows("Climate change", &items) {
                 changed = Some((cc, if k == 0 { String::new() } else { values[k - 1].clone() }));
@@ -826,7 +846,8 @@ impl WeatherUi {
             wce_editor::chips::end_chip_popup();
         }
 
-        if let Some(f) = file {
+        // Where the game has the Weather tool.
+        if let Some(f) = file.filter(|f| e.can_open(f)) {
             gui::same_line_touching();
             if chip(
                 false,
@@ -885,9 +906,10 @@ impl WeatherUi {
             }
         }
 
-        let mut pool = self.env.as_ref().map_or_else(Vec::new, |env| {
-            env.matches("environment", &query).variations.iter().map(|v| v.filename().clone()).collect::<Vec<_>>()
-        });
+        let mut pool = self
+            .env
+            .as_ref()
+            .map_or_else(Vec::new, |env| environments_for(env, &query).variations.iter().map(|v| v.filename().clone()).collect::<Vec<_>>());
         pool.dedup();
         if pool.is_empty() {
             pool = self.passing();
@@ -916,5 +938,51 @@ impl WeatherUi {
             Ok(m) => e.status(&m, false),
             Err(m) => e.status(&m, true),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rpfm_lib::files::asset_variation_db::{Variation, VariationEntry};
+
+    use super::*;
+
+    /// A database of `seasons`, with a map's own environment before every battle's.
+    fn database(seasons: &[&str]) -> AssetVariationDb {
+        let mut db = AssetVariationDb::default();
+        db.set_serialise_version(3);
+        db.add_category("season").expect("added");
+        for season in seasons {
+            db.add_value("season", season).expect("added");
+        }
+
+        let entry = |namespace: &str, file: &str, season: &str| {
+            let mut variation = Variation::default();
+            variation.set_filename(file.to_owned()).set_flags(db.value_bit(season).expect("a value"));
+            let mut entry = VariationEntry::default();
+            entry.set_namespace(namespace.to_owned()).set_key("environment".to_owned()).set_variations(vec![variation]);
+            entry
+        };
+        let entries = vec![entry("battle_terrain/battles/a_map", "map", "su"), entry("battle", "every_battle", "su")];
+        db.set_entries(entries);
+        db
+    }
+
+    #[test]
+    fn harvest_is_a_season_where_the_database_has_it() {
+        assert_eq!(battle_seasons(None), ["sp", "su", "au", "wi"]);
+        assert_eq!(battle_seasons(Some(&database(&["su"]))), ["sp", "su", "au", "wi"]);
+        assert_eq!(battle_seasons(Some(&database(&["su", "ha"]))), ["sp", "su", "ha", "au", "wi"]);
+    }
+
+    #[test]
+    fn a_tile_gets_every_battles_environments_not_a_maps() {
+        let db = database(&["su", "wi"]);
+        let files = |season: &str| {
+            let query = BTreeMap::from([("season".to_owned(), season.to_owned())]);
+            environments_for(&db, &query).variations.iter().map(|v| v.filename().clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(files("su"), ["every_battle"]);
+        assert!(files("wi").is_empty());
     }
 }

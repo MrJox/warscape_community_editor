@@ -664,6 +664,10 @@ pub struct TileTool {
     /// The tile in view and its viewport settings as kept (`view_memory.rs`).
     pub(crate) view_memory: crate::view_memory::ViewMemory,
 
+    /// A turn (degrees) added to the battle's frame, as a battle places the tile turned (`tile_turn`, to match in-game captures of a tile
+    /// opened alone): the sun, the sky and the wind turn with it.
+    pub(crate) extra_turn: f32,
+
     /// The Create panel's thumbnails.
     pub(crate) thumbs: crate::thumbnails::Thumbnails,
 
@@ -1238,6 +1242,7 @@ impl Default for TileTool {
             ground_type: 1,
             view_before_ground: None,
             view_memory: Default::default(),
+            extra_turn: 0.0,
             thumbs: Default::default(),
             view_name: String::new(),
             box_select: Default::default(),
@@ -6459,7 +6464,7 @@ impl Tool for TileTool {
         // The battle's frame is north-aligned: a tile at a map placement is turned in it as the map turns the tile (the sun, the wind and
         // the game coordinates follow; in-game captures of a coast placement, docs/re/game_command_line.md).
         let [nx, nz] = e.viewport.north;
-        let yaw = nx.atan2(nz).to_degrees();
+        let yaw = nx.atan2(nz).to_degrees() + self.extra_turn;
         if (e.scene.world_yaw - yaw).abs() > 1e-3 {
             e.scene.world_yaw = yaw;
         }
