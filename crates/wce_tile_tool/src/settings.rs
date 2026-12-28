@@ -38,7 +38,8 @@ pub struct TileRef {
     /// A kit's raw_data folder ([`source_of`]), or [`PACKS_SOURCE`].
     pub source: String,
 
-    /// The entry's normalized location (`terrain/tiles/battle/...`).
+    /// The entry's normalized location (`terrain/tiles/battle/...`); the tile's folder where that is the whole tile
+    /// (`GameFeatures::tile_variations`).
     pub key: String,
 
     /// The variation folder opened (recent tiles); empty: the first.

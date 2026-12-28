@@ -562,16 +562,6 @@ pub fn wsmodel_xml(geometry: &str, materials: &[String]) -> String {
     s + "</model>"
 }
 
-/// The materials of a `.wsmodel` ([`wsmodel_xml`]) by part; a part can be without one (`""`).
-pub fn wsmodel_materials(xml: &str) -> Vec<String> {
-    let material = |m: &str| {
-        let (attributes, rest) = m.split_once('>').unwrap_or((m, ""));
-        let name = if attributes.ends_with('/') { "" } else { rest.split('<').next().unwrap_or_default() };
-        name.trim().to_owned()
-    };
-    xml.split("<material ").skip(1).map(material).collect()
-}
-
 /// The material a tile's rivers have in the kit's projects (`river_material`).
 pub const DEFAULT_MATERIAL: &str = "materials/campaign_water_plane_default.xml.material";
 

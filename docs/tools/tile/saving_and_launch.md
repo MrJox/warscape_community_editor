@@ -39,7 +39,8 @@ marks them, leaving any whose place has a project, or that is open, as it is (li
 A Three Kingdoms tile is extracted from the packs ([formats/three_kingdoms_tiles.md](../../formats/three_kingdoms_tiles.md)), saved as
 `tile.wce` and exported into a mod pack or a folder. The export writes the edits into the files of the game's tile, so a tile can't be
 made new yet: *New tile*, *Save tile as*, *Save as variation*, *Resize tile*, the tile generator and *New tile set* are greyed out and
-their commands refuse (`GameFeatures::new_tiles`). Nor can the editor start its battles yet (`GameFeatures::launch`).
+their commands refuse (`GameFeatures::new_tiles`). Nor can the editor start its battles yet (`GameFeatures::launch`). Every tile is
+one folder with an entry of its own, also where it lies in another tile's folder: there are no variations to combine.
 
 The game's files hold a settlement's buildings and props once per variant: density, building and tower level, state, siege escalation,
 season, climate. An extracted tile has those of one, chosen in the Tile panel's *Settlement variant* section (`tk_variant_ui.rs`; the

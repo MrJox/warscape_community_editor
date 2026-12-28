@@ -14,8 +14,19 @@ What a 3K tile folder in the packs holds, and how WCE reads and writes it. Statu
 | `<climate>.tree_list.bin`, `<climate>.grass_list.bin` | tree list v3 (3K's layout), grass list v2 | read and written byte for byte (rpfm) |
 | `river_mesh.wsmodel` (+ `.rigid_model_v2`) and the outfield's | river meshes, vertex format 13 | decompiled to splines; made again when a river changes (below) |
 
+What no stage reads (`debug_protection_map.png`, `overlay_color_0.dds`, `overlay_color_1.dds`, `custom_mesh.rigid_model_v2` and
+`hf_height_map_mesh_delta.data`, in eight tiles) is carried in the project's `decompiled_objects/others/` and exported as it came.
+
 The tile's database entry is its own `terrain/tiles/battle/_tile_database/tiles/<set>_<name>.bin`
 (docs/formats/three_kingdoms_tile_database.md).
+
+The entries of 90 battle tiles name common maps (`terrain/textures/common/r.dds`, `i0.dds`, `flat_normal.dds`), 77 of them besides the
+tile's own ones; the export leaves those names while the tile's maps are the packs' (`workflow::save_exported_with`).
+
+A tile is one folder, and it can lie in another's: 122 battle tiles have 247 others below them (`gate_battles/gate_battles_a_v2` its
+`both_deployments`, `hills_forest_dense_infield_large/4x4_a` its `forest0` and `forest1`), each with its own entry. So a tile's files
+are those right in its folder, and what extracts, exports, shares or lists it leaves the others alone
+(`GameFeatures::tile_variations`). The projects' entry is named by the folder too (`<set>_4x4_a_forest0`).
 
 ## Frames
 
@@ -116,7 +127,8 @@ An export with the rivers as decompiled writes the packs' files. An edited, adde
 
 - Both river models and their `.wsmodel` as BOB builds them (`battle_river_files`). Each part has the carried model's material of its
   number; after a river was added or removed, that of the carried river whose ends are nearest (six of the packs' tiles have rivers of
-  different materials).
+  different materials). Where the geometry path and materials by part have not changed, both `.wsmodel` files keep their original
+  bytes, even when the elements in the file are in another order.
 - `hf_water_map.compressed_map`, the river model rasterised. It stays as decompiled where it holds other water than the rivers': three
   of the packs' 53 battle tiles with both, `resource_han_farm_rice_a`, `resource_han_tools_a` and `large_waterfall_aa`.
 

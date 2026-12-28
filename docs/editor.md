@@ -190,7 +190,8 @@ zip) use against this setup: the kit prefabs the prefab library does not find, a
 `SIMPLE_MESH_INSTANCE`'s or a `ProjectedDecalInstance`'s model path, a `VEGETATION_INSTANCE`'s tree in
 `battleterrain/vegetation/shrubs|trees`, a `VFXInstance`'s `vfx/<effect>.xml`); when something is lacking the prompt lists it by kind,
 with Import anyway / Cancel (a script imports and names them in its message and the log; without mounted packs the assets are not
-checked, and the prompt says so).
+checked, and the prompt says so). Of a Three Kingdoms tile it is the tile's own folder that is shared and replaced, without other tiles
+in it (`GameFeatures::tile_variations`).
 
 The Prefab tool's *Share prefab...* (`prefab_tool_share <zip>`) writes the prefab on the stage (saved: its file, with its ground) and
 the projects' prefabs and road pieces it uses, followed as a tile's are; an Assembly Kit's prefab is not shared (a save makes the

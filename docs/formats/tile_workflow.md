@@ -48,7 +48,8 @@ thresholds the compile uses for it.
 
 `save_exported_to_pack(game, project folder, scene, pack)` (File > Export > To mod pack..., `save_to_pack <pack>`): the same compile into a
 scratch folder, then its files (the tile's folder, the tile database's: Attila's `tile_database.bin`, Rome 2's tile set file and
-`_settings.xml` when a texture group was added) into the pack, created if missing; the pack's files below the tile's folder go first.
+`_settings.xml` when a texture group was added) into the pack, created if missing; the pack's files below the tile's folder go first
+(of a Three Kingdoms tile only those right in its folder: other tiles lie below it, `workflow::write_to_pack`).
 A game whose kit has no tiles (Rome 2) saves only so. An extracted tile is read without its extracted mark, as it was fingerprinted.
 
 A pack's tile database takes the place of the game's whole, so an export into a pack that has tiles already keeps their entries
@@ -89,4 +90,5 @@ not in the setup screen's preview. **Naval maps are untested** (the dialog warns
 Its source combo lists the projects, the kits, then "game packs (exported tiles)": the tile databases in effect (battle and campaign) as
 rows. A double-click or a variation button opens the tile through `open_exported` from the packs. A tile extracted before opens the
 project, edits included, after asking (open it, or extract over it); `open_exported <folder> --fresh` extracts it again. `tile_browse
-<kit number | packs> [filter]` sets the source and filter from a script.
+<kit number | packs> [filter]` sets the source and filter from a script. In a game whose tiles have no variations (Three Kingdoms,
+`GameFeatures::tile_variations`) a row is a tile's folder, with one *Open* button.

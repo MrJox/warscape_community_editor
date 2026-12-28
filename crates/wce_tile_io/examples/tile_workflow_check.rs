@@ -17,6 +17,7 @@ use wce_tile_io::attila::TedProject;
 use wce_tile_io::attila::workflow::{Game, open_exported_variant, read_database, save_exported};
 use wce_tile_io::{TileFiles, TileFormat};
 use wce_tile_model::{MapKind, Node, Samples, Value};
+use wce_vfs::files::Files;
 
 /// Moves the first VEGETATION_INSTANCE 10 scene units in x and raises a 20 x 20 patch at the centre of height_map_0 by 1000 steps, then
 /// writes the project back.
@@ -247,10 +248,14 @@ fn main() -> Result<(), String> {
         let saved: std::collections::BTreeMap<String, PathBuf> = std::fs::read_dir(&dir)
             .map_err(|e| e.to_string())?
             .flatten()
+            // A tile below this one, exported before it.
+            .filter(|e| game.profile.features.tile_variations || !e.path().is_dir())
             .map(|e| (e.file_name().to_string_lossy().to_lowercase(), e.path()))
             .collect();
         let (mut same, mut differ, mut missing) = (vec![], vec![], vec![]);
-        for (name, blob) in &files.folder {
+        // Not the common maps the entry names, which the project has and the packs' folder has not.
+        let shipped = |name: &str| game.files.exists(&wce_vfs::normalize(&format!("{folder}/{name}")));
+        for (name, blob) in files.folder.iter().filter(|(name, _)| shipped(name)) {
             let theirs = blob.bytes().map_err(|e| e.to_string())?;
             match saved.get(&name.to_lowercase()).map(std::fs::read).unwrap_or_else(|| Err(std::io::ErrorKind::NotFound.into())) {
                 Ok(ours) if ours == theirs[..] => same.push(name.clone()),
@@ -265,13 +270,13 @@ fn main() -> Result<(), String> {
 
         // WCE_WORKFLOW_AGAIN=1 (Three Kingdoms): the saved tile opened again, its objects against the project's.
         if std::env::var_os("WCE_WORKFLOW_AGAIN").is_some() {
-            let files = TileFiles::from_dir(&dir).map_err(|e| e.to_string())?;
+            let files = game.exported_from_dir(&dir)?;
             let again = scratch.join("again");
             let (again, _) = open_exported_variant(&game, &files, folder, &again, variant.as_deref())?;
             compare_objects(&project, &again)?;
         }
 
-        let extra = saved.keys().filter(|n| !files.folder.keys().any(|k| k.to_lowercase() == **n)).cloned().collect::<Vec<_>>();
+        let extra = saved.keys().filter(|n| !shipped(n)).cloned().collect::<Vec<_>>();
         println!(
             "  files: {} the same, {} differ {:?}, {} missing {:?}, {} extra {:?}",
             same.len(),

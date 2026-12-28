@@ -175,7 +175,8 @@ pub fn ground_unchanged(raw: &Tile) -> bool {
 /// [`CARRIED_DIR`]) and whose inputs are unchanged ([`fingerprints`]) is the carried files; the others are made ([`made_files`]). A
 /// group that can't be made is noted, the rest kept. When only the rivers changed the terrain's (`ground` holds), its carried files are
 /// kept with the meshes' river block made again from the project's rivers in the game's `river` format: the game's own meshes stay (the
-/// port's are not Rome 2's, docs/formats/rome2_tiles.md). Three Kingdoms' files are never made anew ([`three_kingdoms_files`]).
+/// port's are not Rome 2's, docs/formats/rome2_tiles.md). Three Kingdoms' are the carried ones, made again only where an edit reaches
+/// ([`three_kingdoms_files`]).
 ///
 /// # Errors
 ///
@@ -330,6 +331,7 @@ fn types_painted(map: &wce_tile_model::Raster) -> bool {
 fn three_kingdoms_rivers(raw: &Tile, carried: &[(&str, &wce_tile_model::Blob)]) -> Result<(Files, &'static str), String> {
     use crate::three_kingdoms::river as tk;
     use wce_formats::compressed_map::CompressedMap;
+    use wce_formats::wsmodel::WsModel;
     const UNIT_SCALE: f32 = 2.0;
     const WATER_MAP: &str = "hf_water_map.compressed_map";
     const MODEL: &str = "river_mesh.wsmodel.rigid_model_v2";
@@ -351,7 +353,8 @@ fn three_kingdoms_rivers(raw: &Tile, carried: &[(&str, &wce_tile_model::Blob)]) 
     let mut rivers = tk::splines_of(&splines, UNIT_SCALE);
 
     // The materials by the parts' numbers; with a river more or less, by the carried river whose ends are nearest.
-    let materials = get("river_mesh.wsmodel").map(|b| tk::wsmodel_materials(&String::from_utf8_lossy(&b))).unwrap_or_default();
+    let source = get("river_mesh.wsmodel").and_then(|b| WsModel::parse(b.to_vec()).ok());
+    let material = |part| source.as_ref()?.materials.iter().find(|m| m.lod == 0 && m.part == part);
     for (i, (river, segments)) in rivers.iter_mut().zip(&splines).enumerate() {
         let (start, end) = (segments[0].points[0], segments[segments.len() - 1].points[3]);
         let apart = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).hypot(a[2] - b[2]);
@@ -361,10 +364,24 @@ fn three_kingdoms_rivers(raw: &Tile, carried: &[(&str, &wce_tile_model::Blob)]) 
         } else {
             (0..before.len()).min_by(|&a, &b| off(&before[a]).total_cmp(&off(&before[b])))
         };
-        river.material = part.and_then(|p| materials.get(p)).map_or(tk::DEFAULT_MATERIAL, String::as_str).to_owned();
+        river.material = part.and_then(material).map_or(tk::DEFAULT_MATERIAL, |m| &m.path).to_owned();
     }
 
     let mut out = tk::battle_river_files(&rivers, cells, "", &folder);
+    // A change of course alone leaves both XML files intact, including the packs' attribute order and spacing.
+    for (name, bytes) in &mut out {
+        if name.ends_with(".wsmodel")
+            && let Some(original) = get(name)
+            && let Ok(mut old) = WsModel::parse(original.to_vec())
+            && let Ok(new) = WsModel::parse(bytes.clone())
+        {
+            old.materials.sort_by_key(|m| (m.lod, m.part));
+            if old == new {
+                *bytes = original.to_vec();
+            }
+        }
+    }
+
     let rebuilt = out.iter().find(|(name, _)| name == MODEL).map(|(_, b)| b).ok_or("no rebuilt river model")?;
     if tk::model_rows(rebuilt, UNIT_SCALE).is_none_or(|rows| rows.len() != splines.len()) {
         return Err("the rebuilt model does not contain a readable part for each river".into());
@@ -792,6 +809,28 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_river_keeps_the_model_references_byte_for_byte() {
+        let ctx = StageB { roots: &[], models: &|_| None, height_meshes: None };
+        let mut tile = river_project(&[30.0, 90.0]);
+        // Material order in the XML need not be part order. The two files have different geometry references.
+        let mut expected = vec![];
+        for name in ["river_mesh.wsmodel", "outfield_river_mesh.wsmodel"] {
+            let file = tile.files.iter_mut().find(|f| f.path == format!("{CARRIED_DIR}/{name}")).unwrap();
+            let xml = String::from_utf8(file.data.bytes().unwrap().to_vec()).unwrap();
+            let mut lines = xml.lines().collect::<Vec<_>>();
+            lines.swap(3, 4);
+            let bytes = lines.join("\r\n").into_bytes();
+            file.data = Blob::Bytes(bytes.clone().into());
+            expected.push((name.to_owned(), bytes));
+        }
+
+        tile.rivers[0] = river(0, 32.0);
+        let (after, notes) = stage_b_files(&tile, &ctx, &TileConventions::THREE_KINGDOMS).unwrap();
+        assert!(notes.notes.iter().any(|n| n.contains("river models made")), "{:?}", notes.notes);
+        assert!(expected.iter().all(|entry| after.contains(entry)));
+    }
+
+    #[test]
     fn a_collapsed_three_kingdoms_river_keeps_the_carried_files() {
         let ctx = StageB { roots: &[], models: &|_| None, height_meshes: None };
         let made = |tile: &Tile| stage_b_files(tile, &ctx, &TileConventions::THREE_KINGDOMS).expect("stage B");
@@ -826,7 +865,9 @@ mod tests {
         assert_eq!((is.len(), is[0].len()), (1, was[1].len()));
         assert!(is[0].iter().zip(&was[1]).all(|(a, b)| (0..3).all(|k| (a.centre[k] - b.centre[k]).abs() < 1e-3)));
         let wsmodel = String::from_utf8(file(&out, "river_mesh.wsmodel").expect("wsmodel")).expect("text");
-        assert_eq!(tk::wsmodel_materials(&wsmodel), ["materials/1.xml.material"]);
+        let model_xml = wce_formats::wsmodel::WsModel::parse(wsmodel.as_bytes().to_vec()).unwrap();
+        assert_eq!(model_xml.materials.len(), 1);
+        assert_eq!(model_xml.materials[0].path, "materials/1.xml.material");
         assert!(wsmodel.contains("<geometry>terrain/tiles/battle/river/two/river_mesh.wsmodel.rigid_model_v2</geometry>"), "{wsmodel}");
         let map = wce_formats::compressed_map::CompressedMap::parse(&file(&out, water).expect("water")).expect("parses");
         assert_eq!(map.version, 2);

@@ -484,7 +484,7 @@ impl ExportInputs {
                 }
 
                 wce_tile_io::attila::workflow::keep_pack_entries(&game, pack, &folder, &mut files)?;
-                wce_vfs::mod_pack::write_files(&game.profile, pack, &[&folder], &files)?;
+                wce_tile_io::attila::workflow::write_to_pack(&game, pack, &folder, &files)?;
                 (folder, notes.notes)
             };
 
@@ -1751,12 +1751,17 @@ impl TileTool {
         let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
         let p = d.project();
         let (Some(entry), Some(raw_root)) = (&p.entry, &p.raw_root) else { return };
-        let key = wce_formats::tile_entry::normalize_location(&entry.location());
+        let mut key = wce_formats::tile_entry::normalize_location(&entry.location());
         // A combined project's folder is the tile's, not a variation's: its first variation shown (it opens the combined project).
-        let variation = match p.view.as_ref().filter(|_| p.is_combined()) {
+        let mut variation = match p.view.as_ref().filter(|_| p.is_combined()) {
             Some(view) => view.variation.clone(),
             None => p.dir.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
         };
+        // Known by its folder alone, as its row is (`browser_rows`).
+        if !e.game().features.tile_variations {
+            key = format!("{key}/{}", std::mem::take(&mut variation).to_lowercase());
+        }
+
         // A tile of the projects (extracted ones too) is listed with the projects' source.
         let raw_root = source_of(raw_root);
         let exported = self.workspaces.contains(&raw_root) && raw_root != source_of(&Self::workspace_dir(e).join("raw_data"));
@@ -2024,13 +2029,10 @@ impl TileTool {
                 let Some(db) = game.data.database(kind) else { continue };
                 for t in db.tiles() {
                     let location = t.location().clone();
-                    let key = wce_formats::tile_entry::normalize_location(&location);
-                    let name = key.trim_start_matches(&format!("terrain/tiles/{kind}/")).replace('/', "_");
                     rows.push(wce_formats::tile_index::TileIndexEntry {
-                        name,
                         kind: kind.to_owned(),
+                        key: wce_formats::tile_entry::normalize_location(&location),
                         location,
-                        key,
                         tile_set: t.tile_set().clone(),
                         width: *t.width(),
                         height: *t.height(),
@@ -2045,8 +2047,7 @@ impl TileTool {
                 }
             }
 
-            rows.sort_by(|a, b| a.key.cmp(&b.key));
-            Arc::new(rows)
+            browser_rows(e, rows)
         });
         self.browse.packs = Some((mount, r.clone()));
         r
@@ -2127,11 +2128,7 @@ impl TileTool {
 
         let game = self.exported_game(e)?;
         let p = Path::new(target);
-        let files = if p.is_dir() {
-            wce_tile_io::TileFiles::from_dir(p).map_err(|err| err.to_string())?
-        } else {
-            game.exported_from_packs(&folder)?
-        };
+        let files = if p.is_dir() { game.exported_from_dir(p)? } else { game.exported_from_packs(&folder)? };
 
         if replaced {
             // Now that the exported tile is read: the document of the project goes first (not with unsaved changes), then its folder.
@@ -2145,7 +2142,7 @@ impl TileTool {
                 e.close_document(id);
             }
 
-            std::fs::remove_dir_all(&dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+            wce_tile::tile_project::remove_project(&dir)?;
         }
 
         // The decompile writes the whole entry: a project's entry keeps the other variations' numbers.
@@ -4266,6 +4263,8 @@ impl TileTool {
         }
 
         let packs = self.browse.kit == self.browse.roots.len();
+        // Rows of one folder each have no variation to choose (`browser_rows`).
+        let variations = e.game().features.tile_variations;
 
         gui::same_line();
         gui::set_next_item_width(110.0);
@@ -4278,9 +4277,14 @@ impl TileTool {
             gui::set_keyboard_focus_here(0);
         }
 
-        gui::input_text("##tilefilter", Some("Set, tile or variation..."), &mut self.browse.filter, 96, 0);
+        let hint = if variations { "Set, tile or variation..." } else { "Set or tile..." };
+        gui::input_text("##tilefilter", Some(hint), &mut self.browse.filter, 96, 0);
         if gui::is_item_hovered() {
-            gui::set_tooltip("Filters the tiles by set, tile or variation name; all words must match.");
+            gui::set_tooltip(if variations {
+                "Filters the tiles by set, tile or variation name; all words must match."
+            } else {
+                "Filters the tiles by set or name; all words must match."
+            });
         }
         // The rows' source: the kit's index, or the packs' databases (read on first use: the game's packs, a few seconds).
         let source: Arc<Vec<wce_formats::tile_index::TileIndexEntry>> = if packs {
@@ -4297,7 +4301,7 @@ impl TileTool {
         } else {
             let index = TileIndex::shared(&self.browse.roots[self.browse.kit]);
             if self.browse.index.as_ref().is_none_or(|i| !Arc::ptr_eq(i, &index)) {
-                self.browse.kit_rows = Arc::new(index.entries().to_vec());
+                self.browse.kit_rows = browser_rows(e, index.entries().to_vec());
                 self.browse.index = Some(index);
             }
 
@@ -4371,13 +4375,18 @@ impl TileTool {
         let entries = &source[..];
         // Under the list, what it is drawn with: the selected tile's line and its variations' buttons (a combined one's line of text), or
         // the hint; the list takes the rest.
-        let selected_shown = self.browse.rows.iter().any(|&i| entries[i].key == self.browse.selected);
+        let selected_row = self.browse.rows.iter().map(|&i| &entries[i]).find(|en| en.key == self.browse.selected);
         let (text, button) = (gui::text_line_height_with_spacing(), gui::frame_height_with_spacing());
+        let wrapped = |s: &str| gui::calc_text_size_wrapped(s, gui::content_region_avail().x).y + gui::item_spacing().y;
         let footer = gui::item_spacing().y
-            + match (selected_shown, self.browse.combined.contains(&self.browse.selected)) {
-                (false, _) => text,
-                (true, true) => text * 2.0,
-                (true, false) => text + button,
+            + match (selected_row, self.browse.combined.contains(&self.browse.selected)) {
+                (None, _) => text,
+                (Some(_), true) => text * 2.0,
+                (Some(_), false) if variations => text + button,
+                (Some(sel), false) => {
+                    let (name, about) = selected_tile_texts(sel, variations);
+                    wrapped(name) + wrapped(&about) + button
+                }
             };
         let filtered = !self.browse.filter.trim().is_empty();
         if gui::begin_child("tilelist", gui::v2(0.0, -footer), gui::CHILD_BORDERS, 0) {
@@ -4499,19 +4508,13 @@ impl TileTool {
         gui::push_text_wrap_pos(0.0);
         match self.browse.rows.iter().map(|&i| &entries[i]).find(|en| en.key == self.browse.selected) {
             Some(sel) => {
-                gui::text(&sel.name);
-                gui::same_line();
-                gui::text_disabled(&format!(
-                    "{}, {} x {} cells ({} x {} m), {} links, {} link targets",
-                    sel.tile_set,
-                    sel.width,
-                    sel.height,
-                    // A battle tile's cell: 128 scene units, 256 of the game's metres.
-                    sel.width * 256,
-                    sel.height * 256,
-                    sel.links,
-                    sel.targets,
-                ));
+                let (name, about) = selected_tile_texts(sel, variations);
+                gui::text(name);
+                if variations {
+                    gui::same_line();
+                }
+
+                gui::text_disabled(&about);
                 // A combined project opens whole (its variations shown together): no variation to choose.
                 if self.browse.combined.contains(&sel.key) {
                     gui::text_disabled(&format!(
@@ -4519,6 +4522,14 @@ impl TileTool {
                         icons::LAYERS,
                         sel.variations.join(", ")
                     ));
+                } else if !variations {
+                    if gui::button(&format!("{}  Open##tile", icons::FOLDER_OPEN)) {
+                        open = Some((sel.xml.display().to_string(), String::new(), sel.key.clone(), String::new()));
+                    }
+
+                    if gui::is_item_hovered() {
+                        gui::set_tooltip("Opens the tile.");
+                    }
                 } else {
                     for (v, name) in sel.variations.iter().enumerate() {
                         if v != 0 {
@@ -4537,7 +4548,11 @@ impl TileTool {
             }
 
             None => {
-                gui::text_disabled("Select a tile; double-click opens its first variation.");
+                gui::text_disabled(if variations {
+                    "Select a tile; double-click opens its first variation."
+                } else {
+                    "Select a tile; double-click opens it."
+                });
                 if packs && gui::is_item_hovered() {
                     gui::set_tooltip("A tile from the game's packs is decompiled into the workspace when opened.");
                 }
@@ -4550,9 +4565,10 @@ impl TileTool {
             // A pack tile: its folder (`terrain/tiles/<kind>/.../<variation>`) extracted (asked first when a project is there).
             let short = key.strip_prefix("terrain/tiles/").and_then(|k| k.split_once('/')).map_or(key.as_str(), |(_, rest)| rest);
             let title = format!("{short} {variation_name}");
-            let msg = self.open_later(e, &title, move |t, e| {
+            let folder = format!("{key}/{}", variation_name.to_lowercase());
+            let msg = self.open_later(e, title.trim_end(), move |t, e| {
                 if packs {
-                    t.extract_or_ask(e, &format!("{key}/{}", variation_name.to_lowercase()))
+                    t.extract_or_ask(e, folder.trim_end_matches('/'))
                 } else {
                     t.open_tile(e, &xml, &variation).unwrap_or_else(|m| format!("open failed: {m}"))
                 }
@@ -4653,6 +4669,7 @@ impl TileTool {
         }
 
         let thumbs = self.ground_thumbs(e, id);
+        let variations = e.game().features.tile_variations;
         let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
         let p = d.project();
         let Some(en) = &p.entry else {
@@ -4667,7 +4684,8 @@ impl TileTool {
         let current = p.variation;
 
         // What the tile is, in a few lines: the rows it had took half the panel.
-        gui::text_disabled(&en.location_generic());
+        let location = en.location_generic();
+        gui::text_disabled(&if variations { location } else { format!("{location}/{}", p.info.variation) });
         if gui::is_item_hovered() {
             gui::set_tooltip(&en.file().display().to_string());
         }
@@ -5387,6 +5405,46 @@ fn point_value_label(attr: &str) -> String {
     }
 }
 
+/// The Tiles panel's rows of a source, by their keys. In a game whose every tile is one folder (`GameFeatures::tile_variations`) that folder
+/// is the tile's key, and there are no variations to choose from.
+fn browser_rows(e: &Editor, mut rows: Vec<wce_formats::tile_index::TileIndexEntry>) -> Arc<Vec<wce_formats::tile_index::TileIndexEntry>> {
+    let one_folder = !e.game().features.tile_variations;
+    for en in &mut rows {
+        if one_folder && let Some(v) = en.variations.drain(..).next() {
+            en.key = format!("{}/{}", en.key, wce_formats::tile_entry::normalize_location(&v));
+        }
+
+        // The packs' have no entry file to be named by.
+        if en.name.is_empty() {
+            en.name = en.key.trim_start_matches(&format!("terrain/tiles/{}/", en.kind)).replace('/', "_");
+        }
+    }
+
+    rows.sort_by(|a, b| a.key.cmp(&b.key));
+    Arc::new(rows)
+}
+
+/// A tile's location in its kind's folder, as the Tiles panel lists it.
+fn listed_location(en: &wce_formats::tile_index::TileIndexEntry) -> &str {
+    en.key.strip_prefix(&format!("terrain/tiles/{}/", en.kind)).unwrap_or(&en.key)
+}
+
+/// The Tiles panel's texts about the selected tile: its name, and what stands beside it. Without variations the name is the tile's folder:
+/// it holds the set's name already, and the other text stands below it.
+fn selected_tile_texts(en: &wce_formats::tile_index::TileIndexEntry, variations: bool) -> (&str, String) {
+    let about = format!(
+        "{} x {} cells ({} x {} m), {} links, {} link targets",
+        en.width,
+        en.height,
+        // A battle tile's cell: 128 scene units, 256 of the game's metres.
+        en.width * 256,
+        en.height * 256,
+        en.links,
+        en.targets,
+    );
+    if variations { (en.name.as_str(), format!("{}, {about}", en.tile_set)) } else { (listed_location(en), about) }
+}
+
 /// A browser row matches when every word is in its location, file name, set or variation names, in any case.
 /// A row of the Tiles panel: the tile's colour, its location, size and variations (and `note`), a package when it is an extracted tile, and
 /// its star on the right. Returns whether the row was clicked, double-clicked, and whether the star was.
@@ -5400,8 +5458,7 @@ fn tile_row(
 ) -> (bool, bool, bool) {
     gui::color_swatch("##c", [en.red / 255.0, en.green / 255.0, en.blue / 255.0, 1.0], gui::v2(12.0, 12.0));
     gui::same_line();
-    let prefix = format!("terrain/tiles/{}/", en.kind);
-    let shown = en.key.strip_prefix(&prefix).unwrap_or(&en.key);
+    let shown = listed_location(en);
     // A combined project: the layers icon before its name (seen however narrow the panel), its variations "in one".
     let (lead, vars) = match (combined, en.variations.len()) {
         (true, n) => (format!("{} ", icons::LAYERS), format!("  {n}v in one")),

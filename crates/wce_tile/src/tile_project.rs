@@ -1946,6 +1946,30 @@ pub fn three_kingdoms_blend(dir: &Path) -> Result<Option<BlendField>> {
     BlendField::from_tiff(tif).map(Some)
 }
 
+/// Removes a tile's project to make it again: its files and the folders it carries ([`carried_folders`]). Another tile in its folder (Three
+/// Kingdoms') stays, and the folder with it.
+///
+/// # Errors
+///
+/// The folder can't be read, or something in it not removed.
+pub fn remove_project(dir: &Path) -> Result<()> {
+    let failed = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    for folder in carried_folders(dir) {
+        std::fs::remove_dir_all(&folder).map_err(|e| failed(&folder, e))?;
+    }
+
+    let mut left = false;
+    for entry in std::fs::read_dir(dir).map_err(|e| failed(dir, e))?.flatten() {
+        if entry.path().is_dir() {
+            left = true;
+        } else {
+            std::fs::remove_file(entry.path()).map_err(|e| failed(&entry.path(), e))?;
+        }
+    }
+
+    if left { Ok(()) } else { std::fs::remove_dir(dir).map_err(|e| failed(dir, e)) }
+}
+
 /// The folders a decompiled tile carries its exported tile's files in.
 fn carried_folders(dir: &Path) -> Vec<PathBuf> {
     let carried = |e: &std::fs::DirEntry| e.path().is_dir() && e.file_name().to_string_lossy().starts_with("decompiled_");
@@ -2069,6 +2093,23 @@ mod tests {
 
         p.save(&dir.join("..").join(dir.file_name().unwrap()), false, false).unwrap();
         assert_eq!(std::fs::read(dir.join("decompiled_terrain/blend0.dds")).unwrap(), b"ours", "its own folder by another path");
+    }
+
+    #[test]
+    fn a_removed_project_leaves_the_tile_in_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (outer, inner) = (tmp.path().join("4x4_a"), tmp.path().join("4x4_a/forest0"));
+        for dir in [&outer, &inner] {
+            std::fs::create_dir_all(dir.join("decompiled_terrain")).unwrap();
+            std::fs::write(dir.join("tile.wce"), "").unwrap();
+            std::fs::write(dir.join("decompiled_terrain/blend0.dds"), "").unwrap();
+        }
+
+        super::remove_project(&outer).unwrap();
+        assert!(!super::has_tile(&outer) && !outer.join("decompiled_terrain").exists());
+        assert!(super::has_tile(&inner) && inner.join("decompiled_terrain/blend0.dds").is_file());
+        super::remove_project(&inner).unwrap();
+        assert!(!inner.exists());
     }
 
     #[test]

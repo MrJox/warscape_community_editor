@@ -3,7 +3,9 @@
 //!
 //! The zip holds a manifest ([`MANIFEST`]) and, under `raw_data/`, the files as they lie in a kit's `raw_data` (the projects' kit layout).
 //! A tile's:
-//! - the tile's location folder (every variation, and whatever else is in it: rivers, terrain layers), without `.bak` files and dot files;
+//! - the tile's location folder (every variation, and whatever else is in it: rivers, terrain layers), without `.bak` files and dot files.
+//!   In a game whose every tile is one folder (`GameFeatures::tile_variations`: Three Kingdoms) the location shared is that folder, and
+//!   another tile in it stays out;
 //! - its tile database entry (`_tile_database/TILES/<name>.xml`);
 //! - the projects' prefabs (`.wce`, `art/prefabs`) its references use (`project_files::PREFAB_ATTR`), followed into the prefabs they use,
 //!   and the road pieces (`road_pieces::FOLDER/<type>`) of the road types its procedural roads are laid with.
@@ -25,10 +27,12 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use wce_formats::xml_doc::XmlDoc;
+use wce_foundation::game::GameProfile;
 
 use crate::new_instances::ROAD_SPLINE;
 use crate::prefabs::PrefabLibrary;
 use crate::project_files::PREFAB_ATTR;
+use crate::tile_project::has_tile;
 
 /// The manifest's file name in the zip.
 pub const MANIFEST: &str = "wce_share.txt";
@@ -314,6 +318,17 @@ fn relative(path: &Path, root: &Path) -> Option<String> {
 
 /// Every file below `dir` but `.bak` files and what starts with a dot, sorted.
 fn files_below(dir: &Path) -> Vec<PathBuf> {
+    files_in(dir, |_| true)
+}
+
+/// The files of the tile project at `location` ([`files_below`]), without another tile's that lies in it.
+fn tile_files(location: &Path, game: &str) -> Vec<PathBuf> {
+    let variations = GameProfile::by_key(game).is_none_or(|g| g.features.tile_variations);
+    files_in(location, |folder| variations || !has_tile(folder))
+}
+
+/// The files of [`files_below`] in the folders `into` takes.
+fn files_in(dir: &Path, into: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut out = vec![];
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -325,10 +340,10 @@ fn files_below(dir: &Path) -> Vec<PathBuf> {
                 continue;
             }
 
-            if path.is_dir() {
-                stack.push(path);
-            } else {
+            if !path.is_dir() {
                 out.push(path);
+            } else if into(&path) {
+                stack.push(path);
             }
         }
     }
@@ -405,7 +420,7 @@ pub fn collect(
     let mut files = BTreeMap::new();
     files.insert(entry.clone(), entry_file.to_path_buf());
     let mut texts = vec![];
-    for f in files_below(&dir) {
+    for f in tile_files(&dir, game) {
         let rel = relative(&f, raw_root).unwrap_or_default();
         let name = f.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         if name == crate::project_files::WCE_FILE || name == crate::project_files::TED_FILE {
@@ -720,7 +735,7 @@ pub fn plan_import(
     // A tile's folder is replaced whole: what is there that the zip lacks is moved aside. A prefab is one file.
     if plan.manifest.kind == ShareKind::Tile {
         let location = projects_raw.join(&plan.manifest.location);
-        plan.stale = files_below(&location).iter().filter_map(|f| relative(f, projects_raw)).filter(|r| !names.contains(r)).collect();
+        plan.stale = tile_files(&location, game).iter().filter_map(|f| relative(f, projects_raw)).filter(|r| !names.contains(r)).collect();
     }
 
     plan.lacking_prefabs =
@@ -886,6 +901,39 @@ mod tests {
 
         // Another game's is refused.
         assert!(plan_import(&zip, &other, &empty, None, "rome2").is_err());
+    }
+
+    #[test]
+    fn a_tile_in_another_tiles_folder_is_shared_and_replaced_by_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("projects/raw_data");
+        let set = raw.join("terrain/tiles/battle/hills");
+        let entry = raw.join("terrain/tiles/battle/_tile_database/TILES/hills_4x4_a.xml");
+        write(&entry, "<TILE/>");
+        write(&set.join("4x4_a/tile.wce"), "<project/>");
+        write(&set.join("4x4_a/decompiled_terrain/blend0.dds"), "dds");
+        write(&set.join("4x4_a/forest0/tile.wce"), "<project inner='1'/>");
+        let lib = PrefabLibrary::default();
+        let share = collect(&raw, &entry, "terrain/tiles/battle/hills/4x4_a", "", &raw, &lib, "three_kingdoms").unwrap();
+        let names = share.files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                "terrain/tiles/battle/_tile_database/TILES/hills_4x4_a.xml",
+                "terrain/tiles/battle/hills/4x4_a/decompiled_terrain/blend0.dds",
+                "terrain/tiles/battle/hills/4x4_a/tile.wce",
+            ]
+        );
+
+        // The inner tile there stays when the outer one is replaced.
+        let zip = dir.path().join("shared.zip");
+        write_zip(&share, &zip).unwrap();
+        let other = dir.path().join("other/raw_data");
+        write(&other.join("terrain/tiles/battle/hills/4x4_a/old.dds"), "x");
+        write(&other.join("terrain/tiles/battle/hills/4x4_a/forest0/tile.wce"), "<project mine='1'/>");
+        let plan = plan_import(&zip, &other, &lib, None, "three_kingdoms").unwrap();
+        assert_eq!(plan.stale, ["terrain/tiles/battle/hills/4x4_a/old.dds"]);
+        assert_eq!(plan.open_path(), "terrain/tiles/battle/hills/4x4_a");
     }
 
     #[test]

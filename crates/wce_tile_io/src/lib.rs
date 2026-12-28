@@ -35,7 +35,7 @@ pub type Result<T> = std::result::Result<T, TileIoError>;
 /// The files of a tile: its folder and its tile database entry.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TileFiles {
-    /// Every file of the tile's folder by relative path (`/` separated), sub folders included.
+    /// Every file of the tile's folder by relative path (`/` separated), sub folders included, but those of another tile's project.
     pub folder: BTreeMap<String, Blob>,
 
     /// The tile database entry: its file name and bytes.
@@ -51,7 +51,10 @@ fn collect(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Blob>) -> std::i
         let name = e.file_name().to_string_lossy().into_owned();
         let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
         if e.file_type()?.is_dir() {
-            collect(&e.path(), &rel, out)?;
+            // Three Kingdoms has tiles in another tile's folder.
+            if !wce_tile::tile_project::has_tile(&e.path()) {
+                collect(&e.path(), &rel, out)?;
+            }
         } else {
             out.insert(rel, Blob::File(e.path()));
         }

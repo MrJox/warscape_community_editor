@@ -120,8 +120,13 @@ impl TileTool {
         let p = d.project();
         let entry = p.entry.as_ref().ok_or("the tile has no database entry to share it with")?;
         let raw_root = p.raw_root.clone().ok_or("the tile is not in a kit's layout")?;
-        let (entry_file, location) = (entry.file().to_path_buf(), entry.location_generic());
-        let variation = p.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let (entry_file, mut location) = (entry.file().to_path_buf(), entry.location_generic());
+        let mut variation = p.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // The tile's own folder: the location's others are other tiles.
+        if !e.game().features.tile_variations {
+            location = format!("{location}/{}", std::mem::take(&mut variation));
+        }
+
         let name = location.rsplit('/').next().unwrap_or("tile").to_owned();
         let lib = self.prefab_library(e);
         let projects = projects_raw(e);

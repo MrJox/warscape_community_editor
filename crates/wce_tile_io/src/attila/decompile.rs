@@ -103,10 +103,14 @@ pub fn entry_file_name(location: &str) -> String {
     format!("{}.xml", parts.get(3..).map(|p| p.join("_")).unwrap_or_default())
 }
 
-/// The entry's file name of a row at `location`: by the location, and with the row's first variation when it is `shared` by several rows
-/// (Three Kingdoms has a row a size: `valleys_grass_infield_small` 1x2 ... 4x3), so that each has an entry of its own.
-pub fn row_file_name(location: &str, row: &rpfm_lib::files::tile_database::tile::Tile, shared: bool) -> String {
-    match row.variations().first().filter(|_| shared) {
+/// The entry's file name of a row at `location`: by the location, a Three Kingdoms one with its variation, as that game's database names
+/// them. It has a row a size (`valleys_grass_infield_small` 1x2 ... 4x3) and tiles in another tile's folder: each has an entry of its own.
+pub fn row_file_name(
+    location: &str,
+    row: &rpfm_lib::files::tile_database::tile::Tile,
+    conventions: &crate::conventions::TileConventions,
+) -> String {
+    match row.variations().first().filter(|_| conventions.bob == Bob::ThreeKingdoms) {
         Some(v) => entry_file_name(&format!(r"{location}\{}", v.location())),
         None => entry_file_name(location),
     }
@@ -2942,7 +2946,9 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
     // inside one, and generates nothing there); the generated objects are left out (the seeds that made them are not in the binary): the
     // editor's generator and BOB make them again around the polygons. The polygons leave out where any list has a generated object.
     let lists = ctx.tree_list.map_or(vec!["outfield_tents.tree_list.bin", "default.tree_list.bin"], |l| vec![l]);
-    let vegetation = binary.documents.iter().any(|d| super::stage_c::kind_of(&d.name).is_some());
+    // Three of Three Kingdoms' tiles have a procedural BMD and no lists.
+    let vegetation = binary.documents.iter().any(|d| super::stage_c::kind_of(&d.name).is_some())
+        || three_kingdoms && binary.files.iter().any(|f| super::stage_c::kind_of(&f.path).is_some());
     if vegetation {
         // A tile without the FASTBIN lists (Rome 2's) has the older default list.
         let doc = lists
@@ -3009,15 +3015,14 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
     }
 
     out.scene = Some(p);
-    let shared = databases[d].tiles().iter().filter(|t| t.location().eq_ignore_ascii_case(&location)).count() > 1;
-    out.entry = Some(Entry { file_name: row_file_name(&location, row, shared), root: entry });
+    out.entry = Some(Entry { file_name: row_file_name(&location, row, &ctx.conventions), root: entry });
 
     // Stage B's files (BOB's terrain: textures, meshes, heights, outlines, the water surface) carried in `decompiled_terrain/` with the
     // fingerprints of what they come from: a decompiled project only approximates BOB's inputs (the heights from the CHMF, the blend map
     // from the DDS, no river splines), so the compile writes them back while their inputs are unchanged (`stage_b::stage_b_files`).
+    let (files, _) = super::TileBinary.write(binary).map_err(|e| e.to_string())?;
     {
         use super::stage_b::{CARRIED_DIR, fingerprints, group_of};
-        let (files, _) = super::TileBinary.write(binary).map_err(|e| e.to_string())?;
         // The rivers as splines to edit (the fingerprints include them: the files are written back while unchanged): the terrain mesh's
         // block, or a Three Kingdoms battle tile's river model, whose z is the scene's (a campaign tile's: the model is drawn, `baked_river`;
         // its splines and their export are not known).
@@ -3048,8 +3053,8 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         }
 
         let mut any = false;
-        for (name, data) in files.folder.into_iter().filter(|(n, _)| group_of(n).is_some()) {
-            out.files.push(OpaqueFile { path: format!("{CARRIED_DIR}/{name}"), data });
+        for (name, data) in files.folder.iter().filter(|(n, _)| group_of(n).is_some()) {
+            out.files.push(OpaqueFile { path: format!("{CARRIED_DIR}/{name}"), data: data.clone() });
             any = true;
         }
 
@@ -3094,17 +3099,15 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         }
     }
 
-    // Three Kingdoms' object files (BMD 35), carried.
+    // Three Kingdoms' object files (BMD 35) and those no stage reads, carried.
     if three_kingdoms {
-        let docs = binary.documents.iter().filter(|d| carried_objects::is_object_file(&d.name)).cloned().collect();
-        let one = Tile { documents: docs, source_format: binary.source_format, source: binary.source.clone(), ..Default::default() };
-        let (mut files, _) = super::TileBinary.write(&one).map_err(|e| e.to_string())?;
-        for f in binary.files.iter().filter(|f| carried_objects::is_object_file(&f.path)) {
-            files.folder.insert(f.path.clone(), f.data.clone());
+        let (objects, others) = carried_objects::carry(&mut out, &files.folder);
+        if objects > 0 {
+            losses.note("objects (Three Kingdoms): the BMD files carried along");
         }
 
-        if carried_objects::carry(&mut out, files.folder.iter()) {
-            losses.note("objects (Three Kingdoms): the BMD files carried along");
+        if others > 0 {
+            losses.note(format!("{others} files the editor does not read carried along"));
         }
 
         crate::three_kingdoms::objects::carry(&mut out, tk_template.as_ref(), ctx.variant.unwrap_or_default());
@@ -3120,7 +3123,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_three_kingdoms_tile_without_objects_keeps_its_no_go_file() {
+    fn a_three_kingdoms_tile_without_objects_keeps_its_no_go_file_and_what_no_stage_reads() {
         use crate::attila::compile::{CompileContext, compile};
         let conventions = crate::conventions::TileConventions::THREE_KINGDOMS;
         let mut row = rpfm_lib::files::tile_database::tile::Tile::default();
@@ -3129,15 +3132,19 @@ mod tests {
         row.set_height(1);
         let mut database = TileDatabase::default();
         database.tiles_mut().push(row);
-        let no_go = wce_tile_model::Blob::Bytes(b"no-go".to_vec().into());
-        let files = crate::TileFiles { folder: [("bmd_nogo_data.bin".to_owned(), no_go)].into(), ..Default::default() };
+        let carried = ["bmd_nogo_data.bin", "debug_map.png", "default_procedural_bmd_data.bin"].map(|n| (n, n.as_bytes()));
+        let blob = |b: &[u8]| wce_tile_model::Blob::Bytes(b.to_vec().into());
+        let files = crate::TileFiles { folder: carried.map(|(n, b)| (n.to_owned(), blob(b))).into(), ..Default::default() };
         let (binary, _) = crate::attila::TileBinary.read(&files).expect("read");
         let ctx = Context { databases: &[database], conventions, ..Default::default() };
         let (mut project, _) = decompile(&binary, "terrain/tiles/battle/set/tile/aa", &ctx).expect("decompile");
         let compiled = |project: &Tile| {
             let (out, notes) = compile(project, &CompileContext { conventions, ..Default::default() }).expect("compile");
             let (files, _) = crate::attila::TileBinary.write(&out).expect("write");
-            assert_eq!(files.folder["bmd_nogo_data.bin"].bytes().unwrap()[..], b"no-go"[..]);
+            for (name, bytes) in carried {
+                assert_eq!(files.folder[name].bytes().unwrap()[..], *bytes, "{name}");
+            }
+
             assert!(!files.folder.contains_key("building_list"), "Attila's");
             notes.notes.join("; ")
         };

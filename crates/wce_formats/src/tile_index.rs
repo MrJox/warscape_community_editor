@@ -342,7 +342,8 @@ impl TileIndex {
         self.entries.iter().find(|e| e.key.len() > tail.len() && e.key.ends_with(&tail))
     }
 
-    /// The entry and variation of a variation folder, a tile.ted or a tile folder of the kit.
+    /// The entry and variation of a variation folder, a tile.ted or a tile folder of the kit. A variation folder with other tiles in it (Three
+    /// Kingdoms' `4x4_a`, with `4x4_a/forest0`) is its own tile's, not theirs.
     pub fn resolve(&self, path: &Path) -> Resolved<'_> {
         let mut g = normalize_location(&path.to_string_lossy());
         let Some(at) = g.find("terrain/tiles/") else { return Resolved::default() };
@@ -353,20 +354,18 @@ impl TileIndex {
 
         // The variation is the last folder (or the last two when a variation location has a slash), else the path is the tile folder itself.
         let (mut loc, mut var) = (g, String::new());
+        let mut nearest = Resolved::default();
         for up in 0..3 {
             if let Some(&first) = self.by_key.get(&loc) {
-                if up == 0 {
-                    return Resolved { entry: Some(&self.entries[first]), variation: None };
-                }
-
                 // The entry of the location that has the variation: Three Kingdoms' database has a row a size under one location
                 // (`valleys_grass_infield_small`'s 1x2_a, 2x3_a, ...), each with its own variations, written as their own entries.
-                let same = self.entries[first..].iter().take_while(|e| e.key == loc);
-                let found = same.clone().find_map(|e| e.variations.iter().position(|v| normalize_location(v) == var).map(|v| (e, v)));
-                return match found {
-                    Some((entry, v)) => Resolved { entry: Some(entry), variation: Some(v) },
-                    None => Resolved { entry: Some(&self.entries[first]), variation: None },
-                };
+                let mut same = self.entries[first..].iter().take_while(|e| e.key == loc);
+                let is_it = |v: &String| up > 0 && normalize_location(v) == var;
+                if let Some((entry, v)) = same.find_map(|e| e.variations.iter().position(is_it).map(|v| (e, v))) {
+                    return Resolved { entry: Some(entry), variation: Some(v) };
+                }
+
+                nearest.entry = nearest.entry.or(Some(&self.entries[first]));
             }
 
             let Some(slash) = loc.rfind('/') else { break };
@@ -374,6 +373,6 @@ impl TileIndex {
             loc.truncate(slash);
         }
 
-        Resolved::default()
+        nearest
     }
 }

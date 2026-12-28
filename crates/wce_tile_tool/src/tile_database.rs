@@ -15,7 +15,8 @@ use wce_tile::tile_sets::{TileSetInfo, add, free_colour, read, settings_file};
 use crate::styled;
 use crate::tool::{TileTool, can_make_tiles};
 
-/// A tile of the list: where its entry is, its location, whether it is the projects'.
+/// A tile of the list: where its entry is, its location (its folder where that is the whole tile, `GameFeatures::tile_variations`), whether it
+/// is the projects'.
 #[derive(Clone, Debug)]
 pub(crate) struct DbTile {
     pub entry: PathBuf,
@@ -41,16 +42,18 @@ pub(crate) struct DbUi {
     pub status: String,
 }
 
-/// The entries of a `TILES` folder by tile set (`ours`: the projects'; `packs`: the packs' database in the kit's format).
-fn tiles_of(raw: &Path, ours: bool, packs: bool, out: &mut BTreeMap<String, Vec<DbTile>>) {
+/// The entries of a `TILES` folder by tile set (`ours`: the projects'; `packs`: the packs' database in the kit's format; `variations`:
+/// `GameFeatures::tile_variations`).
+fn tiles_of(raw: &Path, ours: bool, packs: bool, variations: bool, out: &mut BTreeMap<String, Vec<DbTile>>) {
     let Ok(dir) = std::fs::read_dir(raw.join("terrain/tiles/battle/_tile_database/TILES")) else { return };
     for f in dir.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("xml"))) {
         let Ok(e) = TileEntry::load(&f) else { continue };
         let list = out.entry(e.tile_set()).or_default();
+        let folder = e.variations().first().map(|v| format!("{}/{}", e.location_generic(), v.location));
+        let location = folder.clone().filter(|_| !variations).unwrap_or_else(|| e.location());
         // A project's copy of a kit tile stands for it.
-        let location = e.location();
         list.retain(|t| !(ours && t.location.eq_ignore_ascii_case(&location)));
-        let packs_folder = packs.then(|| e.variations().first().map(|v| format!("{}/{}", e.location_generic(), v.location))).flatten();
+        let packs_folder = folder.filter(|_| packs);
         list.push(DbTile { entry: f, location, size: (e.width(), e.height()), ours, packs_folder });
     }
 }
@@ -60,6 +63,7 @@ impl TileTool {
     pub(crate) fn refresh_tile_database(&mut self, e: &mut Editor) {
         let projects = Self::workspace_dir(e).join("raw_data");
         let packs = !e.game().features.kit_tiles;
+        let variations = e.game().features.tile_variations;
         let kit = if packs { self.packs_database(e) } else { self.kit_for(e, "battle") };
         let ui = self.tile_db.get_or_insert_with(DbUi::default);
         ui.sets.clear();
@@ -70,10 +74,10 @@ impl TileTool {
         ui.sets.extend(ours.into_iter().filter(|s| !theirs.iter().any(|t| t.name == s.name)).map(|s| (s, true)));
         ui.sets.sort_by(|a, b| a.0.name.cmp(&b.0.name));
         if let Some(k) = &kit {
-            tiles_of(k, false, packs, &mut ui.tiles);
+            tiles_of(k, false, packs, variations, &mut ui.tiles);
         }
 
-        tiles_of(&projects, true, false, &mut ui.tiles);
+        tiles_of(&projects, true, false, variations, &mut ui.tiles);
     }
 
     /// The packs' battle tile database in the kit's format, for a game whose kit has no tiles: the map context's tree

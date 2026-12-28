@@ -112,6 +112,11 @@ pub struct GameFeatures {
     /// projects and saved for the kit. Without it tiles are read from the packs and saved into mod packs only.
     pub kit_tiles: bool,
 
+    /// A tile has variations: folders in its folder that share its database entry, and that can be one project (Combine). Off for a game
+    /// whose every tile is one folder with an entry of its own, which can lie in another tile's folder (Three Kingdoms: `4x4_a` and
+    /// `4x4_a/forest0`).
+    pub tile_variations: bool,
+
     /// The tiles' civilians (`CivilianShelter`, `CivilianDeploymentZone`: Attila's FASTBIN civilian files).
     pub civilians: bool,
 
@@ -282,6 +287,7 @@ impl GameProfile {
         default_environment: "weather/charlemagne/med_sp_land_day_dry.environment",
         features: GameFeatures {
             kit_tiles: true,
+            tile_variations: true,
             civilians: true,
             escalation: true,
             lite_buildings: true,
@@ -393,6 +399,7 @@ impl GameProfile {
         default_environment: "weather/rome_med/land/day/dry/day_dry_01.environment",
         features: GameFeatures {
             kit_tiles: false,
+            tile_variations: true,
             civilians: false,
             escalation: false,
             lite_buildings: false,
@@ -456,6 +463,7 @@ impl GameProfile {
         default_environment: "weather/vikings/at_sp_land_day_dry.environment",
         features: GameFeatures {
             kit_tiles: true,
+            tile_variations: true,
             civilians: true,
             escalation: true,
             lite_buildings: true,
@@ -532,6 +540,7 @@ impl GameProfile {
         // `variation_db`: the Weather tool does not work on this game's database (version 3) yet; the Tile tool lights its tiles by it.
         features: GameFeatures {
             kit_tiles: false,
+            tile_variations: false,
             civilians: false,
             escalation: false,
             lite_buildings: false,
@@ -609,6 +618,7 @@ impl GameProfile {
         // `variation_db`: the packs have `warscape_asset_variation_db/`, which the editor does not read yet (its version is not checked).
         features: GameFeatures {
             kit_tiles: false,
+            tile_variations: true,
             civilians: false,
             escalation: false,
             lite_buildings: false,
