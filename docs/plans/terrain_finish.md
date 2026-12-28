@@ -21,8 +21,8 @@ tells of the big tiles it breaks, names and provinces, and the factions at the s
 done and checked unattended on both maps, not in game yet. An edit now updates only what it touched (Phase 6c: no more "something
 changed, make it all again"), and the scene and what is added to it have the Tile tool's panels (Phase 6d). Phase 6f gives the heights and the
 placing the Tile tool's controls: its three steps are done, and the
-View page is chips over the viewport. **Next: their further adjustments,
-then the in-game tests, together**, then Phase 7. TDD's start had crashed the load: four armies without a home had a history whose place name
+View page is chips over the viewport. **The in-game tests are done but for
+the names (Phase 6g). Next: Phase 7.** TDD's start had crashed the load: four armies without a home had a history whose place name
 had an empty key and no text after it, which the game always reads after an empty key. The first `main_attila` one had crashed on an
 array item without children. rpfm's generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies'
 tradition sets came from the subculture's name, which no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and
@@ -357,6 +357,17 @@ Asked for before the in-game tests: the heights and the placing had a UI of thei
   is shown over the ground while it is painted.
 - **Done: the lists with a filter** (tiles, armies, settlements, factions, people) take the height their panel has left.
 - **Next:** more adjustments, once the user has looked at these. The Tiles page and the placing of armies and settlements are as before.
+
+### 6g. In-game tests (user, 2026-12-28)
+
+One pack a campaign with every kind of edit (`app/all_t.txt`, `app/all_a.txt`; packs in `app/export/final/`), both played by the user.
+
+- Most of it was tried, and works.
+- **Not tried: names.** A mod's texts don't load without workarounds when the game is not in English, and the user's isn't.
+- Théoden's new daughter has no portrait: TDD has no women's art sets (`campaign_character_art_sets`) for its own cultures, only the
+  game's 93 for the game's cultures, so the start names none for her. Not the editor's.
+- **To fix:** `wce_vfs::db::loc_texts` reads the text files by name, not by the packs' order, so the editor shows the game's name where a
+  mod's `text/db/*.loc` has another.
 
 ### 7. Release
 
