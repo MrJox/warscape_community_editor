@@ -25,8 +25,15 @@ use crate::terrain_bake::TerrainLook;
 pub type ChunkKey = (i32, i32);
 
 /// A chunk a worker finished: its entities at a level.
-/// A built chunk and the frame generation it was built with.
-type Built = (ChunkKey, Lod, Vec<(Float4x4, Payload)>, u64);
+struct Built {
+    key: ChunkKey,
+    lod: Lod,
+    entities: Vec<(Float4x4, Payload)>,
+
+    /// The frame generation it was built with, and its job's number.
+    generation: u64,
+    job: u64,
+}
 
 /// The cells past the tiles' rings where the blocks start.
 const BLOCK_MARGIN: i32 = 2 * CHUNK;
@@ -255,6 +262,9 @@ struct Job {
     key: ChunkKey,
     lod: Lod,
     order: f64,
+
+    /// Counts up: the last one asked for a chunk is the one that has everything (`Streamer::asked`).
+    number: u64,
 }
 
 struct Shared {
@@ -666,7 +676,7 @@ impl Shared {
             };
 
             let entities = frame.build_chunk(job.key, job.lod, &source);
-            if tx.send((job.key, job.lod, entities, generation)).is_err() {
+            if tx.send(Built { key: job.key, lod: job.lod, entities, generation, job: job.number }).is_err() {
                 return;
             }
         }
@@ -681,6 +691,14 @@ pub struct Streamer {
 
     /// The level each chunk is on the scene with, and the one it is being built at.
     shown: HashMap<ChunkKey, Lod>,
+
+    /// The chunks asked of the workers and the number of the last job for each, until that one is built. Those `shown` has at the level
+    /// too: a frame swapped in meanwhile drops what is being built, and has to ask for them again.
+    asked: HashMap<ChunkKey, u64>,
+    jobs: u64,
+
+    /// Those of an older frame, their new version not built yet (`swap_frame`): still coming, though `shown` has their level.
+    remade: std::collections::HashSet<ChunkKey>,
     wanted: HashMap<ChunkKey, Lod>,
 
     /// The rings around the focus (cells): near, mid, ground, far.
@@ -836,6 +854,9 @@ impl Streamer {
             results,
             workers,
             shown: HashMap::new(),
+            remade: std::collections::HashSet::new(),
+            asked: HashMap::new(),
+            jobs: 0,
             wanted: HashMap::new(),
             rings,
             started,
@@ -935,7 +956,9 @@ impl Streamer {
             })
             .collect();
         let shown = &self.shown;
-        self.wanted.retain(|k, l| shown.get(k) == Some(l) && !changed.contains(k));
+        let asked = &self.asked;
+        self.wanted.retain(|k, l| shown.get(k) == Some(l) && !changed.contains(k) && !asked.contains_key(k));
+        self.remade.extend(changed.iter().filter(|k| shown.contains_key(k)));
         self.settled = None;
         lock(&self.shared.queue).clear();
 
@@ -1125,6 +1148,9 @@ impl Streamer {
             }
         }
 
+        self.asked.retain(|k, _| want.contains_key(k));
+        self.remade.retain(|k| want.contains_key(k));
+
         {
             let mut q = lock(&self.shared.queue);
             q.retain(|j| want.get(&j.key).is_some_and(|(l, _)| *l == j.lod));
@@ -1142,7 +1168,9 @@ impl Streamer {
                 self.wanted.insert(k, l);
                 changed = true;
                 q.retain(|j| j.key != k);
-                q.push(Job { key: k, lod: l, order });
+                self.jobs += 1;
+                self.asked.insert(k, self.jobs);
+                q.push(Job { key: k, lod: l, order, number: self.jobs });
             }
         }
 
@@ -1172,14 +1200,29 @@ impl Streamer {
         }
     }
 
+    /// A chunk built, if it is still wanted so. One asked for again meanwhile goes on the scene until the later one is there (the brushes'
+    /// strokes show as they go), never after it.
+    fn accept(&mut self, built: Built, generation: u64) -> Option<ChunkChange> {
+        let Built { key, lod, entities, generation: built_with, job } = built;
+        let last = *self.asked.get(&key)?;
+        if built_with != generation || self.wanted.get(&key) != Some(&lod) {
+            return None;
+        }
+
+        if job == last {
+            self.asked.remove(&key);
+        }
+
+        self.shown.insert(key, lod);
+        self.remade.remove(&key);
+        Some(ChunkChange::Set(key, lod, entities))
+    }
+
     /// What the workers finished, if still wanted at that level (and when everything first is, the time it took).
     fn take_results(&mut self, generation: u64) -> Vec<ChunkChange> {
         let mut out = vec![];
-        while let Ok((k, l, entities, built_with)) = self.results.try_recv() {
-            if built_with == generation && self.wanted.get(&k) == Some(&l) {
-                self.shown.insert(k, l);
-                out.push(ChunkChange::Set(k, l, entities));
-            }
+        while let Ok(built) = self.results.try_recv() {
+            out.extend(self.accept(built, generation));
         }
 
         if self.first_s.is_none() && !self.wanted.is_empty() && self.busy() == 0 {
@@ -1226,7 +1269,7 @@ impl Streamer {
     /// The chunks wanted and not built at their level yet, each with its side (chunks): what is still coming (`MapView::apply` holds the
     /// changes around them until it is there).
     pub fn pending(&self) -> Vec<(ChunkKey, i32)> {
-        self.wanted.iter().filter(|(k, l)| self.shown.get(k) != Some(l)).map(|(k, l)| (*k, l.side())).collect()
+        self.wanted.iter().filter(|(k, l)| self.shown.get(k) != Some(l) || self.remade.contains(k)).map(|(k, l)| (*k, l.side())).collect()
     }
 
     /// How many chunks a tile reaches past the one it starts in (right and down: `Frame::reach`, whole chunks).
@@ -1234,9 +1277,9 @@ impl Streamer {
         (self.frame().reach() + CHUNK - 1) / CHUNK
     }
 
-    /// The chunks wanted and not on the scene at their level yet.
+    /// The chunks not built yet as they are wanted, those with an older version on the scene too.
     pub fn busy(&self) -> usize {
-        self.wanted.iter().filter(|(k, l)| self.shown.get(k) != Some(l)).count()
+        self.asked.len()
     }
 
     /// Updates until every chunk around the focus is built (for scripts and checks): everything that changed.
@@ -1245,12 +1288,9 @@ impl Streamer {
         let mut out = self.update(focus);
         while self.busy() > 0 {
             match self.results.recv_timeout(std::time::Duration::from_millis(50)) {
-                Ok(r) => {
-                    let (k, l, entities, built_with) = r;
-                    if built_with == self.shared.frame().1 && self.wanted.get(&k) == Some(&l) {
-                        self.shown.insert(k, l);
-                        out.push(ChunkChange::Set(k, l, entities));
-                    }
+                Ok(built) => {
+                    let generation = self.shared.frame().1;
+                    out.extend(self.accept(built, generation));
                 }
 
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}

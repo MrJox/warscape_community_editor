@@ -16,7 +16,7 @@ end). Phase 5, settlements: steps 1 (controls) and 2 (what the start's tables ho
 (taken out of step 6), not in game yet. Its steps 3 to 6 waited for CAIME's authors, who gave their permission on 2026-12-27 ("CAIME"
 below): **steps 3 (the map's source, `attila::map_source`, `map_source_check`), 4 (moving towns, ports and slots), 5 (the borders'
 brush, and the AI's ways over changed borders, `ai_ways`) and 6 (making and deleting settlements, `founding`) are done**, checked
-unattended on both maps, not in game yet; Phase 6e is done but for its rock tile sets. Meanwhile, asked for by the user: the cell brush
+unattended on both maps, not in game yet; Phase 6e is done. Meanwhile, asked for by the user: the cell brush
 tells of the big tiles it breaks, names and provinces, and the factions at the start (Phase 6), and the props and trees (Phase 6b), all
 done and checked unattended on both maps, not in game yet. An edit now updates only what it touched (Phase 6c: no more "something
 changed, make it all again"), and the scene and what is added to it have the Tile tool's panels (Phase 6d). **Next: the in-game tests,
@@ -330,9 +330,14 @@ What it does is in [terrain.md](../tools/terrain.md), "The Scene and Create pane
 - **Done: memory.** The tiles in memory leave the machine a fifth of its memory, up to 6 GB (`stream::allowed`), looked at with every
   tile read and every 2 s. With 8 GB held by another program `main_attila_map` opened and stopped at 6.2 GB free.
 - **Done: "paint by slope"**, as a limit on the brush, the area and the fill rather than a tool of its own.
-- **Left: rock on the hills:** tile sets of light to heavy rock (`climate`, `rock`, `rock_b`, `mud_a`, over the flat shared geometry; a
-  cell's ground is only its tile's four texture groups and blend map), to paint with it. New tiles, a tile database entry and a pack
-  that carries both.
+- **Done: rock on the hills**, not in game yet: tile sets `rocky_01` to `rocky_03` (about a fifth, under a half and over a half rock)
+  of 1 x 1 to 8 x 8 cells, two variations each, over the shared geometry of `grass_01`: the climate's ground, the rocks of the game's
+  mountains (`rock_b` 0 and 2) and dry earth (`mud_a` 3), by a blend map of noise. The example `campaign_rock_tiles` (`wce_tile_io`)
+  writes their sources and packs them (45 MB) with the tile database in effect, so one pack for each mod: `app/export/rock_tdd` (and
+  the hills around Grimslade painted) and `rock_att`. The colours, names and shares are ours to change there.
+- **Found with them, and fixed in the view:** an edit's chunks went on the scene before the large tiles beside them were read (a hole
+  for seconds, `Streamer::remade`); a chunk still being built when the next edit came kept its old content for good
+  (`Streamer::asked`); and two threads could unpack one tile of the packs into the same folder (`workflow::Making`).
 
 ### 7. Release
 
