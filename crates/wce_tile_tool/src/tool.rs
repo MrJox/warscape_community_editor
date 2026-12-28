@@ -6982,18 +6982,8 @@ impl Tool for TileTool {
         }
 
         // The weather chips at the top left of the image, beside the compass (under it when the image is too narrow for both).
-        let compass_left = origin.x + size.x * 0.5 - (size.x - 16.0).min(360.0) * 0.5;
-        let beside = !e.viewport.show_compass || origin.x + 8.0 + self.chips_width + 8.0 <= compass_left;
-        gui::set_cursor_screen_pos(gui::v2(origin.x + 8.0, origin.y + if beside { 6.0 } else { 58.0 }));
-        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
-        if gui::begin_pill("##weatherchips") {
-            self.weather.draw_chips(e);
-        }
-
-        gui::end_child();
-        let (lo, hi) = gui::item_rect();
-        self.chips_width = hi.x - lo.x;
-        gui::pop_style_color(1);
+        let at = wce_tool_ui::pills::top_left(e, origin, size, self.chips_width);
+        wce_tool_ui::pills::pill("##weatherchips", at, &mut self.chips_width, || self.weather.draw_chips(e));
 
         // The ground views' chip at the top right, left of the viewport's camera and snap chips, the placement chips (while placing) left of
         // it, beside the compass too (the viewport moves the whole row under it when it does not fit).

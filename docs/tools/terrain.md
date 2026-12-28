@@ -26,14 +26,24 @@ has a chip for the sculpt brushes and one for the tiles. Esc stops what is being
   viewport's ground with its opacity, and fit. The cell under the cursor is described at the cursor. A brush or rectangle over a part
   of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and says how many of its cells would stay empty:
   painting any of it takes all of it away.
-- **View** (a battle map's first page): season, weather, the borders' faction, fog of war, roads at the start, the layout guide, how
-  far things are drawn, and what the map has; also which of the `.terry`'s marks are drawn and what their names say. It edits nothing.
-- **Export:** *Check the map*, *Export built files...* (also File > Export > Built files..., `terrain_export`) and *Launch in game*
-  (`terrain_launch`, as the Tile tool's); for a battle map, *Generate battle catchment areas*.
+- **Export** (a battle map's first page): *Check the map*, *Export built files...* (also File > Export > Built files...,
+  `terrain_export`) and *Launch in game* (`terrain_launch`, as the Tile tool's); for a battle map, *Generate battle catchment areas*.
 
 `terrain_page` shows a page from a script.
 
 The mouse is the Tile tool's on every page: the left button selects and works, the right one turns the camera, the middle one moves it.
+
+## How the map is shown: the viewport's chips
+
+What only changes the view is in chips over it (`tool/view_chips.rs`), made with the Tile tool's (`wce_tool_ui::pills`). Nothing here
+edits the map.
+
+- **Top left, a campaign map's look:** the season; the climate stage (its snow masks and lighting, `terrain_season <season> <stage>`; a
+  stage without files in the season is greyed); the weather (the map's lighting areas blended at the camera, with what is lighting it
+  now, or one of its lighting files, which the pencil then opens in the Weather tool); and the borders, seen by a faction, with its fog
+  of war.
+- **Top right, left of the camera's:** the ground (roads and farmland at the start, the layout guide), the marks of the things placed,
+  how far things are drawn, and what the map has. The placement chips are left of them while something is placed.
 
 ## The heights
 

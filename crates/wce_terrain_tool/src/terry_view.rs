@@ -502,9 +502,8 @@ impl TerryView {
         new_zone(e, doc, &pts).unwrap_or_else(|err| err)
     }
 
-    /// The View page's rows of the marks. `campaign`: of a campaign map.
+    /// The marks chip's rows. `campaign`: of a campaign map.
     pub fn draw_marks(&mut self, campaign: bool) {
-        gui::separator_text("Marks");
         if campaign {
             rows::switch("Shown", "A mark on the ground for each model, effect and lighting area near the camera", &mut self.show[3]);
             let mut k = self.season as i32;

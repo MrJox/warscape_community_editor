@@ -185,12 +185,12 @@ impl LayoutView {
     }
 
     /// The section's lines (in the Terry entities section of a campaign map).
-    pub fn draw_controls(&mut self, e: &Editor, doc: DocumentId) {
-        let has = e.docs.find_as::<MapDocument>(doc).and_then(|d| d.model()).is_some_and(|m| m.layer(&LayerRole::Layout).is_some());
-        if !has {
-            return;
-        }
+    /// Whether a map has the layer.
+    pub fn has(e: &Editor, doc: DocumentId) -> bool {
+        e.docs.find_as::<MapDocument>(doc).and_then(|d| d.model()).is_some_and(|m| m.layer(&LayerRole::Layout).is_some())
+    }
 
+    pub fn draw_controls(&mut self) {
         let tip = "layout_map.png's legend colours (layout_map_legend.xml) outlined on the ground; the layer is painted on the Tiles page";
         rows::switch("Layout guide", tip, &mut self.on);
         if self.on {

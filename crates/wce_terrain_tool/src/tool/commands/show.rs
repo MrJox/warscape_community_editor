@@ -37,15 +37,14 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "terrain_page",
-        "terrain_page campaign|tiles|view|export",
+        "terrain_page campaign|tiles|export",
         "the Terrain tool: shows a page of its panel; the left button is the page's",
         |e, a| {
             let page = match a.first().map(String::as_str) {
                 Some("campaign") => Page::Campaign,
                 Some("tiles") => Page::Tiles,
-                Some("view") => Page::View,
                 Some("export") => Page::Export,
-                _ => return CommandResult::fail("usage: terrain_page campaign|tiles|view|export"),
+                _ => return CommandResult::fail("usage: terrain_page campaign|tiles|export"),
             };
             with_terrain(e, |t, e| {
                 t.set_page(page);

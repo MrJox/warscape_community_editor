@@ -64,18 +64,22 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "terrain_season",
-        "terrain_season [sp|su|au|wi]",
-        "the Terrain tool: a campaign map's season in the view (its ground textures and snow mask); then which",
+        "terrain_season [sp|su|au|wi] [climate stage]",
+        "the Terrain tool: a campaign map's season and climate stage in the view (its ground textures, snow mask and lighting); then which",
         |e, a| {
             with_terrain(e, |t, e| {
                 match a.first().map(String::as_str) {
                     Some(v @ ("sp" | "su" | "au" | "wi")) => t.set_season(e, v),
                     None => {}
-                    Some(_) => return CommandResult::fail("usage: terrain_season [sp|su|au|wi]"),
+                    Some(_) => return CommandResult::fail("usage: terrain_season [sp|su|au|wi] [climate stage]"),
+                }
+
+                if let Some(stage) = a.get(1).and_then(|v| v.parse().ok()) {
+                    t.set_climate_stage(e, Some(stage));
                 }
 
                 let snow = e.scene.campaign_snow.as_ref().map_or("no snow mask".to_owned(), |s| format!("snow {}", s.mask));
-                CommandResult::success(format!("season {} ({snow}, as of the last view)", t.season))
+                CommandResult::success(format!("season {}, climate stage {} ({snow}, as of the last view)", t.season, t.stage(e)))
             })
         },
     );

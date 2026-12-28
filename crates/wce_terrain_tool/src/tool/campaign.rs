@@ -1,7 +1,6 @@
 //! What the view has of a campaign map alone: its sea colour, snow, camera, roads at the start, lighting and season.
 
 use super::*;
-use crate::rows;
 
 /// A campaign map's sea colour (`terrain/campaigns/<map>/lf_sea_colour.dds` in the packs) over the map's cells in the view's frame: the
 /// game's campaign water shader colours its sea from it (`waterplane.hlsl` campaign: `s_lf_colour` at the world position over
@@ -22,7 +21,13 @@ pub(super) fn campaign_sea(e: &Editor, id: DocumentId, s: &Streamer) -> Option<w
 /// after, in the packs: Attila ships spring's 1 to 4, autumn's 3 and 4, winter's 1 and 3 and plain) over the map's
 /// cells in the view's frame, with the campaign climates' `snow` group (`terrain/textures/campaign/default/snow`) at the kit's
 /// `blend_pixel_scale` for it (620 without the kit's `_settings.xml`). None for a battle map, or a season without a mask.
-pub(super) fn campaign_snow(e: &Editor, id: DocumentId, s: &Streamer, season: &str) -> Option<wce_scene::render_scene::CampaignSnow> {
+pub(super) fn campaign_snow(
+    e: &Editor,
+    id: DocumentId,
+    f: &wce_tile_editor::tile_document::context::Frame,
+    season: &str,
+    stage: u32,
+) -> Option<wce_scene::render_scene::CampaignSnow> {
     let d = e.docs.find_as::<MapDocument>(id)?;
     let (MapKind::Campaign, name) = map_kind(&d.name) else { return None };
     // The climate stage's mask as the weather node names them (fn 0x118f6360, code 0x1191d1e0 - 0x1191d4a0): stage 0 the season's own
@@ -31,7 +36,6 @@ pub(super) fn campaign_snow(e: &Editor, id: DocumentId, s: &Streamer, season: &s
     // ships no `snow_mask_sp`): the snowy peaks of its spring are the terrain's own textures. (Before: stage + 1, `snow_mask_sp1` on
     // turn 1.) A stage's missing mask falls back to the stages below it, then the season's own
     // (`TERRAIN_SCENE_NODE::set_current_season_index`).
-    let stage = d.view_roads.as_ref().and_then(|r| r.climate_stage).unwrap_or(0);
     let files = e.files()?;
     let names: Vec<String> = (1..=stage)
         .rev()
@@ -45,7 +49,6 @@ pub(super) fn campaign_snow(e: &Editor, id: DocumentId, s: &Streamer, season: &s
         .and_then(|c| c.find("default").and_then(|d| d.find("snow")).map(|t| t.blend_pixel_scale as f32))
         .filter(|&v| v > 0.0)
         .unwrap_or(620.0);
-    let f = s.frame();
     let (w, h) = (f64::from(f.map.width), f64::from(f.map.height));
     let (sw, ne) = (f.from_map.apply(0.0, h), f.from_map.apply(w, 0.0));
     let size = [(ne.0 - sw.0) as f32, (ne.1 - sw.1) as f32];
@@ -177,7 +180,7 @@ impl TerrainTool {
             let frame = d.terry_frame;
             // The climate stage as the snow masks' (`campaign_snow`): 0 the season's own file, n its `<season><n>` one (TDD ships
             // `europe_sp` and `europe_sp1` to `sp4`: five stages; both its startpos and Attila's start at 0).
-            let n = d.view_roads.as_ref().and_then(|r| r.climate_stage).unwrap_or(0);
+            let n = self.climate_stage.or_else(|| d.view_roads.as_ref()?.climate_stage).unwrap_or(0);
             let season = ["sp", "su", "au", "wi"].iter().position(|s| *s == self.season).unwrap_or(1);
             if self.weather.is_none()
                 && let Some(mut l) = crate::lighting::CampaignLighting::load(&*files, &dir, season, n, frame)
@@ -279,6 +282,7 @@ impl TerrainTool {
     /// A campaign map opened: the view's season is its start's (the startpos's calendar; Attila's main campaign spring).
     pub(super) fn take_start_season(&mut self, d: &MapDocument) {
         const SEASONS: [&str; 4] = ["sp", "su", "au", "wi"];
+        self.climate_stage = None;
         if let Some(k) = d.view_roads.as_ref().and_then(|r| r.start_season).filter(|&k| k < 4) {
             SEASONS[k as usize].clone_into(&mut self.season);
         }
@@ -295,98 +299,23 @@ impl TerrainTool {
         }
     }
 
-    /// A campaign map's "roads at the start" switch (the view built again when it changes).
-    pub(super) fn draw_roads_control(&mut self, e: &mut Editor) {
+    /// A campaign map's climate stage in the view (none: its start's): its snow and its lighting.
+    pub(super) fn set_climate_stage(&mut self, e: &mut Editor, stage: Option<u32>) {
+        if self.climate_stage == stage {
+            return;
+        }
+
+        self.climate_stage = stage;
         let id = self.shown;
-        if e.docs.find_as::<MapDocument>(id).is_some_and(|d| map_kind(&d.name).0 == MapKind::Campaign) {
-            const SEASONS: [(&str, &str); 4] = [("sp", "spring"), ("su", "summer"), ("au", "autumn"), ("wi", "winter")];
-            let mut k = SEASONS.iter().position(|x| x.0 == self.season).unwrap_or(1) as i32;
-            if rows::choice("Season", "", &mut k, &SEASONS.iter().map(|x| x.1).collect::<Vec<_>>()) {
-                self.set_season(e, SEASONS[k.clamp(0, 3) as usize].0);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(
-                    "The campaign map's season in the view: the ground's textures of that season and the map's snow mask of the season and climate stage (snow_mask_<season><stage + 1>.dds, the terrain resolve's snow layer). The view only.",
-                );
-            }
-
-            let weathers = e.docs.find_as::<MapDocument>(id).map(|d| Self::campaign_weathers(e, d)).unwrap_or_default();
-            let mut names = vec!["automatic (the season's)".to_owned()];
-            names.extend(weathers.iter().map(|w| w.rsplit('/').next().unwrap_or(w).to_owned()));
-            let mut k = self.weather.as_ref().and_then(|w| weathers.iter().position(|x| x == w)).map_or(0, |p| p as i32 + 1);
-            if rows::choice("Weather", "", &mut k, &names.iter().map(String::as_str).collect::<Vec<_>>()) {
-                let pick = if k <= 0 { None } else { weathers.get(k as usize - 1).cloned() };
-                self.set_weather(e, pick);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(
-                    "The campaign map's weather: its lighting files (lighting/<climate>_<season>[n], environment/<season>) or default.environment. Automatic: as the game lights the campaign, environment_collection.xml's spheres blended at the camera over its global lighting, each file of the view's season and climate stage.",
-                );
-            }
-
-            // The borders' faction: their colours are the diplomacy's towards it (own, allied, at war, neutral, rebels).
-            if !self.lines.factions.is_empty() {
-                let keys: Vec<&str> = self.lines.factions.iter().map(|f| f.key.as_str()).collect();
-                let mut k = self.lines.faction.as_deref().and_then(|f| keys.iter().position(|x| *x == f)).unwrap_or(0) as i32;
-                if rows::choice("Borders for", "", &mut k, &keys) {
-                    let pick = keys.get(k.max(0) as usize).map(|s| (*s).to_owned());
-                    if pick != self.lines.faction {
-                        self.lines.faction.clone_from(&pick);
-                        let name = e.docs.find_as::<MapDocument>(id).map(|d| map_kind(&d.name).1.to_owned());
-                        if let Some(name) = name {
-                            self.lines.start(e, id, &name, pick);
-                        }
-                    }
-                }
-
-                if gui::is_item_hovered() {
-                    gui::set_tooltip(
-                        "The faction the campaign map's borders are drawn for, as the game draws the player's: own orange, allied blue, at war red, neutral grey, rebels black (the startpos's diplomacy). The view only.",
-                    );
-                }
-
-                let mut fog = self.lines.fog_on;
-                if rows::switch("Fog of war", "", &mut fog) {
-                    self.lines.fog_on = fog;
-                    let name = e.docs.find_as::<MapDocument>(id).map(|d| map_kind(&d.name).1.to_owned());
-                    if let Some(name) = name {
-                        let pick = self.lines.faction.clone();
-                        self.lines.start(e, id, &name, pick);
-                    }
-                }
-
-                if gui::is_item_hovered() {
-                    gui::set_tooltip(
-                        "The faction's fog of war on the campaign's first turn, as the game builds it from the startpos (hidden land dark, explored land darkened, what it sees lit; the shroud's clouds over the hidden). Off: all revealed. The view only.",
-                    );
-                }
-            }
-
-            // The automatic lighting's files at the camera, with their weights.
-            if self.weather.is_none()
-                && let Some(l) = &self.lighting
-            {
-                for (name, w) in l.readout(e) {
-                    gui::text_disabled(&format!("{:>3.0} %  {name}", w * 100.0));
-                }
-            }
+        if id != 0 {
+            self.light(e, id);
+            e.scene.campaign_snow = self.view.frame().and_then(|f| campaign_snow(e, id, &f, &self.season, self.stage(e)));
         }
+    }
 
-        let Some(d) = e.docs.find_as_mut::<MapDocument>(id).filter(|d| d.view_roads.is_some()) else { return };
-        let mut on = d.roads_at_start;
-        if rows::switch("Roads and farmland at the start", "", &mut on) {
-            d.roads_at_start = on;
-            self.start_view(e, id);
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "The road and farmland tiles at a new campaign's start: each pathfinding.ppd road at the level its regions' buildings give it \
-                (campaign_map_roads, tile_upgrades.xml). The farmland is one possible start: the game seeds it at random on every new campaign, \
-                shown here with a fixed seed. Off: the kit's tiles, as BOB places them. The view only: the map's files keep the kit's tiles.",
-            );
-        }
+    /// The climate stage the view shows: the one chosen, else the start's.
+    pub(super) fn stage(&self, e: &Editor) -> u32 {
+        let start = || e.docs.find_as::<MapDocument>(self.shown).and_then(|d| d.view_roads.as_ref()?.climate_stage);
+        self.climate_stage.or_else(start).unwrap_or(0)
     }
 }

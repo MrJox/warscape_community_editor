@@ -29,6 +29,7 @@ use wce_vfs::normalize;
 
 use crate::settings::{SETTINGS_ID, TileSettings, TileWeather};
 use crate::styled;
+use wce_tool_ui::pills::{ChipValue, popup_chip, value_chip, value_rows};
 
 /// The game's variation database in the packs (what the Weather tool's picker reads too).
 const PACKS_DB: &str = "warscape_asset_variation_db/warscape_asset_variation_db.bin";
@@ -694,33 +695,37 @@ impl WeatherUi {
             "{}: {name}\nThe tile's {category}: the ground's textures, its trees and grass, and the weather files the game picks.\nClick: change it.",
             capitalised(category)
         );
-        if chip(false, icon, &format!("button{category}"), &tip) {
-            gui::open_popup(&format!("chip{category}"));
-        }
+        let picked = value_chip(false, icon, category, &tip, &capitalised(category), || {
+            items
+                .iter()
+                .map(|(value, name)| {
+                    let weather = self.env.is_none() || self.value_of(category, value).is_some_and(|v| self.passes(category, &v));
+                    ChipValue {
+                        label: if weather { name.clone() } else { format!("{name}  (no weather)") },
+                        current: value.eq_ignore_ascii_case(current),
+                        enabled: true,
+                        tip: if weather {
+                            ""
+                        } else {
+                            "No weather file of this map has it (with the other filters): the ground takes it, the weather is not filtered by it."
+                        },
+                    }
+                })
+                .collect()
+        });
+        picked.map(|k| items[k].0.clone())
+    }
 
-        gui::same_line_touching();
-        if !begin_chip_popup(&format!("chip{category}")) {
-            return None;
-        }
-
-        let mut picked = None;
-        gui::text_disabled(&capitalised(category));
-        for (value, name) in items {
-            let weather = self.env.is_none() || self.value_of(category, value).is_some_and(|v| self.passes(category, &v));
-            let label = if weather { name.clone() } else { format!("{name}  (no weather)") };
-            if gui::selectable(&label, value.eq_ignore_ascii_case(current), 0) {
-                picked = Some(value.clone());
-            }
-
-            if !weather && gui::is_item_hovered() {
-                gui::set_tooltip(
-                    "No weather file of this map has it (with the other filters): the ground takes it, the weather is not filtered by it.",
-                );
-            }
-        }
-
-        wce_editor::chips::end_chip_popup();
-        picked
+    /// A filter's values as its chip lists them, any first; one no file passes is greyed (`none` says so). `auto`: none is the current one.
+    fn filter_values(&self, category: &str, values: &[String], current: &str, auto: bool, none: &'static str) -> Vec<ChipValue> {
+        let any = ChipValue { label: "Any".to_owned(), current: current.is_empty() && !auto, enabled: true, tip: "" };
+        std::iter::once(any)
+            .chain(values.iter().map(|v| {
+                let enabled = self.passes(category, v);
+                let label = if category == "climate_change_index" { value_name(category, v) } else { v.clone() };
+                ChipValue { label, current: v == current && !auto, enabled, tip: if enabled { "" } else { none } }
+            }))
+            .collect()
     }
 
     /// The climate and season chips: the tile's terrain look (the climates of its tile database, the four battle seasons); the weather
@@ -761,32 +766,11 @@ impl WeatherUi {
             let values = env.category(category).map(|m| m.values().clone()).unwrap_or_default();
             // Icon only (lit while it filters); the value in the tooltip.
             let tip = format!("{}: {}", capitalised(label), if value.is_empty() { "any" } else { &value });
-            if chip(!value.is_empty(), icon, &format!("button{category}"), &tip) {
-                gui::open_popup(&format!("chip{category}"));
-            }
-
-            gui::same_line_touching();
-            if begin_chip_popup(&format!("chip{category}")) {
-                gui::text_disabled(&capitalised(label));
-                if gui::selectable("Any", value.is_empty(), 0) {
-                    changed = Some((category, String::new()));
-                }
-
-                for v in &values {
-                    let ok = self.passes(category, v);
-                    gui::begin_disabled(!ok);
-                    if gui::selectable(v, *v == value, 0) {
-                        changed = Some((category, v.clone()));
-                    }
-
-                    if !ok && gui::is_item_hovered_allow_disabled() {
-                        gui::set_tooltip("No weather file has this value with the other filters as they are.");
-                    }
-
-                    gui::end_disabled();
-                }
-
-                wce_editor::chips::end_chip_popup();
+            let picked = value_chip(!value.is_empty(), icon, category, &tip, &capitalised(label), || {
+                self.filter_values(category, &values, &value, false, "No weather file has this value with the other filters as they are.")
+            });
+            if let Some(k) = picked {
+                changed = Some((category, if k == 0 { String::new() } else { values[k - 1].clone() }));
             }
         }
 
@@ -806,32 +790,12 @@ impl WeatherUi {
             "Climate change: {shown}\nThe campaign's climate change phase (cc0 at its start; Attila's darkening world raises it with the turns, \
              or with the leading player's imperium). Click: pick one, or auto."
         );
-        if chip(auto || !value.is_empty(), icons::CLOUD_FOG, "buttoncc", &tip) {
-            gui::open_popup("chipcc");
-        }
-
-        gui::same_line_touching();
         let mut cc_auto = None;
-        if begin_chip_popup("chipcc") {
-            gui::text_disabled("Climate change");
-            if gui::selectable("Any", value.is_empty() && !auto, 0) {
-                changed = Some((cc, String::new()));
+        if popup_chip(auto || !value.is_empty(), icons::CLOUD_FOG, "cc", &tip) {
+            let items = self.filter_values(cc, &values, &value, auto, "No weather file has this phase with the other filters as they are.");
+            if let Some(k) = value_rows("Climate change", &items) {
+                changed = Some((cc, if k == 0 { String::new() } else { values[k - 1].clone() }));
                 cc_auto = Some(false);
-            }
-
-            for v in &values {
-                let ok = self.passes(cc, v);
-                gui::begin_disabled(!ok);
-                if gui::selectable(&value_name(cc, v), *v == value && !auto, 0) {
-                    changed = Some((cc, v.clone()));
-                    cc_auto = Some(false);
-                }
-
-                if !ok && gui::is_item_hovered_allow_disabled() {
-                    gui::set_tooltip("No weather file has this phase with the other filters as they are.");
-                }
-
-                gui::end_disabled();
             }
 
             gui::separator();

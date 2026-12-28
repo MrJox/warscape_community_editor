@@ -1,6 +1,6 @@
 //! What is placed turned and sized with the mouse before the click, and the chips of how it stands (docs/tools/tile, *Placing*).
 
-use wce_editor::{chips, gui, theme};
+use wce_editor::{chips, gui};
 
 /// The turn of Alt + mouse, in degrees per pixel the mouse goes left or right.
 pub const ALT_TURN_DEG_PER_PX: f32 = 0.5;
@@ -79,10 +79,9 @@ pub struct PlaceChip {
 /// The chips at the top right of the viewport while something is placed, in groups; `width` is the pill's, from the frame before. The id of
 /// the one clicked.
 pub fn placement_pill(origin: gui::Vec2, size: gui::Vec2, top: f32, width: &mut f32, groups: &[Vec<PlaceChip>]) -> Option<&'static str> {
-    gui::set_cursor_screen_pos(gui::v2(origin.x + size.x - *width - 8.0, origin.y + top));
-    gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
+    let at = gui::v2(origin.x + size.x - *width - 8.0, origin.y + top);
     let mut picked = None;
-    if gui::begin_pill("##placechips") {
+    crate::pills::pill("##placechips", at, width, || {
         for (k, group) in groups.iter().filter(|g| !g.is_empty()).enumerate() {
             if k != 0 {
                 chips::chip_separator();
@@ -98,12 +97,7 @@ pub fn placement_pill(origin: gui::Vec2, size: gui::Vec2, top: f32, width: &mut 
         }
 
         gui::new_line();
-    }
-
-    gui::end_child();
-    let (lo, hi) = gui::item_rect();
-    *width = hi.x - lo.x;
-    gui::pop_style_color(1);
+    });
     picked
 }
 

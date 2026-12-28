@@ -251,7 +251,7 @@ impl TerrainTool {
             || self.trees.claims();
         if self.paint.on && taken {
             self.end_stroke(e);
-            (self.paint.on, self.armies.on) = (false, matches!(self.page, Page::Campaign | Page::View | Page::Export));
+            (self.paint.on, self.armies.on) = (false, matches!(self.page, Page::Campaign | Page::Export));
         }
 
         if self.painting.is_none()

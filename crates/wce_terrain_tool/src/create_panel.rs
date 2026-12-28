@@ -707,7 +707,7 @@ impl TerrainTool {
             ]);
         }
 
-        e.viewport.tool_chips_width = 8.0 + self.create.chips_width;
+        e.viewport.tool_chips_width += 4.0 + self.create.chips_width;
         let top = e.viewport.chips_top;
         let size = gui::v2(size.x - e.viewport.chips_width - 4.0, size.y);
         let picked = placement_pill(origin, size, top, &mut self.create.chips_width, &groups);
