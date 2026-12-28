@@ -14,6 +14,7 @@ use wce_scene::render_scene::DocumentId;
 use wce_terrain::LayerRole;
 use wce_terrain_editor::MapDocument;
 use wce_tile::battle_map::context::CELL;
+use wce_tool_ui::pills::pill;
 
 use crate::picker::role_name;
 
@@ -50,6 +51,12 @@ pub struct MapPanel {
     texels: Option<std::sync::Arc<Vec<u8>>>,
     picture_id: u64,
     pub drape: bool,
+
+    /// The layer being painted (`follow_paint`), and what was shown before it was: the layer, and whether the ground had it.
+    painted: Option<usize>,
+    before: Option<(usize, bool)>,
+
+    /// How strong it is on the ground.
     pub opacity: f32,
 
     /// Set by the tool before `draw`: the left button paints (no camera move), and the rectangle being dragged (cells, inclusive).
@@ -83,6 +90,11 @@ fn layers(d: &MapDocument) -> Vec<(Layer, String)> {
     }
 
     out
+}
+
+/// Where the model's `k`-th cell layer is among a map's `layers`.
+fn layer_at(k: usize) -> usize {
+    k + 2
 }
 
 /// A layer's picture: its size and RGBA texels (rows from the map's top).
@@ -237,6 +249,10 @@ impl MapPanel {
     /// The panel; the dock it is in.
     pub fn draw(&mut self, e: &mut Editor, doc: DocumentId, view: &MapView) -> gui::ImGuiID {
         let open = gui::begin("Map", None, 0);
+        // The ground has it with the panel closed too.
+        if open || self.drape {
+            self.make_picture(e, doc);
+        }
         let dock = gui::window_dock_id();
         let hovered = open && self.draw_body(e, doc, view);
         gui::end();
@@ -252,18 +268,17 @@ impl MapPanel {
         dock
     }
 
-    /// The chips of what is shown and of its copy on the ground; false while the cursor is over them.
-    fn draw_chips(&mut self, lo: Vec2, list: &[(Layer, String)]) -> bool {
-        gui::set_cursor_screen_pos(v2(lo.x + 6.0, lo.y + 6.0));
-        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
+    /// The chip of what is shown, here and over the viewport's ground; false while the cursor is over it.
+    fn draw_chip(&mut self, lo: Vec2, list: &[(Layer, String)]) -> bool {
         let mut over = false;
-        if gui::begin_pill("##terrainmapchip") {
-            let tip = format!("Shows: {}\nClick: another picture of the map", list[self.layer].1);
-            if chip(self.layer != 0, icons::LAYERS, "terrainmaplayer", &tip) {
+        pill("##terrainmapchip", v2(lo.x + 6.0, lo.y + 6.0), &mut 0.0, || {
+            let ground = if self.drape { ", over the viewport's ground too" } else { "" };
+            let tip = format!("Shows: {}{ground}\nClick: another picture of the map, and whether the ground has it", list[self.layer].1);
+            if chip(self.layer != 0 || self.drape, icons::LAYERS, "terrainmaplayer", &tip) {
                 gui::open_popup("terrainmaplayer");
             }
 
-            over |= gui::is_item_hovered();
+            over = gui::is_item_hovered();
             if begin_chip_popup("terrainmaplayer") {
                 gui::separator_text("Map");
                 for (k, (_, name)) in list.iter().enumerate() {
@@ -272,29 +287,16 @@ impl MapPanel {
                     }
                 }
 
-                end_chip_popup();
-            }
-
-            gui::same_line_touching();
-            let tip = format!("On the ground: {}\nClick: this picture over the viewport's ground", if self.drape { "yes" } else { "no" });
-            if chip(self.drape, icons::GLOBE, "terrainmapground", &tip) {
-                gui::open_popup("terrainmapground");
-            }
-
-            over |= gui::is_item_hovered();
-            if begin_chip_popup("terrainmapground") {
                 gui::separator_text("On the ground");
                 if styled::toggle_chip("terrainmapdrape", "Show it there", self.drape, 200.0, "This picture over the viewport's ground") {
                     self.drape = !self.drape;
                 }
+
                 gui::set_next_item_width(200.0);
                 gui::slider_float("##terrainmapopacity", &mut self.opacity, 0.05, 1.0, "Opacity %.2f");
                 end_chip_popup();
             }
-        }
-
-        gui::end_child();
-        gui::pop_style_color(1);
+        });
         !over
     }
 
@@ -318,6 +320,54 @@ impl MapPanel {
         !over
     }
 
+    /// The painted layer the panel shows, over the viewport's ground too, while it is painted; none: what was shown before comes back,
+    /// unless something else was chosen since. `k`: its index in the model.
+    pub fn follow_paint(&mut self, k: Option<usize>) {
+        if k == self.painted {
+            return;
+        }
+
+        let was = self.painted.map(|k| (layer_at(k), true));
+        self.painted = k;
+        match k {
+            Some(k) => {
+                if was.is_none() {
+                    self.before = Some((self.layer, self.drape));
+                }
+                (self.layer, self.drape) = (layer_at(k), true);
+            }
+            None => {
+                let before = self.before.take().filter(|_| was == Some((self.layer, self.drape)));
+                (self.layer, self.drape) = before.unwrap_or((self.layer, self.drape));
+            }
+        }
+    }
+
+    /// The picture, made when the document or the layer changes.
+    fn make_picture(&mut self, e: &mut Editor, doc: DocumentId) {
+        let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
+        let list = layers(d);
+        self.layer = self.layer.min(list.len() - 1);
+        let layer = list[self.layer].0.clone();
+        if self.shown.as_ref().is_none_or(|s| s.1 != doc || s.2 != layer) {
+            let made = picture(d, &layer);
+            let key = format!("terrain/map/{doc}");
+            if let Some((old, ..)) = self.shown.take() {
+                e.images.forget(&old);
+            }
+
+            self.texels = None;
+            if let Some((w, h, px)) = made {
+                let texels = std::sync::Arc::new(px);
+                e.images.forget(&key);
+                e.images.submit_patchable(&key, w, h, texels.to_vec());
+                self.texels = Some(texels);
+                self.picture_id += 1;
+                self.shown = Some((key, doc, layer, w, h));
+            }
+        }
+    }
+
     /// True when the cursor is over the map.
     fn draw_body(&mut self, e: &mut Editor, doc: DocumentId, view: &MapView) -> bool {
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else {
@@ -332,25 +382,6 @@ impl MapPanel {
             Layer::Cells(k) => d.model().and_then(|m| m.layers.get(*k)).map(|(r, _)| r.clone()),
             _ => None,
         };
-
-        // The picture, made when the document or the layer changes.
-        if self.shown.as_ref().is_none_or(|s| s.1 != doc || s.2 != layer) {
-            let key = format!("terrain/map/{doc}");
-            if let Some((old, ..)) = self.shown.take() {
-                e.images.forget(&old);
-            }
-
-            let d = e.docs.find_as::<MapDocument>(doc).expect("found above");
-            self.texels = None;
-            if let Some((w, h, px)) = picture(d, &layer) {
-                let texels = std::sync::Arc::new(px);
-                e.images.forget(&key);
-                e.images.submit_patchable(&key, w, h, texels.to_vec());
-                self.texels = Some(texels);
-                self.picture_id += 1;
-                self.shown = Some((key, doc, layer.clone(), w, h));
-            }
-        }
 
         let d = e.docs.find_as::<MapDocument>(doc).expect("found above");
         let (mw, mh) = (f64::from(d.placed.width.max(1)), f64::from(d.placed.height.max(1)));
@@ -440,7 +471,7 @@ impl MapPanel {
         dl.pop_clip_rect();
 
         // The chips over the map, as the Tile tool's minimap has them: what it shows at the top left, fit at the bottom right.
-        let free = self.draw_chips(lo, &list);
+        let free = self.draw_chip(lo, &list);
         let hovered = self.draw_fit(hi) && free && hovered;
         let d = e.docs.find_as::<MapDocument>(doc).expect("found above");
 
@@ -498,5 +529,29 @@ impl MapPanel {
         }
 
         hovered
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_painted_layer_is_shown_while_it_is_painted() {
+        let mut p = MapPanel { layer: 1, ..MapPanel::new() };
+        p.follow_paint(Some(3));
+        assert_eq!((p.layer, p.drape), (layer_at(3), true));
+        p.follow_paint(Some(4));
+        assert_eq!((p.layer, p.drape), (layer_at(4), true));
+        p.follow_paint(None);
+        assert_eq!((p.layer, p.drape), (1, false));
+
+        // Another picture chosen meanwhile stays, while painting and after.
+        p.follow_paint(Some(3));
+        p.layer = 0;
+        p.follow_paint(Some(3));
+        assert_eq!(p.layer, 0);
+        p.follow_paint(None);
+        assert_eq!((p.layer, p.drape), (0, true));
     }
 }

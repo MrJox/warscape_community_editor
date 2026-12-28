@@ -869,6 +869,11 @@ impl Tool for TerrainTool {
             .find_as::<MapDocument>(self.shown)
             .map(|d| [self.explicit.marks(d), self.placements.marks(d)].concat())
             .unwrap_or_default();
+        // The tiles are seen as they are painted; the other layers (the climates, the cultures) only as a picture over the ground.
+        let painted = e.docs.find_as::<MapDocument>(self.shown).filter(|_| self.cells.on).and_then(|d| d.model()).and_then(|m| {
+            m.layers.get(self.cells.layer).is_some_and(|(r, _)| *r != wce_terrain::LayerRole::TileMap).then_some(self.cells.layer)
+        });
+        self.map_panel.follow_paint(painted);
         self.left_dock = self.map_panel.draw(e, self.shown, &self.view);
 
         // A `.terry` creation click in the Map panel (the cell's centre).
