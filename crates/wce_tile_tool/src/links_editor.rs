@@ -529,8 +529,8 @@ impl TileTool {
         let (x1, y1) = ((c.x + bw).max(open.width) + 1, (c.y + bh).max(open.height) + 1);
         let placements = vec![
             MapPlacement {
-                location: info.location.clone(),
-                variation: info.variation.clone(),
+                location: info.location.as_str().into(),
+                variation: info.variation.as_str().into(),
                 x: -x0,
                 y: -y0,
                 w: open.width,
@@ -541,8 +541,8 @@ impl TileTool {
                 any_variation: false,
             },
             MapPlacement {
-                location: t.location.clone(),
-                variation: t.variations.first().map(|v| v.location.clone()).unwrap_or_default(),
+                location: t.location.as_str().into(),
+                variation: t.variations.first().map(|v| v.location.as_str().into()).unwrap_or_default(),
                 x: c.x - x0,
                 y: c.y - y0,
                 w: t.width,

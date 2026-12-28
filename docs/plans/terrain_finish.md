@@ -16,22 +16,22 @@ end). Phase 5, settlements: steps 1 (controls) and 2 (what the start's tables ho
 (taken out of step 6), not in game yet. Its steps 3 to 6 waited for CAIME's authors, who gave their permission on 2026-12-27 ("CAIME"
 below): **steps 3 (the map's source, `attila::map_source`, `map_source_check`), 4 (moving towns, ports and slots), 5 (the borders'
 brush, and the AI's ways over changed borders, `ai_ways`) and 6 (making and deleting settlements, `founding`) are done**, checked
-unattended on both maps, not in game yet; next is Phase 6e. Meanwhile, asked for by the user: the cell brush tells of the big tiles it
-breaks, names and provinces, and the factions at the start (Phase 6), and the props and trees (Phase 6b), all done and checked
-unattended on both maps, not in game yet. An edit now updates only what it touched (Phase 6c: no more "something changed, make it all
-again"), and the scene and what is added to it have the Tile tool's panels (Phase 6d). **Next: the in-game tests, together, with the
-user**, then Phase 7. TDD's start had crashed the load: four armies without a home had a history whose place name had an empty key and
-no text after it, which the game always reads after an empty key. The first `main_attila` one had crashed on an array item without
-children. rpfm's generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from
-the subculture's name, which no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and the AI took landless
-factions for hordes. The generator was then checked against the game's code (the symbolised Linux build): the start date and its
-season, starting effect bundles, building health, legion names, trade income and tributes, and eight columns that did nothing when
-edited (GDP, population, wealth, ...) are now written as the game does; starting prestige isn't, and the build warns of it. TDD's start
-was tried in game before that, and its pack made again after it. The rpfm side is the branch `startpos_crate` of a worktree
-(`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on rpfm's `develop`. To do with the user: that merge, and a look at
-TDD's new start and patch. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`; `heights.sh`;
-`sp.sh`: `startpos_check` on both; the packs to try in `app/export/`), `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit;
-TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab notebook is `~/startpos_research/NOTES.md`.
+unattended on both maps, not in game yet; Phase 6e is done but for its rock tile sets. Meanwhile, asked for by the user: the cell brush
+tells of the big tiles it breaks, names and provinces, and the factions at the start (Phase 6), and the props and trees (Phase 6b), all
+done and checked unattended on both maps, not in game yet. An edit now updates only what it touched (Phase 6c: no more "something
+changed, make it all again"), and the scene and what is added to it have the Tile tool's panels (Phase 6d). **Next: the in-game tests,
+together, with the user**, then Phase 7. TDD's start had crashed the load: four armies without a home had a history whose place name
+had an empty key and no text after it, which the game always reads after an empty key. The first `main_attila` one had crashed on an
+array item without children. rpfm's generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies'
+tradition sets came from the subculture's name, which no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and
+the AI took landless factions for hordes. The generator was then checked against the game's code (the symbolised Linux build): the
+start date and its season, starting effect bundles, building health, legion names, trade income and tributes, and eight columns that
+did nothing when edited (GDP, population, wealth, ...) are now written as the game does; starting prestige isn't, and the build warns
+of it. TDD's start was tried in game before that, and its pack made again after it. The rpfm side is the branch `startpos_crate` of a
+worktree (`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on rpfm's `develop`. To do with the user: that merge, and a
+look at TDD's new start and patch. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`;
+`heights.sh`; `sp.sh`: `startpos_check` on both; the packs to try in `app/export/`), `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the
+normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab notebook is `~/startpos_research/NOTES.md`.
 
 Not a bug after all: the shroud's world bounds stay a constant for `main_attila_map`. The captured `g_campaign_world_bounds` ends at
 555.625, `map_data.esf`'s world at 556.144, so the map file does not give it; how the game gets it is unknown (other maps: half the
@@ -322,16 +322,17 @@ What it does is in [terrain.md](../tools/terrain.md), "The Scene and Create pane
 
 ### 6e. The Tiles page and the minimap (asked for on 2026-12-27, after the CAIME port)
 
-- **The Tiles page:** what the tool will take (brush, rectangle, fill, the tile placed) shown in the viewport before the click; the page
-  itself in the style of the others.
-- **The Map panel:** chips instead of the text lines and the checkbox.
-- **The refill:** two tiles replaced take seconds (2.8 s on `rom_third_age_map`, 534 967 placements, 14 chunks changed). Measure its parts
-  first; it should cost what the edited cells cost.
-- **Rock on the hills:** tile sets of light to heavy rock (`climate`, `rock`, `rock_b`, `mud_a`, over the flat shared geometry; a cell's
-  ground is only its tile's four texture groups and blend map), and "paint by slope": a set on the cells steeper than an angle, in an
-  area, over the sets allowed.
-- **Memory:** `main_attila_map` takes 14.7 GB once open and 16.5 GB with an export: the tiles in memory may take half the machine's
-  RAM, up to 12 GB (`template_budget`), whatever else is running. It should go by what is free.
+- **Done: the Tiles page** (what the button takes shown in the viewport; the page as the others), **the Map panel's chips**, both in
+  `docs/tools/terrain.md`.
+- **Done: the refill.** Every stage went over all the placements. In the unoptimised build two cells took 5.3 s and take 0.6; 13 cells
+  beside a river on `main_attila_map` 7.8 s and 1.0; 41 x 41 cells 6.8 to 8.2 s and 1.7 to 2.1; an undo 2.1 s and 0.2. The lists are
+  byte for byte the ones it made before (four edits on each campaign map). Not measured in a release build.
+- **Done: memory.** The tiles in memory leave the machine a fifth of its memory, up to 6 GB (`stream::allowed`), looked at with every
+  tile read and every 2 s. With 8 GB held by another program `main_attila_map` opened and stopped at 6.2 GB free.
+- **Done: "paint by slope"**, as a limit on the brush, the area and the fill rather than a tool of its own.
+- **Left: rock on the hills:** tile sets of light to heavy rock (`climate`, `rock`, `rock_b`, `mud_a`, over the flat shared geometry; a
+  cell's ground is only its tile's four texture groups and blend map), to paint with it. New tiles, a tile database entry and a pack
+  that carries both.
 
 ### 7. Release
 

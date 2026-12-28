@@ -121,13 +121,18 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
   database (sets, tiles, variations, climates); painted in the Map panel or on the 3D view's ground. **Explicit tiles**: listed, placed
   (tile or variation, a quarter turn, the fit shown: the map's edge and the other explicit tiles; BOB tests none), turned, removed;
   `explicit_tiles.txt` kept ending as the kit's (BOB fails on an empty last line, docs/re/bob.md).
-- **After a tile map edit** (`refill`): the shown placements are repaired on a worker (`wce_tile`'s `battle_map::fill::local`): those the
-  images still allow stay, the others and the linked tiles (roads, rivers, coasts) beside them go, and BOB's scans fill the hole from a
-  random sequence seeded by the place; a hole with cells nothing fits is tried twice more, a ring wider. The chunks whose placements
-  differ (and those their tiles reach into) are built again with a frame over the new placements (`Frame::with_map`). An undo gives the
-  placements shown with those images back. BOB's own fill draws from one sequence over the whole map in row order, so one painted cell
-  changes every placement after it: that is a button ("Fill the whole map again", `terrain_refill_bob`) and what a map opens with until
-  its first edit (18 s on the campaign battle map, BOB 13 minutes; byte for byte BOB's tile map and tile list).
+- **After a tile map edit** (`refill`): the shown placements are repaired on a worker (`wce_tile`'s `battle_map::fill::local`): those
+  the images still allow stay, the others and the linked tiles (roads, rivers, coasts) beside them go, and BOB's scans fill the hole
+  from a random sequence seeded by the place; a hole with cells nothing fits is tried twice more, a ring wider. The chunks whose
+  placements differ (and those their tiles reach into) are built again with a frame over the new placements (`Frame::with_map`). An
+  undo gives the placements shown with those images back. **Only the edit's surroundings are worked on** (`battle_map::repair_at`): the
+  images and the placements are cut to a window of 4 of the largest tile's sides around the edit (9 when the holes grow past it) and
+  repaired there with the whole map's random draws (its seed by the map's cells, its tile sets' areas), the result spliced into the
+  list, the placed map (`PlacedMap::changed`) and the frame's index (`Frame::with_change`); rivers' ways are worked out again over the
+  river tiles alone (`local::flow`). It gives what the whole map's repair gives, byte for byte on both campaign maps; the whole map is
+  gone over only for an edit over half of it. BOB's own fill draws from one sequence over the whole map in row order, so one painted
+  cell changes every placement after it: that is a button ("Choose every tile again", `terrain_refill_bob`) and what a map opens with
+  until its first edit (18 s on the campaign battle map, BOB 13 minutes; byte for byte BOB's tile map and tile list).
 - **A map's own placements** are kept in its folder as `wce_placements.tile_list` (`attila::PLACEMENTS`), written by Save once an edit
   made them other than BOB's, empty when the map went back to BOB's; opening and Export repair them against the images, so a tile map
   changed outside the editor only costs the tiles at the change. BOB run on the project ignores the file and fills the whole map.

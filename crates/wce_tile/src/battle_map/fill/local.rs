@@ -11,6 +11,60 @@ pub(in crate::battle_map) const LAYERS: u16 = 0x700;
 pub(in crate::battle_map) const GEOMETRY: u16 = 0x100;
 pub(in crate::battle_map) const ALSO_PLACED: u16 = 0x300;
 
+/// Where a window's cells lie in the map they were cut from ([`repair_in`]).
+pub(in crate::battle_map) struct Place {
+    pub x: u32,
+    pub y: u32,
+
+    /// The map's width.
+    pub map_w: u32,
+
+    /// The map's own `TileMapFill::areas`, in the window's cells: which tiles a scan draws random numbers for goes by them.
+    areas: Vec<[i32; 4]>,
+}
+
+impl Place {
+    pub fn new(db: &TileDatabase, images: &MapImages, x: u32, y: u32) -> Self {
+        let (dx, dy) = (x as i32, y as i32);
+        let areas = areas_of(db, images)
+            .into_iter()
+            .map(|a| [a[0].saturating_sub(dx), a[1].saturating_sub(dy), a[2].saturating_sub(dx), a[3].saturating_sub(dy)])
+            .collect();
+        Self { x, y, map_w: images.width, areas }
+    }
+
+    /// A window's cell (`w` wide) in the map.
+    pub fn cell(&self, c: usize, w: u32) -> usize {
+        ((c as u32 / w + self.y) * self.map_w + c as u32 % w + self.x) as usize
+    }
+}
+
+/// `TileMapFill::scan_tile_areas` of a map's images alone, a run of one colour at a time.
+fn areas_of(db: &TileDatabase, images: &MapImages) -> Vec<[i32; 4]> {
+    let mut areas = vec![[i32::MAX, i32::MAX, i32::MIN + 1, i32::MIN + 1]; db.sets.len()];
+    let mut known: std::collections::HashMap<[u8; 3], Option<(usize, i32, i32)>> = std::collections::HashMap::new();
+    for (y, row) in images.tile_map.chunks(images.width.max(1) as usize).enumerate() {
+        let (y, mut x) = (y as i32, 0i32);
+        for run in row.chunk_by(|a, b| a == b) {
+            let (x0, x1) = (x, x + run.len() as i32 - 1);
+            x = x1 + 1;
+            let found = known.entry(run[0]).or_insert_with(|| {
+                let id = db.id_of_colour(run[0]);
+                if id & SET_BIT != 0 {
+                    return db.set_from_id(id).map(|s| (s, 0x80, 0x80));
+                }
+                let t = &db.tiles[db.tile_from_id(id)?];
+                Some((db.set_from_id(db.sets[t.set?].id)?, t.width, t.height))
+            });
+            let Some((s, pw, ph)) = *found else { continue };
+            let a = &mut areas[s];
+            *a = [a[0].min(x0 - pw), a[1].min(y - ph), a[2].max(x1 + pw), a[3].max(y + ph)];
+        }
+    }
+
+    areas
+}
+
 /// How often a hole with cells no tile fits is filled again, a ring wider each time.
 const WIDER: usize = 2;
 
@@ -123,6 +177,11 @@ impl TileMapFill<'_> {
 
     /// The list's placements by the database's indices; those of tiles it doesn't have are left out (their cells are filled again).
     fn kept(&self, list: &TileList) -> Vec<Kept> {
+        self.kept_at(list).into_iter().map(|k| k.1).collect()
+    }
+
+    /// [`Self::kept`], each with its index in the list.
+    fn kept_at(&self, list: &TileList) -> Vec<(usize, Kept)> {
         let mut tiles = std::collections::HashMap::new();
         for (i, t) in self.db.tiles.iter().enumerate() {
             tiles.entry(t.location.to_ascii_lowercase()).or_insert(i);
@@ -141,11 +200,12 @@ impl TileMapFill<'_> {
 
         list.placements
             .iter()
-            .filter(|p| p.flags & LAYERS != ALSO_PLACED)
-            .filter_map(|p| {
+            .enumerate()
+            .filter(|(_, p)| p.flags & LAYERS != ALSO_PLACED)
+            .filter_map(|(i, p)| {
                 let (tile, variation) = names.get(p.name).copied().flatten()?;
                 let (x, y) = (u32::try_from(p.x).ok()?, u32::try_from(p.y).ok()?);
-                (x < self.w && y < self.h).then_some(Kept {
+                let kept = Kept {
                     tile,
                     variation,
                     x,
@@ -153,7 +213,8 @@ impl TileMapFill<'_> {
                     rotation: p.flags & 0xf0,
                     flipped: p.flags & 4 != 0,
                     geometry: p.flags & LAYERS == GEOMETRY,
-                })
+                };
+                (x < self.w && y < self.h).then_some((i, kept))
             })
             .collect()
     }
@@ -191,8 +252,9 @@ impl TileMapFill<'_> {
     }
 
     /// Fills the holes of `kept` (all of the map's placements the images allow): the scans over the cells a tile reaching a hole can
-    /// stand on.
-    fn fill_holes(&mut self, kept: &[Kept], holes: &[usize], explicit: &[&Explicit], seed: u32) {
+    /// stand on. Whether a river's tile changed: which way the
+    /// rivers flow takes the `whole` map, and is not worked out without it ([`flow`]).
+    fn fill_holes(&mut self, kept: &[Kept], holes: &[usize], explicit: &[&Explicit], seed: u32, whole: bool) -> bool {
         let mut placed: std::collections::HashMap<(usize, usize), i32> = std::collections::HashMap::new();
         for geometry in [true, false] {
             for k in kept.iter().filter(|k| k.geometry == geometry) {
@@ -209,7 +271,7 @@ impl TileMapFill<'_> {
         }
 
         if holes.is_empty() && explicit.is_empty() {
-            return;
+            return false;
         }
 
         // The cells from which a tile reaches a hole, and the linked tiles near enough for the scans to ask for.
@@ -251,16 +313,19 @@ impl TileMapFill<'_> {
         }
 
         // The rivers' ways again when one of their tiles changed.
-        if holes.iter().any(|&c| {
+        let river = holes.iter().any(|&c| {
             let i = self.layers[0][self.origin_of(c)].index;
             i > 0 && self.on_river(self.placed[(i - 1) as usize].0)
-        }) {
+        });
+        if river && whole {
             for c in &mut self.layers[0] {
                 c.flipped = false;
             }
 
             self.calculate_flow();
         }
+
+        river
     }
 
     /// The cells with a colour that nothing stands on.
@@ -274,6 +339,72 @@ impl TileMapFill<'_> {
 /// where the tile on them still fits). The placements the images no longer allow are found without it; `shipped`: only at those cells (a
 /// game's list stands as it is: one of `main_attila_map`'s shared geometries reaches onto a swamp, which its set does not allow).
 pub fn repair<'a>(db: &'a TileDatabase, images: &MapImages, list: &TileList, changed: &[usize], shipped: bool) -> TileMapFill<'a> {
+    repair_in(db, images, list, changed, shipped, None).fill
+}
+
+/// What [`repair_in`] made.
+pub(in crate::battle_map) struct Repaired<'a> {
+    pub fill: TileMapFill<'a>,
+
+    /// The cells that were filled again.
+    pub holes: Vec<usize>,
+
+    /// A river's tile changed: the rivers' ways are to be worked out again ([`flow`]; the whole map's repair has).
+    pub river: bool,
+}
+
+/// Which placements of a map's list the rivers flow the other way through (their `flipped`), as [`repair`] of the whole map finds: the
+/// index and what it is now, for those that differ. Only the tiles a river's walk can come to are laid.
+pub(in crate::battle_map) fn flow(db: &TileDatabase, list: &TileList) -> Vec<(usize, bool)> {
+    let [w, h] = list.battle_size;
+    let n = (w * h) as usize;
+    let river = |s: Option<usize>| s.is_some_and(|s| db.sets[s].name.starts_with("river"));
+    let wet: Vec<bool> = db.tiles.iter().map(|t| river(t.set) || t.links.iter().any(|l| river(l.set))).collect();
+    let mut f = TileMapFill {
+        db,
+        w,
+        h,
+        ids: vec![],
+        climates: vec![],
+        areas: vec![],
+        rng: Rng(0),
+        layers: [vec![super::Cell::EMPTY; n], vec![]],
+        placed: vec![],
+        keys: vec![],
+        firsts: vec![],
+        links: vec![],
+        messages: vec![],
+    };
+    let mut at = vec![];
+    for (i, k) in f.kept_at(list) {
+        if k.geometry || !wet[k.tile] {
+            continue;
+        }
+
+        f.placed.push((k.tile, k.variation));
+        let index = f.placed.len() as i32;
+        if let Some(c) = f.place_index(k.x, k.y, k.tile, index, k.rotation, 0, false) {
+            at.push((i, c, k.flipped));
+        }
+    }
+
+    f.calculate_flow();
+    at.into_iter()
+        .map(|(i, c, was)| (i, f.layers[0][c].flipped, was))
+        .filter(|(_, now, was)| now != was)
+        .map(|(i, now, _)| (i, now))
+        .collect()
+}
+
+/// [`repair`] of a window cut out of a map (`place`; none: the whole map), with the choices the whole map's repair makes there.
+pub(in crate::battle_map) fn repair_in<'a>(
+    db: &'a TileDatabase,
+    images: &MapImages,
+    list: &TileList,
+    changed: &[usize],
+    shipped: bool,
+    place: Option<&Place>,
+) -> Repaired<'a> {
     let base = TileMapFill::new(db, images);
     let all = base.kept(list);
     let explicit = images.explicit_tiles.map(|t| base.explicit_lines(t)).unwrap_or_default();
@@ -304,8 +435,11 @@ pub fn repair<'a>(db: &'a TileDatabase, images: &MapImages, list: &TileList, cha
     holes.extend(changed);
     holes.extend((0..taken.len()).filter(|&c| taken[c]));
     let touched = !holes.is_empty();
-    let seed = holes.iter().fold(0x1234_4332u32, |s, &c| (s ^ c as u32).wrapping_mul(0x0100_0193));
-    let mut best: Option<(usize, TileMapFill)> = None;
+    let seed = holes.iter().fold(0x1234_4332u32, |s, &c| {
+        let c = place.map_or(c, |p| p.cell(c, images.width));
+        (s ^ c as u32).wrapping_mul(0x0100_0193)
+    });
+    let mut best: Option<(usize, TileMapFill, bool)> = None;
     let mut wide = holes.clone();
     for ring in 0..=WIDER {
         // The linked tiles beside the holes; wider, every tile at the cells nothing fitted.
@@ -321,10 +455,13 @@ pub fn repair<'a>(db: &'a TileDatabase, images: &MapImages, list: &TileList, cha
         holes.dedup();
         let kept: Vec<Kept> = all.iter().zip(&gone).filter(|(_, g)| !**g).map(|(k, _)| *k).collect();
         let mut f = TileMapFill::new(db, images);
-        f.fill_holes(&kept, &holes, &missing, seed);
+        if let Some(p) = place {
+            f.areas.clone_from(&p.areas);
+        }
+        let river = f.fill_holes(&kept, &holes, &missing, seed, place.is_none());
         let bare = f.bare(holes.iter().copied());
-        if best.as_ref().is_none_or(|(n, _)| bare.len() < *n) {
-            best = Some((bare.len(), f));
+        if best.as_ref().is_none_or(|(n, ..)| bare.len() < *n) {
+            best = Some((bare.len(), f, river));
         }
 
         if bare.is_empty() || !touched {
@@ -334,9 +471,16 @@ pub fn repair<'a>(db: &'a TileDatabase, images: &MapImages, list: &TileList, cha
         wide = bare;
     }
 
-    let mut f = best.map_or_else(|| TileMapFill::new(db, images), |b| b.1);
+    let (mut f, river) = best.map_or_else(|| (TileMapFill::new(db, images), false), |b| (b.1, b.2));
     f.messages = f.bare(0..f.ids.len()).into_iter().map(|c| f.no_tile(c as u32 % f.w, c as u32 / f.w)).collect();
-    f
+    Repaired { fill: f, holes, river }
+}
+
+impl TileMapFill<'_> {
+    /// The cells of the map with a colour that nothing stands on ([`Self::bare`] of them all).
+    pub(in crate::battle_map) fn all_bare(&self) -> Vec<usize> {
+        self.bare(0..self.ids.len())
+    }
 }
 
 #[cfg(test)]

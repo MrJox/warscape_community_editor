@@ -17,10 +17,11 @@ use wce_terrain::{LayerRole, LfRole};
 use wce_terrain_editor::MapDocument;
 use wce_terrain_editor::document::KitFill;
 use wce_tile::battle_map::context::{LfField, MapPlacement, PlacedMap};
-use wce_tile::battle_map::fill::MapImages;
+use wce_tile::battle_map::fill::{MapImages, no_tile};
+use wce_tile::battle_map::placed_cells::{ListChange, change_between};
 use wce_tile::battle_map::tile_db::TileDatabase;
 use wce_tile::battle_map::tile_list::TileList;
-use wce_tile::battle_map::{fill_list, repair_list, repair_shipped};
+use wce_tile::battle_map::{bare_cells, fill_list, repair_at, repair_list, repair_shipped};
 use wce_tile_editor::tile_document::context::{CHUNK, ChunkKey, Frame, cache};
 
 /// A fill done.
@@ -44,8 +45,8 @@ pub struct FillInputs {
     w: u32,
     h: u32,
     tiles: Arc<Vec<[u8; 3]>>,
-    climate: Option<Vec<[u8; 3]>>,
-    explicit: Option<String>,
+    climate: Option<Arc<Vec<[u8; 3]>>>,
+    explicit: Option<Arc<str>>,
     lf: Option<LfField>,
 
     /// A built map's battle field edited by the placement: the placements are its, no fill.
@@ -68,8 +69,8 @@ struct Snapshot {
 
 impl Snapshot {
     fn read(self) -> FillInputs {
-        let explicit = self.explicit.map(|x| x.write().iter().map(|&c| char::from(c)).collect());
-        FillInputs { tiles: Arc::new(rgb(&self.tiles)), climate: self.climate.as_ref().map(rgb), explicit, ..self.inputs }
+        let explicit = self.explicit.map(|x| x.write().iter().map(|&c| char::from(c)).collect::<String>().into());
+        FillInputs { tiles: Arc::new(rgb(&self.tiles)), climate: self.climate.as_ref().map(|c| Arc::new(rgb(c))), explicit, ..self.inputs }
     }
 }
 
@@ -140,7 +141,7 @@ impl FillInputs {
             width: self.w,
             height: self.h,
             tile_map: &self.tiles,
-            climate_map: self.climate.as_deref(),
+            climate_map: self.climate.as_deref().map(Vec::as_slice),
             explicit_tiles: self.explicit.as_deref(),
             // The LF from `self.lf`, read by the fill's LF step under its lock.
             lf: None,
@@ -153,12 +154,17 @@ impl FillInputs {
     /// The placements as the view takes them, and the fill the document keeps.
     fn shown(&self, db: &TileDatabase, name: &str, list: TileList, local: bool) -> (PlacedMap, KitFill) {
         let map = PlacedMap::from_tile_list(name, &list, db, self.lf.clone());
-        (map, KitFill { list: Arc::new(list), tiles: self.tiles.clone(), key: self.images_key(), local })
+        (map, self.fill(Arc::new(list), self.images_key(), local, None))
+    }
+
+    /// The fill the document keeps of a list made for these images.
+    fn fill(&self, list: Arc<TileList>, key: u64, local: bool, bare: Option<Arc<Vec<usize>>>) -> KitFill {
+        KitFill { list, tiles: self.tiles.clone(), climates: self.climate.clone(), explicit: self.explicit.clone(), bare, key, local }
     }
 
     /// The game's own placements of a [`Self::shipped`] map as it opens: the fill the document keeps.
     pub fn shipped_fill(&self, list: &TileList) -> KitFill {
-        KitFill { list: Arc::new(list.clone()), tiles: self.tiles.clone(), key: self.images_key(), local: true }
+        self.fill(Arc::new(list.clone()), self.images_key(), true, None)
     }
 
     /// The map's fill as it opens: its own placements when its folder keeps some, else BOB's, from the cache when the same inputs were
@@ -196,7 +202,7 @@ impl FillInputs {
     fn images_key(&self) -> u64 {
         let mut h = cache::hash(0xCBF2_9CE4_8422_2325, &[self.w, self.h].map(u32::to_le_bytes).concat());
         h = cache::hash(h, self.tiles.as_flattened());
-        h = cache::hash(h, self.climate.as_deref().map_or(&[][..], <[[u8; 3]]>::as_flattened));
+        h = cache::hash(h, self.climate.as_deref().map_or(&[][..], |c| c.as_flattened()));
         cache::hash(h, self.explicit.as_deref().unwrap_or_default().as_bytes())
     }
 
@@ -206,7 +212,7 @@ impl FillInputs {
         h = cache::hash(h, &FILL_VERSION.to_le_bytes());
         h = cache::hash(h, &[self.w, self.h].map(u32::to_le_bytes).concat());
         h = cache::hash(h, self.tiles.as_flattened());
-        h = cache::hash(h, self.climate.as_deref().map_or(&[][..], <[[u8; 3]]>::as_flattened));
+        h = cache::hash(h, self.climate.as_deref().map_or(&[][..], |c| c.as_flattened()));
         h = cache::hash(h, self.explicit.as_deref().unwrap_or_default().as_bytes());
         h = cache::hash(h, format!("{db:?}").as_bytes());
         // The LF a word at a time (190 million samples on main_attila).
@@ -364,20 +370,31 @@ fn same(a: &MapPlacement, b: &MapPlacement) -> bool {
 /// The chunks to build again after a fill: those whose placements (by origin cell) differ, and every chunk the old and new placements of
 /// those reach into (the cells a tile covers are its: the ground under them changes with it).
 fn changed_chunks(old: &PlacedMap, new: &PlacedMap) -> Vec<ChunkKey> {
-    let by_chunk = |m: &PlacedMap| {
-        let mut out: HashMap<ChunkKey, Vec<usize>> = HashMap::new();
-        for (i, p) in m.placements.iter().enumerate() {
-            out.entry((p.x.div_euclid(CHUNK), p.y.div_euclid(CHUNK))).or_default().push(i);
-        }
-
-        out
-    };
-
     let (a, b) = (by_chunk(old), by_chunk(new));
-    let differ: Vec<ChunkKey> = a
-        .keys()
-        .chain(b.keys())
-        .copied()
+    let all = a.keys().chain(b.keys()).copied().collect();
+    changed_among(all, (old, &a), (new, &b))
+}
+
+/// The placements by the chunk of their origin.
+type ByChunk = HashMap<ChunkKey, Vec<usize>>;
+
+fn by_chunk(m: &PlacedMap) -> ByChunk {
+    let mut out = ByChunk::new();
+    for (i, p) in m.placements.iter().enumerate() {
+        out.entry(chunk_of(p)).or_default().push(i);
+    }
+
+    out
+}
+
+fn chunk_of(p: &MapPlacement) -> ChunkKey {
+    (p.x.div_euclid(CHUNK), p.y.div_euclid(CHUNK))
+}
+
+/// [`changed_chunks`] where only the placements that start in the chunks `keys` can differ.
+fn changed_among(keys: Vec<ChunkKey>, (old, a): (&PlacedMap, &ByChunk), (new, b): (&PlacedMap, &ByChunk)) -> Vec<ChunkKey> {
+    let differ: Vec<ChunkKey> = keys
+        .into_iter()
         .filter(|k| {
             let (pa, pb) = (a.get(k).map_or(&[][..], Vec::as_slice), b.get(k).map_or(&[][..], Vec::as_slice));
             pa.len() != pb.len() || pa.iter().zip(pb).any(|(&i, &j)| !same(&old.placements[i], &new.placements[j]))
@@ -406,8 +423,137 @@ fn changed_chunks(old: &PlacedMap, new: &PlacedMap) -> Vec<ChunkKey> {
     out
 }
 
+/// The cells (their indices) whose colours differ, in order.
+fn cells_that_differ(a: &[[u8; 3]], b: &[[u8; 3]], width: u32) -> Vec<usize> {
+    let w = width.max(1) as usize;
+    // A row at a time: nearly all of them are the same.
+    let rows = a.chunks(w).zip(b.chunks(w)).enumerate().filter(|(_, (a, b))| a != b);
+    rows.flat_map(|(y, (a, b))| (0..w.min(a.len())).filter(move |&x| a[x] != b[x]).map(move |x| y * w + x)).collect()
+}
+
+/// The cells under the lines of `explicit_tiles.txt` that only one of the two texts has.
+fn explicit_that_differ(i: &Inputs, was: Option<&str>) -> Vec<usize> {
+    use std::collections::HashSet;
+    let lines = |t: Option<&str>| -> HashSet<String> { t.unwrap_or_default().lines().map(|l| l.trim().to_owned()).collect() };
+    let (a, b) = (lines(was), lines(i.fill.explicit.as_deref()));
+    let mut out = vec![];
+    for line in a.symmetric_difference(&b) {
+        let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+        let [x, y, path, ..] = parts[..] else { continue };
+        let (Ok(x), Ok(y)) = (x.parse::<u32>(), y.parse::<u32>()) else { continue };
+        // Whichever way it is turned.
+        let size = crate::explicit_tiles::tile_size(&i.db, path).map_or(1, |s| s.0.max(s.1).max(1) as u32);
+        for cy in y..(y + size).min(i.fill.h) {
+            out.extend((x..(x + size).min(i.fill.w)).map(|cx| (cy * i.fill.w + cx) as usize));
+        }
+    }
+    out
+}
+
+/// The new list of a small edit, what it changed of the shown one, and the cells no tile fits.
+fn list_at_edit(i: &Inputs, shown: &KitFill, key: u64) -> Option<(KitFill, ListChange)> {
+    // The same images as before: that fill again.
+    let known = i.before.lock().ok().and_then(|m| m.find(key));
+    let bare_of = |f: &KitFill| {
+        f.bare.clone().unwrap_or_else(|| {
+            let images = MapImages { tile_map: &f.tiles, ..i.fill.images() };
+            Arc::new(bare_cells(&i.db, &images, &f.list))
+        })
+    };
+    if let Some(f) = known {
+        let change = change_between(&shown.list, &f.list)?;
+        let bare = Some(bare_of(&f));
+        return Some((KitFill { bare, ..f }, change));
+    }
+
+    let mut beside = match (&shown.climates, &i.fill.climate) {
+        (Some(a), Some(b)) if a.len() == b.len() => cells_that_differ(a, b, i.fill.w),
+        (None, None) => vec![],
+        _ => return None,
+    };
+    beside.extend(explicit_that_differ(i, shown.explicit.as_deref()));
+    let changed = cells_that_differ(&shown.tiles, &i.fill.tiles, i.fill.w);
+    let made = repair_at(&i.db, &i.fill.images(), i.fill.lf.as_ref(), &shown.list, &changed, &beside, i.fill.shipped)?;
+    let (w, seen) = (i.fill.w, made.seen);
+    let inside = |c: usize| {
+        let (x, y) = (c as u32 % w, c as u32 / w);
+        x >= seen[0] && y >= seen[1] && x < seen[2] && y < seen[3]
+    };
+    let mut bare: Vec<usize> = bare_of(shown).iter().copied().filter(|&c| !inside(c)).chain(made.bare).collect();
+    bare.sort_unstable();
+    Some((i.fill.fill(Arc::new(made.list), key, true, Some(Arc::new(bare))), made.change))
+}
+
+/// The fill after a small edit, made from what is shown: only the tiles at the edit, and what the view knows of them, are worked out
+/// again. None when it takes the whole map ([`run`]).
+fn run_at_edit(i: &Inputs, started: Instant) -> Option<Done> {
+    let shown = i.shown.as_ref().filter(|_| i.fill.list.is_none())?;
+    if shown.tiles.len() != i.fill.tiles.len() {
+        return None;
+    }
+
+    let key = i.fill.images_key();
+    i.before.lock().ok()?.keep(shown);
+    let (fill, change) = list_at_edit(i, shown, key)?;
+
+    // The list's indices as the placed map's, which leaves the shared geometries out.
+    let placed = |list: &TileList, which: &[usize]| -> (Vec<usize>, Vec<usize>, usize) {
+        let (mut n, mut which) = (0, which.iter().copied().peekable());
+        let (mut at, mut of) = (vec![], vec![]);
+        for (k, p) in list.placements.iter().enumerate() {
+            let one = which.next_if_eq(&k).is_some();
+            if p.flags & 0x700 != PlacedMap::GEOMETRY_ONLY {
+                if one {
+                    at.push(n);
+                    of.push(k);
+                }
+                n += 1;
+            }
+        }
+        (at, of, n)
+    };
+    let (gone, _, was) = placed(&shown.list, &change.gone);
+    let (added, which, _) = placed(&fill.list, &change.added);
+    let seen = &i.frame.map;
+    if was != i.old.placements.len() || was != seen.placements.len() {
+        return None;
+    }
+
+    let new = PlacedMap::some_of(&fill.list, &i.db, which.into_iter());
+    let with = |m: &PlacedMap, new: &PlacedMap| m.changed(&gone, added.iter().copied().zip(new.placements.iter().cloned()));
+    let mut map = with(&i.old, &new);
+    map.lf.clone_from(&i.fill.lf);
+    let map = Arc::new(map);
+    // The view's, with the roads at the campaign's start.
+    let view = match &i.roads {
+        Some(r) => {
+            let mut v = with(seen, &r.apply(&new).0);
+            v.lf.clone_from(&i.fill.lf);
+            Arc::new(v)
+        }
+        None => map.clone(),
+    };
+    let frame = i.frame.with_change(view, &gone, &added);
+    let mut keys: Vec<ChunkKey> = gone.iter().map(|&k| chunk_of(&i.old.placements[k])).collect();
+    keys.extend(added.iter().map(|&k| chunk_of(&map.placements[k])));
+    keys.sort_unstable();
+    keys.dedup();
+    let changed = changed_among(keys, (&i.old, &i.frame.by_chunk), (&map, &frame.by_chunk));
+    if let Ok(mut m) = i.before.lock() {
+        m.keep(&fill);
+    }
+
+    let w = i.fill.w.max(1);
+    let messages = fill.bare.iter().flat_map(|b| b.iter()).map(|&c| no_tile(c as u32 % w, c as u32 / w)).collect();
+    Some(Done { doc: i.doc, map, frame: Arc::new(frame), changed, secs: started.elapsed().as_secs_f64(), messages, fill: Some(fill) })
+}
+
 fn run(i: Inputs) -> Done {
     let started = Instant::now();
+    if let Some(done) = run_at_edit(&i, started) {
+        return done;
+    }
+
     let (mut map, messages, fill) = placements(&i);
     // What the fill does not make: the sea LF, the LF's metres (a campaign map's are its database's) and the climates past the kit's (the
     // packs' database's, as the map was opened with).
@@ -526,8 +672,8 @@ mod tests {
 
     fn p(x: i32, y: i32, loc: &str) -> MapPlacement {
         MapPlacement {
-            location: loc.to_owned(),
-            variation: "aa".to_owned(),
+            location: loc.into(),
+            variation: "aa".into(),
             x,
             y,
             w: 1,

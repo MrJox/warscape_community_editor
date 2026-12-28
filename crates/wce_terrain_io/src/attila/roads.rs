@@ -767,7 +767,7 @@ impl CampaignRoads {
                 let Some(level) = level.filter(|&l| l > 0) else { continue };
                 let top = (1..=level).rev().find(|n| self.upgrades.groups.contains_key(&format!("road0_to_road{n}"))).unwrap_or(0);
                 if let Some(dst) = self.upgrades.groups.get(&format!("road0_to_road{top}")).and_then(|g| g.get(&loc)) {
-                    p.location.clone_from(dst);
+                    p.location = dst.as_str().into();
                     swapped[i] = Some(true);
                 }
             }
@@ -789,7 +789,7 @@ impl CampaignRoads {
             for &i in by_cell.get(&cell).into_iter().flatten() {
                 let p = &mut out.placements[i];
                 if let Some(dst) = g.get(&norm(&p.location)) {
-                    p.location.clone_from(dst);
+                    p.location = dst.as_str().into();
                     swapped[i].get_or_insert(group.starts_with("road"));
                 }
             }

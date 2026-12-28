@@ -212,7 +212,7 @@ pub fn check(d: &MapDocument, roots: &[PathBuf]) -> Vec<Finding> {
     }
 
     // Tiles in no kit: the game has them only if a pack does (a pack map's own are its packs').
-    let mut used: BTreeMap<(String, String), (usize, (i32, i32))> = BTreeMap::new();
+    let mut used: BTreeMap<(std::sync::Arc<str>, std::sync::Arc<str>), (usize, (i32, i32))> = BTreeMap::new();
     for p in d.placed.placements.iter().filter(|_| !m.built) {
         used.entry((p.location.clone(), p.variation.clone())).or_insert((0, (p.x, p.y))).0 += 1;
     }

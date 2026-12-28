@@ -7,6 +7,14 @@ use wce_terrain::LayerRole;
 /// The most entries a list shows (the filter narrows it).
 const LIST_MAX: usize = 400;
 
+/// A colour before what follows it on the line.
+pub fn swatch(c: [u8; 4]) {
+    let pos = gui::cursor_screen_pos();
+    gui::window_draw_list().rect_filled(pos, gui::v2(pos.x + 14.0, pos.y + 14.0), gui::col32(c[0], c[1], c[2], 255), 2.0);
+    gui::dummy(gui::v2(18.0, 14.0));
+    gui::same_line();
+}
+
 /// A list with a filter over it.
 #[derive(Default)]
 pub struct Picker {
@@ -24,7 +32,8 @@ impl Picker {
         entries: impl Iterator<Item = (&'a str, Option<[u8; 4]>)>,
         current: impl Fn(usize) -> bool,
     ) -> Option<usize> {
-        gui::input_text(&format!("filter##{id}"), Some(hint), &mut self.filter, 128, 0);
+        gui::set_next_item_width(-1.0);
+        gui::input_text(&format!("##filter {id}"), Some(hint), &mut self.filter, 128, 0);
         let needle = self.filter.to_lowercase();
         let found: Vec<(usize, (&str, Option<[u8; 4]>))> =
             entries.enumerate().filter(|(_, (n, _))| needle.is_empty() || n.to_lowercase().contains(&needle)).collect();
@@ -33,10 +42,7 @@ impl Picker {
             for &(i, (name, colour)) in found.iter().take(LIST_MAX) {
                 gui::push_id_int(i as i32);
                 if let Some(c) = colour {
-                    let pos = gui::cursor_screen_pos();
-                    gui::window_draw_list().rect_filled(pos, gui::v2(pos.x + 14.0, pos.y + 14.0), gui::col32(c[0], c[1], c[2], 255), 2.0);
-                    gui::dummy(gui::v2(18.0, 14.0));
-                    gui::same_line();
+                    swatch(c);
                 }
 
                 if gui::selectable(name, current(i), 0) {

@@ -2,24 +2,22 @@
 //! set has none of a cell the rest of its cells stay empty. They are outlined under the brush before it paints.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
-use wce_foundation::math::Float3;
-use wce_scene::render_scene::{Overlay, OverlayVertex};
 use wce_terrain::cells::{CellLayer, Rgba};
 use wce_tile::battle_map::context::{MapPlacement, PlacedMap};
 use wce_tile::battle_map::fill::rotate_in_tile_space;
 use wce_tile::battle_map::tile_db::{Tile, TileDatabase};
-use wce_tile_editor::tile_document::context::Frame;
 
-const COLOUR: u32 = 0xFF32_3CF0;
+/// Their outlines' colour.
+pub const COLOUR: u32 = 0xFF32_3CF0;
 
-/// A cell of the map.
-type Cell = (i64, i64);
+use crate::cell_marks::Cell;
 
 /// A tile a stroke would take away, and what would be left of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Broken {
-    pub cells: HashSet<Cell>,
+    pub cells: Arc<HashSet<Cell>>,
 
     /// How many of its cells would be left with no tile.
     pub empty: usize,
@@ -73,7 +71,7 @@ pub fn broken(db: &TileDatabase, map: &PlacedMap, layer: &CellLayer, colour: Rgb
         let painted = |c: &Cell| (reach.paints)(*c) || layer.colour(c.0 as u32, c.1 as u32)[..3] == colour[..3];
         let empty = cells.iter().filter(|c| !painted(c)).count();
         if empty > 0 && empty < cells.len() {
-            out.push(Broken { cells, empty });
+            out.push(Broken { cells: Arc::new(cells), empty });
         }
     }
     out
@@ -93,33 +91,6 @@ pub fn text(broken: &[Broken]) -> Option<String> {
             broken.len()
         )),
     }
-}
-
-/// Their outlines on the ground.
-pub fn outlines(broken: &[Broken], frame: &Frame, ground: &dyn Fn(f64, f64) -> f32) -> Option<Overlay> {
-    /// Points a cell's side, for the ground's relief.
-    const STEPS: i64 = 2;
-    let mut lines = vec![];
-    for b in broken {
-        for &(x, y) in &b.cells {
-            let sides = [((0, -1), (0, 0), (1, 0)), ((0, 1), (0, 1), (1, 1)), ((-1, 0), (0, 0), (0, 1)), ((1, 0), (1, 0), (1, 1))];
-            for (beside, from, to) in sides {
-                if b.cells.contains(&(x + beside.0, y + beside.1)) {
-                    continue;
-                }
-                let points: Vec<Float3> = (0..=STEPS)
-                    .map(|k| {
-                        let t = k as f64 / STEPS as f64;
-                        let at = |o: i64, a: i64, b: i64| (o + a) as f64 + (b - a) as f64 * t;
-                        let (fx, fz) = frame.from_map.apply(at(x, from.0, to.0), at(y, from.1, to.1));
-                        Float3::new(fx as f32, ground(fx, fz) + 1.0, fz as f32)
-                    })
-                    .collect();
-                lines.extend(points.windows(2).flat_map(|w| [w[0], w[1]]).map(|p| OverlayVertex { p, rgba: COLOUR }));
-            }
-        }
-    }
-    (!lines.is_empty()).then(|| Overlay { lines, depth_test: false, ..Default::default() })
 }
 
 #[cfg(test)]
@@ -144,7 +115,7 @@ mod tests {
             ..Default::default()
         };
         let at = |location: &str, x: i32, y: i32, w: i32, h: i32, rotation: u16| MapPlacement {
-            location: location.to_owned(),
+            location: location.into(),
             x,
             y,
             w,

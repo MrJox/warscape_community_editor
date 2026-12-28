@@ -167,6 +167,180 @@ pub fn repair_shipped(
     (list, fill.messages)
 }
 
+/// A repair at an edit alone ([`repair_at`]).
+pub struct RepairedAt {
+    pub list: TileList,
+    pub change: placed_cells::ListChange,
+
+    /// The cells (x0, y0, x1, y1; end exclusive) it looked at, and those of them that no tile fits.
+    pub seen: [u32; 4],
+    pub bare: Vec<usize>,
+}
+
+/// [`repair_shipped`] of `list` at an edit without going over the rest of the map: `changed`, the cells with another colour, and `beside`,
+/// those with another climate or explicit tile. The images must allow the list everywhere else (it is a fill's or a repair's), and its
+/// placements there stay as they are, a kit map's too. None when it takes the whole map: an edit over much of it, another
+/// game's list.
+pub fn repair_at(
+    db: &TileDatabase,
+    images: &MapImages,
+    lf: Option<&context::LfField>,
+    list: &TileList,
+    changed: &[usize],
+    beside: &[usize],
+    shipped: bool,
+) -> Option<RepairedAt> {
+    let (w, h) = (images.width, images.height);
+    if list.version != 11 || list.rows_from_south || !list.climates.is_empty() || images.tile_map.len() != (w * h) as usize {
+        return None;
+    }
+
+    let cells = || changed.iter().chain(beside).map(|&c| (c as u32 % w, c as u32 / w));
+    let at = cells().fold(None, |a: Option<[u32; 4]>, (x, y)| {
+        Some(a.map_or([x, y, x + 1, y + 1], |a| [a[0].min(x), a[1].min(y), a[2].max(x + 1), a[3].max(y + 1)]))
+    });
+    let Some(at) = at else {
+        return Some(RepairedAt { list: list.clone(), change: Default::default(), seen: [0; 4], bare: vec![] });
+    };
+
+    let reach = db.tiles.iter().map(|t| t.width.max(t.height)).max().unwrap_or(1).max(1) as u32;
+    // The holes grow by the tiles at the edit; a second try has room for more.
+    for margin in [4 * reach + 8, 9 * reach + 16] {
+        let grow = |r: [u32; 4], by: u32| [r[0].saturating_sub(by), r[1].saturating_sub(by), (r[2] + by).min(w), (r[3] + by).min(h)];
+        let mut win = grow(at, margin);
+        // (The random draws of a map 64 cells wide are others: `test_final_tile_position`.)
+        if win[2] - win[0] == 64 && w != 64 {
+            if win[2] < w { win[2] += 1 } else { win[0] -= 1 }
+        }
+        let (ww, wh) = (win[2] - win[0], win[3] - win[1]);
+        if u64::from(ww) * u64::from(wh) * 2 > u64::from(w) * u64::from(h) || (w == 64) != (ww == 64) {
+            return None;
+        }
+
+        let place = fill::local::Place::new(db, images, win[0], win[1]);
+        let crop = |px: &[[u8; 3]]| -> Vec<[u8; 3]> {
+            (win[1]..win[3]).flat_map(|y| &px[(y * w + win[0]) as usize..(y * w + win[2]) as usize]).copied().collect()
+        };
+        let (tiles, climates) = (crop(images.tile_map), images.climate_map.map(crop));
+        let explicit = images.explicit_tiles.map(|t| explicit_in(t, win));
+        let cut = MapImages {
+            width: ww,
+            height: wh,
+            tile_map: &tiles,
+            climate_map: climates.as_deref(),
+            explicit_tiles: explicit.as_deref(),
+            lf: None,
+            lf_u16: None,
+            campaign: false,
+        };
+
+        // Its placements, by their origins (those that reach in from outside are missing: the window's edge, which nothing fills).
+        let (ox, oy) = (win[0] as i32, win[1] as i32);
+        let inside = |r: [u32; 4], x: i32, y: i32| x >= r[0] as i32 && y >= r[1] as i32 && x < r[2] as i32 && y < r[3] as i32;
+        let placements = &list.placements;
+        let there: Vec<usize> =
+            (0..placements.len()).filter(|&i| inside(win, i32::from(placements[i].x), i32::from(placements[i].y))).collect();
+        let part = TileList {
+            version: 11,
+            battle_size: [ww, wh],
+            names: list.names.clone(),
+            placements: there
+                .iter()
+                .map(|&i| {
+                    let p = &placements[i];
+                    tile_list::TileListPlacement { x: (i32::from(p.x) - ox) as i16, y: (i32::from(p.y) - oy) as i16, ..p.clone() }
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let cut_cell = |&c: &usize| ((c as u32 / w - win[1]) * ww + c as u32 % w - win[0]) as usize;
+        let changed: Vec<usize> = changed.iter().map(cut_cell).collect();
+        let fill::local::Repaired { fill: made, holes, river } = fill::local::repair_in(db, &cut, &part, &changed, shipped, Some(&place));
+
+        // Enough of the map around what was filled again: the tiles that reach it, and theirs.
+        let room = |c: usize| {
+            let (x, y) = (c as u32 % ww + win[0], c as u32 / ww + win[1]);
+            let r = grow([x, y, x + 1, y + 1], 2 * reach + 2);
+            r[0] >= win[0] && r[1] >= win[1] && r[2] <= win[2] && r[3] <= win[3]
+        };
+        if !holes.iter().all(|&c| room(c)) {
+            continue;
+        }
+
+        // What changed is inside the window's edge (where the tiles from outside are missing).
+        let edge = reach + 1;
+        let seen = [
+            if win[0] == 0 { 0 } else { win[0] + edge },
+            if win[1] == 0 { 0 } else { win[1] + edge },
+            if win[2] == w { w } else { win[2] - edge },
+            if win[3] == h { h } else { win[3] - edge },
+        ];
+        let mut repaired = tile_list(db, &made, false);
+        for p in &mut repaired.placements {
+            (p.x, p.y) = ((i32::from(p.x) + ox) as i16, (i32::from(p.y) + oy) as i16);
+        }
+        repaired.placements.retain(|p| inside(seen, i32::from(p.x), i32::from(p.y)));
+        let there: Vec<usize> =
+            there.into_iter().filter(|&i| inside(seen, i32::from(placements[i].x), i32::from(placements[i].y))).collect();
+        let (mut out, mut change) = placed_cells::splice_part(db, list, &there, &repaired);
+        if river {
+            // The ways of the window's tiles into the repair, so one that comes back as it was stays where it is; then the others'.
+            let turned = fill::local::flow(db, &out);
+            let turn = |p: &tile_list::TileListPlacement, flipped: bool| tile_list::TileListPlacement {
+                flags: p.flags & !4 | if flipped { 4 } else { 0 },
+                ..p.clone()
+            };
+            let (near, far): (Vec<_>, Vec<_>) =
+                turned.into_iter().partition(|&(i, _)| inside(seen, i32::from(out.placements[i].x), i32::from(out.placements[i].y)));
+            let key = |l: &TileList, p: &tile_list::TileListPlacement| (l.names[p.name].to_ascii_lowercase(), p.x, p.y, p.flags & !4);
+            let near: std::collections::HashMap<_, bool> =
+                near.into_iter().map(|(i, flipped)| (key(&out, &out.placements[i]), flipped)).collect();
+            if !near.is_empty() {
+                for i in 0..repaired.placements.len() {
+                    if let Some(&flipped) = near.get(&key(&repaired, &repaired.placements[i])) {
+                        repaired.placements[i] = turn(&repaired.placements[i], flipped);
+                    }
+                }
+                (out, change) = placed_cells::splice_part(db, list, &there, &repaired);
+            }
+            if !far.is_empty() {
+                // (Asked again: the list may have been made again above.)
+                let far = fill::local::flow(db, &out);
+                let placements = far.iter().map(|&(i, flipped)| turn(&out.placements[i], flipped)).collect();
+                let which: Vec<usize> = far.iter().map(|f| f.0).collect();
+                let turned = TileList { names: out.names.clone(), placements, ..Default::default() };
+                out = placed_cells::splice_part(db, &out, &which, &turned).0;
+                change = placed_cells::change_between(list, &out)?;
+            }
+        }
+        if let Some(f) = lf {
+            placed_cells::set_lf_ranges(db, &mut out, &change.added, f);
+        }
+
+        let bare = made.all_bare().into_iter().map(|c| place.cell(c, ww));
+        let bare = bare.filter(|&c| inside(seen, (c as u32 % w) as i32, (c as u32 / w) as i32)).collect();
+        return Some(RepairedAt { list: out, change, seen, bare });
+    }
+
+    None
+}
+
+/// The lines of `explicit_tiles.txt` whose tiles start in a window, in its cells.
+fn explicit_in(text: &str, win: [u32; 4]) -> String {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, ',').map(str::trim);
+            let (x, y, rest) = (parts.next()?.parse::<u32>().ok()?, parts.next()?.parse::<u32>().ok()?, parts.next()?);
+            (x >= win[0] && y >= win[1] && x < win[2] && y < win[3]).then(|| format!("{},{},{rest}\n", x - win[0], y - win[1]))
+        })
+        .collect()
+}
+
+/// The cells of a map with a colour that no placement of `list` stands on.
+pub fn bare_cells(db: &TileDatabase, images: &MapImages, list: &TileList) -> Vec<usize> {
+    placed_cells::uncovered(db, list, |c| images.tile_map.get(c).is_some_and(|&p| p != [0; 3] && db.id_of_colour(p) != 0))
+}
+
 /// [`build_images`] of a map that has placements already (`fill::local`).
 pub fn repair_images(db: &TileDatabase, images: &MapImages, list: &TileList) -> (TileMap, TileList, Vec<String>) {
     let mut fill = fill::local::repair(db, images, list, &[], false);

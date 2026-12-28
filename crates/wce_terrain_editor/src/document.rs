@@ -36,6 +36,13 @@ pub struct KitFill {
     /// The cells' colours it was made for (an edit's cells are those that differ).
     pub tiles: Arc<Vec<[u8; 3]>>,
 
+    /// The climates and the explicit tiles' lines it was made for.
+    pub climates: Option<Arc<Vec<[u8; 3]>>>,
+    pub explicit: Option<Arc<str>>,
+
+    /// The cells with a colour that no tile fits, once an edit asked for them.
+    pub bare: Option<Arc<Vec<usize>>>,
+
     /// What those, the climates and the explicit tiles hash to: an undo comes back to the fill of the same images.
     pub key: u64,
 

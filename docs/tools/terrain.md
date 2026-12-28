@@ -17,9 +17,16 @@ two that paint. Esc stops what is being placed, then goes back to the first page
 - **Campaign** (campaign maps, their first page): the start's armies, navies, agents, settlements and factions, below.
 - **Heights:** the brush on the land's or the sea bed's LF, the tiles' height patches (`lf_mask.tif`), and a part of the land as a
   16-bit PNG.
-- **Tiles:** *Paint* the cell layers, *Place* explicit tiles, or a built map's *Placements*, as the map has them.
-  A brush or rectangle over a part of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and says how
-  many of its cells would stay empty: painting any of it takes all of it away.
+- **Tiles:** *Paint* the cell layers, *Place* explicit tiles, or a built map's *Placements*, as the map has them. What the button takes
+  is outlined on the ground before the click (`cell_marks`): the cells of the brush, the area or the fill in green (a fill's number of
+  cells at the cursor, up to 40,000 outlined), big tiles that would break in red, a tile to place in green or red, those placed in
+  blue. *Only on slopes* keeps any of the tools to ground steeper than an angle, as the map is seen, and off roads, rivers, coasts and
+  tiles of several cells (*Keep roads, rivers and mountains*): the whole brush is then outlined in white, the cells it paints in green.
+  `terrain_brush_cells` sets all of it from a script.
+- **The Map panel** has its controls as chips over the map: what it shows (heights, the tiles placed, a cell layer), its copy on the
+  viewport's ground with its opacity, and fit. The cell under the cursor is described at the cursor. A brush or rectangle over a part
+  of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and says how many of its cells would stay empty:
+  painting any of it takes all of it away.
 - **View** (a battle map's first page): season, weather, the borders' faction, fog of war, roads at the start, the layout guide, how
   far things are drawn, and what the map has; also which of the `.terry`'s marks are drawn and what their names say. It edits nothing.
 - **Export:** *Check the map*, *Export built files...* (also File > Export > Built files..., `terrain_export`) and *Launch in game*

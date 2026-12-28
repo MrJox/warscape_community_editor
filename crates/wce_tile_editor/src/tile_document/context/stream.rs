@@ -128,8 +128,8 @@ pub enum ChunkChange {
 /// Threads that build chunks (opening a tile holds its whole scene and height map: a few at a time).
 const WORKERS: usize = 4;
 
-/// The memory the tiles in memory may take (bytes, about): half the machine's, at most 12 GB (`template_budget`); this without a
-/// size to go by. At a fixed 1.5 GB a campaign map's 1 213 tiles were read 5 965 times (the far bake and the workers took turns
+/// The memory the tiles in memory may take (bytes, about): half the machine's, at most 12 GB (`template_budget`), and less while other
+/// programs need it (`allowed`); this without a size to go by, and always. At a fixed 1.5 GB a campaign map's 1 213 tiles were read 5 965 times (the far bake and the workers took turns
 /// putting out each other's).
 const TEMPLATE_BUDGET: usize = 1536 << 20;
 
@@ -142,8 +142,25 @@ const BAKE_BUDGET: usize = 1 << 30;
 
 /// [`TEMPLATE_BUDGET`] for this machine.
 fn template_budget() -> usize {
-    wce_foundation::heap::physical().map_or(TEMPLATE_BUDGET, |b| usize::try_from(b / 2).unwrap_or(usize::MAX).min(TEMPLATE_BUDGET_MAX))
+    wce_foundation::heap::physical()
+        .map_or(TEMPLATE_BUDGET, |m| usize::try_from(m.total / 2).unwrap_or(usize::MAX).min(TEMPLATE_BUDGET_MAX))
 }
+
+/// The most the tiles leave free for the rest (the export of a campaign map takes 2 GB, the other programs what they like): a fifth of
+/// the machine's memory, up to this.
+const RESERVE_MAX: u64 = 6 << 30;
+
+/// What tiles that take `bytes` now may take, of `budget`: they give back what the machine's free memory lacks of its reserve, down to
+/// [`TEMPLATE_BUDGET`].
+fn allowed(budget: usize, bytes: usize, memory: Option<wce_foundation::heap::Physical>) -> usize {
+    let Some(m) = memory else { return budget };
+    let reserve = (m.total / 5).min(RESERVE_MAX);
+    let room = (bytes as u64 + m.available).saturating_sub(reserve);
+    usize::try_from(room).unwrap_or(usize::MAX).max(TEMPLATE_BUDGET).min(budget)
+}
+
+/// How often an open map looks at the machine's free memory (`Streamer::update`).
+const MEMORY_LOOK: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Tiles in memory (by tile and climate) within a budget: the least recently used go past it. One thread reads a tile, the others
 /// wait for it.
@@ -181,6 +198,34 @@ impl TileSet {
             Some(Slot::Ready(t, _)) => Some(t.clone()),
             _ => None,
         }
+    }
+
+    /// Past what they may take now, the least recently used go, down to three quarters of it. The bytes that went.
+    fn trim(tiles: &mut (HashMap<TileKey, Slot>, usize), budget: usize) -> usize {
+        // (Asking the system costs a small part of what reading a tile does.)
+        let (before, limit) = (tiles.1, allowed(budget, tiles.1, wce_foundation::heap::physical()));
+        if before <= limit {
+            return 0;
+        }
+
+        let mut ready: Vec<(u64, TileKey, usize)> = tiles
+            .0
+            .iter()
+            .filter_map(|(k, s)| match s {
+                Slot::Ready(t, used) => Some((*used, k.clone(), t.bytes)),
+                _ => None,
+            })
+            .collect();
+        ready.sort();
+        for (_, k, bytes) in ready {
+            if tiles.1 <= limit / 4 * 3 {
+                break;
+            }
+
+            tiles.0.remove(&k);
+            tiles.1 -= bytes;
+        }
+        before - tiles.1
     }
 
     /// The bytes its tiles take.
@@ -227,7 +272,7 @@ struct Shared {
     tiles: TileSet,
 
     /// Whether a tile (location, variation) is a custom-mesh one (`is_custom`).
-    custom_tiles: Mutex<HashMap<(String, String), bool>>,
+    custom_tiles: Mutex<HashMap<(Arc<str>, Arc<str>), bool>>,
 
     /// The blocks that go by chunks at the moment (`Lod::is_block`: the rest are blocks).
     zone: Mutex<std::collections::HashSet<ChunkKey>>,
@@ -298,7 +343,7 @@ impl Shared {
     fn far_key(&self, frame: &Frame) -> Option<u64> {
         let roots: Vec<PathBuf> =
             self.rq.tile_roots.iter().chain(self.rq.provider.is_none().then_some(&self.rq.raw_root)).cloned().collect();
-        let mut keys: HashMap<(String, String, String), u64> = HashMap::new();
+        let mut keys: HashMap<TileKey, u64> = HashMap::new();
         let mut h = cache::hash(0xCBF2_9CE4_8422_2325, b"far 2");
         h = cache::hash(h, &FAR_MAP_SIZE.to_le_bytes());
         for (i, p) in frame.map.placements.iter().enumerate() {
@@ -546,26 +591,7 @@ impl Shared {
         if let Slot::Ready(t, _) = &slot {
             tiles.1 += t.bytes;
         }
-        if tiles.1 > set.budget {
-            let mut ready: Vec<(u64, TileKey, usize)> = tiles
-                .0
-                .iter()
-                .filter_map(|(k, s)| match s {
-                    Slot::Ready(t, used) => Some((*used, k.clone(), t.bytes)),
-                    _ => None,
-                })
-                .collect();
-
-            ready.sort();
-            for (_, k, bytes) in ready {
-                if tiles.1 <= set.budget / 4 * 3 {
-                    break;
-                }
-
-                tiles.0.remove(&k);
-                tiles.1 -= bytes;
-            }
-        }
+        TileSet::trim(&mut tiles, set.budget);
 
         let out = match &slot {
             Slot::Ready(t, _) => Some(t.clone()),
@@ -667,6 +693,9 @@ pub struct Streamer {
     /// what the workers finished (working the levels out again for a still camera was 0.8 ms a frame). Anything that changes what is
     /// wanted or shown clears it.
     settled: Option<(u64, u64, u64, [i32; 4])>,
+
+    /// When it last looked at the machine's free memory (`MEMORY_LOOK`).
+    memory_look: std::time::Instant,
 }
 
 impl Streamer {
@@ -813,6 +842,7 @@ impl Streamer {
             frame_s,
             first_s: None,
             settled: None,
+            memory_look: started,
         }
     }
 
@@ -950,6 +980,7 @@ impl Streamer {
 
     /// Works out the levels around the focus (a point of the frame), queues what changes and returns what the workers finished.
     pub fn update(&mut self, focus: (f64, f64)) -> Vec<ChunkChange> {
+        self.look_at_memory();
         let (f, generation) = self.shared.frame();
         let key = (focus.0.to_bits(), focus.1.to_bits(), generation, self.rings);
         if self.settled == Some(key) {
@@ -1124,6 +1155,23 @@ impl Streamer {
         out
     }
 
+    /// The tiles in memory give way when another program needs the memory, also while nothing is being read.
+    fn look_at_memory(&mut self) {
+        if self.memory_look.elapsed() < MEMORY_LOOK {
+            return;
+        }
+        self.memory_look = std::time::Instant::now();
+        let (bytes, budget) = (self.shared.tiles.bytes(), self.shared.tiles.budget);
+        if bytes > allowed(budget, bytes, wce_foundation::heap::physical()) {
+            // Away from the UI: gigabytes take a moment to free.
+            let shared = self.shared.clone();
+            std::thread::spawn(move || {
+                let gone = TileSet::trim(&mut lock(&shared.tiles.tiles), budget);
+                wce_foundation::log::info(format!("map context: {} MB of tiles let go, the machine is short of memory", gone >> 20));
+            });
+        }
+    }
+
     /// What the workers finished, if still wanted at that level (and when everything first is, the time it took).
     fn take_results(&mut self, generation: u64) -> Vec<ChunkChange> {
         let mut out = vec![];
@@ -1284,5 +1332,27 @@ impl Drop for Streamer {
 
         // A worker in the middle of a tile finishes it on its own (the threads are not joined: closing the context must not wait for a tile).
         self.workers.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wce_foundation::heap::Physical;
+
+    #[test]
+    fn the_tiles_leave_the_machine_its_reserve() {
+        const GB: u64 = 1 << 30;
+        let budget = 12 << 30;
+        let gb = |tiles: u64, available: u64| {
+            allowed(budget, (tiles * GB) as usize, Some(Physical { total: 30 * GB, available: available * GB })) as u64 / GB
+        };
+        // Plenty free: the budget. Less: what is left past the 6 GB kept.
+        assert_eq!(gb(0, 24), 12);
+        assert_eq!(gb(4, 10), 8);
+        // Another program took it: they shrink, but not to nothing.
+        assert_eq!(gb(10, 2), 6);
+        assert_eq!(gb(1, 0), 1);
+        assert_eq!(allowed(budget, 0, None), budget);
     }
 }

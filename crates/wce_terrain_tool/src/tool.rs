@@ -120,6 +120,10 @@ pub struct TerrainTool {
     /// The tiles the cell brush would leave holes of, and what they were looked for with (`follow_big_tiles`).
     big_tiles: Vec<crate::big_tiles::Broken>,
     big_tiles_of: Option<paint::BigTilesKey>,
+    cell_marks: crate::cell_marks::CellMarks,
+
+    /// What the fill under the cursor takes, said there.
+    fill_told: String,
     explicit: crate::explicit_tiles::ExplicitPanel,
 
     /// The `.terry` scene drawn and its creation modes.
@@ -237,6 +241,8 @@ impl Default for TerrainTool {
             cells: crate::cell_paint::CellPaint::default(),
             big_tiles: vec![],
             big_tiles_of: None,
+            cell_marks: Default::default(),
+            fill_told: String::new(),
             explicit: Default::default(),
             terry: Default::default(),
             outline: Default::default(),
@@ -385,6 +391,7 @@ impl TerrainTool {
         self.pick = frame.lf_edit.clone().or_else(|| frame.lf.clone()).map(LfPick::new);
         self.cursor = None;
         self.painting = None;
+        self.cells.steepness = None;
         self.sea_lf = frame.sea_lf_edit.clone().or_else(|| frame.sea_lf.clone());
         let doc = e.docs.find_as::<MapDocument>(id);
         let mirror = |role: LfRole,
@@ -820,7 +827,10 @@ impl Tool for TerrainTool {
         self.draw_create_panel(e);
         self.draw_quick_add(e);
         self.map_panel.paint = self.cells.on || self.explicit.placing || self.terry.claims_left_button() || self.placements.claims();
-        self.map_panel.outline = self.cells.dragging;
+        self.map_panel.outline = self.cells.dragging.or_else(|| {
+            let at = self.map_panel.input.filter(|_| self.cells.on)?.cell;
+            self.cells.reach(at).map(|[x0, y0, x1, y1]| [x0, y0, x1 - 1, y1 - 1])
+        });
         self.map_panel.marks = e
             .docs
             .find_as::<MapDocument>(self.shown)
@@ -1275,6 +1285,7 @@ impl Tool for TerrainTool {
 
         self.map_panel.apply_drape(e, self.shown, &self.view);
         self.follow_big_tiles(e);
+        self.follow_cell_marks(e);
         self.update_ring(e);
         self.follow_lf_edits(e);
         self.follow_cell_edits(e);

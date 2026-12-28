@@ -132,6 +132,11 @@ pub struct TileMapFill<'a> {
     pub messages: Vec<String>,
 }
 
+/// BOB's message for a cell no tile fits.
+pub fn no_tile(x: u32, y: u32) -> String {
+    format!("Failed to find tile for point {x}x{y}")
+}
+
 /// A cell key of a tile set (`TileMapFill::keys`), and of no tile or set.
 const KEY_SET: u32 = 0x8000_0000;
 const KEY_NONE: u32 = u32::MAX;
@@ -346,7 +351,7 @@ impl<'a> TileMapFill<'a> {
     /// (into `river` or `river_transition_end`) that lands on the tile it was reached from.
     fn calculate_flow(&mut self) {
         let db = self.db;
-        let mut walked: Vec<usize> = vec![];
+        let mut walked: std::collections::HashSet<usize> = std::collections::HashSet::new();
         for c in 0..self.layers[0].len() {
             let cell = self.layers[0][c];
             if cell.index <= 0 {
@@ -391,7 +396,7 @@ impl<'a> TileMapFill<'a> {
                     }
                 }
 
-                walked.push(qc);
+                walked.insert(qc);
                 i += 1;
             }
 
@@ -565,7 +570,7 @@ impl<'a> TileMapFill<'a> {
 
     /// BOB's message for a cell no tile fits.
     fn no_tile(&self, x: u32, y: u32) -> String {
-        format!("Failed to find tile for point {x}x{y}")
+        no_tile(x, y)
     }
 
     /// `test_final_tile_position` (0x10280b30): whether the tile fits with its origin at (x, y), in which rotation and variation.

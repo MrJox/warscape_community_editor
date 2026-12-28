@@ -3,7 +3,6 @@
 //! variation of the tile database, a quarter turn), turned and removed. The fit shown while placing is the map's edge and the other explicit
 //! tiles (an overlap: the later one's cells win in the fill). Every edit is one step on the map's history and fills the map again.
 
-use crate::rows;
 use std::sync::Arc;
 
 use wce_editor::editor::Editor;
@@ -16,7 +15,7 @@ use wce_tile::battle_map::tile_db::TileDatabase;
 
 use crate::picker::{Picker, overlap};
 
-const ROTATIONS: [&str; 4] = ["0", "90", "180", "270"];
+const ROTATIONS: [&str; 4] = ["0\u{b0}", "90\u{b0}", "180\u{b0}", "270\u{b0}"];
 
 /// A tile's size in cells from its path in `explicit_tiles.txt` (a tile's location, or a variation's: `<tile>\<variation>`).
 pub fn tile_size(db: &TileDatabase, path: &str) -> Option<(i32, i32)> {
@@ -144,31 +143,68 @@ impl ExplicitPanel {
             return;
         }
 
-        // The list, a row each: select, turn, remove.
+        let width = gui::content_region_avail().x;
         let tiles: Vec<ExplicitTile> = m.explicit.as_ref().map(|x| x.get().tiles().cloned().collect()).unwrap_or_default();
-        if tiles.is_empty() {
-            gui::text_disabled("No explicit tiles.");
+        let key = Arc::as_ptr(&d.db) as usize;
+        if self.entries.as_ref().is_none_or(|(k, _)| *k != key) {
+            let mut v = vec![];
+            for t in &d.db.tiles {
+                v.push(t.location.clone());
+                v.extend(t.variations.iter().map(|x| format!("{}\\{}", t.location, x.location)));
+            }
+
+            self.entries = Some((key, v));
         }
 
+        gui::separator_text("Tile");
+        gui::text_wrapped(if self.choice.is_empty() { "Choose a tile, or one of its variations" } else { &self.choice });
+        let entries = &self.entries.as_ref().expect("made above").1;
+        let list = entries.iter().map(|n| (n.as_str(), None));
+        if let Some(i) = self.picker.draw("explicit", "Search", 200.0, list, |i| entries[i] == self.choice) {
+            self.choice.clone_from(&entries[i]);
+        }
+        let row = styled::row("Turned", "Clockwise");
+        if let Some(i) = styled::segmented("explicit_turn", &ROTATIONS, Some(self.rotation as usize), row.width) {
+            self.rotation = i as i32;
+        }
+        let label = if self.placing {
+            format!("{}  Click where it goes (stop)", icons::CROSSHAIR)
+        } else {
+            format!("{}  Place on the map", icons::PLUS)
+        };
+        let tip = if self.choice.is_empty() {
+            "Choose a tile first"
+        } else {
+            "Each click on the ground or in the Map panel puts one there, until stopped (Esc): green where it fits, red where it does not"
+        };
+        if styled::primary_button(&label, width, self.placing || !self.choice.is_empty(), tip) {
+            self.placing = !self.placing;
+        }
+
+        // Those placed, a row each: selected (outlined in white on the map), turned, removed.
+        gui::separator_text(&format!("Placed ({})", tiles.len()));
+        if tiles.is_empty() {
+            gui::text_disabled("None yet");
+        }
         let mut action: Option<(usize, bool)> = None;
         for (i, t) in tiles.iter().enumerate() {
             gui::push_id_int(i as i32);
-            if gui::selectable(&format!("{}, {}  {}  {}", t.x, t.y, t.path, t.rotation), self.selected == Some(i), 0) {
-                self.selected = Some(i);
-            }
-
-            gui::pop_id();
-        }
-
-        if let Some(i) = self.selected.filter(|&i| i < tiles.len()) {
-            if gui::button("Turn 90") {
+            if styled::icon_button(icons::ROTATE_CW, "turn", "Turn it a quarter") {
                 action = Some((i, false));
             }
-
             gui::same_line();
-            if gui::button("Remove") {
+            if styled::icon_button(icons::TRASH_2, "remove", "Remove it: the cells go back to what is painted there") {
                 action = Some((i, true));
             }
+            gui::same_line();
+            let name = t.path.rsplit(['\\', '/']).take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\\");
+            if gui::selectable(&format!("{}, {}  {name}", t.x, t.y), self.selected == Some(i), 0) {
+                self.selected = Some(i);
+            }
+            if gui::is_item_hovered() {
+                gui::set_tooltip(&format!("{}\nat cell {}, {}, turned {}\u{b0}", t.path, t.x, t.y, t.rotation));
+            }
+            gui::pop_id();
         }
 
         match action {
@@ -184,36 +220,6 @@ impl ExplicitPanel {
             }
 
             None => {}
-        }
-
-        gui::separator();
-        let label = if self.placing {
-            format!("{}  Click where it goes (stop)", icons::CROSSHAIR)
-        } else {
-            format!("{}  Place on the map", icons::PLUS)
-        };
-        let tip = "Each click on the ground or in the Map panel puts the tile chosen below there, until stopped (Esc)";
-        if styled::primary_button(&label, gui::content_region_avail().x, true, tip) {
-            self.placing = !self.placing;
-        }
-        rows::choice("Rotation", "", &mut self.rotation, &ROTATIONS);
-        let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
-        let key = Arc::as_ptr(&d.db) as usize;
-        if self.entries.as_ref().is_none_or(|(k, _)| *k != key) {
-            let mut v = vec![];
-            for t in &d.db.tiles {
-                v.push(t.location.clone());
-                v.extend(t.variations.iter().map(|x| format!("{}\\{}", t.location, x.location)));
-            }
-
-            self.entries = Some((key, v));
-        }
-
-        gui::text_wrapped(if self.choice.is_empty() { "choose a tile (a variation at random) or a variation" } else { &self.choice });
-        let entries = &self.entries.as_ref().expect("made above").1;
-        let list = entries.iter().map(|n| (n.as_str(), None));
-        if let Some(i) = self.picker.draw("explicit", "tile or variation", 200.0, list, |i| entries[i] == self.choice) {
-            self.choice.clone_from(&entries[i]);
         }
     }
 
