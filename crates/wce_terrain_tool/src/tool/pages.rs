@@ -1,6 +1,8 @@
 //! The Terrain panel's pages. A page is also what the left button does over the map (its brush, its figures), so there is nothing else to
 //! switch on: choosing the page is enough, and Esc goes back to the first one.
 
+use wce_tool_ui::SculptBrush;
+
 use super::*;
 
 /// The panel's pages, in the order they are shown.
@@ -8,7 +10,6 @@ use super::*;
 pub(crate) enum Page {
     /// A campaign's start: its armies, navies and agents.
     Campaign,
-    Heights,
     Tiles,
 
     /// What is drawn, and what the map has. It edits nothing.
@@ -17,9 +18,8 @@ pub(crate) enum Page {
     Export,
 }
 
-const PAGES: [(Page, &str, &str, &str); 5] = [
+const PAGES: [(Page, &str, &str, &str); 4] = [
     (Page::Campaign, icons::SWORDS, "Campaign", "How the campaign starts: its armies, navies, agents and settlements"),
-    (Page::Heights, icons::MOUNTAIN, "Heights", "The brush on the land's and the sea bed's heights"),
     (Page::Tiles, icons::GRID_3X3, "Tiles", "The map's tiles: painted by kind, or placed one by one"),
     (Page::View, icons::EYE, "View", "Season, weather, borders, how far things are drawn"),
     (Page::Export, icons::UPLOAD, "Export", "Check the map, build its files, launch it in the game"),
@@ -58,7 +58,7 @@ impl TerrainTool {
         self.settlements.making.stop();
         // The figures are picked wherever the left button is no other page's.
         self.armies.on = matches!(page, Page::Campaign | Page::View | Page::Export);
-        self.paint.on = page == Page::Heights;
+        self.paint.on = false;
         self.terry.mode = crate::terry_view::Mode::Select;
         self.trees.act = crate::trees::Act::Select;
         self.set_tiles_by(self.tiles_by);
@@ -66,7 +66,9 @@ impl TerrainTool {
 
     /// Off the pages whose brush has the left button, and nothing of the start's being placed.
     pub(crate) fn leave_brush(&mut self, e: &Editor) {
-        if self.selects() {
+        if self.paint.on {
+            self.set_page(self.page);
+        } else if self.selects() {
             self.armies.stop();
             self.settlements.borders.stop();
             self.settlements.making.stop();
@@ -100,7 +102,8 @@ impl TerrainTool {
             || self.explicit.placing
             || self.terry.claims_left_button()
             || self.trees.claims()
-            || matches!(self.page, Page::Heights | Page::Tiles) && self.shown != 0
+            || self.paint.on
+            || self.page == Page::Tiles && self.shown != 0
     }
 
     /// Esc: stops what is being placed, then leaves the page's brush.
@@ -117,7 +120,7 @@ impl TerrainTool {
         } else if self.trees.claims() || self.terry.claims_left_button() {
             self.stop_making(e);
         } else if self.in_mode() {
-            self.go_home(e);
+            self.leave_brush(e);
         } else {
             (self.armies.selected, self.settlements.selected, self.factions.selected) = (None, None, None);
             e.selection.clear();
@@ -134,6 +137,11 @@ impl TerrainTool {
                 return;
             }
             self.cancel(e);
+        }
+        for b in SculptBrush::ALL {
+            if pressed(super::paint::sculpt_key(b), false) {
+                self.pick_sculpt(e, b);
+            }
         }
         if self.making().is_some() {
             if pressed("terrain.turn_placing", false) {
@@ -193,8 +201,9 @@ impl TerrainTool {
             return false;
         }
         gui::separator();
-        for (page, icon, name, tip) in PAGES.iter().filter(|p| matches!(p.0, Page::Heights | Page::Tiles)) {
-            let on = self.page == *page;
+        self.draw_sculpt_chip(e);
+        for (page, icon, name, tip) in PAGES.iter().filter(|p| p.0 == Page::Tiles) {
+            let on = self.page == *page && !self.paint.on;
             let tip = format!("{name}: {tip}\nIts settings are in the Terrain panel; Esc goes back to selecting");
             if wce_editor::chips::chip(on, icon, &format!("page{name}"), &tip) {
                 if on {
@@ -203,18 +212,6 @@ impl TerrainTool {
                     self.set_page(*page);
                     e.pending_focus = Some("Terrain".to_owned());
                 }
-            }
-        }
-        // Trees: one a click, or the brush.
-        if self.trees.claims() {
-            wce_editor::chips::chip_separator();
-            let brush = self.trees.brush();
-            let one = wce_editor::chips::chip(!brush, icons::TREE_PINE, "vegsingle", "One tree a click");
-            let tip = "Brush: paints trees (Ctrl + drag takes them away); its settings are in the Inspector";
-            let many = wce_editor::chips::chip(brush, icons::BRUSH, "vegbrush", tip);
-            if one || many {
-                self.trees.set_brush(many);
-                self.keep_settings(e);
             }
         }
         self.in_mode()
@@ -266,7 +263,6 @@ impl TerrainTool {
                 let busy = !self.busy.is_empty();
                 self.armies.draw_section(e, self.shown, &mut self.settlements, &mut self.factions, busy);
             }
-            Page::Heights => self.draw_heights(e),
             Page::Tiles => self.draw_tiles(e),
             Page::View => self.draw_view(e),
             Page::Export => {
@@ -282,7 +278,7 @@ impl TerrainTool {
         // The Campaign page is a campaign map's.
         let pages: Vec<_> = PAGES.iter().filter(|p| p.0 != Page::Campaign || self.campaign_shown(e)).collect();
         let mut picked = None;
-        for (row, pages) in pages.chunks(3).enumerate() {
+        for (row, pages) in pages.chunks(if pages.len() == 4 { 2 } else { 3 }).enumerate() {
             let labels: Vec<String> = pages.iter().map(|p| format!("{}  {}", p.1, p.2)).collect();
             let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
             let tips: Vec<&str> = pages.iter().map(|p| p.3).collect();
@@ -309,15 +305,6 @@ impl TerrainTool {
         if styled::wide_button("Generate battle catchment areas", gui::content_region_avail().x, true, tip) {
             let said = crate::terry_view::generate_bcas(e, self.shown);
             crate::armies::Armies::say(e, said);
-        }
-    }
-
-    fn draw_heights(&mut self, e: &mut Editor) {
-        self.draw_paint_section(e);
-        self.draw_lf_region_section(e);
-        if let Some(line) = self.cursor_line() {
-            gui::separator();
-            gui::text_wrapped(&line);
         }
     }
 
@@ -418,6 +405,9 @@ impl TerrainTool {
 
 pub(super) const SHORTCUTS: &[wce_editor::shortcuts::Action] = {
     use wce_editor::shortcuts::{Action, Scope};
+    const fn brush(id: &'static str, label: &'static str) -> Action {
+        Action { id, scope: Scope::Tool("terrain"), group: "Terrain: brushes", label, defaults: &[], held: false }
+    }
     const fn a(id: &'static str, label: &'static str, defaults: &'static [&'static str]) -> Action {
         Action { id, scope: Scope::Tool("terrain"), group: "Terrain", label, defaults, held: false }
     }
@@ -430,5 +420,23 @@ pub(super) const SHORTCUTS: &[wce_editor::shortcuts::Action] = {
         a("terrain.turn_placing", "Turn what is placed", &["R"]),
         a("terrain.turn_placing_back", "Turn what is placed back", &["Shift+R"]),
         a("terrain.duplicate", "Duplicate what is selected: an army or agent, props, trees", &["Ctrl+D"]),
+        Action {
+            id: super::paint::EYEDROPPER,
+            scope: Scope::Tool("terrain"),
+            group: "Terrain",
+            label: "Eyedropper: hold it and click with a sculpt brush (Flatten takes the height there)",
+            defaults: &["I"],
+            held: true,
+        },
+        // No keys until one is set.
+        brush("terrain.brush.raise", "Sculpt: Raise (again: back to selecting)"),
+        brush("terrain.brush.lower", "Sculpt: Lower"),
+        brush("terrain.brush.smooth", "Sculpt: Smooth"),
+        brush("terrain.brush.flatten", "Sculpt: Flatten"),
+        brush("terrain.brush.level", "Sculpt: Level"),
+        brush("terrain.brush.noise", "Sculpt: Noise"),
+        brush("terrain.brush.stamp", "Sculpt: Stamp"),
+        brush("terrain.brush.terrace", "Sculpt: Terrace"),
+        brush("terrain.brush.pinch", "Sculpt: Pinch"),
     ]
 };

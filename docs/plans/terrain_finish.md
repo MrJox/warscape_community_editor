@@ -19,8 +19,9 @@ brush, and the AI's ways over changed borders, `ai_ways`) and 6 (making and dele
 unattended on both maps, not in game yet; Phase 6e is done. Meanwhile, asked for by the user: the cell brush
 tells of the big tiles it breaks, names and provinces, and the factions at the start (Phase 6), and the props and trees (Phase 6b), all
 done and checked unattended on both maps, not in game yet. An edit now updates only what it touched (Phase 6c: no more "something
-changed, make it all again"), and the scene and what is added to it have the Tile tool's panels (Phase 6d). **Next: the in-game tests,
-together, with the user**, then Phase 7. TDD's start had crashed the load: four armies without a home had a history whose place name
+changed, make it all again"), and the scene and what is added to it have the Tile tool's panels (Phase 6d). Phase 6f gives the heights and the
+placing the Tile tool's controls: its three steps are done, not committed, the user looks at them. **Next: their further adjustments,
+then the in-game tests, together**, then Phase 7. TDD's start had crashed the load: four armies without a home had a history whose place name
 had an empty key and no text after it, which the game always reads after an empty key. The first `main_attila` one had crashed on an
 array item without children. rpfm's generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies'
 tradition sets came from the subculture's name, which no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and
@@ -338,6 +339,18 @@ What it does is in [terrain.md](../tools/terrain.md), "The Scene and Create pane
 - **Found with them, and fixed in the view:** an edit's chunks went on the scene before the large tiles beside them were read (a hole
   for seconds, `Streamer::remade`); a chunk still being built when the next edit came kept its old content for good
   (`Streamer::asked`); and two threads could unpack one tile of the packs into the same folder (`workflow::Making`).
+
+### 6f. The Tile tool's own controls (user, 2026-12-28)
+
+Asked for before the in-game tests: the heights and the placing had a UI of their own where the Tile tool had all of it.
+
+- **Done: one set of sculpt tools** (`wce_tool_ui`), used by both tools. The campaign heights gained Level, Stamp, Terrace, Pinch, image
+  brushes, the falloff curve and each brush's settings. The Tile tool is as it was: 14 shots of its brushes and placing, made with the
+  build before and this one, differ only in the Log's timings.
+- **Done: no Heights page**; its settings are in the Inspector, the rest in the Map menu.
+- **Done: one way of placing** for props, effects and single trees. The game keeps a campaign prop's tilt: CA's own `.terry` has 271
+  tilted props, and `prop_marker.markers` has their whole matrix.
+- **Next:** more adjustments, once the user has looked at these. The Tiles page and the placing of armies and settlements are as before.
 
 ### 7. Release
 

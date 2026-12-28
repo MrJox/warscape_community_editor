@@ -7,9 +7,10 @@
 
 use wce_editor::editor::Editor;
 use wce_editor::tool::ViewportEvent;
-use wce_editor::{gui, icons, theme};
+use wce_editor::{gui, icons};
 use wce_foundation::math::{Double3, Double3x3, Float3};
 use wce_tile_editor::tile_document::{TileDocument, elem_of, piece_of, tilted, with_root_attr};
+use wce_tool_ui::placing::{PlaceChip, placement_pill};
 
 use crate::settings::{RotationMode, SETTINGS_ID, SurfaceMode, TileSettings};
 use crate::tool::{TileTool, document, document_id};
@@ -143,85 +144,76 @@ impl TileTool {
         }
 
         let (surface, rotation) = self.placement_modes(e);
-        gui::set_cursor_screen_pos(gui::v2(origin.x + size.x - self.place_chips_width - 8.0, origin.y + top));
-        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
-        let mut picked = None;
-        if gui::begin_pill("##placechips") {
-            let chip = |on: bool, icon: &str, id: &str, tip: &str| -> bool {
-                let clicked = wce_editor::chips::chip(on, icon, id, tip);
-                gui::same_line_touching();
-                clicked
-            };
+        let surfaces = [
+            (SurfaceMode::Freeform, icons::MOVE, "surfaceFreeform", "Freeform: on the terrain under the mouse, keeping that height"),
+            (
+                SurfaceMode::Landscape,
+                icons::MOUNTAIN,
+                "surfaceLandscape",
+                "Landscape: Above: stands on the terrain (snapped to it when the terrain changes)",
+            ),
+            (
+                SurfaceMode::Entity,
+                icons::BOXES,
+                "surfaceEntity",
+                "Entity: Above: on whatever is under the mouse (a building, a rock; the terrain where nothing is); TEd gets it as freeform",
+            ),
+        ];
+        let rotations = [
+            (
+                RotationMode::None,
+                icons::ARROW_BIG_UP,
+                "rotationNone",
+                "Free: as you turn it (R / Shift+R; the Inspector's orientation); not tilted",
+            ),
+            (
+                RotationMode::Surface,
+                icons::ROTATE_3D,
+                "rotationSurface",
+                "Follow surface: tilted to the surface under it (the turn of R / Shift+R kept)",
+            ),
+            (
+                RotationMode::Slope,
+                icons::ANGLE,
+                "rotationSlope",
+                "Follow slope: upright, pitched to the slope along its length only (a fence on a hillside)",
+            ),
+        ];
 
-            let surfaces = [
-                (SurfaceMode::Freeform, icons::MOVE, "Freeform: on the terrain under the mouse, keeping that height"),
-                (
-                    SurfaceMode::Landscape,
-                    icons::MOUNTAIN,
-                    "Landscape: Above: stands on the terrain (snapped to it when the terrain changes)",
-                ),
-                (
-                    SurfaceMode::Entity,
-                    icons::BOXES,
-                    "Entity: Above: on whatever is under the mouse (a building, a rock; the terrain where nothing is); TEd gets it as freeform",
-                ),
+        // A tree: one per click, or the brush.
+        let tree =
+            self.placing == Some(crate::tool::Placing::Draft) && self.draft.as_ref().is_some_and(|d| d.kind == "VEGETATION_INSTANCE");
+        let mut trees = vec![];
+        if tree {
+            let on = self.veg_brush(e).on;
+            trees = vec![
+                PlaceChip { on: !on, icon: icons::TREE_PINE, id: "vegsingle", tip: "One tree per click" },
+                PlaceChip {
+                    on,
+                    icon: icons::BRUSH,
+                    id: "vegbrush",
+                    tip: "Brush: paint trees (Ctrl + drag takes them away); its settings are in the Inspector",
+                },
             ];
-            for (mode, icon, tip) in surfaces {
-                if chip(surface == mode, icon, &format!("surface{mode:?}"), tip) {
-                    picked = Some((mode, rotation));
-                }
-            }
-
-            wce_editor::chips::chip_separator();
-            let rotations = [
-                (RotationMode::None, icons::ARROW_BIG_UP, "Free: as you turn it (R / Shift+R; the Inspector's orientation); not tilted"),
-                (RotationMode::Surface, icons::ROTATE_3D, "Follow surface: tilted to the surface under it (the turn of R / Shift+R kept)"),
-                (
-                    RotationMode::Slope,
-                    icons::ANGLE,
-                    "Follow slope: upright, pitched to the slope along its length only (a fence on a hillside)",
-                ),
-            ];
-            for (mode, icon, tip) in rotations {
-                if chip(rotation == mode, icon, &format!("rotation{mode:?}"), tip) {
-                    picked = Some((surface, mode));
-                }
-            }
-
-            // A tree: one per click, or the brush.
-            let tree =
-                self.placing == Some(crate::tool::Placing::Draft) && self.draft.as_ref().is_some_and(|d| d.kind == "VEGETATION_INSTANCE");
-            let mut brush = None;
-            if tree {
-                wce_editor::chips::chip_separator();
-                let on = self.veg_brush(e).on;
-                if chip(!on, icons::TREE_PINE, "vegsingle", "One tree per click") {
-                    brush = Some(false);
-                }
-
-                if chip(on, icons::BRUSH, "vegbrush", "Brush: paint trees (Ctrl + drag takes them away); its settings are in the Inspector")
-                {
-                    brush = Some(true);
-                }
-            }
-
-            if let Some(on) = brush {
-                let mut b = self.veg_brush(e);
-                b.on = on;
-                self.set_veg_brush(e, b);
-            }
-
-            gui::new_line();
         }
 
-        gui::end_child();
-        let (lo, hi) = gui::item_rect();
-        self.place_chips_width = hi.x - lo.x;
-        gui::pop_style_color(1);
-        if let Some((s, r)) = picked {
-            self.set_placement_modes(e, s, r);
-            self.surface_px = None;
+        let groups = [
+            surfaces.map(|(m, icon, id, tip)| PlaceChip { on: surface == m, icon, id, tip }).into(),
+            rotations.map(|(m, icon, id, tip)| PlaceChip { on: rotation == m, icon, id, tip }).into(),
+            trees,
+        ];
+        let Some(picked) = placement_pill(origin, size, top, &mut self.place_chips_width, &groups) else { return };
+        if picked.starts_with("veg") {
+            let mut b = self.veg_brush(e);
+            b.on = picked == "vegbrush";
+            self.set_veg_brush(e, b);
+            return;
         }
+
+        let s = surfaces.iter().find(|m| m.2 == picked).map_or(surface, |m| m.0);
+        let r = rotations.iter().find(|m| m.2 == picked).map_or(rotation, |m| m.0);
+        self.set_placement_modes(e, s, r);
+        self.surface_px = None;
     }
 }
 

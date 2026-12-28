@@ -2251,6 +2251,7 @@ dependencies = [
  "wce_tile",
  "wce_tile_editor",
  "wce_tile_model",
+ "wce_tool_ui",
  "wce_vfs",
 ]
 
@@ -2336,8 +2337,21 @@ dependencies = [
  "wce_tile_editor",
  "wce_tile_io",
  "wce_tile_model",
+ "wce_tool_ui",
  "wce_vfs",
  "wce_walls",
+]
+
+[[package]]
+name = "wce_tool_ui"
+version = "0.1.8"
+dependencies = [
+ "serde",
+ "wce_editor",
+ "wce_foundation",
+ "wce_scene",
+ "wce_tile",
+ "wce_tile_editor",
 ]
 
 [[package]]

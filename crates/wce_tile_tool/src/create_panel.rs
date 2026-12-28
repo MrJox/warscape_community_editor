@@ -20,6 +20,7 @@ use wce_editor_core::inspector::Inspector;
 use wce_foundation::math::{Float3, rotation_y, translation};
 use wce_scene::render_scene::DocumentId;
 use wce_tile_editor::tile_document::{BoundaryKind, Create, Draft, turned};
+use wce_tool_ui::placing::{ALT_TURN_DEG_PER_PX, AltChange, AltPlacing, alt_scale_factor, alt_status};
 
 use wce_tile::vegetation_sets::SetKind;
 
@@ -338,9 +339,6 @@ pub struct CreateUi {
     pub holder: Option<usize>,
 }
 
-/// The turn of Alt + mouse while placing, in degrees per pixel the mouse goes left or right.
-pub(crate) const ALT_TURN_DEG_PER_PX: f32 = 0.5;
-
 /// What is placed being turned with Alt held (`TileTool::alt_turn_placing`): where it stays, whether that is on the terrain, and the
 /// mouse's x and the turn when Alt went down.
 #[derive(Clone, Copy, Debug)]
@@ -350,24 +348,10 @@ pub(crate) struct AltTurn {
 
     /// The surface's normal there: the mouse goes elsewhere meanwhile.
     pub normal: wce_foundation::math::Double3,
-    pub mouse_x: f32,
-    pub yaw: f32,
+    pub alt: AltPlacing,
 
     /// Ctrl + Alt: the scale (`TileDocument::draft_scale`) when the mouse's x was taken, which it grows or shrinks; None: Alt alone turns.
     pub scale: Option<[f32; 3]>,
-}
-
-/// The pixels Ctrl + Alt + the mouse goes right to double the scale (left: halve it).
-const ALT_SCALE_PX_PER_DOUBLE: f32 = 200.0;
-
-/// The scale factor of Ctrl + Alt + the mouse `dx` pixels to the right (density-free); with `step` (Shift, the gizmo's scale snap) in
-/// whole steps of it, never 0.
-pub(crate) fn alt_scale_factor(dx: f32, step: Option<f32>) -> f32 {
-    let f = (dx / ALT_SCALE_PX_PER_DOUBLE).exp2();
-    match step.filter(|s| *s > 0.0) {
-        Some(s) => ((f / s).round() * s).max(s),
-        None => f,
-    }
 }
 
 /// Ctrl + Alt + a left drag in Select mode (`TileTool::alt_scale_begin`): the items that have a scale, the press's x and the drag's undo
@@ -1042,9 +1026,9 @@ impl TileTool {
         // Ctrl pressed or let go while Alt is held: the other change starts from here, where the item already is.
         let x = io.MousePos.x;
         if let Some(t) = &mut self.alt_turn
-            && t.scale.is_some() != io.KeyCtrl
+            && t.alt.scaling != io.KeyCtrl
         {
-            (t.mouse_x, t.yaw, t.scale) = (x, yaw, scale_now);
+            (t.alt, t.scale) = (AltPlacing::new(x, yaw, io.KeyCtrl), scale_now);
         }
 
         // Alt with the mouse is not a trip to the menu bar.
@@ -1054,35 +1038,27 @@ impl TileTool {
                 let (point, on_terrain) = self.place_point();
                 let d = crate::tool::document_id(e).and_then(|id| e.docs.find_as::<wce_tile_editor::tile_document::TileDocument>(id));
                 let normal = d.map_or(wce_foundation::math::Double3::new(0.0, 1.0, 0.0), |d| self.surface_normal(d));
-                self.alt_turn = Some(AltTurn { point, on_terrain, normal, mouse_x: x, yaw, scale: scale_now });
+                self.alt_turn = Some(AltTurn { point, on_terrain, normal, alt: AltPlacing::new(x, yaw, io.KeyCtrl), scale: scale_now });
             }
 
             return;
         };
 
-        if let Some(base) = t.scale {
-            let density = io.DisplayFramebufferScale.x.max(1e-3);
-            let f = alt_scale_factor((x - t.mouse_x) / density, io.KeyShift.then_some(e.viewport.snap_scale));
-            if let (Some(dr), Some(d)) = (&mut self.draft, doc) {
-                d.set_draft_scale(dr, base.map(|v| v * f));
+        let steps = (self.angle_step, e.viewport.snap_scale);
+        let change = t.alt.change(x, io.DisplayFramebufferScale.x, io.KeyShift, steps.0, steps.1);
+        match change {
+            AltChange::Scale(f) => {
+                if let (Some(base), Some(dr), Some(d)) = (t.scale, &mut self.draft, doc) {
+                    d.set_draft_scale(dr, base.map(|v| v * f));
+                }
+
+                self.keep_draft();
             }
 
-            self.keep_draft();
-            self.status = format!("scale x{f:.2} (Ctrl + Alt + mouse; Shift: steps of {}; click places it here)", e.viewport.snap_scale);
-            return;
+            AltChange::Turn(deg) => self.set_placing_yaw(deg),
         }
 
-        let mut turned = t.yaw + (x - t.mouse_x) * ALT_TURN_DEG_PER_PX;
-        if io.KeyShift && self.angle_step > 0.0 {
-            turned = (turned / self.angle_step).round() * self.angle_step;
-        }
-
-        self.set_placing_yaw(turned);
-        self.status = format!(
-            "turn {:.1} deg (Alt + mouse; Shift: steps of {} deg; click places it here)",
-            turned.rem_euclid(360.0),
-            self.angle_step
-        );
+        self.status = alt_status(change, steps.0, steps.1);
     }
 
     /// What the preview turns its text by: the turn being placed (`placing_preview`).

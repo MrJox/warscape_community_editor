@@ -52,7 +52,8 @@ use open::*;
 pub(crate) use open::{kit_roots, map_kind};
 use output::{EXPORT_KEY, EXPORT_TIP};
 use pages::{Page, TilesBy};
-use paint::{LF_OPS, LfPaint, LfPick, Painting};
+pub(crate) use paint::TURN_STEP;
+use paint::{LfPaint, LfPick, Painting};
 
 #[path = "lf_region.rs"]
 mod lf_region;
@@ -110,8 +111,9 @@ pub struct TerrainTool {
     /// The Map panel (the active map from above).
     map_panel: crate::map_panel::MapPanel,
 
-    /// The LF brush, the stroke being painted, the brush ring's layer and entity.
+    /// The brush on the heights, and each brush's settings.
     paint: LfPaint,
+    brushes: wce_tool_ui::Brushes,
     lf_region: lf_region::Panel,
 
     /// The cell layers' painting; the fill run again after an edit of the layers it reads (and one wanted once the stroke ends).
@@ -169,6 +171,9 @@ pub struct TerrainTool {
     refill: crate::refill::Refill,
     refill_wanted: bool,
     painting: Option<Painting>,
+
+    /// What the mouse is doing with Alt held, said beside it.
+    said: Option<String>,
 
     /// The shown map's fields mirrored into its view (a kit map's land and sea LF on the view's lattices), and the view's sea LF.
     mirror: Option<Arc<LfMirror>>,
@@ -237,6 +242,7 @@ impl Default for TerrainTool {
             lines: crate::lines::CampaignLinesView::default(),
             map_panel: crate::map_panel::MapPanel::new(),
             paint: LfPaint::default(),
+            brushes: wce_tool_ui::Brushes::new(paint::first_brush()),
             lf_region: Default::default(),
             cells: crate::cell_paint::CellPaint::default(),
             big_tiles: vec![],
@@ -270,6 +276,7 @@ impl Default for TerrainTool {
             refill: Default::default(),
             refill_wanted: false,
             painting: None,
+            said: None,
             mirror: None,
             sea_mirror: None,
             sea_lf: None,
@@ -518,13 +525,13 @@ impl TerrainTool {
         }
     }
 
-    /// The cursor's point on the LF for the panel: its map cell, metres above the sea and the raw sample.
+    /// The cursor's point on the LF for the panel: its map cell and metres above the sea.
     fn cursor_line(&self) -> Option<String> {
         let (p, raw) = self.cursor?;
         let f = self.view.frame()?;
         let (cx, cy) = f.cell_of(f64::from(p.x), f64::from(p.z));
         let metres = f64::from(raw) / 65535.0 * f.map.lf_height - f.map.vertical_offset;
-        Some(format!("LF under the cursor: cell {cx:.2}, {cy:.2}, {metres:.2} m (raw {raw:.1})"))
+        Some(format!("{cx:.1}, {cy:.1}  height {metres:.1} m"))
     }
 }
 
@@ -564,7 +571,7 @@ impl TerrainTool {
 
     /// The left button selects: no page's brush has it.
     fn selects(&self) -> bool {
-        !matches!(self.page, Page::Heights | Page::Tiles)
+        self.page != Page::Tiles && !self.paint.on
     }
 
     /// One thing of the scene or one of the start's is selected, never both: the one picked last.
@@ -648,7 +655,7 @@ impl TerrainTool {
 
     /// The left button while trees are planted or painted.
     fn trees_input(&mut self, e: &mut Editor, ev: &wce_editor::tool::ViewportEvent) -> bool {
-        let at = self.cursor.map(|(p, _)| (f64::from(p.x), f64::from(p.z)));
+        let at = self.spot().map(|s| (f64::from(s.at.x), f64::from(s.at.z)));
         let (frame, view) = (self.view.frame(), &self.view);
         let ground = |x: f64, z: f64| view.ground_at(x, z);
         let land = frame.as_deref().zip(self.props.trees(self.shown));
@@ -666,12 +673,17 @@ impl TerrainTool {
         if ev.kind != K::Press {
             return matches!(ev.kind, K::Drag | K::Release);
         }
-        if let Some((p, _)) = self.cursor
+        // A line's points are the ground's.
+        let spot = if self.terry.mode == crate::terry_view::Mode::EditPoints { None } else { self.spot() };
+        let p = spot.map(|s| s.at).or(self.cursor.map(|c| c.0));
+        let rotation = spot.map_or([0.0; 3], |s| self.standing_rotation(&s));
+        if let Some(p) = p
             && let Some(d) = e.docs.find_as::<MapDocument>(self.shown)
         {
-            let (x, z) = d.terry_frame.from_frame(f64::from(p.x), f64::from(p.z));
-            let (at, y) = ([x, z], self.scene_height(d, x, z));
-            if let Some(m) = self.terry.click(e, self.shown, at, y) {
+            let t = d.terry_frame;
+            let (x, z) = t.from_frame(f64::from(p.x), f64::from(p.z));
+            let y = t.y_from_lf.then(|| f64::from(p.y) * t.unit);
+            if let Some(m) = self.terry.click(e, self.shown, [x, z], y, rotation) {
                 e.status(&m, false);
             }
         }
@@ -794,6 +806,10 @@ impl Tool for TerrainTool {
         Some(Ok(format!("reloading {name}")))
     }
 
+    fn draw_menus(&mut self, e: &mut Editor) {
+        self.draw_map_menu(e);
+    }
+
     fn export_menu(&mut self, e: &mut Editor) -> bool {
         let can = e.docs.find_as::<MapDocument>(self.shown).is_some_and(|d| d.model().is_some());
         if gui::menu_item("Built files...", None, false, can && self.export.is_none()) {
@@ -826,6 +842,8 @@ impl Tool for TerrainTool {
         self.draw_scene_panel(e);
         self.draw_create_panel(e);
         self.draw_quick_add(e);
+        self.brushes.draw_falloff_window::<create_panel::TerrainSettings>(e);
+        self.draw_lf_region_window(e);
         self.map_panel.paint = self.cells.on || self.explicit.placing || self.terry.claims_left_button() || self.placements.claims();
         self.map_panel.outline = self.cells.dragging.or_else(|| {
             let at = self.map_panel.input.filter(|_| self.cells.on)?.cell;
@@ -845,7 +863,8 @@ impl Tool for TerrainTool {
         {
             let (x, z) = d.terry_frame.of_cell(i.cell.0 as f64 + 0.5, i.cell.1 as f64 + 0.5, d.placed.width, d.placed.height);
             let (at, y) = ([x, z], self.scene_height(d, x, z));
-            if let Some(m) = self.terry.click(e, self.shown, at, y) {
+            let turn = self.terry.turn_and_size().map_or(0.0, |t| *t.0);
+            if let Some(m) = self.terry.click(e, self.shown, at, y, [0.0, turn, 0.0]) {
                 e.status(&m, false);
             }
         }
@@ -925,6 +944,7 @@ impl Tool for TerrainTool {
             }
         }
         self.cursor = self.pick_at(e, ev.x, ev.y);
+        self.hover_surface(e, ev);
         // What is being made has the button first.
         if self.trees.claims() || self.trees.painting() {
             return self.trees_input(e, ev);
@@ -934,6 +954,9 @@ impl Tool for TerrainTool {
         }
         if self.cells.on && ev.button == 0 {
             return self.cell_input(e, ev.kind);
+        }
+        if self.paint.on && ev.button == 0 && ev.kind != K::ContextMenu {
+            return self.sculpt_input(e, ev);
         }
 
         if self.armies.on && self.settlements.borders.on && ev.button == 0 && ev.kind != K::ContextMenu {
@@ -1058,39 +1081,7 @@ impl Tool for TerrainTool {
             return false;
         }
 
-        if !self.paint.on || ev.button != 0 {
-            return false;
-        }
-
-        let at = self.cursor.and_then(|(p, _)| self.field_xy(p));
-        match ev.kind {
-            K::Press => {
-                if self.painting.is_none() && !self.begin_stroke(e, at) {
-                    return false;
-                }
-
-                if let Some((x, y)) = at {
-                    self.dab_to(e, x, y);
-                }
-
-                true
-            }
-
-            K::Drag => {
-                if let Some((x, y)) = at.filter(|_| self.painting.is_some()) {
-                    self.dab_to(e, x, y);
-                }
-
-                true
-            }
-
-            K::Release => {
-                self.end_stroke(e);
-                true
-            }
-
-            _ => false,
-        }
+        false
     }
 
     fn writing(&self) -> Option<String> {
@@ -1113,7 +1104,7 @@ impl Tool for TerrainTool {
     /// The gizmo's buttons: back to what they work on.
     fn leave_mode(&mut self, e: &mut Editor) {
         if self.in_mode() {
-            self.go_home(e);
+            self.leave_brush(e);
         }
     }
 
@@ -1121,8 +1112,14 @@ impl Tool for TerrainTool {
         self.draw_page_chips(e)
     }
 
-    fn viewport_overlay(&mut self, e: &mut Editor, origin: gui::Vec2, _: gui::Vec2) {
+    fn viewport_overlay(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
+        self.draw_placement_chips(e, origin, size);
+        // What the mouse does to a brush or a thing placed, beside it.
+        if let Some(said) = self.said.take() {
+            gui::set_tooltip(&said);
+        }
         self.box_select.draw(origin);
+        self.draw_sculpt_turn(e, origin);
         self.draw_selection_menu(e);
         if self.armies.on {
             let places = self.figures.places();
@@ -1162,7 +1159,7 @@ impl Tool for TerrainTool {
     }
 
     fn inspect(&mut self, e: &mut Editor, _: &mut dyn wce_editor_core::inspector::Inspector) -> bool {
-        if self.inspect_making(e) {
+        if self.inspect_making(e) || self.inspect_sculpt(e) {
             return true;
         }
         let places = self.figures.places();
@@ -1219,6 +1216,7 @@ impl Tool for TerrainTool {
     fn update(&mut self, e: &mut Editor) {
         self.poll(e);
         self.follow_page(e);
+        self.follow_sculpt(e);
         self.follow_selection(e);
         // The start's figures are placed instead.
         if self.armies.placing && self.making().is_some() {

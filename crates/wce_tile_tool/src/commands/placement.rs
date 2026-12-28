@@ -38,7 +38,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                         d.key,
                         d.attrs.iter().map(|(k, v)| format!(" {k}={v}")).collect::<String>()
                     ),
-                    _ => format!("mode {}, channel {}, ground {}, flatten {:.2}", MODE_NAMES[t.mode().index()], t.paint_channel, t.ground_type, t.brush.flatten_height),
+                    _ => format!("mode {}, channel {}, ground {}, flatten {:.2}", MODE_NAMES[t.mode().index()], t.paint_channel, t.ground_type, t.brushes.brush.flatten_height),
                 };
                 ok(format!("{msg} | {armed}"))
             })

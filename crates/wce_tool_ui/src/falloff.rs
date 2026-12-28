@@ -1,14 +1,13 @@
 //! The Brush Falloff window (TEd's Brush Falloff Editor): the height and paint brushes' weight by the distance from their centre, as a curve
 //! through points (`wce_tile::falloff`). Drag a point; double-click adds one; right-click takes one away (not the ends); the presets
-//! replace them. Kept in the settings (`[tools.tile] brush_curve`).
+//! replace them. Kept in the tool's settings (`BrushTable::curve`).
 
 use wce_editor::editor::Editor;
-use wce_editor::{gui, theme};
+use wce_editor::{gui, styled, theme};
 use wce_tile::falloff::{FalloffCurve, PRESETS};
 
-use crate::settings::{BrushCurve, SETTINGS_ID, TileSettings};
-use crate::styled;
-use crate::tool::TileTool;
+use crate::Brushes;
+use crate::settings::{BrushCurve, BrushTable};
 
 /// The canvas, pixels.
 const W: f32 = 280.0;
@@ -17,31 +16,31 @@ const H: f32 = 160.0;
 /// How near (pixels) a click must be to take a point.
 const PICK: f32 = 8.0;
 
-impl TileTool {
+impl Brushes {
     /// The brush's curve setting, read from the settings the first time.
-    pub(crate) fn brush_curve(&mut self, e: &Editor) -> BrushCurve {
-        self.curve.get_or_insert_with(|| e.tool_settings::<TileSettings>(SETTINGS_ID).brush_curve).clone()
+    pub fn curve<T: BrushTable>(&mut self, e: &Editor) -> BrushCurve {
+        self.curve.get_or_insert_with(|| std::mem::take(e.tool_settings::<T>(T::ID).curve())).clone()
     }
 
     /// A new curve setting: into the brush (its table), and into the settings when `keep` (not at every step of a drag).
-    pub(crate) fn set_brush_curve(&mut self, e: &mut Editor, c: BrushCurve, keep: bool) {
+    pub fn set_curve<T: BrushTable>(&mut self, e: &mut Editor, c: BrushCurve, keep: bool) {
         self.brush.curve = c.on.then(|| FalloffCurve::from_points(&c.points).lut());
         self.curve = Some(c.clone());
         self.falloff_unsaved = !keep;
         if keep {
-            e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| s.brush_curve = c);
+            e.update_tool_settings(T::ID, |s: &mut T| *s.curve() = c);
         }
     }
 
     /// Puts the saved curve into the brush once.
-    pub(crate) fn sync_brush_curve(&mut self, e: &Editor) {
+    pub(crate) fn sync_curve<T: BrushTable>(&mut self, e: &Editor) {
         if self.curve.is_none() {
-            let c = self.brush_curve(e);
+            let c = self.curve::<T>(e);
             self.brush.curve = c.on.then(|| FalloffCurve::from_points(&c.points).lut());
         }
     }
 
-    pub(crate) fn draw_falloff_window(&mut self, e: &mut Editor) {
+    pub fn draw_falloff_window<T: BrushTable>(&mut self, e: &mut Editor) {
         if !self.falloff_open {
             return;
         }
@@ -54,7 +53,7 @@ impl TileTool {
             return;
         }
 
-        let mut c = self.brush_curve(e);
+        let mut c = self.curve::<T>(e);
         let before = c.clone();
         if styled::toggle_chip(
             "falloff_on",
@@ -169,7 +168,7 @@ impl TileTool {
         gui::end();
         self.falloff_open = open;
         if c != before || (self.falloff_unsaved && !active) {
-            self.set_brush_curve(e, c, !active);
+            self.set_curve::<T>(e, c, !active);
         }
     }
 }

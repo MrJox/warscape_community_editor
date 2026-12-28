@@ -1,6 +1,7 @@
 //! The terrain brushes: heights, ground, water and its rivers, roads, vegetation, and their checks.
 
 use super::*;
+use crate::settings::TileSettings;
 
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
@@ -12,21 +13,21 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 return fail("usage: brush <radius m> [strength] [falloff] [flatten height m] [paint strength 0..1]");
             };
             with_tile(e, |t, _| {
-                t.brush.radius_m = r.clamp(1.0, 500.0);
+                t.brushes.brush.radius_m = r.clamp(1.0, 500.0);
                 if let Some(v) = a.get(1).and_then(|x| number(x)) {
-                    t.brush.strength = v;
+                    t.brushes.brush.strength = v;
                 }
 
                 if let Some(v) = a.get(2).and_then(|x| number(x)) {
-                    t.brush.falloff = v.clamp(0.0, 1.0);
+                    t.brushes.brush.falloff = v.clamp(0.0, 1.0);
                 }
 
                 if let Some(v) = a.get(3).and_then(|x| number(x)) {
-                    t.brush.flatten_height = v;
+                    t.brushes.brush.flatten_height = v;
                 }
 
                 if let Some(v) = a.get(4).and_then(|x| number(x)) {
-                    t.brush.opacity = v.clamp(0.0, 1.0);
+                    t.brushes.brush.opacity = v.clamp(0.0, 1.0);
                 }
 
                 ok("")
@@ -37,7 +38,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add("brush_pinch", "brush_pinch <crease -1..1>", "the Pinch brush's crease along its line", |e, a| {
         let Some(v) = a.first().and_then(|x| number(x)) else { return fail("usage: brush_pinch <crease -1..1>") };
         with_tile(e, |t, _| {
-            t.brush.pinch_crease = v.clamp(-1.0, 1.0);
+            t.brushes.brush.pinch_crease = v.clamp(-1.0, 1.0);
             ok("")
         })
     });
@@ -45,9 +46,9 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add("brush_terrace", "brush_terrace <step m> [sharpness 0..1]", "the Terrace brush's step and sharpness", |e, a| {
         let Some(step) = a.first().and_then(|x| number(x)) else { return fail("usage: brush_terrace <step m> [sharpness 0..1]") };
         with_tile(e, |t, _| {
-            t.brush.terrace_step_m = step.clamp(0.1, 100.0);
+            t.brushes.brush.terrace_step_m = step.clamp(0.1, 100.0);
             if let Some(v) = a.get(1).and_then(|x| number(x)) {
-                t.brush.terrace_sharpness = v.clamp(0.0, 1.0);
+                t.brushes.brush.terrace_sharpness = v.clamp(0.0, 1.0);
             }
 
             ok("")
@@ -57,7 +58,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add("brush_smooth", "brush_smooth <strength 0..1>", "the Smooth brushes' strength (the heights' and Smooth textures')", |e, a| {
         let Some(v) = a.first().and_then(|x| number(x)) else { return fail("usage: brush_smooth <strength 0..1>") };
         with_tile(e, |t, _| {
-            t.brush.smooth_strength = v.clamp(0.0, 1.0);
+            t.brushes.brush.smooth_strength = v.clamp(0.0, 1.0);
             ok("")
         })
     });
@@ -85,7 +86,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             }
 
             for _ in 0..n as i32 {
-                d.brush_step(kind, x, z, t.brush.clone(), 1.0 / 60.0);
+                d.brush_step(kind, x, z, t.brushes.brush.clone(), 1.0 / 60.0);
             }
 
             if a.get(4).is_none_or(|w| w != "open") {
@@ -106,7 +107,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             let d = document(e).expect("a tile");
             let kind = BrushKind::Paint((g as u8) * 4 + v as u8);
             for _ in 0..n as i32 {
-                d.brush_step(kind, x, z, t.brush.clone(), 1.0 / 60.0);
+                d.brush_step(kind, x, z, t.brushes.brush.clone(), 1.0 / 60.0);
             }
 
             if a.get(5).is_none_or(|w| w != "open") {
@@ -127,7 +128,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             };
 
             let d = document(e).expect("a tile");
-            d.paint_whole_tile(BrushKind::Paint(channel), &t.brush).map_or_else(fail, |changed| ok(if changed { "painted" } else { "nothing changed" }))
+            d.paint_whole_tile(BrushKind::Paint(channel), &t.brushes.brush).map_or_else(fail, |changed| ok(if changed { "painted" } else { "nothing changed" }))
         })
     });
 
@@ -138,7 +139,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         |e, a| {
             let Some(first) = a.first() else { return fail("usage: brush_curve off | on | <preset> | <distance,weight>...") };
             with_tile(e, |t, e| {
-                let mut c = t.brush_curve(e);
+                let mut c = t.brushes.curve::<TileSettings>(e);
                 match first.as_str() {
                     "off" => c.on = false,
                     "on" => c.on = true,
@@ -158,7 +159,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     }
                 }
 
-                t.set_brush_curve(e, c, true);
+                t.brushes.set_curve::<TileSettings>(e, c, true);
                 ok("")
             })
         },
@@ -171,7 +172,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         |e, a| {
             let Some(first) = a.first().cloned() else { return fail("usage: brush_image off | <image file> [turn degrees | random]") };
             with_tile(e, |t, e| {
-                let mut b = t.image_brush(e);
+                let mut b = t.brushes.image::<TileSettings>(e);
                 if first == "off" {
                     b.on = false;
                 } else {
@@ -183,7 +184,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     }
                 }
 
-                match t.set_image_brush(e, b) {
+                match t.brushes.set_image::<TileSettings>(e, b) {
                     Ok(()) => ok(""),
                     Err(why) => fail(why),
                 }
@@ -217,7 +218,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
             with_tile(e, |t, _| {
                 t.paint_channel = g as u8 * 4 + v as u8;
-                t.brush.paint_mode = mode;
+                t.brushes.brush.paint_mode = mode;
                 if let wce_tile::blend_field::PaintMode::AutoFlange { threshold } = mode {
                     t.flange_threshold = threshold;
                 }
@@ -1087,7 +1088,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add("stamp_height", "stamp_height <m>", "the stamp's height at its middle (negative: a hollow)", |e, a| {
         let Some(v) = a.first().and_then(|x| number(x)) else { return fail("usage: stamp_height <m>") };
         with_tile(e, |t, _| {
-            t.brush.stamp_height_m = v;
+            t.brushes.brush.stamp_height_m = v;
             ok("")
         })
     });
@@ -1178,7 +1179,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             with_tile(e, |t, e| {
                 let Some(sel) = sel else { return fail("select a spline, polygon or line") };
                 let Some(d) = document(e) else { return no_tile() };
-                match d.level_along(sel, &t.brush) {
+                match d.level_along(sel, &t.brushes.brush) {
                     Ok(n) => ok(format!("{n} dabs")),
                     Err(why) => fail(why),
                 }
@@ -1208,7 +1209,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add("falloff_window", "falloff_window on|off", "open or close the Brush falloff window", |e, a| {
         let Some(on) = a.first().and_then(|x| on_off(x)) else { return fail("usage: falloff_window on|off") };
         with_tile(e, |t, _| {
-            t.falloff_open = on;
+            t.brushes.falloff_open = on;
             ok("")
         })
     });
@@ -1220,7 +1221,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             let (Some((x, z, n)), Some(ground)) = (parsed, ground) else { return fail("usage: paint_ground_type <ground type | none> <x m> <z m> <steps>") };
             let d = document(e).expect("a tile");
             for _ in 0..n as i32 {
-                d.brush_step(BrushKind::Ground(ground), x, z, t.brush.clone(), 1.0 / 60.0);
+                d.brush_step(BrushKind::Ground(ground), x, z, t.brushes.brush.clone(), 1.0 / 60.0);
             }
 
             if a.get(4).is_none_or(|w| w != "open") {

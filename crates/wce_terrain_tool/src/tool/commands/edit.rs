@@ -2,122 +2,136 @@
 
 use super::*;
 
+/// A stroke of a script: dabs of a round, soft brush along a line of map cells, each of an amount (metres, or a share of the way).
+struct Dabs<'a> {
+    sea: bool,
+    name: &'a str,
+    radius: f64,
+    amount: f64,
+    from: (f64, f64),
+    to: (f64, f64),
+
+    /// How many; none: one every quarter radius.
+    dabs: Option<usize>,
+}
+
+impl Dabs<'_> {
+    fn paint(&self, t: &mut TerrainTool, e: &mut Editor) -> CommandResult {
+        let role = if self.sea { LfRole::Sea } else { LfRole::Land };
+        let Some(d) = e.docs.find_as::<MapDocument>(t.shown) else { return CommandResult::fail("no map shown") };
+        let Some(field) = d.lf_field(role) else {
+            return CommandResult::fail("the shown map has no such LF to paint (a map of the packs, or no sea LF)");
+        };
+        let per =
+            (f64::from(field.width()) / f64::from(d.placed.width.max(1)), f64::from(field.height()) / f64::from(d.placed.height.max(1)));
+        let [from, to] = [self.from, self.to].map(|c| (c.0 * per.0, c.1 * per.1));
+        let near = |v: f64, n: u32| (v.round().max(0.0) as u32).min(n - 1);
+        let there = f64::from(field.at(near(from.0, field.width()), near(from.1, field.height())));
+
+        let was = std::mem::replace(&mut t.paint.sea, self.sea);
+        let (raw, sample) = (t.raw_of(self.amount, self.sea), t.sample_metres());
+        let (strength, op) = match self.name {
+            "raise" => (1.0, LfOp::Raise(raw)),
+            "lower" => (1.0, LfOp::Raise(-raw)),
+            "smooth" => (self.amount, LfOp::Smooth),
+            "flatten" => (self.amount, LfOp::Flatten(there)),
+            "level" => (self.amount, LfOp::Level),
+            "noise" => (1.0, LfOp::Noise { amount: raw, scale: 400.0 / sample }),
+            _ => {
+                t.paint.sea = was;
+                return CommandResult::fail(format!("no such brush: {}", self.name));
+            }
+        };
+        let radius = (self.radius / sample).max(1.0);
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let n = self.dabs.unwrap_or_else(|| (dx.hypot(dy) / (radius * 0.25)).ceil() as usize + 1);
+        let begun = t.begin_stroke(e);
+        t.paint.sea = was;
+        if !begun {
+            return CommandResult::fail("no stroke");
+        }
+
+        for k in 0..n {
+            let f = k as f64 / (n - 1).max(1) as f64;
+            let (cx, cy) = (from.0 + dx * f, from.1 + dy * f);
+            let brush = wce_tile::height_field::Brush { cx, cy, radius, strength, falloff: 1.0, ..Default::default() };
+            t.dab(e, &LfBrush { brush, aspect: 1.0, rotation: 0.0 }, op);
+        }
+
+        let Some(bytes) = t.end_stroke(e) else { return CommandResult::fail("the stroke changed nothing") };
+        let field = e.docs.find_as::<MapDocument>(t.shown).and_then(|d| d.lf_field(role));
+        let sum: u64 = field.map_or(0, |f| f.to_vec().iter().map(|&v| u64::from(v)).sum());
+        CommandResult::success(format!(
+            "{} at sample ({:.0}, {:.0}): {n} dabs, the record keeps {} KB, the field's sum {sum}",
+            self.name,
+            to.0,
+            to.1,
+            bytes / 1024
+        ))
+    }
+}
+
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "terrain_paint",
-        "terrain_paint [sea] <raise|lower|smooth|flatten|noise> <cell x> <cell y> <radius m> <amount m or strength> [dabs]",
+        "terrain_paint [sea] <raise|lower|smooth|flatten|level|noise> <cell x> <cell y> <radius m> <amount m or strength> [dabs]",
         "the Terrain tool: one LF stroke of dabs at a map cell (flatten: to the height there), onto the history; `sea`: on the sea LF",
         |e, a| {
             let usage =
-                "usage: terrain_paint [sea] <raise|lower|smooth|flatten|noise> <cell x> <cell y> <radius m> <amount m or strength> [dabs]";
+                "usage: terrain_paint [sea] <raise|lower|smooth|flatten|level|noise> <cell x> <cell y> <radius m> <amount m or strength> [dabs]";
             let sea = a.first().is_some_and(|v| v == "sea");
             let a = if sea { &a[1..] } else { a };
-            let Some(op) = a.first().and_then(|o| LF_OPS.iter().position(|n| n == o)) else { return CommandResult::fail(usage) };
-            let nums: Vec<f64> = a[1..].iter().filter_map(|v| v.parse().ok()).collect();
-            let [cx, cy, radius, amount, ..] = nums[..] else { return CommandResult::fail(usage) };
+            let nums: Vec<f64> = a.iter().skip(1).filter_map(|v| v.parse().ok()).collect();
+            let (Some(name), [cx, cy, radius, amount, ..]) = (a.first(), &nums[..]) else { return CommandResult::fail(usage) };
             let dabs = nums.get(4).map_or(1, |&n| n.max(1.0) as usize);
-            with_terrain(e, |t, e| {
-                let Some(d) = e.docs.find_as::<MapDocument>(t.shown) else { return CommandResult::fail("no map shown") };
-                let Some(field) = d.lf_field(if sea { LfRole::Sea } else { LfRole::Land }) else {
-                    return CommandResult::fail("the shown map has no such LF to paint (a map of the packs, or no sea LF)");
-                };
-                let (ppc_x, ppc_y) = (
-                    f64::from(field.width()) / f64::from(d.placed.width.max(1)),
-                    f64::from(field.height()) / f64::from(d.placed.height.max(1)),
-                );
-                let (x, y) = (cx * ppc_x, cy * ppc_y);
-                let saved = t.paint.clone();
-                t.paint.op = op as i32;
-                t.paint.sea = sea;
-                t.paint.radius_m = radius as f32;
-                if matches!(op, 2 | 3) {
-                    t.paint.share = amount as f32
-                } else {
-                    t.paint.amount_m = amount as f32
-                }
-                if !t.begin_stroke(e, Some((x, y))) {
-                    t.paint = saved;
-                    return CommandResult::fail("no stroke");
-                }
-
-                for _ in 0..dabs {
-                    t.dab(e, x, y);
-                }
-
-                let r = t.end_stroke(e);
-                t.paint = saved;
-                match r {
-                    Some(bytes) => CommandResult::success(format!(
-                        "{} at sample ({x:.0}, {y:.0}): {dabs} dabs, the record keeps {} KB",
-                        LF_OPS[op],
-                        bytes / 1024
-                    )),
-                    None => CommandResult::fail("the stroke changed nothing"),
-                }
-            })
+            let path = Dabs { sea, name, radius: *radius, amount: *amount, from: (*cx, *cy), to: (*cx, *cy), dabs: Some(dabs) };
+            with_terrain(e, |t, e| path.paint(t, e))
         },
     );
 
     c.add(
         "terrain_brush",
-        "terrain_brush on|off",
-        "the Terrain tool: the LF brush on the left button (the LF brush panel's paint box), with its settings as they are",
+        "terrain_brush <raise|lower|smooth|flatten|level|noise|stamp|terrace|pinch> [radius m] [strength m/s] [sea|land] | off",
+        "the Terrain tool: a sculpt brush on the left button (the Sculpt chip's), with its settings as they are or these",
         |e, a| {
-            let on = match a.first().map(String::as_str) {
-                Some("on") => true,
-                Some("off") => false,
-                _ => return CommandResult::fail("usage: terrain_brush on|off"),
-            };
+            let usage =
+                "usage: terrain_brush <raise|lower|smooth|flatten|level|noise|stamp|terrace|pinch> [radius m] [strength m/s] [sea|land] | off";
+            let kind = a.first().and_then(|n| wce_tool_ui::SculptBrush::from_name(n));
+            if kind.is_none() && a.first().is_none_or(|n| n != "off") {
+                return CommandResult::fail(usage);
+            }
 
             with_terrain(e, |t, e| {
-                if on && !e.docs.find_as::<MapDocument>(t.shown).is_some_and(|d| d.lf_field(LfRole::Land).is_some()) {
+                t.sculpt(e, kind);
+                if kind.is_some() && !t.paint.on {
                     return CommandResult::fail("the shown map has no LF to paint (a map of the packs)");
                 }
 
-                if on {
-                    t.set_page(Page::Heights)
-                } else {
-                    t.go_home(e)
+                let b = &mut t.brushes.brush;
+                for (v, set) in a.iter().skip(1).filter_map(|v| v.parse::<f32>().ok()).zip([&mut b.radius_m, &mut b.strength]) {
+                    *set = v;
+                }
+                if let Some(at) = a.iter().find(|v| *v == "sea" || *v == "land") {
+                    t.paint.sea = at == "sea";
                 }
                 CommandResult::success("")
             })
         },
     );
 
-    c.add("terrain_stroke", "terrain_stroke <raise|lower|smooth|flatten|noise> <x0> <y0> <x1> <y1> <radius m> <amount m or strength> [events]", "the Terrain tool: a land LF stroke along a line of map cells as the mouse paints it, its moves `events` (default 2) along the line; reports the field's sum", |e, a| {
-        let usage = "usage: terrain_stroke <raise|lower|smooth|flatten|noise> <x0> <y0> <x1> <y1> <radius m> <amount m or strength> [events]";
-        let Some(op) = a.first().and_then(|o| LF_OPS.iter().position(|n| n == o)) else { return CommandResult::fail(usage) };
-        let nums: Vec<f64> = a[1..].iter().filter_map(|v| v.parse().ok()).collect();
-        let [x0, y0, x1, y1, radius, amount, ..] = nums[..] else { return CommandResult::fail(usage) };
-        let events = nums.get(6).map_or(2, |&n| n.max(2.0) as usize);
-        with_terrain(e, |t, e| {
-            let Some(d) = e.docs.find_as::<MapDocument>(t.shown) else { return CommandResult::fail("no map shown") };
-            let Some(field) = d.lf_field(LfRole::Land) else { return CommandResult::fail("the shown map has no LF to paint (a map of the packs)") };
-            let (ppc_x, ppc_y) = (f64::from(field.width()) / f64::from(d.placed.width.max(1)), f64::from(field.height()) / f64::from(d.placed.height.max(1)));
-            let saved = t.paint.clone();
-            t.paint.op = op as i32;
-            t.paint.sea = false;
-            t.paint.radius_m = radius as f32;
-            if matches!(op, 2 | 3) { t.paint.share = amount as f32 } else { t.paint.amount_m = amount as f32 }
-            if !t.begin_stroke(e, Some((x0 * ppc_x, y0 * ppc_y))) {
-                t.paint = saved;
-                return CommandResult::fail("no stroke");
-            }
-
-            for k in 0..events {
-                let f = k as f64 / (events - 1) as f64;
-                t.dab_to(e, (x0 + (x1 - x0) * f) * ppc_x, (y0 + (y1 - y0) * f) * ppc_y);
-            }
-
-            let r = t.end_stroke(e);
-            t.paint = saved;
-            let sum: u64 = e.docs.find_as::<MapDocument>(t.shown).and_then(|d| d.lf_field(LfRole::Land)).map_or(0, |f| f.to_vec().iter().map(|&v| u64::from(v)).sum());
-            match r {
-                Some(bytes) => CommandResult::success(format!("{} along ({x0}, {y0}) .. ({x1}, {y1}), {events} moves: the record keeps {} KB, the field's sum {sum}", LF_OPS[op], bytes / 1024)),
-                None => CommandResult::fail("the stroke changed nothing"),
-            }
-        })
-    });
+    c.add(
+        "terrain_stroke",
+        "terrain_stroke <raise|lower|smooth|flatten|level|noise> <x0> <y0> <x1> <y1> <radius m> <amount m or strength>",
+        "the Terrain tool: a land LF stroke along a line of map cells, a dab every quarter radius; reports the field's sum",
+        |e, a| {
+            let usage =
+                "usage: terrain_stroke <raise|lower|smooth|flatten|level|noise> <x0> <y0> <x1> <y1> <radius m> <amount m or strength>";
+            let nums: Vec<f64> = a.iter().skip(1).filter_map(|v| v.parse().ok()).collect();
+            let (Some(name), [x0, y0, x1, y1, radius, amount]) = (a.first(), &nums[..]) else { return CommandResult::fail(usage) };
+            let path = Dabs { sea: false, name, radius: *radius, amount: *amount, from: (*x0, *y0), to: (*x1, *y1), dabs: None };
+            with_terrain(e, |t, e| path.paint(t, e))
+        },
+    );
 
     c.add(
         "terrain_lf_patches",
@@ -314,10 +328,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 (Some("bca"), 3) if nums.len() == 2 => crate::terry_view::new_bca(e, doc, [nums[0], nums[1]]),
                 (Some("prop"), 4 | 5) if a[1].parse::<f64>().is_ok() && a[2].parse::<f64>().is_ok() => {
                     let scale = a.get(4).and_then(|v| v.parse().ok()).unwrap_or(1.0);
-                    crate::terry_view::new_prop(e, doc, [nums[0], nums[1]], height(t, e, &nums), &a[3], scale, 0.0)
+                    crate::terry_view::new_prop(e, doc, [nums[0], nums[1]], height(t, e, &nums), &a[3], scale, [0.0; 3])
                 }
 
-                (Some("vfx"), 4) if a[1].parse::<f64>().is_ok() && a[2].parse::<f64>().is_ok() => crate::terry_view::new_vfx(e, doc, [nums[0], nums[1]], height(t, e, &nums), &a[3]),
+                (Some("vfx"), 4) if a[1].parse::<f64>().is_ok() && a[2].parse::<f64>().is_ok() => crate::terry_view::new_vfx(e, doc, [nums[0], nums[1]], height(t, e, &nums), &a[3], 1.0, [0.0; 3]),
                 (Some("ev"), 6) if a[1].parse::<f64>().is_ok() && a[2].parse::<f64>().is_ok() => match (a[4].parse(), a[5].parse()) {
                     (Ok(i), Ok(o)) => crate::terry_view::new_environment_volume(e, doc, [nums[0], nums[1]], height(t, e, &nums), &a[3], [i, o]),
                     _ => Err(usage.to_owned()),

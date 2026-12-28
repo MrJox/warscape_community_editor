@@ -8,9 +8,9 @@
 
 use std::collections::BTreeMap;
 
-use wce_tile::height_field::{Brush, fractal_noise};
+use wce_tile::height_field::{Brush, PinchPull, fractal_noise, terrace_height};
 
-use crate::paged::{PAGE_LEN, PagedU16};
+use crate::paged::{PAGE, PAGE_LEN, PagedU16};
 
 /// A brush on the field: the Tile tool's brush (centre and radius in samples) stretched along its own x by `aspect` and turned by
 /// `rotation` (radians).
@@ -46,11 +46,20 @@ pub enum LfOp {
     /// Adds raw units (negative lowers).
     Raise(f64),
 
-    /// Towards the mean of the 3 x 3 samples around.
+    /// Towards the mean of the samples around, as far as the Tile tool's Smooth looks (`wce_tile::smoothing::kernel_radius`).
     Smooth,
 
     /// Towards a height (raw).
     Flatten(f64),
+
+    /// Towards the height at the brush's centre.
+    Level,
+
+    /// Towards a staircase of treads `step` raw units apart, one of them at `zero` (`terrace_height`).
+    Terrace { zero: f64, step: f64, sharpness: f64 },
+
+    /// Pulled towards the line through the centre along `dir` (samples), and `lift` raw units added along it (`PinchPull`).
+    Pinch { dir: Option<(f64, f64)>, amount: f64, lift: f64 },
 
     /// Adds fractal noise of `amount` raw units, features `scale` samples across (the same pattern wherever the brush goes).
     Noise { amount: f64, scale: f64 },
@@ -124,7 +133,72 @@ impl LfRecord {
     }
 }
 
+/// What an operation reads of the samples as they were before a dab.
+enum Before {
+    Nothing,
+
+    /// The mean around each sample of the dab's rectangle.
+    Means(Vec<f64>),
+
+    /// The height at the brush's centre.
+    Centre(f64),
+    Pull(PinchPull),
+}
+
+impl Before {
+    /// `row` fills a run of the samples of a row, from an x on.
+    fn of(op: LfOp, b: &LfBrush, size: (u32, u32), (x0, y0, x1, y1): (u32, u32, u32, u32), row: impl Fn(u32, u32, &mut [f32])) -> Self {
+        match op {
+            LfOp::Smooth => {
+                let k = wce_tile::smoothing::kernel_radius(b.brush.radius);
+                // The rectangle and what the means reach around it.
+                let (gx, gy) = (x0.saturating_sub(k), y0.saturating_sub(k));
+                let (gw, gh) = (((x1 + k).min(size.0 - 1) - gx + 1) as usize, ((y1 + k).min(size.1 - 1) - gy + 1) as usize);
+                let mut near = vec![0.0; gw * gh];
+                near.chunks_exact_mut(gw).zip(gy..).for_each(|(out, y)| row(y, gx, out));
+                Self::Means(wce_tile::smoothing::box_average(size, (x0, y0, x1, y1), k, 1, |x, y, o| {
+                    o[0] = f64::from(near[(y - gy) as usize * gw + (x - gx) as usize]);
+                }))
+            }
+
+            LfOp::Level => {
+                let at = |c: f64, n: u32| c.clamp(0.0, f64::from(n - 1)) as u32;
+                let mut centre = [0.0];
+                row(at(b.brush.cy, size.1), at(b.brush.cx, size.0), &mut centre);
+                Self::Centre(f64::from(centre[0]))
+            }
+
+            LfOp::Pinch { dir, amount, lift } => {
+                let reach = b.brush.radius * b.aspect.max(1.0);
+                PinchPull::new(size, &b.brush, reach, dir, amount, lift, row).map_or(Self::Nothing, Self::Pull)
+            }
+
+            _ => Self::Nothing,
+        }
+    }
+}
+
 impl LfStroke {
+    /// A run of the samples of row `y` from `x0` on, as the stroke has them (its float copy where it has one); the field's width and its
+    /// pages across.
+    fn row(&self, v: &[u16], (fw, pw): (u32, u32), y: u32, x0: u32, out: &mut [f32]) {
+        let mut x = x0;
+        let end = x0 + out.len() as u32;
+        while x < end {
+            // The run that is in one page.
+            let to = ((x / PAGE + 1) * PAGE).min(end);
+            let run = &mut out[(x - x0) as usize..(to - x0) as usize];
+            if let Some(page) = self.shadow.get(&(y / PAGE * pw + x / PAGE)) {
+                let k = ((y % PAGE) * PAGE + x % PAGE) as usize;
+                run.copy_from_slice(&page[k..k + run.len()]);
+            } else {
+                let i = (y * fw + x) as usize;
+                run.iter_mut().zip(&v[i..]).for_each(|(o, &s)| *o = f32::from(s));
+            }
+            x = to;
+        }
+    }
+
     /// One dab: the samples under the brush moved by the operation, by the brush's weight. The samples it changed (x0, y0, x1, y1; end
     /// exclusive), none when it changed none.
     pub fn dab(&mut self, field: &mut PagedU16, b: &LfBrush, op: LfOp) -> Option<[u32; 4]> {
@@ -134,6 +208,7 @@ impl LfStroke {
         let (fw, fh, pw) = (field.width(), field.height(), field.pages().0);
         let grid = field.grid().clone();
         let mut v = grid.write();
+        let before = Before::of(op, b, (fw, fh), (x0, y0, x1, y1), |y, x, out| self.row(&v, (fw, pw), y, x, out));
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let w = b.weight(f64::from(x) - b.brush.cx, f64::from(y) - b.brush.cy);
@@ -155,19 +230,21 @@ impl LfStroke {
                     LfOp::Noise { amount, scale } => {
                         cur + amount * w * fractal_noise(f64::from(x) / scale.max(1.0), f64::from(y) / scale.max(1.0))
                     }
-                    LfOp::Smooth => {
-                        let mut sum = 0.0;
-                        let mut n = 0.0;
-                        for (sx, sy) in [(-1i32, -1i32), (0, -1), (1, -1), (-1, 0), (0, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
-                            let (nx, ny) = (x as i32 + sx, y as i32 + sy);
-                            if nx >= 0 && ny >= 0 && (nx as u32) < fw && (ny as u32) < fh {
-                                sum += f64::from(v[(ny as u32 * fw + nx as u32) as usize]);
-                                n += 1.0;
-                            }
+                    LfOp::Terrace { zero, step, sharpness } if step > 0.0 => {
+                        cur + (zero + terrace_height(cur - zero, step, sharpness) - cur) * w.min(1.0)
+                    }
+
+                    LfOp::Terrace { .. } => cur,
+                    LfOp::Smooth | LfOp::Level | LfOp::Pinch { .. } => match &before {
+                        Before::Means(means) => {
+                            let i = (y - y0) as usize * (x1 - x0 + 1) as usize + (x - x0) as usize;
+                            cur + (means[i] - cur) * w.min(1.0)
                         }
 
-                        cur + (sum / n - cur) * w
-                    }
+                        Before::Centre(t) => cur + (t - cur) * w.min(1.0),
+                        Before::Pull(pull) => pull.height(x as i32, y as i32, w, cur),
+                        Before::Nothing => cur,
+                    },
                 };
 
                 let new = new.clamp(0.0, 65535.0);
@@ -289,11 +366,65 @@ mod tests {
         s.dab(&mut f, &brush(10.0, 10.0, 4.0), LfOp::Smooth);
         assert!(s.finish(&f).is_some());
 
+        // Level: towards the height at the centre, as it was before the dab.
+        let at = f.at(40, 20);
+        let mut s = LfStroke::default();
+        s.dab(&mut f, &brush(40.0, 20.0, 5.0), LfOp::Level);
+        assert_eq!(f.at(40, 20), at);
+        assert!(f.at(42, 20) < 4200 && f.at(38, 20) > 3800, "{} {}", f.at(42, 20), f.at(38, 20));
+
         // Stretched along x: reaches 2 radii across, 1 down.
         let b = LfBrush { aspect: 2.0, ..brush(0.0, 0.0, 10.0) };
         assert!(b.weight(15.0, 0.0) > 0.0);
         assert_eq!(b.weight(0.0, 15.0), 0.0);
         let t = LfBrush { rotation: std::f64::consts::FRAC_PI_2, ..b };
         assert!(t.weight(0.0, 15.0) > 0.0);
+    }
+
+    /// The Tile tool's brushes do to the field what they do to a tile's heights: raw units here, metres there.
+    #[test]
+    fn the_brushes_are_the_tile_tools() {
+        use wce_tile::height_field::HeightField;
+        let (w, h) = (150u32, 140u32);
+        let start = |x: u32, y: u32| (30000.0 + 9000.0 * (f64::from(x) * 0.21).sin() + 7000.0 * (f64::from(y) * 0.13).cos()).round();
+        // Dabs across the edges of four pages, on top of each other.
+        let dabs = [(60.0, 62.0), (66.0, 66.0), (70.0, 61.0)];
+        let dir = Some((3.0, 1.0));
+        type Tile<'a> = &'a dyn Fn(&mut HeightField, &Brush);
+        let cases: [(LfOp, Tile); 5] = [
+            (LfOp::Smooth, &|f, b| f.smooth(b).unwrap()),
+            (LfOp::Level, &|f, b| f.set_level_under(b).unwrap()),
+            (LfOp::Terrace { zero: 0.0, step: 2500.0, sharpness: 0.7 }, &|f, b| f.terrace(b, 2500.0, 0.7).unwrap()),
+            (LfOp::Pinch { dir, amount: 0.3, lift: 40.0 }, &|f, b| f.pinch(b, dir, 0.3, 40.0).unwrap()),
+            (LfOp::Pinch { dir: None, amount: 0.3, lift: -40.0 }, &|f, b| f.pinch(b, None, 0.3, -40.0).unwrap()),
+        ];
+        for (op, tile) in cases {
+            let samples: Vec<u8> = (0..w * h).flat_map(|i| (start(i % w, i / w) as u16).to_le_bytes()).collect();
+            let mut field = PagedU16::from_le_rows(w, h, &samples);
+            let mut heights = HeightField::flat(w, h, 0.0);
+            heights.begin_edit().unwrap();
+            for y in 0..h {
+                for x in 0..w {
+                    heights.set_metres(x, y, start(x, y)).unwrap();
+                }
+            }
+            heights.end_edit();
+            heights.begin_edit().unwrap();
+            let mut stroke = LfStroke::default();
+            for (cx, cy) in dabs {
+                let b = LfBrush { brush: Brush { strength: 0.8, falloff: 0.6, ..brush(cx, cy, 17.0).brush }, aspect: 1.0, rotation: 0.0 };
+                stroke.dab(&mut field, &b, op);
+                tile(&mut heights, &b.brush);
+            }
+            let mut moved = 0;
+            for y in 0..h {
+                for x in 0..w {
+                    let (a, b) = (f64::from(field.at(x, y)), heights.metres(x, y));
+                    assert!((a - b).abs() <= 0.51, "{op:?} at {x}, {y}: {a} and {b}");
+                    moved += usize::from((b - start(x, y)).abs() > 1.0);
+                }
+            }
+            assert!(moved > 200, "{op:?} moved {moved}");
+        }
     }
 }

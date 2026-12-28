@@ -1,7 +1,14 @@
 //! Painting the shown map: the LF brush, its strokes and ring, the cells under the cursor, and what follows an edit.
 
+use wce_scene::render_scene::{Overlay, overlay_colour};
+use wce_tile_editor::tile_document::BrushSettings;
+use wce_tool_ui::brushes::ShiftSmooth;
+use wce_tool_ui::image::AltAdjust;
+use wce_tool_ui::sculpt::{BrushItem, SCULPT_NOTE, brush_chip};
+use wce_tool_ui::{Ranges, SculptBrush};
+
+use super::create_panel::TerrainSettings;
 use super::*;
-use crate::rows;
 
 /// The shown map's LF and its pyramid: where a ray meets the LF (what the LF brushes paint).
 pub(super) struct LfPick {
@@ -33,60 +40,85 @@ impl LfPick {
     }
 }
 
-/// The LF brush's settings (the Terrain panel's "LF brush").
+/// The brush on the map's heights (the mode strip's Sculpt chip): the Tile tool's brushes (`wce_tool_ui`), and what is this map's.
 #[derive(Clone, Debug)]
 pub(super) struct LfPaint {
     pub(super) on: bool,
+    pub(super) kind: SculptBrush,
 
     /// The sea LF (`lf_sea_heights.tif`, under the sea tiles), not the land's.
     pub(super) sea: bool,
 
-    /// 0 raise, 1 lower, 2 smooth, 3 flatten (to the height where the stroke starts), 4 noise.
-    pub(super) op: i32,
-    pub(super) radius_m: f32,
-
-    /// Metres a dab at full weight (raise, lower, noise); flatten and smooth go this share of the way (0 .. 1) per dab.
-    pub(super) amount_m: f32,
-    pub(super) share: f32,
-    pub(super) falloff: f32,
+    /// The brush stretched along its own x, and turned.
     pub(super) aspect: f32,
     pub(super) rotation_deg: f32,
-    pub(super) noise_scale_m: f32,
 
-    /// A dab every this share of the radius along the stroke's path (the stroke the same however fast the mouse goes).
+    /// The most between two dabs along the stroke's path, as a share of the radius.
     pub(super) spacing: f32,
+
+    /// Shift held: Smooth stands in for the brush.
+    shift: ShiftSmooth<SculptBrush>,
+
+    /// Ctrl held at the press: the pinch brush spreads.
+    spread: bool,
+
+    /// Where the last stroke ended (Ctrl + Shift + a click goes on from there).
+    last_end: Option<(DocumentId, LfRole, (f64, f64))>,
 }
 
 impl Default for LfPaint {
     fn default() -> Self {
         Self {
             on: false,
+            kind: SculptBrush::Raise,
             sea: false,
-            op: 0,
-            radius_m: 300.0,
-            amount_m: 2.0,
-            share: 0.2,
-            falloff: 1.0,
             aspect: 1.0,
             rotation_deg: 0.0,
-            noise_scale_m: 400.0,
             spacing: 0.25,
+            shift: ShiftSmooth::default(),
+            spread: false,
+            last_end: None,
         }
     }
 }
 
-pub(super) const LF_OPS: [&str; 5] = ["raise", "lower", "smooth", "flatten", "noise"];
+/// A map's brushes before they are used: a map is seen from much further than a tile.
+pub(super) fn first_brush() -> BrushSettings {
+    BrushSettings {
+        radius_m: 300.0,
+        strength: 20.0,
+        falloff: 1.0,
+        noise_scale_m: 400.0,
+        stamp_height_m: 50.0,
+        terrace_step_m: 20.0,
+        ..BrushSettings::default()
+    }
+}
 
-/// A stroke being painted: on which document and field, its record so far, the view's mirror and the flatten target (raw).
+/// The brushes' settings on a map, in metres.
+const RANGES: Ranges = Ranges {
+    unit: 1.0,
+    radius: (20.0, 5000.0),
+    strength: (1.0, 200.0),
+    noise: (32.0, 5000.0),
+    stamp: 1000.0,
+    terrace: (1.0, 500.0),
+    drag: 0.5,
+};
+
+/// Shift's steps of the turns made with the mouse, and R's (degrees).
+pub(crate) const TURN_STEP: f32 = 15.0;
+
+/// A stroke being painted: on which document and field, its record so far, the view's mirror.
 pub(super) struct Painting {
     pub(super) doc: DocumentId,
     pub(super) role: LfRole,
     pub(super) stroke: LfStroke,
     pub(super) mirror: Option<Arc<LfMirror>>,
-    pub(super) target: f64,
 
-    /// The last dab (field samples): the next ones go along the path from it.
-    pub(super) last: Option<(f64, f64)>,
+    /// The last dab (field samples): the next ones go along the path from it; and the way it went.
+    last: Option<(f64, f64)>,
+    dir: Option<(f64, f64)>,
 }
 
 /// What the big tiles under the brush were looked for with: the placements, the brush's cell, box, shape and colour.
@@ -119,41 +151,270 @@ impl TerrainTool {
         Some((fi, f64::from(lf.nz - 1) - fj))
     }
 
+    /// The point of the ground over a sample of the brush's field, a little above it.
+    fn over_field(lf: &wce_scene::render_scene::LfMap, values: &wce_scene::render_scene::LfRead, fx: f64, fy: f64) -> Float3 {
+        let (x, z) = (lf.x0 + fx as f32 * lf.step, lf.z0 + (f64::from(lf.nz - 1) - fy) as f32 * lf.dz());
+        Float3::new(x, lf.height_in(values, x, z) + 0.5, z)
+    }
+
     /// The brush at a field sample.
-    pub(super) fn brush_at(&self, cx: f64, cy: f64) -> LfBrush {
-        let r = f64::from(self.paint.radius_m) / self.sample_metres();
-        let strength = if matches!(self.paint.op, 2 | 3) { f64::from(self.paint.share) } else { 1.0 };
+    fn brush_at(&self, (cx, cy): (f64, f64), strength: f64) -> LfBrush {
+        let b = &self.brushes.brush;
         let brush = wce_tile::height_field::Brush {
             cx,
             cy,
-            radius: r.max(1.0),
+            radius: (f64::from(b.radius_m) / self.sample_metres()).max(1.0),
             strength,
-            falloff: f64::from(self.paint.falloff),
-            curve: None,
-            image: None,
+            falloff: f64::from(b.falloff),
+            curve: b.curve,
+            image: b.brush_image(),
         };
         LfBrush { brush, aspect: f64::from(self.paint.aspect).max(0.05), rotation: f64::from(self.paint.rotation_deg).to_radians() }
     }
 
-    /// The operation of a dab (raw units of the brush's field: the sea LF spans 400 m, the land's its map's: 3000 m, 712 on the campaign).
-    pub(super) fn op(&self, target: f64) -> LfOp {
+    /// Metres of height in the raw units of a field (the sea LF spans 400 m, the land's its map's: 3000 m, 712 on the campaign).
+    pub(super) fn raw_of(&self, metres: f64, sea: bool) -> f64 {
         use wce_tile::battle_map::context::{LF_HEIGHT, SEA_LF_HEIGHT};
         let land = self.view.frame().map_or(LF_HEIGHT, |f| f.map.lf_height);
-        let raw = f64::from(self.paint.amount_m) / if self.paint.sea { SEA_LF_HEIGHT } else { land } * 65535.0;
-        match self.paint.op {
-            1 => LfOp::Raise(-raw),
-            2 => LfOp::Smooth,
-            3 => LfOp::Flatten(target),
-            4 => LfOp::Noise { amount: raw, scale: f64::from(self.paint.noise_scale_m) / self.sample_metres() },
-            _ => LfOp::Raise(raw),
+        metres / if sea { SEA_LF_HEIGHT } else { land } * 65535.0
+    }
+
+    /// The raw value of 0 m in the brush's field.
+    fn raw_zero(&self) -> f64 {
+        self.target_lf().map_or(0.0, |lf| f64::from(lf.offset) / f64::from(lf.scale.max(1e-6)) * 65535.0)
+    }
+
+    /// What `dt` seconds of the brush do (the Tile tool's, `Tile::apply_brush`): its strength and the operation.
+    fn op(&self, dt: f32, dir: Option<(f64, f64)>) -> (f64, LfOp) {
+        let b = &self.brushes.brush;
+        let raw = |metres: f32| self.raw_of(f64::from(metres), self.paint.sea);
+        let soft = (f64::from(b.strength) * f64::from(dt) * 0.5).min(1.0);
+        match self.paint.kind {
+            SculptBrush::Raise => (1.0, LfOp::Raise(raw(b.strength * dt))),
+            SculptBrush::Lower => (1.0, LfOp::Raise(-raw(b.strength * dt))),
+            SculptBrush::Smooth => (b.smooth_amount(dt), LfOp::Smooth),
+            SculptBrush::Flatten => (soft, LfOp::Flatten(self.raw_zero() + raw(b.flatten_height))),
+            SculptBrush::Level => (soft, LfOp::Level),
+            SculptBrush::Noise => {
+                (1.0, LfOp::Noise { amount: raw(b.strength * dt), scale: f64::from(b.noise_scale_m) / self.sample_metres() })
+            }
+            SculptBrush::Stamp => (1.0, LfOp::Raise(raw(b.stamp_height_m))),
+            SculptBrush::Terrace => {
+                let (step, sharpness) = (raw(b.terrace_step_m), f64::from(b.terrace_sharpness));
+                (soft, LfOp::Terrace { zero: self.raw_zero(), step, sharpness })
+            }
+            SculptBrush::Pinch => {
+                let sign = if self.paint.spread { -1.0 } else { 1.0 };
+                let lift = raw(b.pinch_crease * b.strength * dt) * 0.25;
+                (1.0, LfOp::Pinch { dir, amount: sign * soft * 0.1, lift: sign * lift })
+            }
         }
     }
 
-    /// Starts a stroke on the shown map (a kit map: its model has the field); the flatten target is the height at `at`.
-    pub(super) fn begin_stroke(&mut self, e: &mut Editor, at: Option<(f64, f64)>) -> bool {
+    /// The brush on the left button, or none: back to what the page's button does.
+    pub(super) fn sculpt(&mut self, e: &mut Editor, kind: Option<SculptBrush>) {
+        let Some(kind) = kind else {
+            if self.paint.on {
+                self.end_stroke(e);
+                self.set_page(self.page);
+            }
+            return;
+        };
+        if !e.docs.find_as::<MapDocument>(self.shown).is_some_and(|d| d.lf_field(LfRole::Land).is_some()) {
+            e.status("this map's heights can only be looked at: open a kit's map to shape them", true);
+            return;
+        }
+
+        if !self.paint.on {
+            self.stop_making(e);
+            // The Tiles page has a brush of its own.
+            if self.page == Page::Tiles {
+                self.go_home(e);
+            } else {
+                self.set_page(self.page);
+            }
+        }
+        self.armies.on = false;
+        self.paint.on = true;
+        self.paint.kind = kind;
+        self.brushes.switch(Some(kind.name()));
+    }
+
+    /// Per frame: the brush's settings, and Shift's Smooth.
+    pub(super) fn follow_sculpt(&mut self, e: &mut Editor) {
+        // Something else took the button.
+        let taken = self.armies.placing
+            || self.settlements.borders.on
+            || self.settlements.making.placing
+            || self.explicit.placing
+            || self.terry.claims_left_button()
+            || self.trees.claims();
+        if self.paint.on && taken {
+            self.end_stroke(e);
+            (self.paint.on, self.armies.on) = (false, matches!(self.page, Page::Campaign | Page::View | Page::Export));
+        }
+
+        if self.painting.is_none()
+            && let Some(kind) =
+                self.paint.shift.step(ShiftSmooth::<SculptBrush>::held(), self.paint.kind, self.paint.on, SculptBrush::Smooth)
+            && self.paint.on
+        {
+            self.paint.kind = kind;
+        }
+
+        self.brushes.sync::<TerrainSettings>(e, self.paint.on.then(|| self.paint.kind.name()));
+        let by = AltAdjust {
+            on: self.paint.on,
+            cursor: self.cursor.map(|c| c.0),
+            radius: RANGES.radius,
+            unit: RANGES.unit,
+            angle_step: TURN_STEP,
+        };
+        if let Some(said) = self.brushes.alt_adjust::<TerrainSettings>(e, &by) {
+            self.said = Some(said);
+        }
+    }
+
+    /// The Sculpt chip of the mode strip.
+    pub(super) fn draw_sculpt_chip(&mut self, e: &mut Editor) {
+        let items = SculptBrush::ALL.map(|b| BrushItem {
+            icon: b.icon(),
+            label: b.label(),
+            tip: b.tip(),
+            on: self.paint.on && self.paint.kind == b,
+            key: sculpt_key(b),
+        });
+        if let Some(i) = brush_chip("Sculpt", icons::MOUNTAIN, &items, SCULPT_NOTE, "Terrain: brushes") {
+            self.pick_sculpt(e, SculptBrush::ALL[i]);
+        }
+    }
+
+    /// A brush's row or key: on, or off when it is on.
+    pub(super) fn pick_sculpt(&mut self, e: &mut Editor, b: SculptBrush) {
+        if self.paint.on && self.paint.kind == b {
+            self.sculpt(e, None);
+            return;
+        }
+        self.sculpt(e, Some(b));
+        if self.paint.on {
+            e.pending_focus = Some("Inspector".to_owned());
+        }
+    }
+
+    /// The left button with the brush.
+    pub(super) fn sculpt_input(&mut self, e: &mut Editor, ev: &wce_editor::tool::ViewportEvent) -> bool {
+        use wce_editor::tool::ViewportEventKind as K;
+        let at = self.cursor.and_then(|(p, _)| self.field_xy(p));
+        let dt = e.clock.dt().min(0.05);
+        match ev.kind {
+            K::Press => {
+                if wce_editor::shortcuts::down(EYEDROPPER) && !gui::io().WantTextInput {
+                    self.pick_height(e);
+                    return true;
+                }
+                let Some(at) = at else { return true };
+                if self.painting.is_some() || !self.begin_stroke(e) {
+                    return true;
+                }
+
+                self.paint.spread = ev.ctrl && !ev.shift;
+                let role = self.role();
+                let from = self.paint.last_end.filter(|l| (l.0, l.1) == (self.shown, role)).map(|l| l.2);
+                if let (true, Some(from), false) = (ev.ctrl && ev.shift, from, self.paint.kind == SculptBrush::Stamp) {
+                    let n = self.straight(e, from, at);
+                    self.end_stroke(e);
+                    let far = (at.0 - from.0).hypot(at.1 - from.1) * self.sample_metres();
+                    e.status(&format!("a straight stroke of {n} dabs, {far:.0} m (Ctrl + Shift + click: on from here)"), false);
+                    return true;
+                }
+
+                self.step(e, at, dt);
+                // A stamp is one click.
+                if self.paint.kind == SculptBrush::Stamp {
+                    self.end_stroke(e);
+                }
+                true
+            }
+
+            K::Drag => {
+                if let Some(at) = at.filter(|_| self.painting.is_some()) {
+                    self.step(e, at, dt);
+                }
+                true
+            }
+
+            K::Release => {
+                self.end_stroke(e);
+                true
+            }
+
+            _ => false,
+        }
+    }
+
+    /// The height under the cursor for Flatten.
+    fn pick_height(&mut self, e: &mut Editor) {
+        let Some((p, _)) = self.cursor else { return };
+        let Some(lf) = self.target_lf() else { return };
+        // The view's height as a part of the field's, then in metres: a campaign's heights are not drawn at UNIT a metre.
+        let part = f64::from(lf.height_in(&lf.values.read(), p.x, p.z)) / f64::from(lf.scale.max(1e-6));
+        let h = (part * 65535.0 / self.raw_of(1.0, self.paint.sea)) as f32;
+        self.sculpt(e, Some(SculptBrush::Flatten));
+        self.brushes.brush.flatten_height = h;
+        e.status(&format!("Eyedropper: Flatten to {h:.2} m"), false);
+    }
+
+    /// The most between two dabs (samples): of the narrow side of a stretched brush.
+    fn spacing(&self) -> f64 {
+        let b = self.brush_at((0.0, 0.0), 1.0);
+        (b.brush.radius * b.aspect.min(1.0) * f64::from(self.paint.spacing)).max(0.5)
+    }
+
+    /// `dt` seconds of the stroke, which goes on to a field sample: shared out among the dabs along the path, so that the stroke is as
+    /// strong and has no gaps however fast the mouse goes.
+    fn step(&mut self, e: &mut Editor, to: (f64, f64), dt: f32) {
+        let spacing = self.spacing();
+        let Some(p) = self.painting.as_mut() else { return };
+        let from = p.last.replace(to).unwrap_or(to);
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        if dx.hypot(dy) > 1e-3 {
+            p.dir = Some((dx, dy));
+        }
+
+        let dir = p.dir;
+        let n = (dx.hypot(dy) / spacing).ceil().max(1.0);
+        for k in 1..=n as usize {
+            let f = k as f64 / n;
+            self.dab_for(e, (from.0 + dx * f, from.1 + dy * f), dt / n as f32, dir);
+        }
+    }
+
+    /// A straight stroke, each dab with the most a frame gives. How many.
+    fn straight(&mut self, e: &mut Editor, from: (f64, f64), to: (f64, f64)) -> usize {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let n = (dx.hypot(dy) / self.spacing()).ceil().max(1.0);
+        for k in 0..=n as usize {
+            let f = k as f64 / n;
+            self.dab_for(e, (from.0 + dx * f, from.1 + dy * f), 0.05, Some((dx, dy)));
+        }
+        if let Some(p) = self.painting.as_mut() {
+            p.last = Some(to);
+        }
+        n as usize + 1
+    }
+
+    fn dab_for(&mut self, e: &mut Editor, at: (f64, f64), dt: f32, dir: Option<(f64, f64)>) {
+        self.brushes.turn_by_chance(|| self.terry.chance.next() as f32);
+        let (strength, op) = self.op(dt, dir);
+        let b = self.brush_at(at, strength);
+        self.dab(e, &b, op);
+    }
+
+    /// Starts a stroke on the shown map (a kit map: its model has the field).
+    pub(super) fn begin_stroke(&mut self, e: &mut Editor) -> bool {
         let Some(d) = e.docs.find_as::<MapDocument>(self.shown) else { return false };
         let role = self.role();
-        let Some(field) = d.lf_field(role) else {
+        if d.lf_field(role).is_none() {
             let why = if d.model().is_none() {
                 "this map is from the game's packs: open the kit's map to paint its LF"
             } else {
@@ -161,25 +422,19 @@ impl TerrainTool {
             };
             e.status(why, true);
             return false;
-        };
+        }
 
         let mirror = self.target_mirror();
-        let target = at.map_or(0.0, |(x, y)| {
-            f64::from(field.at((x.round().max(0.0) as u32).min(field.width() - 1), (y.round().max(0.0) as u32).min(field.height() - 1)))
-        });
-        self.painting = Some(Painting { doc: self.shown, role, stroke: LfStroke::default(), mirror, target, last: None });
+        self.painting = Some(Painting { doc: self.shown, role, stroke: LfStroke::default(), mirror, last: None, dir: None });
         true
     }
 
-    /// A dab at a field sample: the model's field, the view (mirror, picking).
-    pub(super) fn dab(&mut self, e: &mut Editor, cx: f64, cy: f64) {
-        let b = self.brush_at(cx, cy);
-        let Some(target) = self.painting.as_ref().map(|p| p.target) else { return };
-        let op = self.op(target);
+    /// A dab: the model's field, the view (mirror, picking).
+    pub(super) fn dab(&mut self, e: &mut Editor, b: &LfBrush, op: LfOp) {
         let Some(paint) = self.painting.as_mut() else { return };
         let Some(d) = e.docs.find_as_mut::<MapDocument>(paint.doc) else { return };
         let Some(field) = d.lf_field_mut(paint.role) else { return };
-        let Some(rect) = paint.stroke.dab(field, &b, op) else { return };
+        let Some(rect) = paint.stroke.dab(field, b, op) else { return };
         if let Some(m) = &paint.mirror {
             m.copy(field, rect);
             if paint.role == LfRole::Land
@@ -227,34 +482,6 @@ impl TerrainTool {
             if let Some(s) = self.view.streamer.as_mut() {
                 s.rebuild(cells);
             }
-        }
-    }
-
-    /// Dabs from the last one towards a field sample, `spacing` of the radius apart (the narrow side of an elongated brush); the first
-    /// of a stroke where it is.
-    pub(super) fn dab_to(&mut self, e: &mut Editor, x: f64, y: f64) {
-        let Some(last) = self.painting.as_ref().map(|p| p.last) else { return };
-        let Some((mut lx, mut ly)) = last else {
-            self.dab(e, x, y);
-            if let Some(p) = self.painting.as_mut() {
-                p.last = Some((x, y));
-            }
-
-            return;
-        };
-
-        let b = self.brush_at(x, y);
-        let step = (b.brush.radius * b.aspect.min(1.0) * f64::from(self.paint.spacing)).max(0.5);
-        let (dx, dy) = (x - lx, y - ly);
-        let len = dx.hypot(dy);
-        let n = (len / step).floor() as usize;
-        for _ in 0..n {
-            (lx, ly) = (lx + dx / len * step, ly + dy / len * step);
-            self.dab(e, lx, ly);
-        }
-
-        if let Some(p) = self.painting.as_mut() {
-            p.last = Some((lx, ly));
         }
     }
 
@@ -451,6 +678,9 @@ impl TerrainTool {
     /// The stroke onto the document's history.
     pub(super) fn end_stroke(&mut self, e: &mut Editor) -> Option<usize> {
         let paint = self.painting.take()?;
+        if let Some(at) = paint.last {
+            self.paint.last_end = Some((paint.doc, paint.role, at));
+        }
         let d = e.docs.find_as_mut::<MapDocument>(paint.doc)?;
         let record = paint.stroke.finish(d.lf_field(paint.role)?)?;
         let bytes = record.bytes();
@@ -557,25 +787,41 @@ impl TerrainTool {
                 return None;
             }
 
-            let (p, _) = self.cursor?;
-            let (cx, cy) = self.field_xy(p)?;
+            // Where it is while it is turned or sized with the mouse.
+            let at = self.cursor.map(|c| self.brushes.centre(c.0))?;
+            let (cx, cy) = self.field_xy(at)?;
             let lf = self.target_lf()?;
-            let b = self.brush_at(cx, cy);
+            let b = self.brush_at((cx, cy), 1.0);
             let (s, c) = b.rotation.sin_cos();
             let values = lf.values.read();
-            let mut pts = vec![];
-            for k in 0..=64 {
-                let a = f64::from(k) / 64.0 * std::f64::consts::TAU;
-                let (u, v) = (a.cos() * b.brush.radius * b.aspect, a.sin() * b.brush.radius);
-                let (fx, fy) = (cx + c * u - s * v, cy + s * u + c * v);
-                let (x, z) = (lf.x0 + fx as f32 * lf.step, lf.z0 + (f64::from(lf.nz - 1) - fy) as f32 * lf.dz());
-                pts.push(Float3::new(x, lf.height_in(&values, x, z) + 0.5, z));
+            let mut o = Overlay { depth_test: false, ..Default::default() };
+            // From the brush's own axes to the field.
+            let on_ground = |u: f64, v: f64| {
+                let u = u * b.aspect;
+                Self::over_field(lf, &values, cx + c * u - s * v, cy + s * u + c * v)
+            };
+            let gold = overlay_colour(1.0, 0.85, 0.2, 1.0);
+            if let Some((image, angle)) = &b.brush.image {
+                wce_tool_ui::image::image_outline(image, b.brush.radius, *angle, &on_ground, &mut o);
+            } else {
+                let on_ring = |k: u32| {
+                    let (s, c) = (f64::from(k) / 64.0 * std::f64::consts::TAU).sin_cos();
+                    on_ground(c * b.brush.radius, s * b.brush.radius)
+                };
+                (0..64).for_each(|k| o.line(on_ring(k), on_ring(k + 1), gold));
             }
 
-            let col = 0xFF40_D0FFu32;
-            let lines =
-                pts.windows(2).flat_map(|w| [w[0], w[1]]).map(|p| wce_scene::render_scene::OverlayVertex { p, rgba: col }).collect();
-            Some(wce_scene::render_scene::Overlay { lines, depth_test: false, ..Default::default() })
+            // Ctrl + Shift: the straight stroke a click would paint.
+            let from = self.paint.last_end.filter(|l| (l.0, l.1) == (self.shown, self.role())).map(|l| l.2);
+            if let Some((x, y)) = from.filter(|_| gui::io().KeyShift && gui::io().KeyCtrl && self.paint.kind != SculptBrush::Stamp) {
+                let n = ((cx - x).hypot(cy - y) / 2.0).ceil().clamp(1.0, 400.0);
+                let on_way = |k: usize| {
+                    let f = k as f64 / n;
+                    Self::over_field(lf, &values, x + (cx - x) * f, y + (cy - y) * f)
+                };
+                (0..n as usize).for_each(|k| o.line(on_way(k), on_way(k + 1), gold));
+            }
+            Some(o)
         })();
 
         let (layer, id) = self.ring;
@@ -608,55 +854,98 @@ impl TerrainTool {
         }
     }
 
-    pub(super) fn draw_paint_section(&mut self, e: &mut Editor) {
-        let can = e.docs.find_as::<MapDocument>(self.shown).is_some_and(|d| d.lf_field(LfRole::Land).is_some());
-        if !can {
-            gui::text_wrapped("This map's heights can only be looked at: open a kit's map to paint them.");
-            self.paint.on = false;
+    /// The dial of the brush's picture while the mouse turns it.
+    pub(super) fn draw_sculpt_turn(&self, e: &Editor, origin: gui::Vec2) {
+        if let Some(lf) = self.target_lf().filter(|_| self.paint.on) {
+            // The picture's y goes down the rows, which is south.
+            let k = self.sample_metres() as f32;
+            self.brushes.draw_turn(e, origin, (lf.step / k, -lf.dz() / k));
+        }
+    }
+
+    /// The brush's settings in the Inspector, as the Tile tool's, and what is this map's.
+    pub(super) fn inspect_sculpt(&mut self, e: &mut Editor) -> bool {
+        if !self.paint.on {
+            return false;
+        }
+
+        let b = self.paint.kind;
+        if styled::inspector_header(&format!("{}  {} brush", b.icon(), b.label()), b.tip()) {
+            self.sculpt(e, None);
+            return true;
+        }
+
+        let row = styled::row("Heights", "Which of the map's heights the brush shapes");
+        let tips = ["The land's heights", "The sea bed's, under the sea tiles"];
+        if let Some(i) = styled::segmented_tips("lf_field", &["Land", "Sea bed"], &tips, Some(usize::from(self.paint.sea)), row.width) {
+            self.paint.sea = i == 1;
+        }
+        if self.paint.sea && self.sea_mirror.is_none() {
+            gui::text_wrapped("This map has no sea bed to shape (no lf_sea_heights.tif).");
+        }
+
+        self.brushes.radius_row(&RANGES);
+        self.brushes.sculpt_rows(b, &RANGES);
+        self.brushes.shape_rows::<TerrainSettings>(e);
+        let slider = |label: &str, tip: &str, v: &mut f32, lo: f32, hi: f32, format: &str| {
+            let row = styled::row(label, tip);
+            gui::set_next_item_width(row.width);
+            gui::slider_float(&format!("##lf{label}"), v, lo, hi, format);
+        };
+        slider("Stretch", "How much wider than long the brush is (1: round)", &mut self.paint.aspect, 0.1, 10.0, "%.2f");
+        slider("Rotation", "Of a stretched brush", &mut self.paint.rotation_deg, -180.0, 180.0, "%.0f deg");
+        gui::separator_text("Stroke");
+        let tip = "The most between two dabs along the way, as a part of the radius";
+        slider("Spacing", tip, &mut self.paint.spacing, 0.05, 1.0, "%.2f");
+        let tip = format!("The map cell under the mouse and its height; the heights have a sample every {:.1} m", self.sample_metres());
+        styled::row("Cursor", &tip);
+        gui::text_disabled(&self.cursor_line().unwrap_or_else(|| "-".to_owned()));
+        true
+    }
+
+    /// The Map menu: what is done to the heights of the whole map or of a piece of it.
+    pub(super) fn draw_map_menu(&mut self, e: &mut Editor) {
+        if !gui::begin_menu("Map") {
             return;
         }
 
-        gui::separator_text("Brush");
-        let mut field = usize::from(self.paint.sea);
-        let width = gui::content_region_avail().x;
-        let tips = ["The land's heights", "The sea bed's, under the sea tiles"];
-        if let Some(i) = styled::segmented_tips("lf_field", &["Land", "Sea bed"], &tips, Some(field), width) {
-            field = i;
+        let there = e.docs.find_as::<MapDocument>(self.shown);
+        let (read, paint) = there.map_or((false, false), |d| (d.land_region_field().is_ok(), d.lf_field(LfRole::Land).is_some()));
+        if gui::menu_item(&format!("{}  Heights as a picture...", icons::IMAGE), None, false, read) {
+            self.lf_region.open = true;
         }
-        self.paint.sea = field == 1;
-        if self.paint.sea && self.sea_mirror.is_none() {
-            gui::text_wrapped("This map has no sea bed to paint (no lf_sea_heights.tif).");
+        if gui::is_item_hovered_allow_disabled() {
+            gui::set_tooltip("A piece of the land's heights written to a 16-bit grayscale PNG, or read from one.");
         }
-
-        rows::choice("Tool", "The left button paints with it on the ground", &mut self.paint.op, &LF_OPS);
-        rows::float("Radius (m)", "", &mut self.paint.radius_m, 20.0, 5000.0, "%.0f");
-        match self.paint.op {
-            2 | 3 => {
-                rows::float("Strength", "", &mut self.paint.share, 0.01, 1.0, "%.2f");
-            }
-
-            _ => {
-                rows::float("Metres", "How much a dab changes the height", &mut self.paint.amount_m, 0.05, 50.0, "%.2f");
-            }
-        }
-
-        if self.paint.op == 4 {
-            rows::float("Noise (m)", "The size of its bumps", &mut self.paint.noise_scale_m, 32.0, 5000.0, "%.0f");
-        }
-
-        rows::float("Falloff", "How much of the brush fades to its edge", &mut self.paint.falloff, 0.0, 1.0, "%.2f");
-        rows::float("Aspect", "Its width over its length", &mut self.paint.aspect, 0.1, 10.0, "%.2f");
-        rows::float("Rotation", "Of a brush that is not round, in degrees", &mut self.paint.rotation_deg, -180.0, 180.0, "%.0f");
-        rows::float("Spacing", "Between dabs, as a part of the radius", &mut self.paint.spacing, 0.05, 1.0, "%.2f");
-        gui::text_disabled(&format!("a sample every {:.1} m", self.sample_metres()));
-
-        gui::separator_text("From the tiles");
-        let tip = "The cliff and sea tiles' own heights (lf_mask.tif) pressed into the land's";
-        if styled::wide_button("Apply the tiles' height patches", gui::content_region_avail().x, true, tip) {
+        if gui::menu_item(&format!("{}  Apply the tiles' height patches", icons::MOUNTAIN), None, false, paint && self.painting.is_none()) {
             match self.apply_lf_patches(e) {
                 Ok(m) => e.status(&format!("LF patches: {m}"), false),
                 Err(err) => e.status(&err, true),
             }
         }
+        if gui::is_item_hovered_allow_disabled() {
+            gui::set_tooltip(
+                "The cliff and sea tiles' own heights (lf_mask.tif) pressed into the land's, as Terry's Apply Per-Tile LF Patches.",
+            );
+        }
+        gui::end_menu();
+    }
+}
+
+/// The key held while a click takes the height under it for Flatten.
+pub(super) const EYEDROPPER: &str = "terrain.eyedropper";
+
+/// A brush's shortcut.
+pub(super) fn sculpt_key(b: SculptBrush) -> &'static str {
+    match b {
+        SculptBrush::Raise => "terrain.brush.raise",
+        SculptBrush::Lower => "terrain.brush.lower",
+        SculptBrush::Smooth => "terrain.brush.smooth",
+        SculptBrush::Flatten => "terrain.brush.flatten",
+        SculptBrush::Level => "terrain.brush.level",
+        SculptBrush::Noise => "terrain.brush.noise",
+        SculptBrush::Stamp => "terrain.brush.stamp",
+        SculptBrush::Terrace => "terrain.brush.terrace",
+        SculptBrush::Pinch => "terrain.brush.pinch",
     }
 }

@@ -113,7 +113,7 @@ impl TileTool {
 
             _ => {
                 let h = t.terrain_height(x, z);
-                self.brush.flatten_height = h;
+                self.brushes.brush.flatten_height = h;
                 if self.mode != TileMode::Flatten {
                     self.set_mode(TileMode::Flatten);
                 }
