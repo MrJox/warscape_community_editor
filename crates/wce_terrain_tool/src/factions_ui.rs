@@ -13,6 +13,7 @@ use wce_terrain_io::attila::estates::Estates;
 use crate::armies::{Armies, Lists, Shown};
 use crate::armies_ui::{LIST_HEIGHT, faction_items, picker};
 use crate::factions::{Factions, tie_name};
+use crate::picker::list_height;
 
 /// What the panels keep between frames.
 #[derive(Default)]
@@ -66,7 +67,7 @@ impl Factions {
             .collect();
         found.sort_by(|a, b| a.1.cmp(&b.1));
         let mut clicked = None;
-        if gui::begin_child("##factions_list", gui::v2(0.0, LIST_HEIGHT), 1, 0) {
+        if gui::begin_child("##factions_list", gui::v2(0.0, list_height(LIST_HEIGHT, 0.0)), 1, 0) {
             if found.is_empty() {
                 gui::text_disabled("Nothing matches");
             }
@@ -250,7 +251,7 @@ impl Factions {
             all.into_iter().map(|c| (c, person(&armies.name(c), c))).filter(|(_, label)| matches(label, &words)).collect();
         found.sort_by_key(|(c, _)| (!c.leader, !c.alive, std::cmp::Reverse(c.age)));
         let mut picked = None;
-        if gui::begin_child("##faction_people", gui::v2(0.0, LIST_HEIGHT), 1, 0) {
+        if gui::begin_child("##faction_people", gui::v2(0.0, list_height(LIST_HEIGHT, 0.0)), 1, 0) {
             if found.is_empty() {
                 gui::text_disabled("Nobody");
             }

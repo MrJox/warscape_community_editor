@@ -14,13 +14,14 @@ use wce_terrain_io::attila::roster::{FAMILY_NAME, FORENAME};
 use crate::armies::{Armies, Asked, Lists, New, Shown, What};
 use crate::factions::Factions;
 use crate::kin::KinAct;
+use crate::picker::list_height;
 use crate::settlements::Settlements;
 
 /// A unit card's size, pixels.
 const CARD_W: f32 = 48.0;
 const CARD_H: f32 = 104.0;
 
-/// The list's height, pixels.
+/// The least height of the lists of the start's armies, settlements, factions and people.
 pub const LIST_HEIGHT: f32 = 220.0;
 
 const UNITS_POPUP: &str = "##campaign_units";
@@ -276,7 +277,7 @@ impl Armies {
             .filter(|(_, label)| matches(label, &words))
             .collect();
         let mut clicked = None;
-        if gui::begin_child("##armies_list", gui::v2(0.0, LIST_HEIGHT), 1, 0) {
+        if gui::begin_child("##armies_list", gui::v2(0.0, list_height(LIST_HEIGHT, 0.0)), 1, 0) {
             if found.is_empty() {
                 gui::text_disabled("Nothing matches");
             }

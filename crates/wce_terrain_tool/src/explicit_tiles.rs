@@ -206,6 +206,7 @@ impl ExplicitPanel {
             }
             gui::pop_id();
         }
+        self.picker.end();
 
         match action {
             Some((i, true)) => {

@@ -355,6 +355,7 @@ Asked for before the in-game tests: the heights and the placing had a UI of thei
   climate and weather ones are made with the Tile tool's, and the climate stage is new. A battle map opens at Export.
 - **Done: one chip on the Map panel** for its picture and the ground's copy of it; a painted layer other than the tile map (the climates)
   is shown over the ground while it is painted.
+- **Done: the lists with a filter** (tiles, armies, settlements, factions, people) take the height their panel has left.
 - **Next:** more adjustments, once the user has looked at these. The Tiles page and the placing of armies and settlements are as before.
 
 ### 7. Release
