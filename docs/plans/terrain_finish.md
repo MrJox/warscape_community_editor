@@ -29,9 +29,8 @@ tradition sets came from the subculture's name, which no mod follows (now from `
 the AI took landless factions for hordes. The generator was then checked against the game's code (the symbolised Linux build): the
 start date and its season, starting effect bundles, building health, legion names, trade income and tributes, and eight columns that
 did nothing when edited (GDP, population, wealth, ...) are now written as the game does; starting prestige isn't, and the build warns
-of it. TDD's start was tried in game before that, and its pack made again after it. The rpfm side is the branch `startpos_crate` of a
-worktree (`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on rpfm's `develop`. To do with the user: that merge, and a
-look at TDD's new start and patch. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`;
+of it. TDD's start was tried in game before that, and its pack made again after it. The rpfm side (the crate
+`rpfm_startpos`) is on rpfm's `develop`, which `Cargo.toml` uses. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`;
 `heights.sh`; `sp.sh`: `startpos_check` on both; the packs to try in `app/export/`), `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the
 normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab notebook is `~/startpos_research/NOTES.md`.
 
