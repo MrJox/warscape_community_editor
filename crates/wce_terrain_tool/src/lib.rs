@@ -9,6 +9,7 @@ mod explicit_tiles;
 mod export;
 mod factions;
 mod factions_ui;
+mod founding;
 mod kin;
 mod launch;
 mod layout_view;

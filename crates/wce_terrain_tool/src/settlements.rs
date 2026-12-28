@@ -61,6 +61,7 @@ pub struct Settlements {
     /// The selected one's town on the map.
     pub towns: crate::towns::Towns,
     pub borders: crate::borders::Borders,
+    pub making: crate::founding::Making,
 }
 
 /// The settlement of a slot at `cell` or beside one.
@@ -182,14 +183,8 @@ impl Settlements {
         let mut out = 0;
         let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
         d.edit_start(&format!("give {name}"), |t| {
-            for id in t.give_settlement(region, faction)? {
-                let characters = t.characters();
-                let Some(c) = characters.iter().find(|c| c.id == id && c.alive).cloned() else { continue };
-                let standing = wce_terrain_io::attila::places::Standing::new(&characters, &t.settlements());
-                let near = cell.and_then(|cell| places.near(cell, &c.id, &c.faction, c.force, &standing));
-                t.place_character(&c.id, &near.unwrap_or(Place::OffMap))?;
-                out += 1;
-            }
+            let ids = t.give_settlement(region, faction)?;
+            out = crate::founding::beside(t, places, cell, &ids)?;
             rebuilt.iter().try_for_each(|(slot, key)| t.set_building(region, *slot, key))
         })?;
         let mut whose = shown.factions.get(faction).map_or("nobody's".to_owned(), |k| format!("{k}'s"));
@@ -335,6 +330,8 @@ impl Settlements {
             let found = self.check_provinces(&table, &lands, objectives.map_or(&[], Vec::as_slice));
             let cell = |region: Option<String>| places.zip(region).and_then(|(p, r)| p.settlement_cell(&r));
             out.extend(found.into_iter().map(|(text, region)| (false, text, cell(region))));
+            let tables = e.docs.find_as::<MapDocument>(doc).and_then(|d| d.start_tables());
+            out.extend(tables.into_iter().flat_map(|t| self.check_gone(t, &lands)).map(|text| (false, text, None)));
         }
         for s in &table.all {
             let (name, cell) = (lands.region(&s.region), places.and_then(|p| p.settlement_cell(&s.region)));

@@ -28,6 +28,18 @@ fitted to. A few stretches (about 1 in 50) can't be, and take the nearest hexes.
 `game_files::GameMap` opens a map this way and writes a changed one's files. Lines of borders and trade routes that the change left alone
 keep the game's own bytes; `rebuild` finds them by building the map before the change too.
 
+## Regions made and gone
+
+`founding` puts a region with its town on the map and takes one off it. A new one is the last of the land regions, so the seas' numbers
+go up by one; everything made from the hexes goes by the regions' names, so what is far from the change still keeps the game's bytes.
+The lookup images give it a free colour of their palette, the one its row in the db's `regions` has.
+
+In the db a region has a row in `regions` (its colour) and `region_to_province_junctions`; one with a settlement also in
+`campaign_map_settlements` and `region_religions`. `campaign_map_regions` has exactly the regions of a map for every map but
+`main_attila_map`, which has no rows. The game's tables have rows of regions no map has, but for `campaign_map_regions` and provinces,
+whose regions are all on one map: a region that is gone loses its rows in those two. A map several campaigns share (`main_attila_map`:
+the prologue too) changes for all of them, while only the edited campaign's startpos is made again.
+
 ## `hlp_data.esf`
 
 `CAI_HLP_ROOT/CAI_HIGH_LEVEL_PATHFINDER`: the AI's ways between the regions' areas and the regions' distances, found by the engine's own

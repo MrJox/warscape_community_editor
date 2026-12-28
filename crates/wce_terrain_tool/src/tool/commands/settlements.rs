@@ -7,13 +7,13 @@ use wce_terrain_io::attila::map_source::edits::Part;
 use super::*;
 use crate::provinces::Named;
 
-const USAGE: &str = "usage: terrain_settlement [refused] [list [words] | show <region> | choices <region> <main|port|slot n> | select <region> | look <region> | owner <region> <faction|nobody> | capital <region> | building <region> <main|port|slot n> [building] | convert <region> | number <region> <order|growth|fertility|wealth|slaves> <value> | religion <region> <religion> <percent> | template <region> <secondary|port> <template> | rename <region> <settlement|region|province> [name] | province <region> <province> | new_province <region> [name] | provinces [words] | click <pixel x> <y> | where <region> | move <region> <town|port|slot n> <column> <row> | drag <region> <town|port|slot n> <column> <row> | paint <region> <column> <row> <radius> | at <column> <row> | wait]";
+const USAGE: &str = "usage: terrain_settlement [refused] [list [words] | show <region> | choices <region> <main|port|slot n> | select <region> | look <region> | owner <region> <faction|nobody> | capital <region> | building <region> <main|port|slot n> [building] | convert <region> | number <region> <order|growth|fertility|wealth|slaves> <value> | religion <region> <religion> <percent> | template <region> <secondary|port> <template> | rename <region> <settlement|region|province> [name] | province <region> <province> | new_province <region> [name] | provinces [words] | click <pixel x> <y> | where <region> | move <region> <town|port|slot n> <column> <row> | drag <region> <town|port|slot n> <column> <row> | paint <region> <column> <row> <radius> | at <column> <row> | create <column> <row> [port] [faction] [name] | place <column> <row> [name] | heirs <region> | delete <region> [heir] | wait]";
 
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "terrain_settlement",
         USAGE.trim_start_matches("usage: "),
-        "the Terrain tool: the settlements of a campaign's start edited as tables, as its panels do (slot: from 1; wait: until the view shows the edits; move: on the map; drag: as with the gizmo; refused: fails unless the edit is refused)",
+        "the Terrain tool: the settlements of a campaign's start edited as tables, as its panels do (slot: from 1; wait: until the view shows the edits; move: on the map; drag: as with the gizmo; create: without a faction (-), whose the land is; place: as the panel's button and a click do; refused: fails unless the edit is refused)",
         |e, a| with_terrain(e, |t, e| run(t, e, a).map_or_else(|err| CommandResult::fail(&err), CommandResult::success)),
     );
 }
@@ -188,6 +188,43 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
                 return t.settlements.move_part(e, doc, &shown, &places, region, part_of(part)?, to);
             }
             t.drag_town(e, region, part_of(part)?, to)
+        }
+        ["create", x, y, ref rest @ ..] => {
+            use crate::founding::Wanted;
+            t.settle_hexes(e, std::time::Duration::from_secs(100))?;
+            let at = x.parse().ok().zip(y.parse().ok()).ok_or(USAGE)?;
+            let port = rest.first() == Some(&"port");
+            let rest = &rest[usize::from(port)..];
+            let owner = match rest.first() {
+                None | Some(&"-") => None,
+                Some(key) => {
+                    let id = shown.factions.iter().find(|(_, k)| k == key).map(|(id, _)| id.clone());
+                    Some(id.ok_or_else(|| format!("no faction {key} in the start"))?)
+                }
+            };
+            let wanted = Wanted { name: rest.iter().skip(1).copied().collect::<Vec<_>>().join(" "), owner, port };
+            t.settlements.create(e, doc, &shown, &places, &wanted, at)
+        }
+        ["place", x, y, ref name @ ..] => {
+            use wce_editor::tool::{ViewportEvent, ViewportEventKind as K};
+            t.settle_hexes(e, std::time::Duration::from_secs(100))?;
+            let at = x.parse().ok().zip(y.parse().ok()).ok_or(USAGE)?;
+            t.set_page(Page::Campaign);
+            t.armies.ui.list = crate::armies_ui::Listed::Settlements;
+            (t.settlements.making.placing, t.settlements.making.wanted.name) = (true, name.join(" "));
+            let mut send =
+                |kind| t.settlements.placing_input(e, doc, &shown, &places, &ViewportEvent { kind, ..Default::default() }, Some(at));
+            send(K::Hover).or_else(|| send(K::Press)).ok_or("nothing was placed")?
+        }
+        ["heirs", region] => {
+            t.settle_hexes(e, std::time::Duration::from_secs(100))?;
+            Ok(t.settlements.heirs(e, doc, region).join(", "))
+        }
+        ["delete", region, ref heir @ ..] => {
+            t.settle_hexes(e, std::time::Duration::from_secs(100))?;
+            known(region)?;
+            let heir = heir.first().map(|h| (*h).to_owned()).or_else(|| t.settlements.heir(e, doc, region));
+            t.settlements.delete(e, doc, &places, region, &heir.ok_or("no region to have its land")?)
         }
         ["wait"] => t.settle_settlements(e, std::time::Duration::from_secs(60)),
         _ => Err(USAGE.to_owned()),

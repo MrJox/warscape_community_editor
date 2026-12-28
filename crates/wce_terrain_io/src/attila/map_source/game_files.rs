@@ -11,6 +11,7 @@ use super::super::pathfinding::Pathfinding;
 use super::super::start::CampaignSource;
 use super::super::trade_routes::decode_ptd;
 use super::ai_ways::HLP_DATA;
+use super::edits::{region_index, town};
 use super::map_data::{Contents, Earlier, MapModel, Theatre};
 use super::map_hex::MapHex;
 use super::movement_costs::Costs;
@@ -76,7 +77,13 @@ impl GameMap {
     /// Whether all the slots of a region's town stand on its main one's hexes (The Dawnless Days' towns).
     #[must_use]
     pub fn is_stacked(&self, region: &str) -> bool {
-        self.earlier.stacked.contains_key(region)
+        self.earlier.stacked.contains_key(region) || self.earlier.stacked_new.is_some() && self.is_new(region)
+    }
+
+    /// Whether the game's map does not have a region.
+    #[must_use]
+    pub fn is_new(&self, region: &str) -> bool {
+        !self.hex.regions().any(|r| r == region)
     }
 
     /// What is worked out from a changed map's hexes: its areas, its settlements.
@@ -85,7 +92,13 @@ impl GameMap {
     ///
     /// A hex without a region.
     pub fn model<'a>(&self, hex: &'a MapHex) -> Result<MapModel<'a>, String> {
-        MapModel::new(hex, self.theatre.max_x, &self.earlier)
+        let Some([slots, with_port]) = self.earlier.stacked_new else { return MapModel::new(hex, self.theatre.max_x, &self.earlier) };
+        let mut earlier = self.earlier.clone();
+        for region in hex.land_regions.iter().filter(|r| self.is_new(r)) {
+            let port = region_index(hex, region).ok().and_then(|r| town(hex, r)).is_some_and(|t| !t.port.hexes.is_empty());
+            earlier.stacked.insert(region.clone(), if port { with_port } else { slots });
+        }
+        MapModel::new(hex, self.theatre.max_x, &earlier)
     }
 
     /// The files of a changed map that the editor's view reads, as [`Self::files`]'.

@@ -2,7 +2,7 @@
 
 use rpfm_lib::files::db::DB;
 use rpfm_lib::files::table::DecodedData;
-use rpfm_lib::schema::{Definition, Field, Schema};
+use rpfm_lib::schema::{Definition, Field, FieldType, Schema};
 use wce_terrain::table_xml::TableXml;
 
 /// The table of `db`'s rows, its columns by name as the kit has them.
@@ -43,6 +43,11 @@ pub(super) fn to_db_as(xml: &TableXml, definition: &Definition) -> Result<DB, St
 }
 
 fn value(xml: &TableXml, row: usize, field: &Field) -> Result<DecodedData, String> {
+    // Three columns in the kit, one here, with a name of rpfm's own.
+    if *field.field_type() == FieldType::ColourRGB && xml.get(row, field.name()).is_none() {
+        let part = |c: &str| xml.get(row, c).and_then(|v| v.parse::<u8>().ok()).unwrap_or(0);
+        return Ok(DecodedData::ColourRGB(format!("{:02X}{:02X}{:02X}", part("r"), part("g"), part("b"))));
+    }
     match xml.get(row, field.name()) {
         Some(v) if !v.is_empty() => DecodedData::new_from_type_and_string(field.field_type(), &v)
             .map_err(|e| format!("{} row {}, {} \"{v}\": {e}", xml.name(), row + 1, field.name())),

@@ -27,7 +27,7 @@ use rpfm_startpos::generator::{
 use rpfm_startpos::layout::StartposLayout;
 use rpfm_startpos::tables::StartposTables;
 
-use wce_terrain::campaign_provinces::{LAND_TABLES, TEXTS};
+use wce_terrain::campaign_provinces::{LAND_TABLES, OWN_TABLES};
 use wce_terrain::campaign_start::{CampaignTables, OBJECTIVES};
 use wce_terrain::table_xml::TableXml;
 
@@ -246,7 +246,7 @@ pub fn open_tables(
 /// The tables of a campaign's folder; none when it has no factions.
 pub fn read_folder(schema: &Schema, folder: &Path, campaign: &str) -> Result<Option<CampaignTables>, String> {
     let mut out = CampaignTables { campaign: campaign.to_owned(), ..Default::default() };
-    let lands = LAND_TABLES.into_iter().chain([TEXTS]).map(str::to_owned);
+    let lands = LAND_TABLES.into_iter().chain(OWN_TABLES).map(str::to_owned);
     for name in table_names(schema).into_iter().chain(lands) {
         if let Some(bytes) = read_file(&folder.join(format!("{name}.xml")))? {
             out.tables.insert(name.clone(), TableXml::parse(&name, bytes)?);

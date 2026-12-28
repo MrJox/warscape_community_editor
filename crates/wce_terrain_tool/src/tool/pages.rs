@@ -55,6 +55,7 @@ impl TerrainTool {
         self.page = page;
         self.armies.stop();
         self.settlements.borders.stop();
+        self.settlements.making.stop();
         // The figures are picked wherever the left button is no other page's.
         self.armies.on = matches!(page, Page::Campaign | Page::View | Page::Export);
         self.paint.on = page == Page::Heights;
@@ -68,6 +69,7 @@ impl TerrainTool {
         if self.selects() {
             self.armies.stop();
             self.settlements.borders.stop();
+            self.settlements.making.stop();
         } else {
             self.go_home(e);
         }
@@ -94,6 +96,7 @@ impl TerrainTool {
     pub(super) fn in_mode(&self) -> bool {
         self.armies.placing
             || self.settlements.borders.on
+            || self.settlements.making.placing
             || self.explicit.placing
             || self.terry.claims_left_button()
             || self.trees.claims()
@@ -107,6 +110,8 @@ impl TerrainTool {
             self.figures.moved = None;
         } else if self.settlements.borders.on {
             self.settlements.borders.stop();
+        } else if self.settlements.making.placing {
+            self.settlements.making.stop();
         } else if self.explicit.placing {
             self.explicit.placing = false;
         } else if self.trees.claims() || self.terry.claims_left_button() {
@@ -160,6 +165,15 @@ impl TerrainTool {
             return;
         }
         let places = self.figures.places();
+        if let Some(region) = self.settlements.selected.clone().filter(|_| self.armies.selected.is_none()) {
+            if pressed("terrain.delete", false)
+                && let Some((places, heir)) = places.zip(self.settlements.heir(e, self.shown, &region))
+            {
+                let said = self.settlements.delete(e, self.shown, &places, &region, &heir);
+                crate::armies::Armies::say(e, said);
+            }
+            return;
+        }
         let Some(id) = self.armies.selected.clone() else { return };
         let said = if pressed("terrain.delete", false) {
             self.armies.delete(e, self.shown, &id)
@@ -409,7 +423,7 @@ pub(super) const SHORTCUTS: &[wce_editor::shortcuts::Action] = {
     &[
         a("terrain.cancel", "Cancel: stop placing, or leave the brush", &["Escape"]),
         a("terrain.box_select", "Box select (a drag that starts on nothing does too)", &["B"]),
-        a("terrain.delete", "Delete what is selected: an army or agent, props, trees", &["Delete"]),
+        a("terrain.delete", "Delete what is selected: an army or agent, a settlement, props, trees", &["Delete"]),
         a("terrain.rename", "Rename (Scene panel)", &["F2"]),
         a("terrain.quick_add", "Quick add: search what can be made", &["Space"]),
         a("terrain.turn_placing", "Turn what is placed", &["R"]),

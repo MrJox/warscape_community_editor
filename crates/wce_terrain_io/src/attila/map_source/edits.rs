@@ -138,7 +138,7 @@ pub fn give(m: &mut MapHex, region: &str, hexes: &[usize]) -> Result<usize, Stri
 }
 
 /// The border edges of some hexes and those around them, worked out again.
-fn borders_around(m: &mut MapHex, hexes: &[usize]) {
+pub(super) fn borders_around(m: &mut MapHex, hexes: &[usize]) {
     let grid = grid(m);
     let on_map = hexes.iter().filter(|h| **h < m.cells.len());
     let near: HashSet<usize> = on_map.flat_map(|&h| grid.around(h).into_iter().flatten().chain([h])).collect();
@@ -150,15 +150,15 @@ fn borders_around(m: &mut MapHex, hexes: &[usize]) {
     }
 }
 
-fn grid(m: &MapHex) -> Grid {
+pub(super) fn grid(m: &MapHex) -> Grid {
     Grid { width: m.width, height: m.height }
 }
 
 /// A town being changed.
-struct Site<'a> {
-    m: &'a mut MapHex,
-    grid: Grid,
-    region: u32,
+pub(super) struct Site<'a> {
+    pub m: &'a mut MapHex,
+    pub grid: Grid,
+    pub region: u32,
 }
 
 impl Site<'_> {
@@ -240,7 +240,7 @@ impl Site<'_> {
     }
 
     /// A port's hexes, its building on `to`.
-    fn put_port(&mut self, to: usize) -> Result<(), String> {
+    pub fn put_port(&mut self, to: usize) -> Result<(), String> {
         const RULE: &str = "a port stands on the shore, two of the six hexes around it at sea";
         let own = |c: &Cell| !c.is_sea() && c.region() == Some(self.region) && c.is_passable();
         let flower = self.flower(to).ok_or(RULE)?;
@@ -268,14 +268,14 @@ impl Site<'_> {
         }
     }
 
-    fn set(&mut self, hexes: &[usize], slot: u8) {
+    pub fn set(&mut self, hexes: &[usize], slot: u8) {
         for &h in hexes {
             self.m.cells[h].set_slot(Some(slot));
             self.m.cells[h].set_sprawl(true);
         }
     }
 
-    fn around(&self, h: usize) -> impl Iterator<Item = usize> + use<> {
+    pub fn around(&self, h: usize) -> impl Iterator<Item = usize> + use<> {
         self.grid.around(h).into_iter().flatten()
     }
 
@@ -306,13 +306,13 @@ impl Site<'_> {
         moved.iter().filter(|(h, s)| *s == Some(slot) && self.free(*h).is_ok()).map(|m| m.0).collect()
     }
 
-    fn room(&self, at: usize) -> Result<[usize; 7], String> {
+    pub fn room(&self, at: usize) -> Result<[usize; 7], String> {
         let flower = self.flower(at).ok_or("it is at the map's edge")?;
         flower.iter().try_for_each(|&h| self.free(h))?;
         Ok(flower)
     }
 
-    fn nearest_room(&self, near: usize) -> Option<[usize; 7]> {
+    pub fn nearest_room(&self, near: usize) -> Option<[usize; 7]> {
         let mut seen = HashSet::from([near]);
         let mut ring = vec![near];
         for _ in 0..=SLOT_REACH {
@@ -331,7 +331,7 @@ impl Site<'_> {
     }
 
     /// Sprawl from every slot, the port too, to the main one.
-    fn join_slots(&mut self, slots: usize, port: bool) -> Result<(), String> {
+    pub fn join_slots(&mut self, slots: usize, port: bool) -> Result<(), String> {
         let main = self.hexes_of(MAIN_SLOT);
         for slot in port.then_some(PORT_SLOT).into_iter().chain((1..slots).map(|i| PORT_SLOT + i as u8)) {
             let theirs: HashSet<usize> = self.hexes_of(slot).into_iter().collect();
@@ -374,7 +374,7 @@ impl Site<'_> {
     }
 
     /// A road from the main slot to the nearest one, when none goes through it. Whether there is one.
-    fn lay_road(&mut self) -> bool {
+    pub fn lay_road(&mut self) -> bool {
         let main = self.hexes_of(MAIN_SLOT);
         if main.iter().any(|&h| self.m.cells[h].roads() != 0) {
             return true;
@@ -395,7 +395,7 @@ impl Site<'_> {
     }
 
     /// A sea route from the port to the nearest one. Whether there is one.
-    fn lay_sea_route(&mut self) -> bool {
+    pub fn lay_sea_route(&mut self) -> bool {
         let port: HashSet<usize> = self
             .hexes_of(PORT_SLOT)
             .into_iter()

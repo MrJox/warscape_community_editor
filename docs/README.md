@@ -61,8 +61,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
   `src/lib.rs`, `src/attila/`, `src/rome2/`
 - `wce_terrain` — game-neutral battle/campaign map model: paged LF heights, cell layers, explicit tiles, .terry, BCA, a campaign's
   start as tables, its characters, settlements and factions, its trees; `src/map.rs`, `src/terry.rs`, `src/cells.rs`,
-  `src/campaign_characters.rs`, `src/campaign_settlements.rs`, `src/campaign_provinces.rs`, `src/campaign_factions.rs`,
-  `src/campaign_families.rs`, `src/forest.rs`
+  `src/campaign_characters.rs`, `src/campaign_settlements.rs`, `src/campaign_founding.rs`, `src/campaign_provinces.rs`,
+  `src/campaign_factions.rs`, `src/campaign_families.rs`, `src/forest.rs`
 - `wce_terrain_io` — maps in/out of wce_terrain per game format (Attila battle/campaign folders, built maps), byte for byte;
   `src/lib.rs`, `src/attila/`, `src/built/`
 - `wce_audio_format` — Wwise .bnk/.wem, event_data.dat, .snd.meta triggers, campaign .amb; read/written byte for byte; `src/bank.rs`,

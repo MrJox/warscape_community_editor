@@ -94,11 +94,23 @@ step on the `start_pos_*` tables; the figures are drawn from the tables, so they
 
 ## Settlements
 
-The Campaign page too (its second list), over the same tables. The settlements there are can be edited and moved, and their regions'
-borders painted; new ones can't be made yet (`docs/plans/terrain_finish.md`, Phase 5).
+The Campaign page too (its second list), over the same tables. Settlements can be made, edited, moved and deleted, and their regions'
+borders painted.
 
 - **On the map:** click a settlement, or one of its slots, to select it; the hexes of what the gizmo moves are marked. A figure there
-  is picked first. Right click has "Make it the capital".
+  is picked first. Right click has "Make it the capital", "Delete the settlement" and "New settlement here".
+- **New** (`founding.rs`): a name, a faction (or whose the land is) and whether it has a port, then "Place on the map". Under the
+  cursor the town's hexes and the edge of the land it would take are marked in green, or its hex in red with the reason in the panel.
+  It takes the land within 12 hexes that is nearer to it than to any other town, whoever has it, never a town's own hexes. Its port
+  goes to the nearest shore of that land, its slots (4 with the main one and the port, as the game's villages) to the nearest room, and
+  it gets a road and a sea route. It starts like the nearest village of its faction (else of its people): its numbers, religions,
+  slots' templates and unit resources, with the first town and port its faction builds. Its province is the one it stands in, or, when
+  that has 4 regions, a new one with the same mercenaries and seasons. On a map whose towns are stacked (TDD's) all its slots stand in
+  the town itself.
+- **Delete** (the end of the Inspector's page, or the Delete key): the region goes too, its land to a neighbour, "Land goes to": of its
+  province, the one that shares the longest border, unless another is picked. Those who start in it start beside where it was, its
+  faction's capital passes on, and victory conditions no longer ask for it. "Check the map" lists the scripts, events and objectives of
+  the game that still name it: those are the modder's to mend.
 - **Moving:** "Move" in the Inspector says what the gizmo takes: the town, its port or one of its slots (the one that was clicked). It
   goes from hex to hex, the hexes it would take in green, or its hex in red and the reason in the Inspector. A building needs its hex
   and the six around it in its region, inland, walkable, with no river and no other slot; a port stands on the shore, two of the six at
@@ -131,7 +143,9 @@ borders painted; new ones can't be made yet (`docs/plans/terrain_finish.md`, Pha
   town is the settlement whose main building is a provincial capital's; "Check the map" tells of a changed province with none or
   several, and of one left empty that a victory condition asks for.
 - **Where names and provinces are kept:** beside the start's tables, only what differs from the game: `region_to_province_junctions`,
-  `provinces`, `province_to_mercenary_set_junctions`, `season_province_effect_bundles` and `wce_texts` (`campaign_provinces`).
+  `provinces`, `province_to_mercenary_set_junctions`, `season_province_effect_bundles` and `wce_texts` (`campaign_provinces`), and
+  those of the regions made and gone: `regions`, `campaign_map_regions`, `campaign_map_settlements`, `region_religions` and
+  `wce_gone_regions` (`campaign_founding`).
 - **Exported,** they are db files and `text/db/!!wce_<campaign>.loc` (`attila::lands`). A moved region is a row of the game's (or the
   mod's) own junctions' file, written whole at its path: the pack must load before the mod whose file it is.
 - **Where the map is kept:** `raw_data/EmpireDesignData/campaign_maps/<map>/map.hex` in the project (CAIME opens it), written once it

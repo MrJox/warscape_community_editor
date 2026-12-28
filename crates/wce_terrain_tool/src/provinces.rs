@@ -10,7 +10,7 @@ use wce_scene::render_scene::DocumentId;
 use wce_terrain::campaign_provinces::{MOST_REGIONS, NAME_TABLES};
 use wce_terrain::campaign_settlements::TableSettlement;
 use wce_terrain_editor::MapDocument;
-use wce_terrain_io::attila::lands::{Lands, province_text, region_text, settlement_text};
+use wce_terrain_io::attila::lands::{Lands, battle_text, province_text, region_text, settlement_text};
 
 use crate::settlements::{Settlements, Table};
 
@@ -49,17 +49,22 @@ fn plain(c: char) -> char {
     LETTERS.iter().find(|(_, of)| of.contains(c)).map_or(c, |(to, _)| *to)
 }
 
-/// A key for a province called `name`, like the one of `like` (`att_prov_italia`) and no other's.
-fn new_key(lands: &Lands, like: &str, name: &str) -> String {
-    const MARK: &str = "_prov_";
-    let prefix = like.find(MARK).map_or("wce_prov_", |i| &like[..i + MARK.len()]);
+/// A name as the end of a key.
+pub fn key_words(name: &str) -> String {
     let words: Vec<String> = name
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .map(|w| w.chars().map(plain).filter(char::is_ascii_alphanumeric).collect::<String>())
         .filter(|w| !w.is_empty())
         .collect();
-    let key = format!("{prefix}{}", if words.is_empty() { "new".to_owned() } else { words.join("_") });
+    if words.is_empty() { "new".to_owned() } else { words.join("_") }
+}
+
+/// A key for a province called `name`, like the one of `like` (`att_prov_italia`) and no other's.
+pub fn new_key(lands: &Lands, like: &str, name: &str) -> String {
+    const MARK: &str = "_prov_";
+    let prefix = like.find(MARK).map_or("wce_prov_", |i| &like[..i + MARK.len()]);
+    let key = format!("{prefix}{}", key_words(name));
     let numbered = (2..).map(|n| format!("{key}_{n}"));
     std::iter::once(key.clone()).chain(numbered).find(|k| !lands.has_province(k)).unwrap_or(key)
 }
@@ -105,6 +110,11 @@ impl Settlements {
         };
         if what == Named::Settlement && lands.region(region) == was {
             keys.push(region_text(region));
+        }
+        // The game's own names in battle are often another form of the region's: only one that is the same follows it.
+        let battle = battle_text(region);
+        if what != Named::Province && keys.contains(&region_text(region)) && lands.text(&battle) == Some(&lands.region(region)) {
+            keys.push(battle);
         }
         let name = name.trim();
         if keys.iter().any(|k| name.is_empty() && lands.game_text(k).is_none()) {
@@ -187,6 +197,7 @@ impl Settlements {
                 changed.extend(now.into_iter().chain(game).map(|p| (p, ())));
             }
         }
+        changed.extend(lands.gone().filter_map(|r| lands.game_province_of(r)).map(|p| (p, ())));
         let objectives = String::from_utf8_lossy(objectives);
         let named = |key: &str| objectives.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == key);
         let mut out = vec![];

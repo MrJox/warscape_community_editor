@@ -17,6 +17,7 @@
 //!
 //! Ported from CAIME's `AttilaMapDataWriter`, `MapDataEsfParts`, `MapDataModel` and `MapDataReader` (see THIRD_PARTY.md).
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
 use std::io::Cursor;
 
@@ -56,6 +57,9 @@ pub struct Earlier {
     /// The settlements whose slots all stand on the main one's hexes, and how many slots each has (the port not counted): The Dawnless
     /// Days' are made that way after the map is built.
     pub stacked: BTreeMap<String, usize>,
+
+    /// How many slots a town that is not on the earlier map has, without a port and with one, where the map's towns are stacked.
+    pub stacked_new: Option<[usize; 2]>,
 
     /// Its areas' centres: of two hexes exactly as near an area's middle, the later builds of the Assembly Kit take one or the other.
     pub centres: HashSet<usize>,
@@ -357,8 +361,20 @@ pub struct HexInfo {
 impl Contents {
     #[must_use]
     pub fn earlier(&self) -> Earlier {
-        let stacked = self.regions.iter().filter(|r| r.is_stacked()).map(|r| (r.name.clone(), r.slots.len())).collect();
-        Earlier { stacked, centres: self.centres.clone() }
+        let stacked: Vec<&RegionInfo> = self.regions.iter().filter(|r| r.is_stacked()).collect();
+        let towns = self.regions.iter().filter(|r| !r.slots.is_empty()).count();
+        let usual = |port: bool| {
+            let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
+            let like = stacked.iter().filter(|r| r.port.is_empty() != port);
+            like.for_each(|r| *counts.entry(r.slots.len()).or_default() += 1);
+            counts.into_iter().max_by_key(|&(slots, n)| (n, Reverse(slots))).map(|(slots, _)| slots)
+        };
+        let new = usual(false).or(usual(true)).filter(|_| stacked.len() * 2 > towns);
+        Earlier {
+            stacked: stacked.iter().map(|r| (r.name.clone(), r.slots.len())).collect(),
+            stacked_new: new.map(|n| [n, usual(true).unwrap_or(n)]),
+            centres: self.centres.clone(),
+        }
     }
 
     pub fn read(bytes: &[u8]) -> Result<Self, String> {

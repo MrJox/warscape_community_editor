@@ -158,6 +158,14 @@ impl TableXml {
         self.rows.push(Row::new(text.into()));
     }
 
+    /// Adds a copy of a row at the end, without what tells the row apart in the kit (its tag's attributes). Its place.
+    pub fn duplicate(&mut self, row: usize) -> Option<usize> {
+        let text = self.rows.get(row)?.text.clone();
+        let end = tag_end(&text, 0)?;
+        self.rows.push(Row::new(format!("<{}>{}", self.name, &text[end..]).into()));
+        Some(self.rows.len() - 1)
+    }
+
     /// Takes a row out: its text, for [`Self::insert_text`] to put back.
     pub fn remove(&mut self, row: usize) -> Arc<str> {
         self.rows.remove(row).text.clone()

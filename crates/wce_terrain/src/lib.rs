@@ -5,6 +5,7 @@ pub mod bca;
 pub mod campaign_characters;
 pub mod campaign_factions;
 pub mod campaign_families;
+pub mod campaign_founding;
 pub mod campaign_props;
 pub mod campaign_provinces;
 pub mod campaign_settlements;
