@@ -887,6 +887,24 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    c.add(
+        "tile_near_leaves",
+        "tile_near_leaves [on|off]",
+        "draw the leaves near the camera even if a mod's shaders cut them (kept in the settings); no argument: whether they do",
+        |e, a| {
+            let Some(w) = a.first() else {
+                let cut = e.renderer().is_some_and(|r| r.cuts_near_leaves());
+                return ok(format!("the leaf shaders {} the leaves near the camera", if cut { "cut" } else { "keep" }));
+            };
+            if w != "on" && w != "off" {
+                return fail("usage: tile_near_leaves [on|off]");
+            }
+
+            crate::tool::set_near_leaves(e, w == "on");
+            ok("")
+        },
+    );
+
     c.add("tree_list", "tree_list [on | off | none | auto | <category>]", "the procedural trees, generated as BOB would (again on every call): on, off (or none); a kit category (default, or a climate key) instead of the ground's climate; auto: the ground's again; no argument: log the categories", |e, a| {
         let Some(d) = document(e) else { return no_tile() };
         let t = d.tile_mut();

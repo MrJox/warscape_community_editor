@@ -11,6 +11,7 @@ pub mod files;
 pub mod gpu_adapter;
 pub mod gpu_timer;
 pub mod image_io;
+mod leaf_cut;
 pub mod model_cache;
 pub mod particles;
 pub mod render_target;

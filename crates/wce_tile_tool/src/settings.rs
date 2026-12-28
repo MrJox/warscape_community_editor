@@ -69,6 +69,9 @@ pub struct TileSettings {
     /// The battle wind the sea is drawn with (a key of `wind_levels_tables`); empty: the renderer's default.
     pub sea_state: String,
 
+    /// The leaves near the camera are drawn even if a mod's shaders cut them (`RenderSettings::near_leaves`).
+    pub near_leaves: bool,
+
     /// Each tile's weather, by the tile's folder (lower case, `/` separators).
     pub weathers: BTreeMap<String, TileWeather>,
 
@@ -301,6 +304,7 @@ impl Default for TileSettings {
             polygon_outline: 0.85,
             polygon_type_fill: BTreeMap::new(),
             sea_state: String::new(),
+            near_leaves: false,
             weathers: BTreeMap::new(),
             views: BTreeMap::new(),
             favourites: vec![],

@@ -756,6 +756,9 @@ pub struct RenderSettings {
     /// The battle's wind (a key of `wind_levels_tables`, `calm_westerly` .. `storm_westerly`): it picks the sea's surfaces and whitecaps.
     pub sea_state: String,
 
+    /// The leaves near the camera are drawn even if the leaf shaders of a mod (The Dawnless Days') cut them (`leaf_cut.rs`).
+    pub near_leaves: bool,
+
     // Battle state the engine feeds the weather shaders (not part of the environment files).
     /// wind_dir_random: the battle's random direction comes from this seed.
     pub wind_dir_seed: u32,
@@ -820,6 +823,7 @@ impl Default for RenderSettings {
             vfx_changed_all: false,
             cloud_seed: 1,
             sea_state: "calm_westerly".to_owned(),
+            near_leaves: false,
             wind_dir_seed: 1,
             season: 0,
             snow_cover: false,
@@ -1558,6 +1562,7 @@ impl Renderer {
 
         let files = self.files.clone();
         let read: &FileReader = &|path: &str| files.read(path);
+        self.lib.near_leaves = self.settings.near_leaves;
         match self.lib.get(read, &mut self.cbs, name) {
             Ok(shader) => Some(shader),
             Err(error) => {
@@ -1571,6 +1576,11 @@ impl Renderer {
                 None
             }
         }
+    }
+
+    /// Whether the mounted leaf shaders cut the leaves near the camera (`RenderSettings::near_leaves`).
+    pub fn cuts_near_leaves(&mut self) -> bool {
+        self.optional_shader(TREE_LEAF_PS).is_some() && self.lib.cuts_near_leaves(TREE_LEAF_PS)
     }
 
     /// The tree casters' shader pairs (`TREE_SHADOW_PASSES`), each `None` when it can't be loaded; the campaign tree clumps' only in a game
@@ -1592,6 +1602,7 @@ impl Renderer {
 
         let files = self.files.clone();
         let read: &FileReader = &|path: &str| files.read(path);
+        self.lib.near_leaves = self.settings.near_leaves;
         match self.lib.get(read, &mut self.cbs, name) {
             Ok(shader) => Some(shader),
             Err(error) if error.0.starts_with("not found in any pack") => None,
