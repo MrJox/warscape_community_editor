@@ -906,8 +906,8 @@ impl TileProject {
         }
 
         // The rivers' files (TEd writes them next to tile.ted; BOB reads them): only when a river changed, so that an old river keeps the
-        // file TEd left (see `river_files`). The files past the last river become empty: BOB reads up to the first missing one.
-        // Saved elsewhere ("Save as"): every river's file, with the factors of the tile's own files.
+        // file TEd left (see `river_files`); saved elsewhere ("Save as") it has gone there with the tile's other files. The files past the
+        // last river become empty: BOB reads up to the first missing one.
         let rivers = self.current_river_texts();
         let combined = self.is_combined();
         if !combined && (rivers != self.river_texts || elsewhere) {
@@ -915,8 +915,7 @@ impl TileProject {
                 || self.dir.to_string_lossy().replace('\\', "/").contains("/tiles/campaign/");
             let files = crate::river_files::river_files(&self.scene, Some(&self.dir), campaign);
             for (n, (name, text)) in files.iter().enumerate() {
-                let changed = elsewhere || self.river_texts.get(n) != rivers.get(n);
-                if changed || !out_dir.join(name).exists() {
+                if self.river_texts.get(n) != rivers.get(n) || !self.dir.join(name).exists() {
                     wce_foundation::files::write_replacing(out_dir.join(name), text)
                         .map_err(|_| format!("could not write {}", out_dir.join(name).display()))?;
                 }
@@ -2055,6 +2054,57 @@ mod tests {
 
         p.save(&dir.join("..").join(dir.file_name().unwrap()), false, false).unwrap();
         assert_eq!(std::fs::read(dir.join("decompiled_terrain/blend0.dds")).unwrap(), b"ours", "its own folder by another path");
+    }
+
+    #[test]
+    fn a_save_elsewhere_keeps_the_files_of_the_rivers_that_were_not_edited() {
+        let tmp = tempfile::tempdir().unwrap();
+        let raw = tmp.path().join("assembly_kit/raw_data");
+        let (mut p, dir, _) = edited_tile(&raw, 30.0);
+        let river = |x: u32| {
+            let point = |z: u32| format!("        <point position=\"0,1,{z}\" width=\"40\"/>\n");
+            format!(
+                "<SplineRiverInstance position=\"vector({x},0,0)\" orientation=\"euler(0,0,0)\">\n    <points>\n{}{}    </points>\n\
+                 </SplineRiverInstance>\n",
+                point(0),
+                point(20)
+            )
+        };
+        let graph = p.scene.doc().elements().iter().position(|e| e.name == "SCENE_GRAPH").unwrap();
+        for x in [40, 80, 120] {
+            p.scene.insert_element_text(graph, river(x).as_bytes()).unwrap();
+        }
+
+        p.save(&dir, false, false).unwrap();
+        let file = |dir: &std::path::Path, n: usize| std::fs::read_to_string(dir.join(format!("river_spline{n}.xml"))).unwrap();
+        let made = file(&dir, 0);
+        assert!(made.contains("x=\"20\""), "{made}");
+
+        // Two files that say it in another way than the save would, as TEd's and a decompiled tile's do in their last digits; none of
+        // the third.
+        for n in 0..2 {
+            std::fs::write(dir.join(format!("river_spline{n}.xml")), file(&dir, n).replace("y=\"0.8\"", "y=\"0.80001\"")).unwrap();
+        }
+
+        std::fs::remove_file(dir.join("river_spline2.xml")).unwrap();
+        let mut p = super::TileProject::open(&dir).unwrap();
+        let second = crate::river_files::rivers(&p.scene)[1];
+        p.scene.set_attr(second, "position", "vector(90,0,0)");
+
+        // over another tile with rivers
+        let other = raw.join("terrain/tiles/battle/elsewhere");
+        std::fs::create_dir_all(&other).unwrap();
+        for n in 0..5 {
+            std::fs::write(other.join(format!("river_spline{n}.xml")), "theirs").unwrap();
+        }
+
+        p.save(&other, false, false).unwrap();
+        assert_eq!(file(&other, 0), file(&dir, 0), "not edited: its own file, byte for byte");
+        assert!(file(&other, 1).contains("x=\"45\"") && !file(&other, 1).contains("0.80001"), "edited: written");
+        assert!(file(&other, 2).contains("x=\"60\""), "no file of its own: written");
+        for n in 3..5 {
+            assert_eq!(file(&other, n), "<SEGMENTED_SPLINE/>\r\n", "no river");
+        }
     }
 
     #[test]
