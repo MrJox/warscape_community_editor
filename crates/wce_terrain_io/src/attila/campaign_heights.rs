@@ -259,7 +259,7 @@ impl TreeLift {
                 *n = o;
             }
         }
-        (v != old.v).then(|| Self { old, new: v, gain: metres / 65535.0 * UNITS_A_METRE * cell / UNITS_A_CELL })
+        (v != old.v).then_some(Self { old, new: v, gain: metres / 65535.0 * UNITS_A_METRE * cell / UNITS_A_CELL })
     }
 
     /// At a place of the map, 0 .. 1 across and down: world units.
