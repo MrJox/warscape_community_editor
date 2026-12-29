@@ -317,7 +317,7 @@ impl Tile {
             let sets = biome.as_ref().map(|b| self.biome_resolved(b, &self.biome_sets));
             for e in sets.iter().flat_map(|s| &s.rocks.entries) {
                 let base = sets.as_ref().and_then(|s| s.bases.get(&e.key));
-                fnv(&mut h, &(base.map_or(0, Vec::len) as u64).to_le_bytes());
+                fnv(&mut h, &(u64::from(base.is_some())).to_le_bytes());
             }
 
             let a = Arc::new(a);
@@ -426,10 +426,10 @@ impl Tile {
         if self.building_scale { biome } else { Biome { rock_scale: (1.0, 1.0), ..biome } }
     }
 
-    /// A biome's sets, with its rocks' bases when plants gather round them.
+    /// A biome's sets, with its rocks' shapes when plants gather round them or they are sunk.
     fn biome_resolved(&self, biome: &Biome, sets: &[VegetationSet]) -> wce_tile::biomes::Resolved {
         let mut out = biome.resolve(sets);
-        if biome.rock_plants > 0.0 {
+        if biome.rock_plants > 0.0 || biome.rock_sink.1 > 0.0 {
             out.bases = self.rock_bases(&out.rocks);
         }
 
@@ -473,6 +473,7 @@ impl Tile {
                     };
                     for (kind, list) in [
                         ("VEGETATION_INSTANCE", &made.trees),
+                        ("VEGETATION_INSTANCE", &made.bushes),
                         ("VEGETATION_INSTANCE", &made.undergrowth),
                         ("BUILDING_INSTANCE", &made.rocks),
                     ] {
@@ -628,15 +629,19 @@ impl Tile {
         let made = wce_tile::biomes::generate(&inside, &self.biome_resolved(&inside, sets), &poly, &|_, _| 0.0, &|_, _| false, 7);
         let unit = self.unit();
         let mut out = vec![];
-        for (kind, list) in
-            [("VEGETATION_INSTANCE", &made.trees), ("VEGETATION_INSTANCE", &made.undergrowth), ("BUILDING_INSTANCE", &made.rocks)]
-        {
+        for (kind, list) in [
+            ("VEGETATION_INSTANCE", &made.trees),
+            ("VEGETATION_INSTANCE", &made.bushes),
+            ("VEGETATION_INSTANCE", &made.undergrowth),
+            ("BUILDING_INSTANCE", &made.rocks),
+        ] {
             for p in list {
                 let at = Double3::new(f64::from(p.x) * unit, 0.0, f64::from(p.z) * unit);
                 let Some(text) = item_text(kind, &p.key, at, p.scale, p.yaw, unit) else { continue };
                 for (local, payload) in self.item_parts(&text) {
                     let mut world = local;
                     world.m[0][3] += p.x;
+                    world.m[1][3] += p.y;
                     world.m[2][3] += p.z;
                     out.push((world, payload));
                 }

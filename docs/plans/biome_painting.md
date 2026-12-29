@@ -47,6 +47,24 @@ that.
 - **Older areas** keep their cover: 12 built-in biomes by 3 polygons, whole and by blocks, came out the same.
 - Harness: `~/wce_re/scratch/passes` (`spray2.txt` three sweeps in one stroke and a held brush, `live.txt` a dense wood's times).
 
+## Bushes as a group, and closer woods (2026-12-29)
+
+Painted woods stood far apart next to Prehistoric Kingdom's, whose plants overlap, and next to the game's own: a full brush gave 2.4 trees per
+100 m2 in Broadleaf wood, 4.8 m from each other, where the denser shipped woods (the densest 60 m square of 174 tiles) have 3.4 to 10.7,
+1.7 to 3.2 m apart. The trees' fixed spacing (3.5 to 7 m) used the room up. BOB's own parameters keep these trees mostly 1 to 6 m apart, of
+0.1 to 0.2 drawn per m2. So bushes became a group of their own (they had shared the undergrowth's rule) and the built-in densities and
+spacings went up. Ground under crowns, at the biome's own density and at the brush's most:
+
+| Biome | Trees, before | Trees, now | All plants, now |
+|---|---|---|---|
+| Broadleaf wood | 45%, 74% | 71%, 95% | 85%, 99% |
+| Pine forest | 33%, 57% | 63%, 89% | 71%, 95% |
+| Olive grove (open on purpose) | 11%, 16% | 23%, 43% | 49%, 81% |
+| Palm grove | 11%, 18% | 30%, 59% | 62%, 93% |
+
+A tree's drawn place is its two positions weighed by its LOD weights (`TREE_STRIDE`): the first alone gives trees a few metres high.
+Harness: `~/wce_re/scratch/plant_gap` (`zz_cover.rs`, `zz_cover2.rs`).
+
 ## Plants round the rocks (2026-12-29)
 
 `rock_plants` (docs/tools/tile/biomes_and_area_brush.md, *Plants around rocks*). Per rock of a flat 400 m square, at 0 and at the built-in

@@ -76,7 +76,7 @@ impl TileTool {
 
         if styled::inspector_header(
             &format!("{}  Biome (experimental)", icons::SHRUB),
-            "Trees, undergrowth, rocks and a texture laid in areas.",
+            "Trees, bushes, undergrowth, rocks and a texture laid in areas.",
         ) {
             self.biomes.open = false;
             return;
@@ -430,12 +430,15 @@ pub(crate) fn same_values(a: &Biome, b: &Biome) -> bool {
 pub(crate) fn number_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut f32> {
     Some(match name {
         "tree_density" => &mut b.tree_density,
+        "bush_density" => &mut b.bush_density,
         "undergrowth_density" => &mut b.undergrowth_density,
         "rock_density" => &mut b.rock_density,
         "tree_spacing" => &mut b.tree_spacing,
+        "bush_spacing" => &mut b.bush_spacing,
         "edge" => &mut b.edge,
         "edge_tree_scale" => &mut b.edge_tree_scale,
         "edge_tree_density" => &mut b.edge_tree_density,
+        "edge_bushes" => &mut b.edge_bushes,
         "edge_undergrowth" => &mut b.edge_undergrowth,
         "rock_plants" => &mut b.rock_plants,
         _ => return None,
@@ -446,8 +449,10 @@ pub(crate) fn number_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut f
 pub(crate) fn range_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut (f32, f32)> {
     Some(match name {
         "tree_scale" => &mut b.tree_scale,
+        "bush_scale" => &mut b.bush_scale,
         "undergrowth_scale" => &mut b.undergrowth_scale,
         "rock_scale" => &mut b.rock_scale,
+        "rock_sink" => &mut b.rock_sink,
         "ford_stone_scale" => &mut b.feature_sizes.ford_stones,
         "rapids_scale" => &mut b.feature_sizes.rapids,
         "falls_rock_scale" => &mut b.feature_sizes.falls_rocks,
@@ -460,6 +465,7 @@ pub(crate) fn range_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut (f
 pub(crate) fn props_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut Props> {
     Some(match name {
         "trees" => &mut b.trees,
+        "bushes" => &mut b.bushes,
         "undergrowth" => &mut b.undergrowth,
         "rocks" => &mut b.rocks,
         _ => return None,
@@ -468,7 +474,8 @@ pub(crate) fn props_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut Pr
 
 /// A density's plain choices, per 100 square metres.
 type Choices = [(&'static str, f32); 4];
-const TREES: Choices = [("Scattered", 0.5), ("Open", 1.25), ("Wood", 2.0), ("Dense", 3.0)];
+const TREES: Choices = [("Scattered", 0.5), ("Open", 2.0), ("Wood", 3.5), ("Dense", 5.0)];
+const BUSHES: Choices = [("Little", 1.0), ("Some", 2.5), ("Lots", 4.0), ("Thick", 8.0)];
 const UNDERGROWTH: Choices = [("Little", 1.0), ("Some", 3.0), ("Lots", 6.0), ("Thick", 15.0)];
 const ROCKS: Choices = [("None", 0.0), ("Few", 0.1), ("Some", 0.4), ("Many", 1.0)];
 
@@ -517,9 +524,37 @@ pub(crate) fn metres_row(id: &str, label: &str, tip: &str, v: &mut f32, u: f32, 
 /// A size range (smallest to largest) as a bar with two ends.
 pub(crate) fn size_row(id: &str, label: &str, tip: &str, v: &mut (f32, f32)) -> bool {
     let row = styled::row(label, tip);
-    let bar = styled::Bar { domain: (0.3, 2.0), step: 0.05, unit: "x", open_ends: false, fade: false };
+    range_in(id, v, &SIZE_BAR, row.width)
+}
+
+/// The bar of a size range.
+const SIZE_BAR: styled::Bar = styled::Bar { domain: (0.3, 2.0), step: 0.05, unit: "x", open_ends: false, fade: false };
+
+/// What a biome's rocks get when their random sizes and depths are turned on.
+const ROCK_SIZES: (f32, f32) = (0.6, 1.4);
+const ROCK_DEPTHS: (f32, f32) = (0.0, 0.6);
+
+/// A range picked from at random, its label the toggle: off, it is `off`; turned on, `on`.
+fn random_row(id: &str, label: &str, tip: &str, v: &mut (f32, f32), (off, on): ((f32, f32), (f32, f32)), bar: &styled::Bar) -> bool {
+    let mut random = *v != off;
+    let (row, clicked) = styled::toggle_row(id, label, &mut random, tip);
+    if clicked {
+        *v = if random { on } else { off };
+    }
+
+    if random {
+        return range_in(&format!("{id}bar"), v, bar, row.width) || clicked;
+    }
+
+    gui::align_text_to_frame_padding();
+    gui::text_disabled("not varied");
+    clicked
+}
+
+/// A range (smallest to largest) as a bar with two ends, in a row.
+fn range_in(id: &str, v: &mut (f32, f32), bar: &styled::Bar, width: f32) -> bool {
     let mut r = Range { lo: Some(v.0), hi: Some(v.1), fade: 0.0 };
-    let (changed, _) = styled::range_bar(id, &mut r, &bar, row.width, true);
+    let (changed, _) = styled::range_bar(id, &mut r, bar, width, true);
     if changed {
         *v = (r.lo.unwrap_or(v.0), r.hi.unwrap_or(v.1));
     }
@@ -534,12 +569,14 @@ impl TileTool {
         let advanced = view.advanced;
         gui::separator_text("What grows");
         changed |= self.props_row(e, "Trees", &mut b.trees, sets, SetKind::Vegetation);
+        changed |= self.props_row(e, "Bushes", &mut b.bushes, sets, SetKind::Vegetation);
         changed |= self.props_row(e, "Undergrowth", &mut b.undergrowth, sets, SetKind::Vegetation);
         changed |= self.props_row(e, "Rocks", &mut b.rocks, sets, SetKind::Building);
 
         gui::separator_text("How much");
         changed |=
             density_row("treesd", "Trees", "Trees per 100 square metres, inside past the edge band", &mut b.tree_density, &TREES, advanced);
+        changed |= density_row("bushesd", "Bushes", "Bushes per 100 square metres, inside", &mut b.bush_density, &BUSHES, advanced);
         changed |= density_row(
             "undergrowthd",
             "Undergrowth",
@@ -561,18 +598,33 @@ impl TileTool {
             );
         }
 
-        changed |= size_row("treesize", "Tree sizes", "The trees' sizes, smallest to largest (times the model's)", &mut b.tree_scale);
-        if advanced {
-            changed |= size_row("undersize", "Plant sizes", "The undergrowth's sizes, smallest to largest", &mut b.undergrowth_scale);
+        if b.rock_density > 0.0 {
             // Rocks are buildings: their sizes need the non-vanilla features (twdll's building scale).
             if e.settings().non_vanilla_features() {
-                changed |= size_row(
+                changed |= random_row(
                     "rocksize",
                     "Rock sizes",
-                    "The rocks' sizes, smallest to largest (times the model's). The mod packs must bring twdll's building scale",
+                    "Each rock gets a size at random between two (times the model's). The mod packs must bring twdll's building scale",
                     &mut b.rock_scale,
+                    ((1.0, 1.0), ROCK_SIZES),
+                    &SIZE_BAR,
                 );
             }
+
+            changed |= random_row(
+                "rocksink",
+                "Rock depths",
+                "Each rock is sunk into the ground at random between two shares of its height: 0 as placed, 0.5 half buried",
+                &mut b.rock_sink,
+                ((0.0, 0.0), ROCK_DEPTHS),
+                &styled::Bar { domain: (0.0, wce_tile::rock_plants::SINK_MOST), step: 0.05, unit: "", open_ends: false, fade: false },
+            );
+        }
+
+        changed |= size_row("treesize", "Tree sizes", "The trees' sizes, smallest to largest (times the model's)", &mut b.tree_scale);
+        if advanced {
+            changed |= size_row("bushsize", "Bush sizes", "The bushes' sizes, smallest to largest", &mut b.bush_scale);
+            changed |= size_row("undersize", "Plant sizes", "The undergrowth's sizes, smallest to largest", &mut b.undergrowth_scale);
             changed |= metres_row(
                 "spacing",
                 "Tree spacing",
@@ -583,10 +635,20 @@ impl TileTool {
                 60.0,
                 "%.1f m",
             );
+            changed |= metres_row(
+                "bushspacing",
+                "Bush spacing",
+                "How far apart the bushes stand at least. They stand under the trees too, off their trunks",
+                &mut b.bush_spacing,
+                view.unit,
+                0.0,
+                20.0,
+                "%.1f m",
+            );
         }
 
         gui::separator_text("Edge");
-        let tip = "How far in from the area's boundary the edge reaches: smaller, fewer trees and more undergrowth there; the texture fades \
+        let tip = "How far in from the area's boundary the edge reaches: smaller, fewer trees, more bushes and undergrowth there; the texture fades \
                over it too";
         if advanced {
             changed |= metres_row("edge", "Edge band", tip, &mut b.edge, view.unit, 0.0, 200.0, "%.1f m");
@@ -606,6 +668,15 @@ impl TileTool {
                 &mut b.edge_tree_density,
                 0.0,
                 1.0,
+                "x %.2f",
+            );
+            changed |= slider_row(
+                "edgebushes",
+                "Bushes there",
+                "At the boundary the bushes are this many times as dense",
+                &mut b.edge_bushes,
+                0.0,
+                10.0,
                 "x %.2f",
             );
             changed |= slider_row(

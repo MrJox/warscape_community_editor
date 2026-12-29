@@ -842,12 +842,19 @@ mod tests {
         }
     }
 
+    /// A rock of 6 x 4 m at the ground, 2 m high.
+    fn rock() -> crate::rock_plants::RockShape {
+        let c = [(-3.0f32, -2.0f32), (3.0, -2.0), (3.0, 2.0), (-3.0, 2.0)];
+        let walls = (0..4).map(|i| [[c[i].0, -1.0, c[i].1], [c[(i + 1) % 4].0, -1.0, c[(i + 1) % 4].1], [c[i].0, 2.0, c[i].1]]);
+        crate::rock_plants::RockShape::of(&walls.collect::<Vec<_>>()).unwrap()
+    }
+
     #[test]
     fn what_a_stroke_laid_stays_as_it_is_while_the_brush_goes_on() {
         use crate::biomes::{builtin, generate_painted};
         use std::collections::BTreeSet;
 
-        let base = vec![(-3.0, -2.0), (3.0, -2.0), (3.0, 2.0), (-3.0, 2.0)];
+        let base = rock();
         for name in ["Broadleaf wood", "Pine forest"] {
             let biome = builtin().into_iter().find(|b| b.name == name).unwrap();
             let mut sets = biome.resolve(&[]);
@@ -859,8 +866,9 @@ mod tests {
                 let x = |k: i32| 60.0 + 10.0 * (15 - (k.min(35) - 15).abs()) as f32;
                 spray.paint((x(k), 60.0), (x(k + 1), 60.0), &Brush { radius: 25.0, softness: 0.5, strength: 0.5, erase: false }, 0.4);
                 let now = generate_painted(&biome, &sets, spray.mask(), None, &|x, z| x * 0.1 - z * 0.2, &|_, _| false, 3);
-                let now =
-                    [&now.trees, &now.undergrowth, &now.rocks].map(|l| l.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>()).concat();
+                let now = [&now.trees, &now.bushes, &now.undergrowth, &now.rocks]
+                    .map(|l| l.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>())
+                    .concat();
                 let now = now.into_iter().collect::<BTreeSet<_>>();
                 assert!(was.is_subset(&now), "{name} {k}: {:?}", was.difference(&now).next());
                 was = now;
@@ -876,7 +884,7 @@ mod tests {
 
         let biome = builtin().into_iter().find(|b| b.name == "Pine forest").unwrap();
         let mut sets = biome.resolve(&[]);
-        let base = vec![(-3.0, -2.0), (3.0, -2.0), (3.0, 2.0), (-3.0, 2.0)];
+        let base = rock();
         sets.bases = sets.rocks.entries.iter().map(|e| (e.key.clone(), base.clone())).collect();
         assert!(biome.rock_plants > 0.0, "plants round the rocks too");
         let place = |p: &crate::placing::Placed| (p.x.to_bits(), p.z.to_bits(), p.scale.to_bits(), p.key.clone());
@@ -888,7 +896,7 @@ mod tests {
         for m in [StrengthMask::from_polygon(&drawn, biome.edge, 9.0), one, three] {
             let lay = |b| generate_painted(&biome, &sets, &m, b, &|_, _| 0.0, &|_, _| false, 3);
             let all = |i: &crate::biomes::Items| {
-                [&i.trees, &i.undergrowth, &i.rocks].into_iter().flatten().map(place).collect::<std::collections::BTreeSet<_>>()
+                [&i.trees, &i.bushes, &i.undergrowth, &i.rocks].into_iter().flatten().map(place).collect::<std::collections::BTreeSet<_>>()
             };
             let whole = all(&lay(None));
             let mut blocks = std::collections::BTreeSet::new();
@@ -901,7 +909,7 @@ mod tests {
             let differ = whole.symmetric_difference(&blocks).count();
             assert!(whole.len() > 300 && differ * 100 < whole.len(), "{differ} of {} differ", whole.len());
             let outline = m.pieces().remove(0).0;
-            assert!(lay(None).undergrowth.iter().chain(&lay(None).trees).all(|p| inside(&outline, p.x, p.z)));
+            assert!(lay(None).undergrowth.iter().chain(&lay(None).bushes).chain(&lay(None).trees).all(|p| inside(&outline, p.x, p.z)));
         }
 
         // A polygon made a mask keeps what stands past its edge band.
