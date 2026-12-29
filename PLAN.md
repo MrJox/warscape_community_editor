@@ -60,6 +60,7 @@ live in [docs/re/](docs/re/) and [docs/formats/](docs/formats/).
 |---|---|---|
 | [terrain_editor.md](docs/plans/terrain_editor.md) | the Terrain tool, Terry's replacement; the old tile plan's map pipeline scope | Phases 0 to 9 built 2026-11-02 to 05; campaign normals, Rome 2 built-form leftovers, settlement-size and BCA checks, launch checks |
 | [terrain_finish.md](docs/plans/terrain_finish.md) | finishing the Terrain tool for Attila: clean-up, heights, tiles, armies, settlements and provinces | planned 2026-12-27; Phase 0 next |
+| [terrain_battle_finish.md](docs/plans/terrain_battle_finish.md) | the same for battle maps: battle catchment areas (protected ones kept), tiles, checks, launch | planned 2026-12-29; Phase 0 next |
 | [terrain_save_export.md](docs/plans/terrain_save_export.md) | reliable map Save / Export (contributed, #74) | merged 2026-11-22; normal baseline across reopen |
 | [lf_region_png.md](docs/plans/lf_region_png.md) | land LF region PNG interchange (contributed, #75) | merged 2026-11-21 |
 | [campaign_tilemap.md](docs/plans/campaign_tilemap.md) | the campaign map drawn as the game draws it | built 2026-11-19 to 21 for Attila, TDD and Thrones; paused: walls / flags, army colours, rain constants, forest cost |
