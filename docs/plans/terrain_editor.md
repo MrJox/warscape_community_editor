@@ -329,7 +329,7 @@ not reproduce (`tile_map.tiles` embeds heap pointers) are compared structurally.
    settled).
 4. **LF height tools**: painting the map's LF heights with the bedding rules of `lf_bedding` (beach 1.88144 m, port 0.141909 m, sea plane
    raw 436.9, flat bedding for swamp and lake); metres = raw x `lf_height` / 65535 - `vertical_offset` (`_settings.xml`: 3000, 20). The
-   painting is built (Phase 3); the bedding rules are not applied by the brushes.
+   painting is built (Phase 3); on battle maps Flatten has the beach, port and sea heights as presets (terrain_battle_finish.md, Phase 3).
 5. **`.terry`** read first (ECS entities, catchment areas, deployment zones), editing only if asked. Built (Phase 5).
 
 ## Decisions (user, 2026-11-02)

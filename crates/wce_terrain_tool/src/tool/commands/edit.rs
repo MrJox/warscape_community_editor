@@ -1,5 +1,6 @@
 //! The edits, the fill, the checks, the export and the launch.
 
+use super::super::paint::{BEDDING, has_bedding};
 use super::*;
 
 /// A stroke of a script: dabs of a round, soft brush along a line of map cells, each of an amount (metres, or a share of the way).
@@ -37,10 +38,13 @@ impl Dabs<'_> {
             "flatten" => (self.amount, LfOp::Flatten(there)),
             "level" => (self.amount, LfOp::Level),
             "noise" => (1.0, LfOp::Noise { amount: raw, scale: 400.0 / sample }),
-            _ => {
-                t.paint.sea = was;
-                return CommandResult::fail(format!("no such brush: {}", self.name));
-            }
+            name => match BEDDING.iter().find(|h| h.name == name).filter(|_| !self.sea && has_bedding(d)) {
+                Some(h) => (self.amount, LfOp::Flatten(t.raw_zero() + t.raw_of(f64::from(h.metres), false))),
+                None => {
+                    t.paint.sea = was;
+                    return CommandResult::fail(format!("no such brush here: {}", self.name));
+                }
+            },
         };
         let radius = (self.radius / sample).max(1.0);
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
@@ -74,11 +78,11 @@ impl Dabs<'_> {
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "terrain_paint",
-        "terrain_paint [sea] <raise|lower|smooth|flatten|level|noise> <cell x> <cell y> <radius m> <amount m or strength> [dabs]",
-        "the Terrain tool: one LF stroke of dabs at a map cell (flatten: to the height there), onto the history; `sea`: on the sea LF",
+        "terrain_paint [sea] <raise|lower|smooth|flatten|level|noise|beach|port|deep> <cell x> <cell y> <radius m> <amount m or strength> [dabs]",
+        "the Terrain tool: one LF stroke of dabs at a map cell (flatten: to the height there; beach, port, deep: a battle map's flattened to the height the game keeps under those tiles), onto the history; `sea`: on the sea LF",
         |e, a| {
             let usage =
-                "usage: terrain_paint [sea] <raise|lower|smooth|flatten|level|noise> <cell x> <cell y> <radius m> <amount m or strength> [dabs]";
+                "usage: terrain_paint [sea] <raise|lower|smooth|flatten|level|noise|beach|port|deep> <cell x> <cell y> <radius m> <amount m or strength> [dabs]";
             let sea = a.first().is_some_and(|v| v == "sea");
             let a = if sea { &a[1..] } else { a };
             let nums: Vec<f64> = a.iter().skip(1).filter_map(|v| v.parse().ok()).collect();

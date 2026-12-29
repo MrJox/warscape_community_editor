@@ -2,10 +2,12 @@
 
 ## Status
 
-2026-12-29, branch `feature/terrain-battle-finish`. Phases 0 to 2 done; the three launches play right in game (the user). `bca_check`
-not run (Thrones' kit isn't on this machine; the generator's own code is unchanged). Next: Phase 3, its normals first. Harness:
-`scripts/terrain_battle_check.sh` and `scripts/terrain_areas_check.sh` (gates), the example `bca_regenerate_bench`, and
-`~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the BCAs of a `.terry`; `l.txt`: the three launches, dry).
+2026-12-29, branch `feature/terrain-battle-finish`. Phases 0 to 2 done, and Phase 3 but its step 2, which waits for TDD's raw battle map
+(decision 1). The three launches of Phase 0 play right in game (the user); nothing of Phase 3 has been played yet. `bca_check` not run
+(Thrones' kit isn't on this machine; the generator's own code is unchanged). Next: Phase 4, the checks. Harness:
+`scripts/terrain_battle_check.sh`, `scripts/terrain_areas_check.sh` and `scripts/terrain_game_tiles_check.sh` (gates), the examples
+`bca_regenerate_bench`, `tile_game_base_check` and `tile_map_compare`, and `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the BCAs
+of a `.terry`; `l.txt`: the three launches, dry; `ship/`: the packs' `main_attila_map`).
 
 Goal: what [terrain_finish.md](terrain_finish.md) did for campaign maps, for battle maps (`terrain/battles/<map>`): edit one, save it,
 generate its battle catchment areas (BCAs) without losing the ones made by hand, export it, and play it. Attila first:
@@ -165,9 +167,14 @@ than planned: points are dragged themselves, not with the gizmo.
    gives the same export. The gate then takes them in.
 
    Done, 2026-12-29, with another baseline: the Assembly Kit's own `lf_heights.tif` (`BuildInputs::original_lf`). The packs' won't do:
-   `main_attila_map`'s differs from the kit's in 20 million samples (55,406 by more than a step), so an unedited map would export nearly
-   every chunk, and the settlement maps are in no pack. A map no kit has keeps the file it was opened from, and the export says so.
+   `main_attila_map`'s has 20 million samples a step lower than the kit's (rounding) and 55,643 in 21 chunks that really differ, so an
+   unedited map would export chunks, and the settlement maps are in no pack. A map no kit has keeps the file it was opened from, and the export says so.
 4. Bedding: flattening to the beach, port and sea heights as brush presets (map pipeline item 4).
+
+   Done, 2026-12-29: *Flatten for* Beach, Port or Sea under the Flatten brush of a battle map's land heights (`paint::BEDDING`), and
+   `terrain_paint beach|port|deep`. The heights are what most of the kit's `main_attila_map` has there (M): coast and landing tiles raw
+   478 (52 % of their samples), ports 440 (56 to 71 %), sea 0 (84 %). Swamps and lakes are flat at a height of their own each, so they
+   take the Level brush.
 
 ### 4. Checks
 
