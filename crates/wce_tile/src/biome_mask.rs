@@ -573,7 +573,10 @@ mod tests {
         use crate::biomes::{builtin, generate, generate_painted};
 
         let biome = builtin().into_iter().find(|b| b.name == "Pine forest").unwrap();
-        let sets = biome.resolve(&[]);
+        let mut sets = biome.resolve(&[]);
+        let base = vec![(-3.0, -2.0), (3.0, -2.0), (3.0, 2.0), (-3.0, 2.0)];
+        sets.bases = sets.rocks.entries.iter().map(|e| (e.key.clone(), base.clone())).collect();
+        assert!(biome.rock_plants > 0.0, "plants round the rocks too");
         let mut m = StrengthMask::default();
         m.paint((60.0, 60.0), (200.0, 130.0), &Brush { radius: 50.0, ..SOFT });
         let lay = |b| generate_painted(&biome, &sets, &m, b, &|_, _| 0.0, &|_, _| false, 3);

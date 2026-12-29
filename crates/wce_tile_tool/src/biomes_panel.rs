@@ -437,6 +437,7 @@ pub(crate) fn number_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut f
         "edge_tree_scale" => &mut b.edge_tree_scale,
         "edge_tree_density" => &mut b.edge_tree_density,
         "edge_undergrowth" => &mut b.edge_undergrowth,
+        "rock_plants" => &mut b.rock_plants,
         _ => return None,
     })
 }
@@ -548,6 +549,18 @@ impl TileTool {
             advanced,
         );
         changed |= density_row("rocksd", "Rocks", "Rocks per 100 square metres", &mut b.rock_density, &ROCKS, advanced);
+        if b.rock_density > 0.0 {
+            changed |= slider_row(
+                "rockplants",
+                "Plants around rocks",
+                "How many of the undergrowth's plants near a rock stand at its base. Above 0, no tree or plant stands inside a rock",
+                &mut b.rock_plants,
+                0.0,
+                1.0,
+                "%.2f",
+            );
+        }
+
         changed |= size_row("treesize", "Tree sizes", "The trees' sizes, smallest to largest (times the model's)", &mut b.tree_scale);
         if advanced {
             changed |= size_row("undersize", "Plant sizes", "The undergrowth's sizes, smallest to largest", &mut b.undergrowth_scale);

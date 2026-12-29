@@ -715,7 +715,7 @@ pub fn cover_polygons(points: &[[f64; 2]], cell: f64, pad: f64) -> Vec<Vec<[f64;
 }
 
 /// The convex hull of points, counter-clockwise (Andrew's monotone chain), collinear points left out.
-fn convex_hull(mut pts: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+pub(crate) fn convex_hull(mut pts: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
     pts.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     pts.dedup();
     if pts.len() < 3 {

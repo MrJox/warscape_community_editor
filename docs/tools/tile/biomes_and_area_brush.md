@@ -51,9 +51,15 @@ An edit of the Inspector's settings goes to the tile once no field is being edit
 biome of that name: its areas and waters follow, and it is saved with the tile. A biome the tile does not keep stays a draft until it is
 drawn, given to an area or a water, or saved as a preset. `biomes set <field> <value>` edits the draft the same way (a `<BIOME>`
 attribute: `trees`, `undergrowth`, `rocks` as `set:<name>` or `keys:<key> <key>...`; `tree_density`, `undergrowth_density`,
-`rock_density`, `tree_spacing`, `edge`, `edge_tree_scale`, `edge_tree_density`, `edge_undergrowth`; the size ranges `tree_scale`,
+`rock_density`, `rock_plants`, `tree_spacing`, `edge`, `edge_tree_scale`, `edge_tree_density`, `edge_undergrowth`; the size ranges `tree_scale`,
 `undergrowth_scale`, `rock_scale` and a shore biome's `ford_stone_scale`, `rapids_scale`, `falls_rock_scale`, `end_rock_scale` as
 `<smallest> <largest>`).
+
+**Plants around rocks** (`rock_plants`, 0 to 1; `wce_tile::rock_plants`): that share of the undergrowth's plants within 5 m of a rock moves
+to its base, fewer the farther they were and fewer on one side of each rock; trees and plants that would stand inside a rock go. The base is
+the cut of the rock's model at the ground (`Tile::rock_bases`, its convex hull). Every plant decides from its own place, so an edit moves only
+those by it. 0 (a biome without the attribute, and any made before 2026-12-29): everything stands where it falls. The built-in *Broadleaf
+wood* and *Pine forest* have 0.75; a tile keeps its own copy of the biomes it uses, so its areas stay as they were until it is raised there.
 
 The rocks' sizes (the advanced view's *Rock sizes*, `rock_scale`, 1 by default and then not written) are written as each rock's
 building scale, and only when it is not 1; the game draws it with twdll's building scale (`twdll.battle.EnableBuildingScale`,

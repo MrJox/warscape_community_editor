@@ -36,6 +36,9 @@ pub(crate) struct BuildingSplines {
 
     /// Each building's footprint (metres, from its pivot), when found from its files (its logic file or its model).
     extents: std::cell::RefCell<HashMap<String, Option<Footprint>>>,
+
+    /// The rocks' base outlines ([`Tile::rock_bases`]), read once.
+    rock_bases: std::cell::RefCell<HashMap<String, Option<Vec<(f32, f32)>>>>,
 }
 
 impl Tile {
@@ -220,6 +223,34 @@ impl Tile {
         }
 
         found
+    }
+
+    /// The base outlines of a biome's rocks (`wce_tile::rock_plants`), of their models' triangles; those that can't be read left out.
+    pub(super) fn rock_bases(&self, rocks: &wce_tile::vegetation_sets::VegetationSet) -> wce_tile::rock_plants::Bases {
+        let Some(files) = self.files.as_deref() else { return wce_tile::rock_plants::Bases::default() };
+        let unit = self.unit() as f32;
+        let read = |key: &str| {
+            let mut triangles = vec![];
+            for path in self.preview_building(key, 0) {
+                let Some(model) = files.read(&path).ok().and_then(|b| wce_formats::rigid_model::decode(&b).ok()) else { continue };
+                for block in model.lods().first().map(|l| l.mesh_blocks().as_slice()).unwrap_or_default() {
+                    let (vertices, indices) = (block.mesh().vertices(), block.mesh().indices());
+                    let at = |i: u16| {
+                        let p = vertices.get(usize::from(i))?.position();
+                        Some([p.x / unit, p.y / unit, p.z / unit])
+                    };
+                    triangles.extend(indices.chunks_exact(3).filter_map(|t| Some([at(t[0])?, at(t[1])?, at(t[2])?])));
+                }
+            }
+
+            wce_tile::rock_plants::base_outline(triangles.into_iter())
+        };
+        let mut cache = self.building_splines.rock_bases.borrow_mut();
+        rocks
+            .entries
+            .iter()
+            .filter_map(|e| Some((e.key.clone(), cache.entry(e.key.clone()).or_insert_with(|| read(&e.key)).clone()?)))
+            .collect()
     }
 
     /// Per frame: the buildings laid again when anything they are laid from may have changed (the document, the ground, the models), and

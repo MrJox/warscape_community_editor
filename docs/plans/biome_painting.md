@@ -3,7 +3,7 @@
 ## Status
 
 2026-12-29, branch `feature/biome-painting`. All four steps are done and wait for the user's review; stable vegetation (docs/re/vegetation.md,
-*Stable tiles*) is done on the same branch. Next, if the user wants it: plants round the rocks (below). Harness: the scripts in
+*Stable tiles*) is done on the same branch. So are the plants round the rocks (below). Harness: the scripts in
 `~/wce_re/scratch/biome_paint` (`live1.txt` a stroke held, ended, cut and given up; `live2.txt` a 24,000 plant wood, run with `--live` for
 frame times; `soft.txt` a polygon softened).
 
@@ -32,9 +32,15 @@ edges blend, a stroke costs what it touches.
 A stroke over a wood of 24,000 plants on an 8x8 tile, held for 150 frames: 14 ms a frame on average, 25 ms at the 95th percentile. A block
 job takes 9 ms and a texture job 21 ms, both off the editor's thread. Making the wood objects takes one frame of about 140 ms.
 
-## Not built yet: plants round the rocks
+## Plants round the rocks (2026-12-29)
 
-Prototype of 2026-12-29 (`~/wce_re/scratch/veg_results/prototypes.patch`, `Broa.png`, `Pine.png`): a biome's small plants near a rock move to
-its base. Per rock of a Broadleaf wood: plants inside the rock 5.1 to 0.9, within 0.7 m of its base 1.7 to 11.1, 0.7 to 5 m off 11.1 to 5.9.
-Trees stand inside rocks today too. To build: the rock's real base outline, trees and plants kept off it, a *Plants around rocks* slider (0:
-today's), and its reach added to `block_margin`.
+`rock_plants` (docs/tools/tile/biomes_and_area_brush.md, *Plants around rocks*). Per rock of a flat 400 m square, at 0 and at the built-in
+0.75 (plants inside the rock, within 0.7 m of its base, 0.7 to 5 m off; trees inside):
+
+| Biome | 0 | 0.75 |
+|---|---|---|
+| Broadleaf wood | 1.26, 1.01, 9.31; 0.20 | 0, 4.52, 6.33; 0 |
+| Pine forest | 0.56, 0.48, 3.96; 0.24 | 0, 2.14, 2.55; 0 |
+
+It takes about 13 ms more for the whole square, off the editor's thread. The prototype's figures (5.1 plants inside a rock) were for rocks
+drawn at twice their size.
