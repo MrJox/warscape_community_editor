@@ -222,6 +222,7 @@ impl TerrainTool {
         }
 
         self.refresh_maps(e);
+        self.follow_opened_map(e);
         let names: Vec<&str> = self.map_labels.iter().map(String::as_str).collect();
         let button = gui::calc_text_size("Open").x + 24.0;
         gui::set_next_item_width((gui::content_region_avail().x - button - 8.0).max(80.0));

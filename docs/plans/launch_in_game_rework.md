@@ -101,7 +101,9 @@ plausible in the data. Gate G7 failed with a third army on another's zone; G7b, 
    battle map (`terrain/battles/<key>/` with `map_info.xml`, the tile at the centre, empty cells around it). It does not borrow
    another settlement's place on the campaign map. So gate G3 has to pass.
 7. **One saved configuration per variation:** a combined project keeps one for each of its variations.
-8. **The Terrain tool keeps its current launch.** It gets no dialog in this rework; it is far from ready for one.
+8. **The Terrain tool keeps its current launch.** It gets no dialog in this rework; it is far from ready for one. (Since 2026-12-29 it
+   has this one, shared as `wce_tool_ui::launch_dialog`: [terrain_battle_finish.md](terrain_battle_finish.md), Phase 6. The fixed setup
+   is a script's, `terrain_launch`.)
 9. **Generals:** every army gets its faction's general unit by default. The user can replace or remove it.
 10. **Shortcuts:** `F5` for Quick and `Ctrl+F5` for the dialog.
 11. **The user decides what is a settlement** (2026-12-11). The editor never sets a battle type or a wall level by itself: no

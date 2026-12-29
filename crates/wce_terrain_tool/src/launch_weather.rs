@@ -1,9 +1,11 @@
-//! The weather a map's battle is launched in: a summer, dry day in the climate where it is fought. The battle XML has to name the file:
+//! The weather a map's battle is launched in: the file chosen, else a summer, dry day in the climate where it is fought. The battle XML has to name the file:
 //! without an `<environment_key>` Attila crashes while loading (docs/re/battle_xml.md).
 
+use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use rpfm_lib::files::{Decodeable, asset_variation_db::AssetVariationDb};
+use wce_launch::TileWeather;
 use wce_vfs::files::Files;
 
 const DATABASE: &str = "warscape_asset_variation_db/warscape_asset_variation_db.bin";
@@ -37,6 +39,26 @@ pub(crate) fn weather(files: &dyn Files, climate: &str) -> Option<String> {
         let all = files.list(&format!("weather/{}/", c.to_lowercase()), ".environment");
         first(all.into_iter().filter(|f| f.contains("/land/day/dry/")).collect())
     })
+}
+
+/// A weather file with what it is for by the packs' database: of the season, the time of day and the precipitation it lights, summer, day
+/// and dry where they are among them, else its first.
+pub(crate) fn described(files: &dyn Files, file: &str) -> TileWeather {
+    let db = files.read(DATABASE).ok().and_then(|b| AssetVariationDb::decode(&mut Cursor::new(b), &None).ok());
+    TileWeather { file: file.to_owned(), query: query_of(db.as_ref(), file) }
+}
+
+fn query_of(db: Option<&AssetVariationDb>, file: &str) -> BTreeMap<String, String> {
+    let all = db.map(|db| db.matches("environment", &BTreeMap::new()).variations);
+    let own = all.and_then(|v| v.into_iter().find(|v| wce_vfs::normalize(v.filename()) == wce_vfs::normalize(file)));
+    let allowed = db.zip(own).map(|(db, v)| db.allowed_values(*v.flags())).unwrap_or_default();
+    let value = |&(category, usual): &(&str, &str)| {
+        let of = allowed.iter().find(|(c, _)| *c == category).map_or(&[][..], |(_, v)| v);
+        let known = of.iter().any(|v| v.eq_ignore_ascii_case(usual));
+        let v = if known { usual } else { of.first().copied().unwrap_or(usual) };
+        (category.to_owned(), v.to_lowercase())
+    };
+    [("season", "su"), ("time_of_day", "day"), ("precipitation", "dry")].iter().map(value).collect()
 }
 
 /// The database's files for a battle in `climate`, then, for a climate or a value a mod's database lacks, those of looser questions.
@@ -100,6 +122,18 @@ mod tests {
     #[test]
     fn a_climate_without_a_summer_takes_what_it_has() {
         assert_eq!(first("ROME_Destruct").as_deref(), Some("weather/destruct_winter.environment"));
+    }
+
+    #[test]
+    fn a_files_own_season_and_time() {
+        let of = |f: &str| {
+            let q = query_of(Some(&database()), f);
+            (q["season"].clone(), q["time_of_day"].clone(), q["precipitation"].clone())
+        };
+        let is = |s: &str, t: &str| (s.to_owned(), t.to_owned(), "dry".to_owned());
+        assert_eq!(of("weather/med_night.environment"), is("su", "night"));
+        assert_eq!(of("weather/med_winter.environment"), is("wi", "day"));
+        assert_eq!(of("weather/in_no_database.environment"), is("su", "day"));
     }
 
     #[test]

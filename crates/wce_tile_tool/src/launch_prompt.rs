@@ -159,19 +159,6 @@ pub(crate) fn kept_map_type(e: &Editor, id: wce_scene::render_scene::DocumentId)
     kept.and_then(|x| crate::pack_export::map_type(&x.map_type))
 }
 
-/// The preset of a variation with no last launch: one unit a side (the settings' keys: Settings > Tile) led by its faction's general
-/// (decision 9; from the mounted packs' lists, a tenth of a second), no type.
-pub(crate) fn launch_preset(e: &Editor) -> LaunchConfig {
-    let preset = LaunchConfig::preset(&e.tool_settings::<TileSettings>(SETTINGS_ID).launch_army.resolved(&e.game().launch));
-    match e.files() {
-        Some(files) => {
-            let lists = wce_game_lists::GameLists::load(files.as_ref());
-            preset.with_generals(|f| lists.general_of(f).map(str::to_owned))
-        }
-        None => preset,
-    }
-}
-
 /// Where a variation's last launch configuration is kept (`<projects>/launch/<game>/<location>/<variation>.toml`; `location` the tile's,
 /// lower case, with or without its `terrain/tiles/battle/`).
 pub(crate) fn launch_config_path(e: &Editor, location: &str, variation: &str) -> PathBuf {
@@ -542,7 +529,7 @@ impl TileTool {
         let path = launch_config_path(e, &info.location.replace('\\', "/").to_lowercase(), &launched);
         let kept = LaunchConfig::load(&path)?;
         let was_kept = kept.is_some();
-        let mut config = kept.unwrap_or_else(|| launch_preset(e));
+        let mut config = kept.unwrap_or_else(|| wce_tool_ui::launch_dialog::preset(e));
         config.take_map_type(kept_map_type(e, id));
         Ok((path, config, was_kept))
     }
@@ -635,7 +622,7 @@ impl TileTool {
             Some(ConfigSource::Quick) => {
                 LaunchConfig::load(&config_path)?.ok_or("this variation has no last launch configuration yet: Launch in game... first")?
             }
-            None => LaunchConfig::load(&config_path)?.unwrap_or_else(|| launch_preset(e)),
+            None => LaunchConfig::load(&config_path)?.unwrap_or_else(|| wce_tool_ui::launch_dialog::preset(e)),
         };
 
         // The map's type, chosen by the user (To mod pack, a configuration file, or tile_launch_game --type): never guessed. A battle XML

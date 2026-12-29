@@ -532,6 +532,19 @@ impl TerrainTool {
         self.map = self.map.clamp(0, (self.maps.len() as i32 - 1).max(0));
     }
 
+    /// The list names the map opened, until another is chosen in it.
+    pub(super) fn follow_opened_map(&mut self, e: &Editor) {
+        if self.map_followed == self.shown {
+            return;
+        }
+
+        self.map_followed = self.shown;
+        let shown = e.docs.find_as::<MapDocument>(self.shown);
+        if let Some(i) = shown.and_then(|d| self.maps.iter().position(|m| *m == d.name)) {
+            self.map = i as i32;
+        }
+    }
+
     /// What opening `name` needs.
     pub(super) fn inputs(&mut self, e: &Editor, name: &str) -> Result<OpenInputs, String> {
         self.prepare_packs(e);

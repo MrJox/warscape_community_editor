@@ -39,6 +39,7 @@ mod campaign;
 mod campaign_map;
 mod campaign_start;
 mod commands;
+mod launching;
 mod open;
 mod output;
 mod pages;
@@ -89,6 +90,9 @@ pub struct TerrainTool {
 
     /// How the map list shows each of `maps`: its name and where it is read from (`map_label`).
     map_labels: Vec<String>,
+
+    /// The shown map the list was last set to.
+    map_followed: DocumentId,
     map: i32,
     maps_for: Vec<PathBuf>,
     rings: Rings,
@@ -106,7 +110,8 @@ pub struct TerrainTool {
     /// A campaign map's season in the view (`sp`, `su`, `au`, `wi`): the ground's textures of that season and its snow mask.
     season: String,
 
-    /// A campaign map's weather (a lighting or environment file of its folder); none: the map's global lighting of the season.
+    /// The weather in the view: a campaign map's (a lighting or environment file of its folder; none: the map's global lighting of the
+    /// season), a battle map's (an environment file; none: a dry day of the climate at its centre).
     weather: Option<String>,
 
     /// A campaign map's climate stage in the view (none: the start's).
@@ -240,12 +245,8 @@ pub struct TerrainTool {
     export: Option<crate::export::ExportJob>,
     exported: Option<crate::export::Exported>,
 
-    /// A launch waiting for its export (the BCA, dry run, ignore movie packs), and the game launched.
-    launch_after_export: Option<(crate::launch::Spot, bool, bool)>,
-    launched: Option<wce_launch::launch::Running>,
-
-    /// The stray movie-type packs the launch question lists, while it is open.
-    launch_question: Option<Vec<String>>,
+    /// Launch in game: its dialog, a launch waiting for its export, the game launched.
+    launching: launching::Launching,
 }
 
 impl Default for TerrainTool {
@@ -253,6 +254,7 @@ impl Default for TerrainTool {
         Self {
             maps: vec![],
             map_labels: vec![],
+            map_followed: 0,
             map: 0,
             maps_for: vec![],
             rings: Rings::default(),
@@ -333,9 +335,7 @@ impl Default for TerrainTool {
             campaign_db: None,
             export: None,
             exported: None,
-            launch_after_export: None,
-            launch_question: None,
-            launched: None,
+            launching: launching::Launching::default(),
         }
     }
 }
@@ -840,6 +840,7 @@ impl Tool for TerrainTool {
         self.draw_scene_panel(e);
         self.draw_create_panel(e);
         self.draw_quick_add(e);
+        self.draw_launch_dialog(e);
         self.brushes.draw_falloff_window::<create_panel::TerrainSettings>(e);
         self.draw_lf_region_window(e);
         self.map_panel.paint = self.cells.on || self.explicit.placing || self.terry.claims_left_button() || self.placements.claims();
@@ -1298,10 +1299,7 @@ impl Tool for TerrainTool {
         self.follow_checks(e);
         self.follow_battle_towns(e);
         self.follow_export(e);
-        if let Some(m) = self.launched.as_mut().and_then(wce_launch::launch::Running::poll) {
-            self.launched = None;
-            e.status(&format!("Launch in game: {m}"), false);
-        }
+        self.follow_launch(e);
 
         let frame = self.view.frame().filter(|_| self.shown != 0);
         {

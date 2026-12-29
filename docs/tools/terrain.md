@@ -28,9 +28,11 @@ has a chip for the sculpt brushes and one for the tiles. Esc stops what is being
   the cursor. A brush or rectangle over a part of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and
   says how many of its cells would stay empty: painting any of it takes all of it away.
 - **Export** (a battle map's first page): *Check the map*, *Export built files...* (also File > Export > Built files...,
-  `terrain_export`) and *Launch in game* (`terrain_launch`, as the Tile tool's, with its question about stray movie-type packs; the
-  launch pack also has the minimaps of turned settlements, turned); for a battle map, *Generate battle catchment areas...* ("A battle
-  map's catchment areas").
+  `terrain_export`) and *Launch in game...* (`tool/launching.rs`, `terrain_launch_dialog`; also *Launch in game here...* in a battle
+  area's menu): the Tile tool's battle setup dialog (`wce_tool_ui::launch_dialog`) at the selected area, else the first, with the
+  area's own type and its last setup, then the question about stray movie-type packs, and an export when the map changed. The launch
+  pack also has the minimaps of turned settlements, turned. A script's `terrain_launch` has a fixed setup. For a battle map, *Generate
+  battle catchment areas...* ("A battle map's catchment areas").
 
 `terrain_page` shows a page from a script.
 
@@ -77,6 +79,9 @@ edits the map.
   stage without files in the season is greyed); the weather (the map's lighting areas blended at the camera, with what is lighting it
   now, or one of its lighting files, which the pencil then opens in the Weather tool); and the borders, seen by a faction, with its fog
   of war.
+- **Top left, a battle map's:** the weather, one of the packs' battle weathers (with a filter), else a dry day of the climate at the
+  map's centre. Launch in game takes it too, unless its setup names another. *Fog* there is on as in the game; off, a view from high
+  up isn't lost in it (`view_fog`, the Camera chip's amount). `terrain_weather` sets either kind's.
 - **Top right, left of the camera's:** the ground (roads and farmland at the start, the layout guide), the marks of the things placed,
   how far things are drawn, and what the map has. The placement chips are left of them while something is placed.
 

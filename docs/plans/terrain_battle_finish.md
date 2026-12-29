@@ -2,14 +2,14 @@
 
 ## Status
 
-2026-12-29, branch `feature/terrain-battle-finish`. Phases 0 to 2 and 4 done, Phase 3 but its step 2, which waits for TDD's raw battle
-map (decision 1), and Phase 5 but its step 3, which comes after the in-game round (decision 4). The three launches of Phase 0 play
-right in game (the user); nothing of Phase 3 has been played yet. `bca_check` not run (Thrones' kit isn't on this machine; the
-generator's own code is unchanged). Next: Phase 6, launch and view. Harness: `scripts/terrain_battle_check.sh`,
-`terrain_areas_check.sh`, `terrain_game_tiles_check.sh`, `terrain_checks_check.sh` and `terrain_towns_check.sh` (gates), the examples
-`bca_regenerate_bench`, `tile_game_base_check`, `tile_map_compare` and `settlement_battles_check` (a game's or a mod's battle map from
-the packs), and `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the BCAs of a `.terry`; `l.txt`: the three launches, dry; `ship/`:
-the packs' `main_attila_map`).
+2026-12-29, branch `feature/terrain-battle-finish`. Phases 0 to 2, 4 and 6 done, Phase 3 but its step 2, which waits for TDD's raw
+battle map (decision 1), and Phase 5 but its step 3, which comes after the in-game round (decision 4). The three launches of Phase 0
+play right in game (the user); nothing since has been played, nor a launch from the new dialog. `bca_check` not run (Thrones' kit isn't
+on this machine; the generator's own code is unchanged). Next: Phase 7, the in-game round. Harness: `scripts/terrain_battle_check.sh`,
+`terrain_areas_check.sh`, `terrain_game_tiles_check.sh`, `terrain_checks_check.sh`, `terrain_towns_check.sh` and
+`terrain_launch_check.sh` (gates), the examples `bca_regenerate_bench`, `tile_game_base_check`, `tile_map_compare` and
+`settlement_battles_check` (a game's or a mod's battle map from the packs), and `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the
+BCAs of a `.terry`; `l.txt`: the three launches, dry; `ship/`: the packs' `main_attila_map`).
 
 Goal: what [terrain_finish.md](terrain_finish.md) did for campaign maps, for battle maps (`terrain/battles/<map>`): edit one, save it,
 generate its battle catchment areas (BCAs) without losing the ones made by hand, export it, and play it. Attila first:
@@ -235,6 +235,31 @@ Each finding with its place, whole messages, and those of the unedited map set a
 1. Launch at the selected BCA with the Tile tool's launch dialog (armies, weather, siege or field), instead of the fixed setup.
 2. The weather chip on battle maps; the overview without the fog; the map list naming the open map.
 3. A look at the frame times while painting on `main_attila_map`, against the 16 ms budget.
+
+**Done**, 2026-12-29.
+
+- **The dialog** is one for both tools now (`wce_tool_ui::launch_dialog`): each says what it knows of the place and launches when told.
+  The Tile tool's is as it was: the same script, before and after, gives the same battle XML and the same launch pack, byte for byte.
+- **At a battle area:** *Launch in game...* in the Export page, or *Launch in game here...* in an area's menu. The area's own type is
+  chosen first and can be changed; an area whose type is no battle's (`unfortified_port`) leaves it to the user. The walls'
+  escalations are the ones of the tile there, from its project and from the packs. Its last setup is kept
+  (`<projects>/launch/<game>/battles/<map>/<area>.toml`). The question about stray packs comes after *Launch*, still before the export.
+- Changed from the fixed setup: a general leads each side, and deployment isn't skipped (*Skip deployment* is in the dialog). A
+  script's `terrain_launch` keeps the fixed setup; `terrain_launch_dialog` is the dialog's.
+- **The weather:** the setup's file, else the one chosen for the view, else the climate's summer day. The season, the time of day and
+  the rain written in the battle are the file's own, by the game's variation database.
+- **The view:** the weather chip on battle maps has the packs' 489 battle weathers with a filter, and *Fog*, on as in the game. Off, a
+  view from high up shows the map (the Camera chip's fog amount is the same setting). The map list names the map that is open.
+- **Frame times** (M, release build, live clock, the RTX 5070 Ti, a coast by Constantinople with everything loaded, 120 dabs):
+
+  | | mean | worst before | worst after |
+  | --- | --- | --- | --- |
+  | Raising the land | 5.7 ms | 20.9 ms | 12.0 ms |
+  | Painting cells | 4.4 ms | 20.6 ms | 7.5 ms |
+
+  The spikes were the settlements' outlines (Phase 5), laid on the ground again all at once twice a second, painting or not: now a few
+  a frame. Left: after a stroke ends, or an undo, single frames of 19 to 29 ms while the edited chunks are put in. Not measured: the
+  integrated GPU.
 
 ### 7. In-game round and release
 

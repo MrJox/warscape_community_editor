@@ -27,6 +27,9 @@ pub enum Act {
 
     /// Their deployment zones made again.
     Zones,
+
+    /// A battle at one.
+    Launch,
     Delete,
 }
 
@@ -175,6 +178,7 @@ fn menu_acts(d: &MapDocument, id: u64) -> Option<Act> {
         (Act::Protect(true), icons::SHIELD, "Protect from Generate", None, area && !kept),
         (Act::Protect(false), icons::SHIELD, "Give to Generate", None, kept),
         (Act::Zones, icons::FLAG, "Make its deployment zones", None, area),
+        (Act::Launch, icons::PLAY, "Launch in game here...", None, area),
         (Act::LookAt, icons::CROSSHAIR, "Look at it", None, true),
         (Act::Delete, icons::TRASH_2, "Delete", Some("terrain.delete"), true),
     ];
@@ -361,6 +365,7 @@ impl TerrainTool {
                 let said = super::areas::zones(e, doc, &ids);
                 crate::armies::Armies::say(e, said);
             }
+            Act::Launch => self.launch_clicked(e, None),
             Act::PutDown => self.put_down = true,
             Act::LookAt => self.look_at = e.selection.items().iter().find(|s| s.doc == doc).map(|s| s.item),
             Act::EditPoints => {

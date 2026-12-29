@@ -164,12 +164,18 @@ pub(super) fn campaign_roads(
     }
 }
 
+/// Where the packs have the battles' weathers.
+pub(super) const BATTLE_WEATHERS: &str = "weather/";
+
 impl TerrainTool {
     /// The map lit by a weather of the climate at its centre: the first day, dry `.environment` of `weather/<climate>/` in the packs
     /// (ASSUMPTION: a stand-in for the Tile tool's weather choice through the kit's variation database, not shared yet).
     pub(super) fn light(&mut self, e: &mut Editor, id: DocumentId) {
         let Some(d) = e.docs.find_as::<MapDocument>(id) else { return };
         self.lighting = None;
+        // A weather chosen for the other kind of map is not this one's.
+        let own = if map_kind(&d.name).0 == MapKind::Campaign { "terrain/campaigns/" } else { BATTLE_WEATHERS };
+        self.weather = self.weather.take().filter(|w| w.starts_with(own));
         // A campaign map: its own lighting, as the game has it (`environment_collection.xml`'s spheres and global lighting, each
         // resolved for the season and climate stage and blended at the camera: `lighting::CampaignLighting`). A battle weather drew
         // its ground dark and blue.
@@ -246,11 +252,24 @@ impl TerrainTool {
             v.iter().find(|f| f.contains("/day/") && f.contains("/dry/")).or_else(|| v.first()).cloned()
         };
 
-        let Some(file) = climate.as_deref().and_then(pick).or_else(|| pick("rome_med")) else { return };
+        let chosen = self.weather.clone().filter(|f| files.exists(f));
+        let Some(file) = chosen.or_else(|| climate.as_deref().and_then(pick)).or_else(|| pick("rome_med")) else { return };
         match e.set_weather_preview(Some(&file)) {
             Ok(_) => log::info(format!("terrain: the map's weather {file}")),
             Err(err) => e.status(&format!("the map's weather: {err}"), true),
         }
+    }
+
+    /// The packs' battle weathers, for a battle map's view and its launch.
+    pub(super) fn battle_weathers(e: &Editor) -> Vec<String> {
+        let mut v = e.files().map(|f| f.list(BATTLE_WEATHERS, ".environment")).unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    /// The weathers the shown map's view can be lit with.
+    pub(super) fn view_weathers(e: &Editor, d: &MapDocument) -> Vec<String> {
+        if map_kind(&d.name).0 == MapKind::Campaign { Self::campaign_weathers(e, d) } else { Self::battle_weathers(e) }
     }
 
     /// A campaign map's weathers: its folder's lighting files (`lighting/`, `environment/`) and `default.environment`.
@@ -268,7 +287,7 @@ impl TerrainTool {
         v
     }
 
-    /// A campaign map's weather in the view (none: the season's global lighting); the view lit again.
+    /// The map's weather in the view (none: a campaign map's global lighting of the season, a battle map's climate's day); lit again.
     pub(super) fn set_weather(&mut self, e: &mut Editor, weather: Option<String>) {
         if self.weather != weather {
             self.weather = weather;

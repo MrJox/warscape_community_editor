@@ -51,27 +51,77 @@ impl Shape {
 /// A shape and its colour (an overlay's).
 pub type Mark = (Shape, u32);
 
-/// The marks as lines on the ground (`ground`: the height at a point of the frame).
-fn lines(marks: &[Mark], frame: &Frame, ground: &dyn Fn(f64, f64) -> f32) -> Vec<OverlayVertex> {
+/// A mark as lines on the ground (`ground`: the height at a point of the frame).
+fn lines((shape, rgba): &Mark, frame: &Frame, ground: &dyn Fn(f64, f64) -> f32) -> Vec<OverlayVertex> {
     let at = |x: f64, y: f64| {
         let (fx, fz) = frame.from_map.apply(x, y);
         Float3::new(fx as f32, ground(fx, fz) + 1.0, fz as f32)
     };
     let mut out = vec![];
-    for (shape, rgba) in marks {
-        for (a, b) in shape.edges() {
-            // Halfway too, for the ground's relief.
-            let (a, b) = ((a.0 as f64, a.1 as f64), (b.0 as f64, b.1 as f64));
-            let points = [at(a.0, a.1), at((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5), at(b.0, b.1)];
-            out.extend([points[0], points[1], points[1], points[2]].map(|p| OverlayVertex { p, rgba: *rgba }));
-        }
+    for (a, b) in shape.edges() {
+        // Halfway too, for the ground's relief.
+        let (a, b) = ((a.0 as f64, a.1 as f64), (b.0 as f64, b.1 as f64));
+        let points = [at(a.0, a.1), at((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5), at(b.0, b.1)];
+        out.extend([points[0], points[1], points[1], points[2]].map(|p| OverlayVertex { p, rgba: *rgba }));
     }
     out
 }
 
+/// Marks laid on the ground: each with its lines, and how far the round that lays them again is. A round takes [`AGAIN`], its marks
+/// spread over its frames: the settlements' outlines near the camera, all at once, took 13 ms of a frame.
+struct Laid {
+    marks: Vec<(Mark, Vec<OverlayVertex>)>,
+    round: std::time::Instant,
+    next: usize,
+}
+
+impl Laid {
+    fn new() -> Self {
+        Self { marks: vec![], round: std::time::Instant::now(), next: 0 }
+    }
+
+    /// Takes these marks in: those there already keep their lines. Whether anything changed.
+    fn follow(&mut self, marks: Vec<Mark>, lay: &dyn Fn(&Mark) -> Vec<OverlayVertex>) -> bool {
+        if self.marks.len() == marks.len() && self.marks.iter().zip(&marks).all(|(was, m)| was.0 == *m) {
+            return false;
+        }
+
+        let mut had = std::mem::take(&mut self.marks);
+        let of = |m: Mark| match had.iter().position(|(was, _)| *was == m) {
+            Some(i) => had.swap_remove(i),
+            None => {
+                let l = lay(&m);
+                (m, l)
+            }
+        };
+        self.marks = marks.into_iter().map(of).collect();
+        self.next = self.next.min(self.marks.len());
+        true
+    }
+
+    /// Lays again the marks that are due `elapsed` into the round. Whether any came out otherwise.
+    fn again(&mut self, elapsed: std::time::Duration, lay: &dyn Fn(&Mark) -> Vec<OverlayVertex>) -> bool {
+        let n = self.marks.len();
+        let due = ((elapsed.as_secs_f64() / AGAIN.as_secs_f64()) * n as f64) as usize;
+        let mut changed = false;
+        while self.next < due.min(n) {
+            let (mark, was) = &mut self.marks[self.next];
+            let l = lay(mark);
+            changed |= l.len() != was.len() || l.iter().zip(was.iter()).any(|(a, b)| a.p != b.p);
+            *was = l;
+            self.next += 1;
+        }
+
+        if self.next >= n {
+            (self.round, self.next) = (std::time::Instant::now(), 0);
+        }
+        changed
+    }
+}
+
 #[derive(Default)]
 pub struct CellMarks {
-    drawn: Option<(DocumentId, Vec<Mark>, std::time::Instant)>,
+    drawn: Option<(DocumentId, Laid)>,
     layer: (LayerId, EntityId),
 }
 
@@ -86,18 +136,22 @@ impl CellMarks {
             (self.layer, self.drawn) = ((0, 0), None);
             return;
         };
-        if there && self.drawn.as_ref().is_some_and(|(d, was, at)| *d == doc && *was == marks && at.elapsed() < AGAIN) {
-            return;
-        }
 
-        let overlay = Payload::Overlay(Overlay { lines: lines(&marks, frame, ground), depth_test: false, ..Default::default() });
-        if there {
-            e.scene.update_payload(self.layer.1, overlay);
-        } else {
-            let layer = e.scene.add_layer(doc, "cells marked");
-            self.layer = (layer, e.scene.add(layer, Float4x4::IDENTITY, overlay, SourceRef { doc, item: u64::MAX }));
+        let lay = |m: &Mark| lines(m, frame, ground);
+        let mut laid = self.drawn.take().filter(|(d, _)| *d == doc).map_or_else(Laid::new, |(_, l)| l);
+        let elapsed = laid.round.elapsed();
+        let changed = laid.follow(marks, &lay) | laid.again(elapsed, &lay);
+        if changed || !there {
+            let all = laid.marks.iter().flat_map(|(_, l)| l.iter().copied()).collect();
+            let overlay = Payload::Overlay(Overlay { lines: all, depth_test: false, ..Default::default() });
+            if there {
+                e.scene.update_payload(self.layer.1, overlay);
+            } else {
+                let layer = e.scene.add_layer(doc, "cells marked");
+                self.layer = (layer, e.scene.add(layer, Float4x4::IDENTITY, overlay, SourceRef { doc, item: u64::MAX }));
+            }
         }
-        self.drawn = Some((doc, marks, std::time::Instant::now()));
+        self.drawn = Some((doc, laid));
     }
 }
 
@@ -115,5 +169,32 @@ mod tests {
         // A hole has edges too.
         let ring = Shape::Cells(Arc::new((0..9).map(|k| (k % 3, k / 3)).filter(|c| *c != (1, 1)).collect()));
         assert_eq!(ring.edges().len(), 16);
+    }
+
+    #[test]
+    fn marks_are_laid_again_a_few_at_a_time() {
+        use std::cell::Cell as Count;
+        let (count, height) = (Count::new(0), Count::new(0.0));
+        let lay = |_: &Mark| {
+            count.set(count.get() + 1);
+            vec![OverlayVertex { p: Float3::new(0.0, height.get(), 0.0), rgba: 0 }]
+        };
+        let laid_in = |f: &mut dyn FnMut() -> bool| {
+            count.set(0);
+            (f(), count.get())
+        };
+        let marks = |r: std::ops::Range<i64>| r.map(|k| (Shape::Rect([k, 0, k + 1, 1]), 0)).collect::<Vec<Mark>>();
+        let mut l = Laid::new();
+        assert_eq!(laid_in(&mut || l.follow(marks(0..10), &lay)), (true, 10));
+        assert_eq!(laid_in(&mut || l.follow(marks(0..10), &lay)), (false, 0));
+        // One leaves and one comes: that one alone is laid.
+        assert_eq!(laid_in(&mut || l.follow(marks(1..11), &lay)), (true, 1));
+
+        // A fifth of the round, a fifth of them; the ground raised under them shows by the round's end.
+        assert_eq!(laid_in(&mut || l.again(AGAIN / 5, &lay)), (false, 2));
+        height.set(3.0);
+        assert_eq!(laid_in(&mut || l.again(AGAIN, &lay)), (true, 8));
+        assert_eq!(laid_in(&mut || l.again(AGAIN, &lay)), (true, 10));
+        assert!(l.marks.iter().all(|(_, v)| v[0].p.y == 3.0));
     }
 }

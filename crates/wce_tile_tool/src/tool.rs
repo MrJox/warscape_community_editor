@@ -1117,7 +1117,7 @@ pub(crate) struct Launch {
     pub(crate) config: Option<crate::launch_prompt::ConfigSource>,
 
     /// Tile > Launch in game...: the battle setup dialog and the game's lists it shows (`launch_dialog.rs`).
-    pub(crate) setup: crate::launch_dialog::LaunchUi,
+    pub(crate) setup: wce_tool_ui::launch_dialog::LaunchUi,
 }
 
 /// The Scene panel's tree: its rows, what is open, the filter, the renaming and the scroll.
