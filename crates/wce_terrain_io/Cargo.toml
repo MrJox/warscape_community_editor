@@ -12,6 +12,7 @@ rayon = "1"
 thiserror = "2"
 wce_foundation = { path = "../wce_foundation" }
 wce_formats = { path = "../wce_formats" }
+wce_game_lists = { path = "../wce_game_lists" }
 wce_terrain = { path = "../wce_terrain" }
 wce_tile = { path = "../wce_tile" }
 wce_tile_io = { path = "../wce_tile_io" }

@@ -1,0 +1,591 @@
+//! What a battle map lacks for the battles fought on it (docs/plans/terrain_battle_finish.md, Phase 4): a campaign's settlement with no
+//! place of its own, painted sizes the building levels don't change, ambushes on tiles without ambush deployment areas, battle catchment
+//! areas (BCAs) that no longer stand on the tile that makes them, custom battles whose place has changed.
+//!
+//! **Where a campaign's battle is fought**: a place's share of the campaign world is its share of the battle map (x east, y north; the
+//! battle map's cells go south). Attila's 186 settlements and the custom battles' places agree with it, and TDD's
+//! (`settlement_battles_check`). A town with a port has one tile, at the port.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+
+use wce_game_lists::tile_upgrades::{self, UpgradeGroup};
+use wce_terrain::bca::in_list;
+use wce_terrain::bca::one::{Rules, placement};
+use wce_tile::battle_map::context::{MapPlacement, PlacedMap};
+use wce_tile::battle_map::tile_db::TileDatabase;
+use wce_vfs::files::Files;
+
+use super::cities::{self, DisplayTables};
+use super::start::CampaignSource;
+
+/// The BCA types of a battle for a settlement.
+const SETTLEMENT_AREAS: [&str; 4] = ["settlement_standard", "settlement_unfortified", "port_assault", "unfortified_port"];
+
+/// The battles that need no BCA: the game's own custom ones of these types stand on none.
+const NO_AREA: [&str; 2] = ["land_normal", "naval_normal"];
+
+/// How far a settlement's tile may be from it, in cells: the shipped map's furthest is Constantinople's (14 from the town).
+const FAR: f64 = 24.0;
+
+/// A battle catchment area of the map: its centre cell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Area {
+    pub name: String,
+    pub kind: String,
+    pub cell: (i32, i32),
+}
+
+/// A campaign's settlement: its town and its port, if it has one, in the battle map's cells.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settlement {
+    pub region: String,
+    pub places: Vec<(f64, f64)>,
+}
+
+/// A custom battle's place on the map.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preset {
+    pub key: String,
+    pub kind: String,
+    pub cell: (i32, i32),
+}
+
+/// The battles fought on a battle map.
+#[derive(Clone, Debug, Default)]
+pub struct Battles {
+    pub settlements: Vec<Settlement>,
+    pub presets: Vec<Preset>,
+}
+
+impl Battles {
+    /// The battles of the campaigns whose battle map is `map` (`terrain/battles/<map>`), `size` cells: none for a map no campaign has.
+    ///
+    /// # Errors
+    ///
+    /// The campaign's files can't be read.
+    pub fn read(source: &CampaignSource, map: &str, size: (u32, u32)) -> Result<Self, String> {
+        let folder = format!("terrain/battles/{map}");
+        let rows = source.rows("campaign_map_playable_areas_tables");
+        let is_ours = |f: &String| f.replace('\\', "/").trim_matches('/').eq_ignore_ascii_case(&folder);
+        // A mod may point the game's own campaigns at its map as well: the one of the map's name first.
+        let ours = || rows.iter().filter(|r| r.get("terrain_folder").is_some_and(is_ours));
+        let named = |r: &&wce_vfs::db::Row| r.get("mapname").is_some_and(|n| n.eq_ignore_ascii_case(map));
+        let Some(row) = ours().find(named).or_else(|| ours().next()) else { return Ok(Self::default()) };
+        let index = row.get("index").cloned().unwrap_or_default();
+        let number = |r: &wce_vfs::db::Row, k: &str| r.get(k).and_then(|v| v.parse::<f64>().ok());
+        let mut presets: Vec<Preset> = source
+            .rows("campaign_battle_presets_tables")
+            .iter()
+            .filter(|r| r.get("campaign_map") == Some(&index))
+            .filter_map(|r| {
+                let (x, y) = (number(r, "coord_x")?, number(r, "coord_y")?);
+                let cell = ((x * f64::from(size.0)) as i32, (y * f64::from(size.1)) as i32);
+                Some(Preset { key: r.get("key")?.clone(), kind: r.get("battle_type")?.clone(), cell })
+            })
+            .collect();
+        presets.sort_by(|a, b| a.key.cmp(&b.key));
+
+        let name = row.get("mapname").ok_or("campaign_map_playable_areas_tables: no mapname")?;
+        let start = source.start(name)?;
+        let found = cities::read(&source.map_file(name, "map_data.esf")?, &start.startpos, &DisplayTables::read(source))?;
+        let world = found.grid.world;
+        let mut settlements: BTreeMap<&str, Vec<(f64, f64)>> = BTreeMap::new();
+        for s in found.slots.iter().filter(|s| s.index == 0 || (s.index == 1 && s.kind.contains("port"))) {
+            let at = (s.world.0 / world.0 * f64::from(size.0), (1.0 - s.world.1 / world.1) * f64::from(size.1));
+            settlements.entry(&s.region).or_default().push(at);
+        }
+
+        let settlements = settlements.into_iter().map(|(r, places)| Settlement { region: r.to_owned(), places }).collect();
+        Ok(Self { settlements, presets })
+    }
+}
+
+/// What a check found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// The battle goes wrong; else it is likely not as meant.
+    pub error: bool,
+
+    /// What it is about, without the counts and places in the text: the same on the map as it was, it was there before.
+    pub key: String,
+    pub text: String,
+    pub cell: Option<(i32, i32)>,
+}
+
+/// A map to check.
+pub struct Field<'a> {
+    pub db: &'a TileDatabase,
+    pub placed: &'a PlacedMap,
+    pub areas: &'a [Area],
+
+    /// The generator's rules (which tiles make which BCAs); none: what needs them is not checked.
+    pub rules: Option<&'a Rules>,
+    pub files: &'a dyn Files,
+}
+
+/// A placement's tile as its folder in the packs (`terrain/tiles/battle/<set>/<tile>/<variation>`), and as it is told.
+fn folder(p: &MapPlacement) -> String {
+    wce_vfs::normalize(&format!("{}/{}", p.location, p.variation))
+}
+
+fn told(folder: &str) -> &str {
+    folder.strip_prefix("terrain/tiles/battle/").unwrap_or(folder)
+}
+
+/// The cell a BCA made by a placement is centred on: half its unturned size from its corner (docs/re/terry.md).
+fn centre(p: &MapPlacement) -> (i32, i32) {
+    (p.x + p.w / 2, p.y + p.h / 2)
+}
+
+fn is_settlement(p: &MapPlacement) -> bool {
+    let l = p.location.to_ascii_lowercase();
+    l.split(['\\', '/']).nth(3).is_some_and(|set| set.contains("settlement"))
+}
+
+impl Field<'_> {
+    /// All the checks.
+    pub fn check(&self, battles: &Battles) -> Vec<Found> {
+        let mut out = vec![];
+        self.settlements(&battles.settlements, &mut out);
+        self.sizes(&mut out);
+        self.areas(&mut out);
+        self.presets(&battles.presets, &mut out);
+        out
+    }
+
+    /// The settlements' tiles of the map.
+    fn settlement_tiles(&self) -> Vec<&MapPlacement> {
+        self.placed.placements.iter().filter(|p| is_settlement(p)).collect()
+    }
+
+    /// Each settlement with its tile: the closest pairs first, a tile for one settlement alone.
+    fn paired<'p>(settlements: &[Settlement], tiles: &[&'p MapPlacement]) -> Vec<Option<&'p MapPlacement>> {
+        let away = |s: &Settlement, t: &MapPlacement| {
+            let r = t.rect().map(f64::from);
+            s.places
+                .iter()
+                .map(|&(x, y)| ((r[0] - x).max(x - r[2]).max(0.0)).hypot((r[1] - y).max(y - r[3]).max(0.0)))
+                .fold(f64::INFINITY, f64::min)
+        };
+        let mut pairs: Vec<(f64, usize, usize)> = settlements
+            .iter()
+            .enumerate()
+            .flat_map(|(i, s)| tiles.iter().enumerate().map(move |(k, t)| (away(s, t), i, k)))
+            .filter(|p| p.0 <= FAR)
+            .collect();
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        let (mut out, mut taken) = (vec![None; settlements.len()], vec![false; tiles.len()]);
+        for (_, i, k) in pairs {
+            if out[i].is_none() && !taken[k] {
+                out[i] = Some(tiles[k]);
+                taken[k] = true;
+            }
+        }
+
+        out
+    }
+
+    /// The settlements with no tile, or no BCA on it: their battles are fought at another's.
+    fn settlements(&self, settlements: &[Settlement], out: &mut Vec<Found>) {
+        let tiles = self.settlement_tiles();
+        let border = self.rules.map_or(32, |r| r.spec.map_border_for_outfield);
+        let (w, h) = (self.placed.width as i32, self.placed.height as i32);
+        let paired = Self::paired(settlements, &tiles);
+        for (s, tile) in settlements.iter().zip(&paired) {
+            let Some(&(x, y)) = s.places.last() else { continue };
+            let here = (x.floor() as i32, y.floor() as i32);
+            let Some(t) = tile else {
+                // Two towns on one tile (TDD's Osgiliath, on both banks).
+                let same = paired.iter().zip(settlements).find_map(|(p, of)| {
+                    let r = (*p)?.rect().map(f64::from);
+                    let on = s.places.iter().any(|&(x, y)| x >= r[0] - 4.0 && y >= r[1] - 4.0 && x < r[2] + 4.0 && y < r[3] + 4.0);
+                    on.then_some((folder((*p)?), &of.region))
+                });
+                if let Some((tile, of)) = same {
+                    out.push(Found {
+                        error: false,
+                        key: format!("no tile {}", s.region),
+                        text: format!(
+                            "{} at cell {}, {}: the only settlement tile there, {}, is {of}'s too, so both are fought over on it",
+                            s.region,
+                            here.0,
+                            here.1,
+                            told(&tile)
+                        ),
+                        cell: Some(here),
+                    });
+                    continue;
+                }
+
+                out.push(Found {
+                    error: true,
+                    key: format!("no tile {}", s.region),
+                    text: format!(
+                        "{} at cell {}, {}: no settlement tile is painted there, so its battles are fought at the nearest other settlement",
+                        s.region, here.0, here.1
+                    ),
+                    cell: Some(here),
+                });
+                continue;
+            };
+
+            let (r, c) = (t.rect(), centre(t));
+            let inside = |a: &Area| (r[0]..=r[2]).contains(&a.cell.0) && (r[1]..=r[3]).contains(&a.cell.1);
+            // The shipped map's 186 have just these: the unwalled ones on the `minor` variations, the ports' where the region has a port.
+            let (port, minor) = (s.places.len() > 1, t.variation.eq_ignore_ascii_case("minor"));
+            let needed = SETTLEMENT_AREAS.into_iter().zip([true, minor, port, minor && port]);
+            let missing: Vec<&str> =
+                needed.filter(|&(kind, on)| on && !self.areas.iter().any(|a| a.kind == kind && inside(a))).map(|(kind, _)| kind).collect();
+            if missing.is_empty() {
+                continue;
+            }
+
+            let edge = c.0.min(c.1).min(w - c.0).min(h - c.1);
+            let why = if edge < border {
+                format!(
+                    "its tile is {edge} cells from the map's edge and the generator makes none within {border}: move the tile, or make the \
+                     area by hand"
+                )
+            } else {
+                "generate the areas, or make one by hand".to_owned()
+            };
+            out.push(Found {
+                error: true,
+                key: format!("no area {} {}", s.region, missing.join(" ")),
+                text: format!(
+                    "{}: its tile {} at {}, {} has no {} area, so those battles are fought at the nearest other settlement with one; {why}",
+                    s.region,
+                    told(&folder(t)),
+                    t.x,
+                    t.y,
+                    missing.join(" or ")
+                ),
+                cell: Some(c),
+            });
+        }
+    }
+
+    /// The painted sizes: what the building levels make of them (`tile_upgrades.xml`), and unwalled battles on walled ones.
+    fn sizes(&self, out: &mut Vec<Found>) {
+        let tiles = self.settlement_tiles();
+        let text = self.files.read(tile_upgrades::FILE).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+        let groups: Vec<UpgradeGroup> = text.map(|t| tile_upgrades::parse(&t)).unwrap_or_default();
+        let mut used: BTreeMap<String, Vec<(i32, i32)>> = BTreeMap::new();
+        for t in &tiles {
+            used.entry(folder(t)).or_default().push(centre(t));
+        }
+
+        for (tile, at) in used.iter().filter(|_| !groups.is_empty()) {
+            let ups: Vec<&String> = groups.iter().flat_map(|g| &g.upgrades).filter(|u| u.0 == *tile).map(|u| &u.1).collect();
+            let place = format!("{} of them, the first at {}, {}", at.len(), at[0].0, at[0].1);
+            if ups.is_empty() {
+                out.push(Found {
+                    error: false,
+                    key: format!("no upgrade {tile}"),
+                    text: format!(
+                        "{} ({place}): no line of tile_upgrades.xml starts from it, so it stays as it is whatever the settlement's level or \
+                         owner",
+                        told(tile)
+                    ),
+                    cell: Some(at[0]),
+                });
+            }
+
+            let mut gone: Vec<&str> = ups.iter().filter(|u| self.files.list(&format!("{u}/"), "").is_empty()).map(|u| told(u)).collect();
+            gone.sort_unstable();
+            gone.dedup();
+            if !gone.is_empty() {
+                out.push(Found {
+                    error: true,
+                    key: format!("upgrade gone {tile}"),
+                    text: format!("{} ({place}): tile_upgrades.xml turns it into tiles no pack has: {}", told(tile), gone.join(", ")),
+                    cell: Some(at[0]),
+                });
+            }
+        }
+
+        let mut unwalled: BTreeMap<String, Vec<(i32, i32)>> = BTreeMap::new();
+        for t in tiles.iter().filter(|t| !t.variation.eq_ignore_ascii_case("minor")) {
+            if self.areas.iter().any(|a| matches!(a.kind.as_str(), "settlement_unfortified" | "unfortified_port") && a.cell == centre(t)) {
+                unwalled.entry(folder(t)).or_default().push(centre(t));
+            }
+        }
+        for (tile, at) in unwalled {
+            out.push(Found {
+                error: false,
+                key: format!("unwalled {tile}"),
+                text: format!(
+                    "{} ({} of them, the first at {}, {}): an area for battles without walls on a walled size",
+                    told(&tile),
+                    at.len(),
+                    at[0].0,
+                    at[0].1
+                ),
+                cell: Some(at[0]),
+            });
+        }
+    }
+
+    /// The BCAs against the tiles: on none that makes their type, twice on one, ambushes on a tile without the ambush's zones.
+    fn areas(&self, out: &mut Vec<Found>) {
+        let none = vec![];
+        let types = self.rules.map_or(&none, |r| &r.spec.types);
+
+        // Each tile and variation: the types it makes.
+        let mut index: HashMap<(String, String), (usize, usize)> = HashMap::new();
+        for (t, tile) in self.db.tiles.iter().enumerate() {
+            for (v, var) in tile.variations.iter().enumerate() {
+                index.entry((wce_vfs::normalize(&tile.location), var.location.to_ascii_lowercase())).or_insert((t, v));
+            }
+        }
+        let mut makes: HashMap<(Arc<str>, Arc<str>), Vec<usize>> = HashMap::new();
+        let mut centres: HashMap<(usize, (i32, i32)), &MapPlacement> = HashMap::new();
+        for p in &self.placed.placements {
+            let made = makes.entry((p.location.clone(), p.variation.clone())).or_insert_with(|| {
+                let Some(&(t, v)) = index.get(&(wce_vfs::normalize(&p.location), p.variation.to_ascii_lowercase())) else { return vec![] };
+                let one = placement(p, t, v);
+                (0..types.len()).filter(|&k| in_list(self.db, &types[k].infield, &one)).collect()
+            });
+            for &k in made.iter() {
+                centres.entry((k, centre(p))).or_insert(p);
+            }
+        }
+
+        // A mod's settlement tiles may be in no list of the kit's rules.
+        let towns: HashSet<(i32, i32)> = self.settlement_tiles().into_iter().map(centre).collect();
+        let mut seen: HashSet<(&str, (i32, i32))> = HashSet::new();
+        let mut ambushes: BTreeMap<String, Vec<(i32, i32)>> = BTreeMap::new();
+        for a in self.areas {
+            let (x, y) = a.cell;
+            if !seen.insert((&a.kind, a.cell)) {
+                out.push(Found {
+                    error: false,
+                    key: format!("twice {} {x} {y}", a.kind),
+                    text: format!("{} ({}) at cell {x}, {y}: there is another of its type on the same place", a.name, a.kind),
+                    cell: Some(a.cell),
+                });
+            }
+
+            if types.is_empty() && SETTLEMENT_AREAS.contains(&a.kind.as_str()) && !towns.contains(&a.cell) {
+                out.push(Found {
+                    error: false,
+                    key: format!("off its tile {} {x} {y}", a.kind),
+                    text: format!("{} ({}) at cell {x}, {y}: on no settlement tile", a.name, a.kind),
+                    cell: Some(a.cell),
+                });
+            }
+
+            let Some(k) = types.iter().position(|t| t.name == a.kind && !t.infield.is_empty()) else { continue };
+            match centres.get(&(k, a.cell)) {
+                Some(p) if a.kind == "land_ambush" => ambushes.entry(folder(p)).or_default().push(a.cell),
+                Some(_) => {}
+                None if SETTLEMENT_AREAS.contains(&a.kind.as_str()) && towns.contains(&a.cell) => {}
+                None => out.push(Found {
+                    error: false,
+                    key: format!("off its tile {} {x} {y}", a.kind),
+                    text: format!("{} ({}) at cell {x}, {y}: no tile there makes an area of its type", a.name, a.kind),
+                    cell: Some(a.cell),
+                }),
+            }
+        }
+
+        for (tile, at) in ambushes {
+            let file = self.files.read(&format!("{tile}/deployment_areas.xml"));
+            if file.is_ok_and(|b| b.windows(10).any(|w| w == b"DAC_AMBUSH")) {
+                continue;
+            }
+
+            out.push(Found {
+                error: true,
+                key: format!("ambush {tile}"),
+                text: format!(
+                    "{} ({} land_ambush areas on it, the first at {}, {}): the packs' tile has no ambush deployment areas \
+                     (deployment_areas.xml), and an ambush there crashes the game",
+                    told(&tile),
+                    at.len(),
+                    at[0].0,
+                    at[0].1
+                ),
+                cell: Some(at[0]),
+            });
+        }
+    }
+
+    /// The custom battles that stand on no area of their type.
+    fn presets(&self, presets: &[Preset], out: &mut Vec<Found>) {
+        for p in presets.iter().filter(|p| !NO_AREA.contains(&p.kind.as_str())) {
+            // A BCA is 2048 units: 4 cells each way.
+            let on = |a: &Area| a.kind == p.kind && (a.cell.0 - p.cell.0).abs() <= 4 && (a.cell.1 - p.cell.1).abs() <= 4;
+            if self.areas.iter().any(on) {
+                continue;
+            }
+
+            out.push(Found {
+                error: true,
+                key: format!("preset {}", p.key),
+                text: format!(
+                    "the custom battle {} at cell {}, {} stands on no {} area: move it (campaign_battle_presets), or make the area again",
+                    p.key, p.cell.0, p.cell.1, p.kind
+                ),
+                cell: Some(p.cell),
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wce_terrain::bca::Spec;
+    use wce_tile::battle_map::tile_db::{Tile, Variation};
+    use wce_vfs::files::FolderFiles;
+
+    use super::*;
+
+    const TOWN: &str = "terrain\\tiles\\battle\\settlement_roman\\city_a";
+    const WOOD: &str = "terrain\\tiles\\battle\\ambush\\wood_a";
+
+    fn tile(location: &str, variation: &str) -> Tile {
+        Tile {
+            location: location.to_owned(),
+            set: None,
+            width: 8,
+            height: 8,
+            colour: [0.0; 3],
+            mask: vec![],
+            random_rotatable: false,
+            encampable: false,
+            variations: vec![Variation { location: variation.to_owned(), colour: [0.0; 3], barbarian: false }],
+            links: vec![],
+            link_targets: vec![],
+            id: 0,
+        }
+    }
+
+    fn placed(at: &[(&str, &str, i32, i32)]) -> PlacedMap {
+        let placements = at
+            .iter()
+            .map(|&(l, v, x, y)| MapPlacement { location: l.into(), variation: v.into(), x, y, w: 8, h: 8, ..Default::default() })
+            .collect();
+        PlacedMap { width: 200, height: 200, placements, ..Default::default() }
+    }
+
+    fn area(kind: &str, cell: (i32, i32)) -> Area {
+        Area { name: "BCA".to_owned(), kind: kind.to_owned(), cell }
+    }
+
+    fn town(region: &str, x: f64, y: f64) -> Settlement {
+        Settlement { region: region.to_owned(), places: vec![(x, y)] }
+    }
+
+    fn preset(kind: &str, cell: (i32, i32)) -> Preset {
+        Preset { key: format!("preset_{kind}"), kind: kind.to_owned(), cell }
+    }
+
+    /// The packs' tiles: the town's upgrades, an ambush tile without the ambush's zones.
+    fn packs(name: &str) -> (std::path::PathBuf, FolderFiles) {
+        let dir = std::env::temp_dir().join(format!("wce_battle_checks_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let battle = dir.join("terrain/tiles/battle");
+        for t in ["settlement_roman/city_a/large", "ambush/wood_a/one"] {
+            std::fs::create_dir_all(battle.join(t)).unwrap();
+            std::fs::write(battle.join(t).join("deployment_areas.xml"), "<areas category='DAC_ATTACKER'/>").unwrap();
+        }
+        (dir.clone(), FolderFiles(dir))
+    }
+
+    fn keys(field: &Field, battles: &Battles) -> Vec<String> {
+        field.check(battles).into_iter().map(|f| f.key).collect()
+    }
+
+    #[test]
+    fn settlements_without_a_tile_or_an_area() {
+        let (dir, files) = packs("settlements");
+        let db = TileDatabase { sets: vec![], climates: vec![], tiles: vec![tile(TOWN, "large")] };
+        let map = placed(&[(TOWN, "large", 100, 100), (TOWN, "large", 4, 60)]);
+        let areas = [area("settlement_standard", (104, 104))];
+        let field = Field { db: &db, placed: &map, areas: &areas, rules: None, files: &files };
+        // One on its tile; one by its side, which has no other; one whose tile is at the edge; one with nothing painted.
+        let settlements = vec![town("a", 103.0, 103.0), town("b", 110.0, 103.0), town("c", 8.0, 64.0), town("d", 160.0, 20.0)];
+        let found = field.check(&Battles { settlements, presets: vec![] });
+        let of = |k: &str| found.iter().find(|f| f.key == k).unwrap_or_else(|| panic!("no {k} in {found:?}"));
+        assert!(!of("no tile b").error && of("no tile b").text.contains("a's too"));
+        assert!(
+            of("no area c settlement_standard").error && of("no area c settlement_standard").text.contains("8 cells from the map's edge")
+        );
+        assert!(of("no tile d").error);
+        assert_eq!(found.len(), 3, "{found:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_settlement_needs_the_areas_of_its_size_and_port() {
+        let (dir, files) = packs("needs");
+        let db = TileDatabase { sets: vec![], climates: vec![], tiles: vec![tile(TOWN, "minor")] };
+        let map = placed(&[(TOWN, "minor", 100, 100)]);
+        let s = Settlement { region: "a".to_owned(), places: vec![(90.0, 103.0), (103.0, 103.0)] };
+        let battles = Battles { settlements: vec![s], presets: vec![] };
+        let mut areas = vec![area("settlement_standard", (104, 104)), area("settlement_unfortified", (104, 104))];
+        let of = |areas: &[Area]| keys(&Field { db: &db, placed: &map, areas, rules: None, files: &files }, &battles);
+        assert_eq!(of(&areas), ["no area a port_assault unfortified_port"]);
+        areas.extend([area("port_assault", (104, 104)), area("unfortified_port", (104, 104))]);
+        assert!(of(&areas).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sizes_no_building_level_changes() {
+        let (dir, files) = packs("sizes");
+        let write = |to: &str| {
+            let xml = format!(
+                "<UPGRADE_GROUP name='walls'><UPGRADE src='terrain/tiles/battle/settlement_roman/city_a/large/' dst='{to}'/></UPGRADE_GROUP>"
+            );
+            std::fs::write(dir.join(tile_upgrades::FILE), xml).unwrap();
+        };
+        let db = TileDatabase { sets: vec![], climates: vec![], tiles: vec![tile(TOWN, "large"), tile(TOWN, "small")] };
+        let large = placed(&[(TOWN, "large", 100, 100)]);
+        let small = placed(&[(TOWN, "small", 100, 100)]);
+        let field = |placed| Field { db: &db, placed, areas: &[], rules: None, files: &files };
+        write("terrain/tiles/battle/settlement_roman/city_a/large/");
+        assert!(keys(&field(&large), &Battles::default()).is_empty());
+        assert_eq!(keys(&field(&small), &Battles::default()), ["no upgrade terrain/tiles/battle/settlement_roman/city_a/small"]);
+        write("terrain/tiles/battle/settlement_roman/city_b/large/");
+        assert_eq!(keys(&field(&large), &Battles::default()), ["upgrade gone terrain/tiles/battle/settlement_roman/city_a/large"]);
+
+        let unwalled = [area("settlement_unfortified", (104, 104))];
+        let field = Field { areas: &unwalled, ..field(&large) };
+        assert!(keys(&field, &Battles::default()).contains(&"unwalled terrain/tiles/battle/settlement_roman/city_a/large".to_owned()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn areas_against_the_tiles() {
+        let (dir, files) = packs("areas");
+        let spec = b"<root><global map_border_for_outfield='32'/><bca type='land_ambush'><infield>ambush/wood_a</infield></bca></root>";
+        let rules = Rules { spec: Spec::parse(spec), roots: vec![] };
+        let db = TileDatabase { sets: vec![], climates: vec![], tiles: vec![tile(WOOD, "one")] };
+        let map = placed(&[(WOOD, "one", 100, 100)]);
+        let areas = [area("land_ambush", (104, 104)), area("land_ambush", (104, 104)), area("land_ambush", (150, 104))];
+        let field = Field { db: &db, placed: &map, areas: &areas, rules: Some(&rules), files: &files };
+        let ambush = "ambush terrain/tiles/battle/ambush/wood_a/one";
+        assert_eq!(keys(&field, &Battles::default()), ["twice land_ambush 104 104", "off its tile land_ambush 150 104", ambush]);
+        std::fs::write(dir.join("terrain/tiles/battle/ambush/wood_a/one/deployment_areas.xml"), "<a category='DAC_AMBUSH'/>").unwrap();
+        assert!(!keys(&field, &Battles::default()).contains(&ambush.to_owned()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn custom_battles_on_no_area() {
+        let (dir, files) = packs("presets");
+        let db = TileDatabase { sets: vec![], climates: vec![], tiles: vec![] };
+        let map = placed(&[]);
+        let areas = [area("land_ambush", (50, 50))];
+        let field = Field { db: &db, placed: &map, areas: &areas, rules: None, files: &files };
+        let with = |p| Battles { settlements: vec![], presets: vec![p] };
+        assert!(keys(&field, &with(preset("land_ambush", (54, 47)))).is_empty());
+        assert!(keys(&field, &with(preset("land_normal", (120, 120)))).is_empty());
+        assert_eq!(keys(&field, &with(preset("land_ambush", (55, 50)))), ["preset preset_land_ambush"]);
+        assert_eq!(keys(&field, &with(preset("land_bridge", (50, 50)))), ["preset preset_land_bridge"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

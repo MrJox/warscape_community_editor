@@ -1103,6 +1103,12 @@ pub fn calc_text_size(s: &str) -> Vec2 {
     call!(sys::igCalcTextSize(r.start.cast(), r.end.cast(), false, -1.0))
 }
 
+/// The size of a text broken into lines at `width`, as `text_wrapped` draws it.
+pub fn calc_text_size_wrapped(s: &str, width: f32) -> Vec2 {
+    let r = s.as_bytes().as_ptr_range();
+    call!(sys::igCalcTextSize(r.start.cast(), r.end.cast(), false, width))
+}
+
 pub fn text_line_height() -> f32 {
     call!(sys::igGetTextLineHeight())
 }

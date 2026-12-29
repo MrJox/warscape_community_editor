@@ -1,14 +1,22 @@
-//! The Terrain tool's checks of a map (docs/plans/terrain_editor.md, Phase 4, "Validation"): what BOB's fill would not take or the
-//! game would not find. Each finding says where (a cell, for the camera to go to) when it is a place.
-//!
-//! Not checked yet: painted settlement sizes against `tile_upgrades.xml` (docs/plans/terrain_editor.md, map pipeline item 3; its rules to
-//! be settled), BCAs whose infield holds restricted tiles (Phase 6).
+//! The Terrain tool's checks of a map (docs/plans/terrain_editor.md, "Validation"; terrain_battle_finish.md, Phase 4): what BOB's fill
+//! would not take or the game would not find, and on a battle map what the battles fought there lack (`battle_checks`). Each finding says
+//! where (a cell, for the camera to go to) when it is a place. They run on a worker, against the Assembly Kit's own copy of the map too:
+//! what that has as well was there before the project (`Finding::own`), and is told apart.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use wce_terrain::LayerRole;
+use wce_terrain::bca::one::Rules;
+use wce_terrain::bca::plan::centre;
+use wce_terrain::terry::EntityKind;
+use wce_terrain::{LayerRole, MapModel};
 use wce_terrain_editor::MapDocument;
+use wce_terrain_io::attila::battle_checks::{Area, Battles, Field, Found};
+use wce_terrain_io::attila::movement::Movement;
+use wce_tile::battle_map::context::PlacedMap;
+use wce_tile::battle_map::tile_db::TileDatabase;
+use wce_vfs::files::Files;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -24,6 +32,87 @@ pub struct Finding {
     pub severity: Severity,
     pub text: String,
     pub cell: Option<(i32, i32)>,
+
+    /// What it is about, without counts: a finding of the map as it was with the same is this one.
+    pub key: String,
+
+    /// The Assembly Kit's own map has it too.
+    pub own: bool,
+}
+
+impl Finding {
+    /// One whose text says nothing that an edit elsewhere changes.
+    pub fn new(severity: Severity, text: String, cell: Option<(i32, i32)>) -> Self {
+        Self { severity, key: text.clone(), text, cell, own: false }
+    }
+
+    fn about(mut self, key: String) -> Self {
+        self.key = key;
+        self
+    }
+}
+
+impl From<Found> for Finding {
+    fn from(f: Found) -> Self {
+        let severity = if f.error { Severity::Error } else { Severity::Warning };
+        Self { severity, text: f.text, cell: f.cell, key: f.key, own: false }
+    }
+}
+
+/// A map as it is at a moment, to check away from the UI.
+pub(crate) struct Subject {
+    pub model: Option<MapModel>,
+    pub placed: Arc<PlacedMap>,
+    pub db: Arc<TileDatabase>,
+    pub fill_messages: Vec<String>,
+    pub movement: Option<Arc<Movement>>,
+    pub rules: Option<Arc<Rules>>,
+
+    /// A battle map: the campaign's battles are fought on it.
+    pub battle: bool,
+}
+
+impl Subject {
+    pub fn of(d: &MapDocument) -> Self {
+        Self {
+            model: d.model().cloned(),
+            placed: d.placed.clone(),
+            db: d.db.clone(),
+            fill_messages: d.fill_messages.clone(),
+            movement: d.movement.clone(),
+            rules: d.area_rules.clone(),
+            battle: !d.terry_frame.y_from_lf,
+        }
+    }
+
+    /// The battle catchment areas of its scene.
+    fn areas(&self) -> Vec<Area> {
+        let Some(p) = self.model.as_ref().and_then(|m| m.project.as_ref()).map(|p| p.get()) else { return vec![] };
+        p.with_component("ECBattleCatchmentArea")
+            .filter_map(|e| {
+                let EntityKind::Bca(kind) = p.kind(e) else { return None };
+                let (x, y) = centre(p, e.id, self.placed.width, self.placed.height);
+                Some(Area { name: e.name.clone(), kind: kind.to_owned(), cell: (x.round() as i32, y.round() as i32) })
+            })
+            .collect()
+    }
+}
+
+/// What the checks read besides the map.
+pub(crate) struct Sources {
+    /// The kits a placement's tile is looked for in, in their order.
+    pub roots: Vec<PathBuf>,
+    pub files: Option<Arc<dyn Files>>,
+
+    /// The battles fought on the map; or why they can't be read.
+    pub battles: Result<Arc<Battles>, String>,
+}
+
+/// Marks the findings the map had before.
+pub(crate) fn mark_own(findings: &mut [Finding], before: &HashSet<String>) {
+    for f in findings {
+        f.own = before.contains(&f.key);
+    }
 }
 
 fn eq(k: [f32; 3], c: [u8; 4]) -> bool {
@@ -47,9 +136,11 @@ fn unknown_colours(l: &wce_terrain::cells::CellLayer, known: impl Fn([u8; 4]) ->
 }
 
 /// A campaign map's tiles the armies' movement does not follow.
-fn movement(d: &MapDocument, out: &mut Vec<Finding>) {
+fn movement(d: &Subject, out: &mut Vec<Finding>) {
     use wce_terrain_io::attila::movement::Kind;
-    let (Some(movement), Some(l)) = (&d.movement, d.model().and_then(|m| m.layer(&LayerRole::TileMap)).map(|l| l.get())) else { return };
+    let (Some(movement), Some(l)) = (&d.movement, d.model.as_ref().and_then(|m| m.layer(&LayerRole::TileMap)).map(|l| l.get())) else {
+        return;
+    };
     let db = &d.db;
     let kinds: Vec<Kind> = l
         .palette()
@@ -68,32 +159,23 @@ fn movement(d: &MapDocument, out: &mut Vec<Finding>) {
             Kind::Sea | Kind::Coast => "sea or coast painted where the armies' map has land: armies walk on it",
             Kind::Road | Kind::Either => "road painted where the armies' map has none: it gives no speed",
         };
-        out.push(Finding {
-            severity: Severity::Warning,
-            cell: Some((f.at.0 as i32, f.at.1 as i32)),
-            text: format!("{what} ({} cells, the first at {}, {})", f.cells, f.at.0, f.at.1),
-        });
+        let text = format!("{what} ({} cells, the first at {}, {})", f.cells, f.at.0, f.at.1);
+        out.push(Finding::new(Severity::Warning, text, Some((f.at.0 as i32, f.at.1 as i32))));
     }
 
     for (hexes, at) in movement.bare_roads(l.width(), l.height(), &cells) {
-        out.push(Finding {
-            severity: Severity::Warning,
-            cell: Some((at.0 as i32, at.1 as i32)),
-            text: format!("a road of the armies' map with no road painted ({hexes} hexes, one at {}, {})", at.0, at.1),
-        });
+        let text = format!("a road of the armies' map with no road painted ({hexes} hexes, one at {}, {})", at.0, at.1);
+        out.push(Finding::new(Severity::Warning, text, Some((at.0 as i32, at.1 as i32))));
     }
 }
 
-/// The checks of a document (`roots`: the kits a placement's tile is looked for in, in their order; `packs`: the tiles the packs have).
-pub(crate) fn check(d: &MapDocument, roots: &[PathBuf], packs: Option<&crate::game_tiles::GameTiles>) -> Vec<Finding> {
+/// The checks of a map.
+pub(crate) fn check(d: &Subject, from: &Sources) -> Vec<Finding> {
     let mut out = vec![];
-    let db = &d.db;
-    let Some(m) = d.model() else {
-        out.push(Finding {
-            severity: Severity::Warning,
-            text: "a map of the game's packs: only a kit map is checked".to_owned(),
-            cell: None,
-        });
+    let (db, roots) = (&*d.db, &from.roots[..]);
+    let packs = from.files.as_deref().map(crate::game_tiles::GameTiles::read);
+    let Some(m) = &d.model else {
+        out.push(Finding::new(Severity::Warning, "a map of the game's packs: only a kit map is checked".to_owned(), None));
         return out;
     };
 
@@ -106,14 +188,11 @@ pub(crate) fn check(d: &MapDocument, roots: &[PathBuf], packs: Option<&crate::ga
         };
 
         for (c, n, at) in unknown_colours(l.get(), known) {
-            out.push(Finding {
-                severity: Severity::Error,
-                cell: Some(at),
-                text: format!(
-                    "tile map: colour {}, {}, {} is no tile set, tile or variation of the database ({n} cells, the first at {}, {})",
-                    c[0], c[1], c[2], at.0, at.1
-                ),
-            });
+            let text = format!(
+                "tile map: colour {}, {}, {} is no tile set, tile or variation of the database ({n} cells, the first at {}, {})",
+                c[0], c[1], c[2], at.0, at.1
+            );
+            out.push(Finding::new(Severity::Error, text, Some(at)).about(format!("tile map colour {c:?}")));
         }
     }
 
@@ -122,93 +201,69 @@ pub(crate) fn check(d: &MapDocument, roots: &[PathBuf], packs: Option<&crate::ga
     // (A pack map's empty cells have none.)
     if let Some(l) = m.layer(&LayerRole::Climate) {
         for (c, n, at) in unknown_colours(l.get(), |c| (m.built && c[..3] == [0; 3]) || db.climates.iter().any(|k| eq(k.colour, c))) {
-            out.push(Finding {
-                severity: Severity::Warning,
-                cell: Some(at),
-                text: format!(
-                    "climates: colour {}, {}, {} is no climate of the database ({n} cells, the first at {}, {}): its tiles take the first",
-                    c[0], c[1], c[2], at.0, at.1
-                ),
-            });
+            let text = format!(
+                "climates: colour {}, {}, {} is no climate of the database ({n} cells, the first at {}, {}): its tiles take the first",
+                c[0], c[1], c[2], at.0, at.1
+            );
+            out.push(Finding::new(Severity::Warning, text, Some(at)).about(format!("climate colour {c:?}")));
         }
     }
 
     // Cells the fill found no tile for.
     for msg in &d.fill_messages {
         let at = msg.rsplit(' ').next().and_then(|p| p.split_once('x')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
-        out.push(Finding { severity: Severity::Error, cell: at, text: format!("the fill: {msg} (no tile of the painted set fits there)") });
+        out.push(Finding::new(Severity::Error, format!("the fill: {msg} (no tile of the painted set fits there)"), at));
     }
 
     // Explicit tiles the database does not know, or off the map; lines BOB does not read.
     if let Some(x) = &m.explicit {
         for n in x.get().bad_lines() {
-            out.push(Finding {
-                severity: Severity::Error,
-                cell: None,
-                text: format!("explicit_tiles.txt line {n} is no x,y,tile,rotation (an empty last line too): BOB's Tilemap fails on it"),
-            });
+            let text = format!("explicit_tiles.txt line {n} is no x,y,tile,rotation (an empty last line too): BOB's Tilemap fails on it");
+            out.push(Finding::new(Severity::Error, text, None));
         }
 
         for t in x.get().tiles() {
-            match crate::explicit_tiles::tile_size(db, &t.path) {
-                None => out.push(Finding {
-                    severity: Severity::Error,
-                    cell: Some((t.x, t.y)),
-                    text: format!("explicit tile {} at {}, {}: not in the tile database (BOB skips it)", t.path, t.x, t.y),
-                }),
+            let wrong = match crate::explicit_tiles::tile_size(db, &t.path) {
+                None => "not in the tile database (BOB skips it)",
                 Some(s) => {
                     let r = crate::explicit_tiles::rect(t, s);
-                    if r[0] < 0 || r[1] < 0 || r[2] > i64::from(d.placed.width) || r[3] > i64::from(d.placed.height) {
-                        out.push(Finding {
-                            severity: Severity::Error,
-                            cell: Some((t.x, t.y)),
-                            text: format!("explicit tile {} at {}, {}: reaches off the map", t.path, t.x, t.y),
-                        });
+                    let inside = r[0] >= 0 && r[1] >= 0 && r[2] <= i64::from(d.placed.width) && r[3] <= i64::from(d.placed.height);
+                    if inside {
+                        continue;
                     }
+                    "reaches off the map"
                 }
+            };
+            let text = format!("explicit tile {} at {}, {}: {wrong}", t.path, t.x, t.y);
+            out.push(Finding::new(Severity::Error, text, Some((t.x, t.y))));
+        }
+    }
+
+    // Deployment zones of no BCA.
+    if let Some(p) = m.project.as_ref().map(|p| p.get()) {
+        for z in p.with_component("ECDeploymentZone") {
+            let under_bca = p.parent_of(z.id).and_then(|b| p.entity(b)).is_some_and(|b| p.component(b, "ECBattleCatchmentArea").is_some());
+            if !under_bca {
+                let text =
+                    format!("deployment zone {} ({:x}) belongs to no battle catchment area: BOB writes no deployment of it", z.name, z.id);
+                out.push(Finding::new(Severity::Warning, text, None));
             }
         }
     }
 
-    // Settlement and port battle catchment areas whose centre is on no settlement or port tile; deployment zones of no BCA.
-    if let Some(p) = d.project() {
-        for z in p.with_component("ECDeploymentZone") {
-            let under_bca = p.parent_of(z.id).and_then(|b| p.entity(b)).is_some_and(|b| p.component(b, "ECBattleCatchmentArea").is_some());
-            if !under_bca {
-                out.push(Finding {
-                    severity: Severity::Warning,
-                    cell: None,
-                    text: format!(
-                        "deployment zone {} ({:x}) belongs to no battle catchment area: BOB writes no deployment of it",
-                        z.name, z.id
-                    ),
-                });
+    // The battles fought here.
+    if let Some(files) = from.files.as_deref().filter(|_| d.battle) {
+        let none = Battles::default();
+        let battles = match &from.battles {
+            Ok(b) => &**b,
+            Err(e) => {
+                let text = format!("the campaign's settlements and the custom battles are not checked: {e}");
+                out.push(Finding::new(Severity::Warning, text, None));
+                &none
             }
-        }
-
-        let (w, h) = (f64::from(d.placed.width / 2), f64::from(d.placed.height / 2));
-        let cell = wce_terrain_editor::document::TERRY_CELL;
-        for e in p.with_component("ECBattleCatchmentArea") {
-            let wce_terrain::terry::EntityKind::Bca(t) = p.kind(e) else { continue };
-            if !(t.starts_with("settlement") || t.contains("port")) {
-                continue;
-            }
-
-            let pos = p.world_position(e.id);
-            let (cx, cy) = ((pos[0] / cell + w).floor() as i32, (h - pos[2] / cell).floor() as i32);
-            let on = d.placed.in_rect([cx, cy, cx + 1, cy + 1]).iter().any(|&i| {
-                let l = d.placed.placements[i].location.to_lowercase();
-                l.contains("settlement") || l.contains("port") || l.contains("city") || l.contains("town")
-            });
-
-            if !on {
-                out.push(Finding {
-                    severity: Severity::Warning,
-                    cell: Some((cx, cy)),
-                    text: format!("{} ({t}) at cell {cx}, {cy}: on no settlement or port tile", e.name),
-                });
-            }
-        }
+        };
+        let field = Field { db, placed: &d.placed, areas: &d.areas(), rules: d.rules.as_deref(), files };
+        out.extend(field.check(battles).into_iter().map(Finding::from));
     }
 
     // Tiles in no pack: a hole in game. Tiles in no kit: the packs' copy is drawn (a pack map's own are its packs').
@@ -218,21 +273,19 @@ pub(crate) fn check(d: &MapDocument, roots: &[PathBuf], packs: Option<&crate::ga
     }
 
     for ((loc, var), (n, at)) in used {
-        if packs.is_some_and(|p| !p.has(&loc, &var)) {
-            out.push(Finding {
-                severity: Severity::Warning,
-                cell: Some(at),
-                text: format!(
-                    "{loc}\\{var} ({n} placements, the first at {}, {}): not in the packs, so the game shows a hole: export the tile to a \
-                     mod pack and choose that pack",
-                    at.0, at.1
-                ),
-            });
+        if packs.as_ref().is_some_and(|p| !p.has(&loc, &var)) {
+            let text = format!(
+                "{loc}\\{var} ({n} placements, the first at {}, {}): not in the packs, so the game shows a hole: export the tile to a mod \
+                 pack and choose that pack",
+                at.0, at.1
+            );
+            out.push(Finding::new(Severity::Warning, text, Some(at)).about(format!("no pack {loc} {var}")));
         } else if !wce_tile::sources::serves(roots, &loc, &var) {
-            out.push(Finding {
-                severity: Severity::Warning, cell: Some(at),
-                text: format!("{loc}\\{var} ({n} placements, the first at {}, {}): its folder is in no kit (the packs' copy is drawn, if a pack has it)", at.0, at.1),
-            });
+            let text = format!(
+                "{loc}\\{var} ({n} placements, the first at {}, {}): its folder is in no kit (the packs' copy is drawn, if a pack has it)",
+                at.0, at.1
+            );
+            out.push(Finding::new(Severity::Warning, text, Some(at)).about(format!("no kit {loc} {var}")));
         }
     }
 
