@@ -496,6 +496,78 @@ fn a_fill_is_the_general_value_times_its_types() {
     assert!(look.type_fill.is_empty());
 }
 
+/// A building sunk into the ground follows it at its depth: sculpted, moved, copied; undone, it is as it was.
+#[test]
+fn a_building_keeps_its_height_over_the_ground() {
+    use wce_tile::project_files::GROUND_OFFSET_ATTR;
+
+    let (_dir, mut d) = open();
+    let layer = d.tile().tscene().find_all("LayerInstance")[0];
+    let text = format!(
+        "<BUILDING_INSTANCE flags=\" OIF_VISIBLE|OIF_ACTIVE\" key=\"rock\" name=\"sunk\" position=\"vector(0,0,0)\" \
+         orientation=\"euler(0,0,0)\" surface_mode=\"MSM_LANDSCAPE\" {GROUND_OFFSET_ATTR}=\"-0.8\"/>"
+    );
+    let e = d.place_text("Add rock", text.as_bytes(), layer, Float3::new(20.0, 0.0, 30.0), None, true).unwrap();
+    let over = |d: &TileDocument, e: usize| {
+        let p = d.tile().world_position(e);
+        let file = d.tile().tscene().position(e).unwrap();
+        (p.y - d.tile().terrain_height(p.x, p.z), file)
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 2e-3;
+    assert!(near(over(&d, e).0, -0.8), "{:?}", over(&d, e));
+
+    // As the editor does each frame: indexed.
+    let mut scene = wce_scene::render_scene::RenderScene::default();
+    let shown = scene.add_layer(d.id(), "tile");
+    d.publish(&mut scene, shown);
+    wce_editor_core::document::Document::republish(&mut d, &mut scene, shown, &wce_editor_core::command::Dirty::default());
+    assert!(near(over(&d, e).0, -0.8), "{:?}", over(&d, e));
+    assert!(d.tile().off_terrain(0.01, Some(&[e])).is_empty(), "where it should be");
+
+    // The ground raised under it: it goes along.
+    let ground = d.tile().terrain_height(20.0, 30.0);
+    for _ in 0..20 {
+        d.brush_step(BrushKind::Raise, 20.0, 30.0, BrushSettings { radius_m: 15.0, strength: 20.0, ..Default::default() }, 0.05);
+    }
+    d.end_stroke();
+    assert!(d.tile().terrain_height(20.0, 30.0) > ground + 0.1, "raised");
+    assert!(near(over(&d, e).0, -0.8), "{:?}", over(&d, e));
+
+    // Moved, and copied.
+    assert!(d.set_world_metres(e, Float3::new(40.0, 99.0, 35.0), 0));
+    assert!(near(over(&d, e).0, -0.8), "{:?}", over(&d, e));
+    let copied = d.copy_items(&[e]);
+    let copy = d.paste(&copied, layer, Float3::new(-15.0, 0.0, 0.0)).unwrap()[0];
+    assert!(near(over(&d, copy).0, -0.8), "{:?}", over(&d, copy));
+
+    // Another height, by a drag's steps (one undo entry), and undone; one on the ground gets one, and loses it again.
+    let (before, n) = (d.tile().tscene().save(), d.history().position());
+    assert_eq!(d.set_ground_offset(&[copy], -0.2, 7), 1);
+    assert_eq!(d.set_ground_offset(&[copy], 0.5, 7), 1);
+    assert!(near(over(&d, copy).0, 0.5), "{:?}", over(&d, copy));
+    assert_eq!(d.history().position(), n + 1);
+    d.history_mut().undo();
+    assert!(near(over(&d, copy).0, -0.8), "{:?}", over(&d, copy));
+    assert_eq!(d.tile().tscene().save(), before);
+    let plain = d.tile().tscene().find_all("BUILDING_INSTANCE").into_iter().find(|&b| d.tile().tscene().name(b) == "a").unwrap();
+    d.set_ground_offset(&[plain], 0.0, 0);
+    assert_eq!(d.tile().tscene().save(), before, "on the ground already: not an edit");
+    d.set_ground_offset(&[plain], -1.5, 0);
+    assert!(near(over(&d, plain).0, -1.5), "{:?}", over(&d, plain));
+    d.history_mut().undo();
+    assert_eq!(d.tile().tscene().save(), before);
+
+    // TEd and the game get it freeform, at the height it is shown at.
+    let y = over(&d, copy).1.y;
+    let ted = wce_tile::project_files::to_ted_for_compile(d.text_for_export(false).unwrap(), false).unwrap().0;
+    let ted = String::from_utf8(ted).unwrap();
+    assert!(!ted.contains(GROUND_OFFSET_ATTR));
+    let sunk = ted.lines().filter(|l| l.contains("name=\"sunk\"")).collect::<Vec<_>>();
+    assert!(sunk.len() == 2 && sunk.iter().all(|l| l.contains("MSM_FREEFORM")), "{sunk:?}");
+    let ys = sunk.iter().map(|l| l.split("vector(").nth(1).unwrap().split(',').nth(1).unwrap().parse::<f64>().unwrap());
+    assert!(ys.into_iter().any(|v| (v - y).abs() < 1e-3), "{y} in {sunk:?}");
+}
+
 #[test]
 fn a_preview_turns_without_being_made_again_and_as_the_item_will_be() {
     use wce_scene::render_scene::RenderScene;

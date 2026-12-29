@@ -749,6 +749,7 @@ impl TileProject {
             matches!(els[e].name.as_str(), "BUILDING_INSTANCE" | "VEGETATION_INSTANCE" | "ProjectedDecalInstance")
                 && els[e].children.is_empty()
                 && sc.doc().get(e, "surface_mode").is_some_and(|m| m == "MSM_LANDSCAPE")
+                && sc.doc().get(e, crate::project_files::GROUND_OFFSET_ATTR).is_none()
                 && sc.position(e).is_some()
         };
 

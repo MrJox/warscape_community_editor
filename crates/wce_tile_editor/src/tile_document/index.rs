@@ -554,8 +554,19 @@ impl Tile {
         Double3::new(h(x - 0.5, z) - h(x + 0.5, z), 1.0, h(x, z - 0.5) - h(x, z + 0.5))
     }
 
-    pub fn landscape_y(&self, _elem: usize, x: f32, z: f32) -> f32 {
-        self.terrain_height(x, z)
+    /// The height a landscape item stands at (world metres) at a point: the ground's, and its own offset from it.
+    pub fn landscape_y(&self, elem: usize, x: f32, z: f32) -> f32 {
+        self.terrain_height(x, z) + self.ground_offset(elem)
+    }
+
+    /// How far over (under: negative) the ground a landscape item stands, metres (`project_files::GROUND_OFFSET_ATTR`).
+    #[must_use]
+    pub fn ground_offset(&self, elem: usize) -> f32 {
+        if elem >= self.elements().len() {
+            return 0.0;
+        }
+
+        wce_tile::project_files::ground_offset(self.tscene().get(elem, wce_tile::project_files::GROUND_OFFSET_ATTR).as_deref())
     }
 
     fn elements(&self) -> &[wce_formats::xml_doc::XmlElement] {
@@ -626,7 +637,8 @@ impl Tile {
             && !self.is_polygon(elem)
             && self.project.height.is_some()
         {
-            w.position.y = self.project.height_at(w.position.x / self.unit(), w.position.z / self.unit());
+            w.position.y = self.project.height_at(w.position.x / self.unit(), w.position.z / self.unit())
+                + f64::from(self.ground_offset(elem)) * self.unit();
         }
 
         self.metres(&w)
@@ -1955,7 +1967,7 @@ fn snap(t: &Tile, mode: &[u8], kind: &[u8], elem: usize, w: &mut WorldTransform)
         return;
     }
 
-    w.position.y = t.project.height_at(w.position.x / t.unit(), w.position.z / t.unit());
+    w.position.y = t.project.height_at(w.position.x / t.unit(), w.position.z / t.unit()) + f64::from(t.ground_offset(elem)) * t.unit();
 }
 
 #[cfg(test)]

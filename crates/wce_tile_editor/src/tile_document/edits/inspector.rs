@@ -616,6 +616,15 @@ impl TileDocument {
                     }
 
                     let t = self.tile();
+                    if t.placement(e) == Placement::Landscape && t.tscene().type_of(e) == "BUILDING_INSTANCE" {
+                        let mut rise = t.ground_offset(e);
+                        ins.hint(super::super::draft::RISE_TIP);
+                        if ins.edit_float("wce_ground_offset", "over ground (m)", &mut rise, 0.02, -100.0, 100.0) && editable {
+                            self.set_ground_offset(&[e], rise, base + 6);
+                        }
+                    }
+
+                    let t = self.tile();
                     if t.on_the_terrain(e) {
                         // Shown on the terrain; its file's height may be another (a terrain edited after it was placed).
                         let w = t.world_position(e);
@@ -812,6 +821,11 @@ impl TileDocument {
             let rotation = |e: usize| rotation_index(doc.get(e, wce_tile::project_files::ROTATION_ATTR).as_deref());
             if p.kind == Kind::Placement && elems[1..].iter().any(|&e| rotation(e) != rotation(elems[0])) {
                 marks.push(("rotation_mode".to_owned(), DIFFERS.to_owned()));
+            }
+
+            let rise = |e: usize| self.tile().ground_offset(e);
+            if p.kind == Kind::Placement && elems[1..].iter().any(|&e| rise(e) != rise(elems[0])) {
+                marks.push(("wce_ground_offset".to_owned(), DIFFERS.to_owned()));
             }
         }
 
@@ -1056,6 +1070,15 @@ impl TileDocument {
                 }
 
                 self.common_rotation_row(elems, editable, base, ins);
+                let t = self.tile();
+                if elems.iter().all(|&e| t.placement(e) == Placement::Landscape && t.tscene().type_of(e) == "BUILDING_INSTANCE") {
+                    let mut rise = t.ground_offset(first);
+                    ins.hint(super::super::draft::RISE_TIP);
+                    if ins.edit_float("wce_ground_offset", "over ground (m)", &mut rise, 0.02, -100.0, 100.0) && editable {
+                        self.set_ground_offset(elems, rise, base + 6);
+                    }
+                }
+
                 return;
             }
 

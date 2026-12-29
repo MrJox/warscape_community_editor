@@ -537,6 +537,16 @@ pub(crate) fn size_row(id: &str, label: &str, tip: &str, v: &mut (f32, f32)) -> 
     range_in(id, v, &SIZE_BAR, row.width)
 }
 
+/// A range of the shares of its height a rock is sunk by, as a bar with two ends.
+pub(crate) fn depth_row(id: &str, label: &str, tip: &str, v: &mut (f32, f32)) -> bool {
+    let row = styled::row(label, tip);
+    range_in(id, v, &DEPTH_BAR, row.width)
+}
+
+/// The bar of a depth range.
+const DEPTH_BAR: styled::Bar =
+    styled::Bar { domain: (0.0, wce_tile::rock_plants::SINK_MOST), step: 0.05, unit: "", open_ends: false, fade: false };
+
 /// The bar of a size range.
 const SIZE_BAR: styled::Bar = styled::Bar { domain: (0.3, 2.0), step: 0.05, unit: "x", open_ends: false, fade: false };
 
@@ -627,7 +637,7 @@ impl TileTool {
                 "Each rock is sunk into the ground at random between two shares of its height: 0 as placed, 0.5 half buried",
                 &mut b.rock_sink,
                 ((0.0, 0.0), ROCK_DEPTHS),
-                &styled::Bar { domain: (0.0, wce_tile::rock_plants::SINK_MOST), step: 0.05, unit: "", open_ends: false, fade: false },
+                &DEPTH_BAR,
             );
         }
 

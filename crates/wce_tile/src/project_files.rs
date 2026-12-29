@@ -447,8 +447,9 @@ pub fn expand_prefabs(mut text: Vec<u8>, contents: &dyn Fn(&str) -> Option<Vec<u
 }
 
 /// The editor's attributes a polyfill turns into what TEd holds (reported as polyfilled, not as dropped).
-const POLYFILLED_ATTRS: [&str; 10] = [
+const POLYFILLED_ATTRS: [&str; 11] = [
     PREFAB_ATTR,
+    GROUND_OFFSET_ATTR,
     SURFACE_ATTR,
     ROTATION_ATTR,
     crate::river_files::RIVER_HEIGHT_ATTR,
@@ -462,6 +463,16 @@ const POLYFILLED_ATTRS: [&str; 10] = [
 
 /// An item placed on another thing ("Entity: Above"): `wce_surface="entity"`, kept as freeform at the height it was put at.
 pub const SURFACE_ATTR: &str = "wce_surface";
+
+/// How far over (under: negative) the ground a landscape item stands, metres: it follows the ground at that height. TEd's landscape items
+/// stand on the ground, so it gets a freeform one at the height it has.
+pub const GROUND_OFFSET_ATTR: &str = "wce_ground_offset";
+
+/// The value of [`GROUND_OFFSET_ATTR`] (none, or not a number: 0).
+#[must_use]
+pub fn ground_offset(value: Option<&str>) -> f32 {
+    value.and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0)
+}
 
 /// An item tilted to the surface it stands on ("Follow surface"): `wce_rotation="surface"`, its orientation the tilted one.
 pub const ROTATION_ATTR: &str = "wce_rotation";
@@ -580,6 +591,15 @@ fn to_ted_keeping(wce: Vec<u8>, keep: &[&str], building_scale: bool) -> Result<(
         report.polyfilled.push(format!("{on_entities} item(s) placed on other things written as freeform at their height"));
     }
 
+    // - a landscape item over or under the ground is freeform at that height.
+    let raised = |doc: &wce_formats::xml_doc::XmlDoc, e: usize| {
+        doc.get(e, "surface_mode").is_some_and(|m| m == "MSM_LANDSCAPE") && ground_offset(doc.get(e, GROUND_OFFSET_ATTR).as_deref()) != 0.0
+    };
+    let offset = (0..scene.doc().elements().len()).filter(|&e| raised(scene.doc(), e)).count();
+    if offset != 0 {
+        report.polyfilled.push(format!("{offset} item(s) over or under the ground written as freeform at their height"));
+    }
+
     let tilted = count(ROTATION_ATTR, "surface") + count(ROTATION_ATTR, "slope");
     if tilted != 0 {
         report.polyfilled.push(format!("{tilted} item(s) tilted to their surface written with that orientation"));
@@ -663,6 +683,11 @@ fn to_ted_keeping(wce: Vec<u8>, keep: &[&str], building_scale: bool) -> Result<(
                 }
 
                 cuts.push((start, a.value_off + a.value_len + 1, vec![]));
+                continue;
+            }
+
+            if a.name == "surface_mode" && raised(&fresh, e) {
+                cuts.push((a.value_off, a.value_off + a.value_len, b"MSM_FREEFORM".to_vec()));
                 continue;
             }
 
@@ -809,6 +834,22 @@ mod tests {
         assert!(!back.contains("wce_") && !back.contains("Wce"), "{back}");
         assert_eq!(report.dropped.len(), 2, "the spline and wce_custom: {report:?}");
         assert_eq!(report.polyfilled.len(), 1, "the item on another thing: {report:?}");
+    }
+
+    #[test]
+    fn an_item_sunk_into_the_ground_is_teds_freeform_at_its_height() {
+        let item = |offset: &str| {
+            format!(
+                "<project version=\"16\" wce_version=\"1\">\n    <BUILDING_INSTANCE position=\"vector(1,2.5,3)\" \
+                 surface_mode=\"MSM_LANDSCAPE\" wce_ground_offset=\"{offset}\"/>\n</project>\n"
+            )
+        };
+        let (ted, report) = to_ted(item("-0.8").into_bytes()).unwrap();
+        let ted = String::from_utf8(ted).unwrap();
+        assert!(ted.contains("position=\"vector(1,2.5,3)\" surface_mode=\"MSM_FREEFORM\"/>"), "{ted}");
+        assert!(report.dropped.is_empty() && report.polyfilled.len() == 1, "{report:?}");
+        let (ted, _) = to_ted(item("0").into_bytes()).unwrap();
+        assert!(String::from_utf8(ted).unwrap().contains("surface_mode=\"MSM_LANDSCAPE\"/>"), "on the ground: as it was");
     }
 
     #[test]

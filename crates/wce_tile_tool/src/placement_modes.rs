@@ -72,6 +72,11 @@ impl TileTool {
             return (t.point, t.on_terrain);
         }
 
+        // Being raised with Shift: the same.
+        if let Some(r) = self.raising {
+            return (r.point, r.on_terrain);
+        }
+
         // A kit bridge snapped onto a river: over its water.
         if let Some(at) = self.bridge_over {
             return (at, false);
@@ -88,6 +93,10 @@ impl TileTool {
     pub(crate) fn surface_normal(&self, d: &TileDocument) -> Double3 {
         if let Some(t) = self.alt_turn {
             return t.normal;
+        }
+
+        if let Some(r) = self.raising {
+            return r.normal;
         }
 
         if let (SurfaceMode::Entity, Some(h)) = (self.modes.unwrap_or_default().0, self.surface_hit) {

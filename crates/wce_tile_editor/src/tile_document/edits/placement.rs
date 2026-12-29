@@ -122,6 +122,63 @@ impl TileDocument {
         n
     }
 
+    /// How far over (under: negative) the ground the landscape buildings among `elems` stand, metres: they follow it at that height. One undo
+    /// entry, the steps of a drag (`gesture`) merge; how many it is the height of now.
+    pub fn set_ground_offset(&mut self, elems: &[usize], metres: f32, gesture: u64) -> usize {
+        use wce_tile::project_files::GROUND_OFFSET_ATTR;
+
+        let value = format_float(if metres.is_finite() { metres } else { 0.0 });
+        let t = self.tile();
+        let all = t
+            .instances_below(elems)
+            .into_iter()
+            .filter(|&e| t.placement(e) == Placement::Landscape && t.tscene().type_of(e) == "BUILDING_INSTANCE")
+            .collect::<Vec<_>>();
+        let place = |e: usize| {
+            let p = t.world_position(e);
+            let y = t.terrain_height(p.x, p.z) + wce_tile::project_files::ground_offset(Some(&value));
+            t.local_for_world_y(e, f64::from(y))
+        };
+
+        // Those without one get it in one text edit (none when it is 0: they stand on the ground already).
+        let (missing, have) = all.iter().partition::<Vec<usize>, _>(|&&e| t.tscene().get(e, GROUND_OFFSET_ATTR).is_none());
+        let added = if value == "0" { vec![] } else { missing.iter().map(|&e| (e, place(e))).collect::<Vec<_>>() };
+        let name = format!("Height over the ground{}", if all.len() > 1 { format!(" ({} items)", all.len()) } else { String::new() });
+        let edits = have
+            .iter()
+            .filter_map(|&e| {
+                let v = place(e);
+                let number = wce_tile::ted_scene::format_number;
+                let position = format!("vector({},{},{})", number(v.x), number(v.y), number(v.z));
+                let steps = [(GROUND_OFFSET_ATTR, value.clone()), ("position", position)]
+                    .into_iter()
+                    .map(|(a, new)| Some((a.to_owned(), t.tscene().get(e, a)?, new)))
+                    .collect::<Option<Vec<_>>>()?;
+                (steps[0].1 != steps[0].2).then(|| TedAttrCommand { name: String::new(), elem: e, steps, gesture, rebuild: false })
+            })
+            .collect::<Vec<_>>();
+        if !added.is_empty() {
+            let Ok(mark) = self.begin() else { return 0 };
+            for &(e, p) in &added {
+                self.tscene_mut().set_attr(e, GROUND_OFFSET_ATTR, &value);
+                self.tscene_mut().set_position(e, p);
+            }
+
+            let elems = added.iter().map(|a| a.0).collect::<Vec<_>>();
+            let items = elems.iter().map(|&e| item_of(e)).collect::<Vec<_>>();
+            self.push_splice_attrs(name.clone(), mark, items.clone(), items, elems, &[GROUND_OFFSET_ATTR, "position"]);
+        }
+
+        if !edits.is_empty() {
+            self.history.push(Box::new(TedAttrsCommand { name, edits, gesture }));
+            if !added.is_empty() {
+                self.join_last(2, "Height over the ground");
+            }
+        }
+
+        all.len()
+    }
+
     // ---- align and distribute
 
     /// Moves instances to world points (metres) in one undo entry named `name`: a landscape instance takes the terrain's height there.

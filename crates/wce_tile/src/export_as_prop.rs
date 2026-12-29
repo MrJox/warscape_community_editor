@@ -16,6 +16,7 @@ use wce_formats::xml_doc::XmlDoc;
 
 use crate::building_pieces::{destruct_number, piece_copy, piece_tag, static_piece, working_anim};
 use crate::instance_templates::template;
+use crate::project_files::{GROUND_OFFSET_ATTR, ground_offset};
 
 /// The attribute of a `BUILDING_INSTANCE` that exports it as a prop.
 pub const EXPORT_AS_PROP_ATTR: &str = "wce_export_as_prop";
@@ -228,6 +229,8 @@ pub fn apply(text: Vec<u8>, models_in: Option<ModelsIn>) -> Result<(Vec<u8>, Pro
 /// The element of piece `k` of a building: a new model's attributes, with the building's place and flags, in the file's encoding.
 fn model_text(doc: &XmlDoc, building: usize, attrs: &[(&str, &str)], piece: &str, k: usize) -> Vec<u8> {
     let own = |name: &str| doc.elements()[building].attrs.iter().position(|a| a.name == name).map(|i| doc.attr_raw(building, i).to_vec());
+    // A building over or under the ground keeps its height: a landscape model would be put back on the ground.
+    let raised = ground_offset(doc.get(building, GROUND_OFFSET_ATTR).as_deref()) != 0.0;
     let mut s = b"<SIMPLE_MESH_INSTANCE".to_vec();
     for (name, default) in attrs {
         let value = match *name {
@@ -239,6 +242,7 @@ fn model_text(doc: &XmlDoc, building: usize, attrs: &[(&str, &str)], piece: &str
                 n
             }
 
+            "surface_mode" if raised => b"MSM_FREEFORM".to_vec(),
             "position" | "orientation" | "surface_mode" | "lf_offset" | "flags" => own(name).unwrap_or_else(|| default.as_bytes().to_vec()),
             _ => default.as_bytes().to_vec(),
         };
@@ -342,6 +346,14 @@ mod tests {
     fn a_scaled_building_gives_scaled_models() {
         let (out, _) = apply(scene("scale=\"vector(2,0.5,1)\" wce_export_as_prop=\"true\"").into_bytes(), Some(&models_in)).unwrap();
         assert_eq!(String::from_utf8(out).unwrap().matches("scale=\"vector(2,0.5,1)\"").count(), 2);
+    }
+
+    #[test]
+    fn a_sunk_building_gives_models_at_its_height() {
+        let (out, _) = apply(scene("wce_ground_offset=\"-0.5\" wce_export_as_prop=\"true\"").into_bytes(), Some(&models_in)).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(out.matches("surface_mode=\"MSM_FREEFORM\"").count(), 2, "{out}");
+        assert!(!out.contains("MSM_LANDSCAPE") && !out.contains("wce_ground_offset"), "{out}");
     }
 
     #[test]

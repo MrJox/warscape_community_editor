@@ -40,7 +40,8 @@ values go into every copy and are kept per type until *Reset to the defaults* (`
 default): *Random rotation* turns each copy at random, *Random scale* gives each a scale between the two of *Scales*. The next copy's are
 picked when the one before is placed, so the preview shows them and R, Alt and the Inspector still change them. Turning one off puts it
 back to its default. A building dropped from the list follows them too. The scale needs the non-vanilla features (twdll's building scale)
-or a building that exports as a prop. `place_random [rotation on|off | scale on|off|<from> <to>]`.
+or a building that exports as a prop. *Random height* sinks each by a share of its height (as it is scaled) between the two of *Depths*
+(0.5: half buried). `place_random [rotation on|off | scale on|off|<from> <to> | height on|off|<from> <to>]`.
 
 Script commands: `draw_finish` (Enter), `draft_set <attribute> <value>`. The preview and a click insert the same text (`draft_text`,
 `place_text`). `create <type> <x> <z> [key]`, `add_polygon`, `draw_polygon <type> [hint]`, `place_preview <type | building | prefab>
@@ -70,6 +71,11 @@ same rate and Shift steps as the drag); with a terrain brush, **Alt + the mouse*
 resizes it, its outline staying where Alt went down; a click places it there, letting Alt go puts it back under the mouse, turned
 (`AltTurn`; Dear ImGui's Alt-to-menu-bar is cancelled meanwhile).
 
+**Shift** held while a building is placed keeps it where it was when Shift went down and raises it (mouse up) or sinks it (down), about
+as far as the mouse goes on screen (`Raising`); a click places it there. Shift pressed and let go alone puts the height back at 0 (not
+after the camera moved, R or a click with it held). The height goes on to the next copies (`Draft::rise`), is typed in the Inspector
+(*height*) and picked up by the eyedropper. `place_height [<m>]`.
+
 **A left drag in Select mode** that starts off the gizmo draws a selection box (`Tool::left_drag_selects` / `box_drag`; as B's: Shift
 adds, Ctrl takes away) instead of turning the camera; a click without a drag still selects what is under the cursor. **Alt + a left
 drag** in Select mode turns the selection about the vertical through its common centre (0.5 degree a pixel; Shift: whole rotate steps;
@@ -82,7 +88,10 @@ per drag; `AltScale`). `start_making <type | building | prefab> [key]` starts pl
 (Phase 2; the rules were measured in TEd, `docs/formats/tile_ted.md`): an instance is *Landscape* (`surface_mode="MSM_LANDSCAPE"`,
 TEd's `Landscape: Above`) or *Freeform*. A landscape instance stands on the terrain: moving it in x / z (gizmo, G grab, the Inspector's
 world position, `tile_move`) puts it on the terrain at the new place, and a y that is dragged or typed is ignored (the y handle does
-nothing, as TEd refuses a typed y); a freeform one has any y. Landscape -> Freeform keeps y, Freeform -> Landscape snaps. **A height
+nothing, as TEd refuses a typed y); a freeform one has any y. A landscape building can stand **over or under the ground** by
+`wce_ground_offset` metres (`Tile::landscape_y`, `TileDocument::set_ground_offset`; the Inspector's *over ground*,
+`tile_ground_offset [<m>]`): moved, copied, or its ground sculpted, it keeps that height. TEd and the exports get it freeform at the
+height it has (`project_files::to_ted`). One placed *Freeform* or *Entity: Above* with a height is only put that much higher or lower. Landscape -> Freeform keeps y, Freeform -> Landscape snaps. **A height
 stroke carries the landscape instances under the brush with the terrain** (their y changes by the change of the height under each; the
 same undo entry as the stroke, so undo puts both back; hidden and locked ones follow too; freeform ones stay). `lf_offset` is not used:
 it is 0 in every tile TEd wrote and equals the y in the older CA tiles. The **Inspector** has TEd's `placement` combo (Landscape: Above
@@ -90,7 +99,7 @@ it is 0 in every tile TEd wrote and equals the y in the older CA tiles. The **In
 placement (counts, Landscape / Freeform / Snap to terrain for the selection, layers included, and *Report off-terrain* with a
 tolerance: a list of the landscape instances that are further off, *Select them*, *Snap them*; polygons, lines and what only holds them
 are left out: they have the mode, but no height of their own), a combo next to *Add* for the placement of new buildings (default
-Landscape), and *Drop to terrain* snaps the selection whatever its mode. Duplicating a landscape instance puts the copy on the terrain.
+Landscape), and *Drop to terrain* (one with a height over the ground: to that height) snaps the selection whatever its mode. Duplicating a landscape instance puts the copy on the terrain.
 Commands: `tile_placement <what> landscape|freeform`, `tile_snap <what | all> [freeform]`, `tile_set_world <x> <y> <z>`,
 `tile_report_off_terrain [tolerance] [layer]`; tests `assert_placement`, `assert_on_terrain <what> 0|1 [tol]`,
 `assert_off_terrain_count <tol> <n>`, `assert_placement_counts <landscape> <freeform>`.

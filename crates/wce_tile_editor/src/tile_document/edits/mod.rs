@@ -649,9 +649,9 @@ impl TileDocument {
         elems: Vec<usize>,
         attrs: &[&str],
     ) {
-        use wce_tile::project_files::{PREFAB_ATTR, ROTATION_ATTR, SURFACE_ATTR};
+        use wce_tile::project_files::{GROUND_OFFSET_ATTR, PREFAB_ATTR, ROTATION_ATTR, SURFACE_ATTR};
         let structure = |a: &&str| matches!(*a, "flags" | "position" | "orientation" | "surface_mode" | "export_type");
-        let noted = |a: &&str| *a == "name" || *a == SURFACE_ATTR || *a == ROTATION_ATTR || *a == PREFAB_ATTR;
+        let noted = |a: &&str| *a == "name" || [SURFACE_ATTR, ROTATION_ATTR, PREFAB_ATTR, GROUND_OFFSET_ATTR].contains(a);
         let shown = |a: &&str| matches!(*a, "flags" | "export_type");
         let placed = |a: &&str| matches!(*a, "position" | "orientation");
 
@@ -1171,7 +1171,7 @@ impl TileDocument {
             let t = self.tile();
             let u = t.unit();
             let (x, z) = (it.at.x + offset.x, it.at.z + offset.z);
-            let y = if it.landscape { t.terrain_height(x, z) } else { it.at.y + offset.y };
+            let y = if it.landscape { t.landscape_y(g, x, z) } else { it.at.y + offset.y };
             let before = t.tscene().position(g);
             set_world_position(self.tscene_mut(), g, scene_point(Float3::new(x, y, z), u));
             set_world_rotation(self.tscene_mut(), g, &it.rotation);
