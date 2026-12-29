@@ -122,6 +122,10 @@ pub struct Biome {
     /// (docs/plans/building_scale.md), else at the model's size.
     pub rock_scale: (f32, f32),
 
+    /// How many of the plants of the undergrowth near a rock move to its base (0 .. 1; `crate::rock_plants`). 0: they and the trees stand
+    /// wherever they fall, in the rocks too.
+    pub rock_plants: f32,
+
     /// Texture rules laid inside its areas (a shore biome: along its waters, `edge` metres out from them).
     pub rules: Vec<Rule>,
 
@@ -156,6 +160,7 @@ impl Default for Biome {
             tree_scale: (0.85, 1.15),
             undergrowth_scale: (0.8, 1.2),
             rock_scale: (1.0, 1.0),
+            rock_plants: 0.0,
             rules: vec![],
             shore: false,
             layers: vec![],
@@ -176,13 +181,21 @@ pub struct Resolved {
     pub trees: VegetationSet,
     pub undergrowth: VegetationSet,
     pub rocks: VegetationSet,
+
+    /// The rocks' base outlines, for the plants round them (`Biome::rock_plants`): the caller's, who has the models. None: they stay.
+    pub bases: crate::rock_plants::Bases,
 }
 
 impl Biome {
     /// Its sets resolved among `sets` (trees and undergrowth among the vegetation sets, rocks among the building sets: the caller's).
     #[must_use]
     pub fn resolve(&self, sets: &[VegetationSet]) -> Resolved {
-        Resolved { trees: self.trees.resolve(sets), undergrowth: self.undergrowth.resolve(sets), rocks: self.rocks.resolve(sets) }
+        Resolved {
+            trees: self.trees.resolve(sets),
+            undergrowth: self.undergrowth.resolve(sets),
+            rocks: self.rocks.resolve(sets),
+            bases: crate::rock_plants::Bases::default(),
+        }
     }
 
     /// Its element's text, each line after `indent`.
@@ -213,6 +226,10 @@ impl Biome {
         );
         if self.rock_scale != (1.0, 1.0) {
             out += &format!(" rock_scale=\"{}\"", pair(self.rock_scale));
+        }
+
+        if self.rock_plants != 0.0 {
+            out += &format!(" rock_plants=\"{}\"", num(self.rock_plants));
         }
 
         if self.shore {
@@ -274,6 +291,7 @@ impl Biome {
             tree_scale: pair("tree_scale", d.tree_scale),
             undergrowth_scale: pair("undergrowth_scale", d.undergrowth_scale),
             rock_scale: pair("rock_scale", d.rock_scale),
+            rock_plants: num("rock_plants", d.rock_plants),
             rules: rules.collect(),
             shore: doc.get(e, "shore").as_deref().map(str::trim) == Some("1"),
             layers: (e + 1..end).filter(|&i| els[i].name == "layer").filter_map(|i| Layer::from_attrs(&|k: &str| doc.get(i, k))).collect(),
@@ -433,6 +451,7 @@ pub fn builtin() -> Vec<Biome> {
             ),
             rocks: rocks.clone(),
             rock_density: 1.0 / 400.0,
+            rock_plants: 0.75,
             rules: vec![forest_floor("Leaf litter")],
             ..Biome::default()
         },
@@ -444,6 +463,7 @@ pub fn builtin() -> Vec<Biome> {
             tree_density: 1.0 / 40.0,
             undergrowth_density: 1.0 / 25.0,
             rock_density: 1.0 / 250.0,
+            rock_plants: 0.75,
             tree_spacing: 3.5,
             rules: vec![forest_floor("Needles")],
             ..Biome::default()
@@ -531,14 +551,22 @@ pub struct Items {
 
 impl Biome {
     /// How far around a block of a painted area what it holds depends on, metres: a tree there is one that found room among those before
-    /// it, which hardly ever matters past a few spacings.
+    /// it, which hardly ever matters past a few spacings; a plant by a rock, one that may have come from the far side of `rock_plants`' reach.
     #[must_use]
-    pub fn block_margin(&self) -> f32 {
+    pub fn block_margin(&self, sets: &Resolved) -> f32 {
         let of = |l: &Layer| match &l.place {
             Place::Grid(g) => (4.0 * g.spacing).max(g.clear_of.as_ref().map_or(0.0, |c| c.1)),
             Place::Edge(_) => 0.0,
         };
-        self.standard_layers().iter().map(of).fold(0.0, f32::max).min(16.0)
+        let laid = self.standard_layers().iter().map(of).fold(0.0, f32::max).min(16.0);
+        if self.rock_plants <= 0.0 || sets.bases.is_empty() {
+            return laid;
+        }
+
+        // The plant from within the reach of a base, and that rock or a nearer one from as far again.
+        let rock =
+            sets.bases.values().map(|b| crate::rock_plants::radius(b)).fold(0.0, f32::max) * self.rock_scale.0.max(self.rock_scale.1);
+        laid.max(2.0 * crate::rock_plants::REACH + 1.0 + rock)
     }
 
     /// Its trees, undergrowth and rocks as layers (`crate::layers`), each drawing on its own: the trees sparser and smaller through the
@@ -654,6 +682,9 @@ pub fn generate_over(
         }
     }
 
+    let free = |x: f32, z: f32| region.here(x, z).edge < 0.0 && !keep_off(x, z);
+    crate::rock_plants::gather(&mut out, biome.rock_plants, &sets.bases, &free, height, seed);
+
     out
 }
 
@@ -671,7 +702,7 @@ pub fn generate_painted(
     seed: u64,
 ) -> Items {
     let rect = block.map(crate::biome_mask::StrengthMask::block_rect);
-    let m = biome.block_margin();
+    let m = biome.block_margin(sets);
     let within = rect.map(|r| [r[0] - m, r[1] - m, r[2] + m, r[3] + m]);
     let mut out = generate_over(biome, sets, &crate::biome_mask::Painted { mask, edge: biome.edge, within }, height, keep_off, seed);
     if let Some(r) = rect {
@@ -951,6 +982,7 @@ mod tests {
             trees: set_of(&["oak.oak_g", "beech.beech_e"]),
             undergrowth: set_of(&["shrubs.shrub_rosec"]),
             rocks: set_of(&["gaul_rock_01"]),
+            bases: crate::rock_plants::Bases::default(),
         }
     }
 

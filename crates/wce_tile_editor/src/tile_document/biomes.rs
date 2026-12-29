@@ -297,9 +297,17 @@ impl Tile {
                 fnv(&mut h, b.element_text("").as_bytes());
             }
 
+            // As it is generated: the rocks' bases (they may be read only once the game's files are there) and their reach.
+            let biome = biome.map(|b| self.as_generated(b));
+            let sets = biome.as_ref().map(|b| self.biome_resolved(b, &self.biome_sets));
+            for e in sets.iter().flat_map(|s| &s.rocks.entries) {
+                let base = sets.as_ref().and_then(|s| s.bases.get(&e.key));
+                fnv(&mut h, &(base.map_or(0, Vec::len) as u64).to_le_bytes());
+            }
+
             let a = Arc::new(a);
             if let Some(s) = &a.strength {
-                let m = biome.as_ref().map_or(0.0, Biome::block_margin);
+                let m = biome.as_ref().zip(sets.as_ref()).map_or(0.0, |(b, s)| b.block_margin(s));
                 for block in s.mask.blocks() {
                     let r = StrengthMask::block_rect(block);
                     let r = [r[0] - m, r[1] - m, r[2] + m, r[3] + m];
@@ -403,6 +411,16 @@ impl Tile {
         if self.building_scale { biome } else { Biome { rock_scale: (1.0, 1.0), ..biome } }
     }
 
+    /// A biome's sets, with its rocks' bases when plants gather round them.
+    fn biome_resolved(&self, biome: &Biome, sets: &[VegetationSet]) -> wce_tile::biomes::Resolved {
+        let mut out = biome.resolve(sets);
+        if biome.rock_plants > 0.0 {
+            out.bases = self.rock_bases(&out.rocks);
+        }
+
+        out
+    }
+
     /// The job making the areas `missing` (element, signature).
     fn start_biomes(&self, missing: &[(usize, u64)]) -> super::jobs::Job<Vec<(u64, Vec<BiomeItem>)>> {
         let missing = missing.iter().collect::<std::collections::HashSet<_>>();
@@ -414,7 +432,7 @@ impl Tile {
         for p in &patches {
             biomes.entry(p.area.biome.clone()).or_insert_with(|| {
                 let b = self.as_generated(self.biome_named(&p.area.biome)?);
-                let sets = b.resolve(&sets);
+                let sets = self.biome_resolved(&b, &sets);
                 Some((b, sets))
             });
         }
@@ -592,7 +610,7 @@ impl Tile {
         let poly = [(-h, -h), (h, -h), (h, h), (-h, h)];
         // Its inside: no edge band (a patch this small would be all edge).
         let inside = Biome { edge: 0.0, ..self.as_generated(biome.clone()) };
-        let made = wce_tile::biomes::generate(&inside, &inside.resolve(sets), &poly, &|_, _| 0.0, &|_, _| false, 7);
+        let made = wce_tile::biomes::generate(&inside, &self.biome_resolved(&inside, sets), &poly, &|_, _| 0.0, &|_, _| false, 7);
         let unit = self.unit();
         let mut out = vec![];
         for (kind, list) in
@@ -727,5 +745,16 @@ mod tests {
         };
         assert_eq!(scale(1.0), None, "a rock at its model's size has no scale");
         assert_eq!(scale(1.25), Some(Double3::new(1.25, 1.25, 1.25)));
+    }
+
+    /// The rocks' base outlines (`wce_tile::rock_plants`) turn as the rocks drawn do.
+    #[test]
+    fn a_rocks_base_turns_with_the_rock() {
+        let text = item_text("BUILDING_INSTANCE", "k", Double3::ZERO, 1.0, 30.0, 1.0).unwrap();
+        let scene = TedScene::parse_any(text).unwrap();
+        let root = (0..scene.doc().elements().len()).find(|&e| scene.doc().elements()[e].parent.is_none()).unwrap();
+        let at = wce_tile::world_transform::world_transform(&scene, root).rotation * Double3::new(3.0, 0.0, 1.0);
+        let (x, z) = wce_tile::rock_plants::turned((3.0, 1.0), 30.0);
+        assert!((f64::from(x) - at.x).abs() < 1e-4 && (f64::from(z) - at.z).abs() < 1e-4, "{x} {z} for {at:?}");
     }
 }
