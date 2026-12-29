@@ -2,12 +2,13 @@
 
 ## Status
 
-2026-12-29, branch `feature/terrain-battle-finish`. Phases 0 to 2 done, and Phase 3 but its step 2, which waits for TDD's raw battle map
-(decision 1). The three launches of Phase 0 play right in game (the user); nothing of Phase 3 has been played yet. `bca_check` not run
-(Thrones' kit isn't on this machine; the generator's own code is unchanged). Next: Phase 4, the checks. Harness:
-`scripts/terrain_battle_check.sh`, `scripts/terrain_areas_check.sh` and `scripts/terrain_game_tiles_check.sh` (gates), the examples
-`bca_regenerate_bench`, `tile_game_base_check` and `tile_map_compare`, and `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the BCAs
-of a `.terry`; `l.txt`: the three launches, dry; `ship/`: the packs' `main_attila_map`).
+2026-12-29, branch `feature/terrain-battle-finish`. Phases 0 to 2 and 4 done, and Phase 3 but its step 2, which waits for TDD's raw
+battle map (decision 1). The three launches of Phase 0 play right in game (the user); nothing of Phase 3 has been played yet.
+`bca_check` not run (Thrones' kit isn't on this machine; the generator's own code is unchanged). Next: Phase 5, following the campaign
+map. Harness: `scripts/terrain_battle_check.sh`, `terrain_areas_check.sh`, `terrain_game_tiles_check.sh` and `terrain_checks_check.sh`
+(gates), the examples `bca_regenerate_bench`, `tile_game_base_check`, `tile_map_compare` and `settlement_battles_check` (a game's or a
+mod's battle map from the packs), and `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the BCAs of a `.terry`; `l.txt`: the three
+launches, dry; `ship/`: the packs' `main_attila_map`).
 
 Goal: what [terrain_finish.md](terrain_finish.md) did for campaign maps, for battle maps (`terrain/battles/<map>`): edit one, save it,
 generate its battle catchment areas (BCAs) without losing the ones made by hand, export it, and play it. Attila first:
@@ -168,7 +169,8 @@ than planned: points are dragged themselves, not with the gizmo.
 
    Done, 2026-12-29, with another baseline: the Assembly Kit's own `lf_heights.tif` (`BuildInputs::original_lf`). The packs' won't do:
    `main_attila_map`'s has 20 million samples a step lower than the kit's (rounding) and 55,643 in 21 chunks that really differ, so an
-   unedited map would export chunks, and the settlement maps are in no pack. A map no kit has keeps the file it was opened from, and the export says so.
+   unedited map would export chunks, and the settlement maps are in no pack. A map no kit has keeps the file it was opened from, and
+   the export says so.
 4. Bedding: flattening to the beach, port and sea heights as brush presets (map pipeline item 4).
 
    Done, 2026-12-29: *Flatten for* Beach, Port or Sea under the Flatten brush of a battle map's land heights (`paint::BEDDING`), and
@@ -186,6 +188,23 @@ Each finding with its place, whole messages, and those of the unedited map set a
 3. An ambush tile without `deployment_areas.xml`: that battle crashes.
 4. BCAs that no longer match the tiles, and two of one type on one tile.
 5. Custom battle presets whose place has changed tile.
+
+**Done** (`attila::battle_checks`; the Check section, on a worker: about 1 s on `main_attila_map` the kit's own copy read as well).
+
+- **Where a settlement's battle is fought** (M, all 186 of Attila's and TDD's 157): its share of the campaign world is its share of the
+  battle map. A town with a port has one tile, at the port. Phase 5's step 1 starts from here.
+- **What a settlement needs** (M: every one of the 186 has just these): `settlement_standard`; `settlement_unfortified` too on a
+  `minor` variation; `port_assault`, and `unfortified_port` on a `minor`, where the region has a port. A missing one is named, with the
+  32-cell border when that is why. That the battle then goes to the nearest other settlement is from the modding notes (D).
+- **The game's own findings**: those the Assembly Kit's own copy of the map gives, in a section of their own, closed. The unedited
+  `main_attila_map` has 576 there and nothing else: 574 `land_ambush` areas on a tile that no longer makes one, Thermopylae and
+  MP_between_lakes. A map no kit has (a mod's) has none set apart.
+- A custom battle needs an area of its type, but for `land_normal` and `naval_normal`: the game's own stand on none.
+- **In TDD v1.2.0** (M, `settlement_battles_check`, its packs' map): Esgaroth, Erebor and Dunharrow (all `minor`) have no
+  `settlement_standard` area; the one at 863, 751 looks like Dunharrow's, left where its tile was. Osgiliath's east and west banks
+  share a tile. The custom battle `preset_ambush_tom_bombadils_house` is on no `land_ambush` area. Gobel Annabon and Brassion are no
+  longer among them, nor any `settlement_unfortified` on a walled size.
+- Not checked: whether those TDD battles do go wrong in game; BCAs whose infield holds restricted tiles.
 
 ### 5. Following the campaign map
 

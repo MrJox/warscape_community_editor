@@ -62,6 +62,9 @@ mod lf_region;
 #[path = "areas.rs"]
 mod areas;
 
+#[path = "checks.rs"]
+mod checks;
+
 #[path = "scene_panel.rs"]
 pub(crate) mod scene_panel;
 
@@ -179,7 +182,7 @@ pub struct TerrainTool {
     hexes_read: DocumentId,
 
     /// The last checks of the shown map.
-    findings: Vec<crate::validate::Finding>,
+    checks: checks::Checks,
     refill: crate::refill::Refill,
 
     /// The battle catchment areas' generator and its preview.
@@ -294,7 +297,7 @@ impl Default for TerrainTool {
             remake_from: None,
             hex_reading: None,
             hexes_read: 0,
-            findings: vec![],
+            checks: checks::Checks::default(),
             refill: Default::default(),
             areas: Default::default(),
             refill_wanted: false,
@@ -562,32 +565,6 @@ impl TerrainTool {
 }
 
 impl TerrainTool {
-    /// The checks of the shown map, again.
-    fn validate(&mut self, e: &Editor) -> String {
-        let roots = kit_roots(e);
-        let packs = e.files().map(|f| crate::game_tiles::GameTiles::read(f.as_ref()));
-        let shown = e.docs.find_as::<MapDocument>(self.shown);
-        self.findings = shown.map(|d| crate::validate::check(d, &roots, packs.as_ref())).unwrap_or_default();
-        let places = self.figures.places();
-        let shown = self.armies.shown(e, self.shown);
-        let found = [
-            self.armies.check(e, self.shown, places.as_deref()),
-            self.settlements.check(e, self.shown, shown.as_deref(), places.as_deref()),
-            self.factions.check(e, self.shown, shown.as_deref(), &self.armies.lists.clone()),
-        ];
-        for (error, text, hex) in found.into_iter().flatten() {
-            let cell = hex.zip(self.view.frame()).zip(places.as_ref()).map(|((hex, f), p)| {
-                let (grid, at) = (p.grid(), p.grid().centre(hex));
-                let (w, h) = (f64::from(f.map.width), f64::from(f.map.height));
-                ((at.0 / grid.world.0 * w) as i32, ((1.0 - at.1 / grid.world.1) * h) as i32)
-            });
-            let severity = if error { crate::validate::Severity::Error } else { crate::validate::Severity::Warning };
-            self.findings.push(crate::validate::Finding { severity, text, cell });
-        }
-        let errors = self.findings.iter().filter(|f| f.severity == crate::validate::Severity::Error).count();
-        format!("{errors} errors, {} warnings", self.findings.len() - errors)
-    }
-
     /// The camera over a map cell.
     fn look_at_cell(&self, e: &mut Editor, at: (i32, i32)) {
         let Some(f) = self.view.frame() else { return };
@@ -792,33 +769,6 @@ impl TerrainTool {
         let far = crate::armies::frame_point(&f, world, (at.0 + 10.0, at.1));
         let off = (far.0 - x).hypot(far.1 - z) as f32;
         e.viewport.controller().set_camera(&wce_scene::camera::Camera { eye: target + Float3::new(0.0, off, -off), target, ..cam });
-    }
-
-    fn draw_validation(&mut self, e: &mut Editor) {
-        gui::separator_text("Check");
-        let tip =
-            "Colours in no database, cells no tile fits, explicit tiles, tiles in no kit, a campaign's land, sea, roads, armies and navies";
-        if styled::wide_button("Check the map", gui::content_region_avail().x, true, tip) {
-            let m = self.validate(e);
-            e.status(&format!("Terrain: {m}"), false);
-        }
-
-        let mut go = None;
-        for (i, f) in self.findings.iter().enumerate() {
-            let col = if f.severity == crate::validate::Severity::Error { theme::error() } else { theme::warning() };
-            gui::push_id_int(i as i32);
-            gui::push_style_color(gui::COL_TEXT, gui::v4(col[0], col[1], col[2], col[3]));
-            if gui::selectable(&f.text, false, 0) {
-                go = f.cell;
-            }
-
-            gui::pop_style_color(1);
-            gui::pop_id();
-        }
-
-        if let Some(at) = go {
-            self.look_at_cell(e, at);
-        }
     }
 }
 
@@ -1338,6 +1288,7 @@ impl Tool for TerrainTool {
         self.follow_cell_edits(e);
         self.follow_refill(e);
         self.follow_areas(e);
+        self.follow_checks(e);
         self.follow_export(e);
         if let Some(m) = self.launched.as_mut().and_then(wce_launch::launch::Running::poll) {
             self.launched = None;

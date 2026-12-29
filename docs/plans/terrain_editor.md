@@ -153,11 +153,14 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
   `ECLandscapeAbove` on the LF), a polyline's points edited (Shift+click adds, Ctrl+click removes); creation of BCAs with their catchment
   region, deployment zones (in pairs, under a BCA), and on campaign maps props, VFX and environment volumes; delete, duplicate.
 - **Validation** (`validate`, "Check the map", `terrain_validate`): colours of no database entry, climate colours of no climate, the
-  cells no tile fits, explicit tiles unknown, off the map or unreadable, tiles in no kit, settlement and port BCAs on no settlement or port
-  tile, zones of no BCA; on a campaign map the painted tiles against `map_data.esf`'s hex cells, which alone decide where armies walk and
-  sail (`attila::movement`: ground at sea, sea or coast on land, roads where there is none, and roads of 8 hexes or more left without
-  tiles; the shipped maps set the tolerances, one or two hexes). Not checked: painted settlement sizes against `tile_upgrades.xml` (`tilemap_audit`, map pipeline item 3 below;
-  its rule to be settled with the user), BCAs whose infield holds restricted tiles.
+  cells no tile fits, explicit tiles unknown, off the map or unreadable, tiles in no kit, zones of no BCA; on a battle map what its
+  battles lack (`attila::battle_checks`: a campaign's settlements without a tile or a BCA they need, painted sizes `tile_upgrades.xml`
+  does not change or turns into tiles no pack has, unwalled BCAs on walled sizes, ambush tiles without `DAC_AMBUSH` zones, BCAs off the
+  tile that makes them or twice on one, custom battles on no BCA of their type); on a campaign map the painted tiles against
+  `map_data.esf`'s hex cells, which alone decide where armies walk and sail (`attila::movement`: ground at sea, sea or coast on land,
+  roads where there is none, and roads of 8 hexes or more left without tiles; the shipped maps set the tolerances, one or two hexes).
+  They run on a worker, and on a battle map against the Assembly Kit's own copy too: what that has as well is listed apart
+  (`Finding::own`). Not checked: BCAs whose infield holds restricted tiles.
 - **Built form** (the maps of a game without kit maps, Rome 2's, and the packs' campaign maps of any game, a mod's among them;
   `wce_terrain_io::built`, the model marked `built`; other pack maps open read-only): the LF painted (its DDS
   and CHMF made again), the placements of a `terrain.tile_list` or a version 6 tile map (the Placements section: select, variation, turn,
@@ -264,7 +267,7 @@ right database. Unknown or malformed metadata stays opaque for unchanged output 
   models no pack has), the sky under the season lighting (black), the other campaigns' folders (`main_emperor`, `main_greek`,
   `main_punic`, `main_invasion`, `prologue_map_01`); the map list's selection after `terrain_open` (shows the first entry).
 - **Fill**: the remaining 18 s of BOB's on the campaign battle map; a stable fill (decision 3) later, measured against this baseline.
-- **Checks**: settlement sizes against `tile_upgrades.xml`; BCAs with restricted tiles; the deployment masks unchecked against Terry
+- **Checks**: BCAs with restricted tiles; the deployment masks unchecked against Terry
   (Thrones' kit has none); Attila's BCA generation has no oracle (97 % of its shipped zones agree).
 - **Not built**: the other creation modes (circle, spline, river; rivers are the Tile tool's, docs/plans/rivers.md); the Tile tool's map
   context captures against the commit before the streamer's frame became swappable (not run); a real Launch in game (the user's to try); a

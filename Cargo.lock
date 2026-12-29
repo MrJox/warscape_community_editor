@@ -2226,6 +2226,7 @@ dependencies = [
  "thiserror",
  "wce_formats",
  "wce_foundation",
+ "wce_game_lists",
  "wce_terrain",
  "wce_tile",
  "wce_tile_io",

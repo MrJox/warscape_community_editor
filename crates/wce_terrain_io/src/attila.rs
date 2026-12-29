@@ -9,6 +9,7 @@
 //!
 //! A file that does not read as its kind is carried as it is.
 
+pub mod battle_checks;
 pub mod border_fit;
 pub mod borders;
 pub mod build;

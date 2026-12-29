@@ -457,14 +457,39 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "terrain_validate",
-        "terrain_validate",
-        "the Terrain tool: the shown map's checks (the Validation section): a count, then each finding",
-        |e, _| {
-            with_terrain(e, |t, e| {
-                let m = t.validate(e);
-                let lines: Vec<String> = t.findings.iter().map(|f| format!("{:?}: {}", f.severity, f.text)).collect();
-                CommandResult::success(format!("{m}{}{}", if lines.is_empty() { "" } else { "\n" }, lines.join("\n")))
-            })
+        "terrain_validate [all]",
+        "the Terrain tool: the shown map's checks (the Export page's Check section), waited for: a count, then each finding; all: those of \
+         the Assembly Kit's own map too",
+        |e, a| {
+            let all = a.first().is_some_and(|v| v == "all");
+            let started = with_terrain(e, |t, e| match t.start_checks(e) {
+                Ok(m) => CommandResult::success(m),
+                Err(err) => CommandResult::fail(err),
+            });
+            if !started.ok {
+                return started;
+            }
+
+            loop {
+                let r = with_terrain(e, |t, e| {
+                    t.follow_checks(e);
+                    if t.checks.busy() {
+                        return CommandResult::success("");
+                    }
+
+                    let mut out = t.checks.said();
+                    for f in t.checks.findings.iter().filter(|f| all || !f.own) {
+                        out.push_str(&format!("\n{:?}{}: {}", f.severity, if f.own { " (the kit's own)" } else { "" }, f.text));
+                    }
+
+                    CommandResult::success(out)
+                });
+                if !r.ok || !r.message.is_empty() {
+                    return r;
+                }
+
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
         },
     );
 
