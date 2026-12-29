@@ -226,8 +226,8 @@ pub struct TerrainTool {
     /// The packs' tiles in the kit's layout (a placement no kit has; a map of the packs names the packs' tiles), and the kits' tile roots.
     packs: Option<Arc<PacksTree>>,
     provider: Option<TileProvider>,
-    db: Option<(Vec<PathBuf>, Arc<TileDatabase>)>,
-    campaign_db: Option<(Vec<PathBuf>, Arc<TileDatabase>)>,
+    db: Option<(Vec<PathBuf>, u64, Arc<TileDatabase>)>,
+    campaign_db: Option<(Vec<PathBuf>, u64, Arc<TileDatabase>)>,
 
     /// The export on its way, and the last one done (what Launch in game ships).
     export: Option<crate::export::ExportJob>,
@@ -565,7 +565,9 @@ impl TerrainTool {
     /// The checks of the shown map, again.
     fn validate(&mut self, e: &Editor) -> String {
         let roots = kit_roots(e);
-        self.findings = e.docs.find_as::<MapDocument>(self.shown).map(|d| crate::validate::check(d, &roots)).unwrap_or_default();
+        let packs = e.files().map(|f| crate::game_tiles::GameTiles::read(f.as_ref()));
+        let shown = e.docs.find_as::<MapDocument>(self.shown);
+        self.findings = shown.map(|d| crate::validate::check(d, &roots, packs.as_ref())).unwrap_or_default();
         let places = self.figures.places();
         let shown = self.armies.shown(e, self.shown);
         let found = [

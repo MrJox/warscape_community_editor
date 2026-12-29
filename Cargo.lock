@@ -2237,6 +2237,7 @@ dependencies = [
 name = "wce_terrain_tool"
 version = "0.1.8"
 dependencies = [
+ "image",
  "rpfm_lib",
  "serde",
  "wce_editor",

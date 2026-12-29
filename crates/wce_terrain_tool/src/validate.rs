@@ -84,8 +84,8 @@ fn movement(d: &MapDocument, out: &mut Vec<Finding>) {
     }
 }
 
-/// The checks of a document (`roots`: the kits a placement's tile is looked for in, in their order).
-pub fn check(d: &MapDocument, roots: &[PathBuf]) -> Vec<Finding> {
+/// The checks of a document (`roots`: the kits a placement's tile is looked for in, in their order; `packs`: the tiles the packs have).
+pub(crate) fn check(d: &MapDocument, roots: &[PathBuf], packs: Option<&crate::game_tiles::GameTiles>) -> Vec<Finding> {
     let mut out = vec![];
     let db = &d.db;
     let Some(m) = d.model() else {
@@ -211,14 +211,24 @@ pub fn check(d: &MapDocument, roots: &[PathBuf]) -> Vec<Finding> {
         }
     }
 
-    // Tiles in no kit: the game has them only if a pack does (a pack map's own are its packs').
+    // Tiles in no pack: a hole in game. Tiles in no kit: the packs' copy is drawn (a pack map's own are its packs').
     let mut used: BTreeMap<(std::sync::Arc<str>, std::sync::Arc<str>), (usize, (i32, i32))> = BTreeMap::new();
     for p in d.placed.placements.iter().filter(|_| !m.built) {
         used.entry((p.location.clone(), p.variation.clone())).or_insert((0, (p.x, p.y))).0 += 1;
     }
 
     for ((loc, var), (n, at)) in used {
-        if !wce_tile::sources::serves(roots, &loc, &var) {
+        if packs.is_some_and(|p| !p.has(&loc, &var)) {
+            out.push(Finding {
+                severity: Severity::Warning,
+                cell: Some(at),
+                text: format!(
+                    "{loc}\\{var} ({n} placements, the first at {}, {}): not in the packs, so the game shows a hole: export the tile to a \
+                     mod pack and choose that pack",
+                    at.0, at.1
+                ),
+            });
+        } else if !wce_tile::sources::serves(roots, &loc, &var) {
             out.push(Finding {
                 severity: Severity::Warning, cell: Some(at),
                 text: format!("{loc}\\{var} ({n} placements, the first at {}, {}): its folder is in no kit (the packs' copy is drawn, if a pack has it)", at.0, at.1),

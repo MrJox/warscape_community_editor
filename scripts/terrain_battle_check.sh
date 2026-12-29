@@ -2,7 +2,7 @@
 # A battle map edited in the Terrain tool of wce, scripted, in throw-away settings and projects folders (a few seconds): heights, a climate,
 # a battle catchment area and its two deployment zones; saved and exported; then opened again from the project and exported without an edit.
 # The kit's own map must be as it was, and both exports must have the same files. A dry launch must name a weather file: the game crashes
-# without one (docs/re/battle_xml.md).
+# without one, and its playable area must be within the ground the game loads (docs/re/battle_xml.md).
 # KNOWN (docs/plans/terrain_battle_finish.md, Phase 3): the normal chunks of the edit are not exported after a reopen. Told of, not a
 # failure, until that is fixed.
 #   scripts/terrain_battle_check.sh [out dir]        Environment: WCE_BIN (default target/release, or $CARGO_TARGET_DIR/release), WCE_GAME
@@ -59,6 +59,8 @@ digest "$KIT" > "$OUT/kit_after.txt"
 cmp -s "$OUT/kit_before.txt" "$OUT/kit_after.txt" || fail "the kit's map changed"
 xml="$(find "$dir/projects" -name dry_wce_launch.xml | head -1)"
 grep -q "<environment_key>..*</environment_key>" "$xml" 2>/dev/null || fail "the launch names no weather file"
+area="$(grep -o 'playable_area dimension="[0-9]*' "$xml" 2>/dev/null | grep -o '[0-9]*$')"
+[ "${area:-9999}" -le 2048 ] || fail "the launch's playable area (${area:-none}) is larger than the 2048 units of ground the game loads"
 a="$dir/first/terrain/battles/$MAP"; b="$dir/second/terrain/battles/$MAP"
 if [ -d "$a" ] && [ -d "$b" ]; then
     digest "$a" > "$OUT/first.txt"; digest "$b" > "$OUT/second.txt"

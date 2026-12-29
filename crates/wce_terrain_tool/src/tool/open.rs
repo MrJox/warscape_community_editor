@@ -428,10 +428,13 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
 
 impl TerrainTool {
     /// The kits' tile databases of a kind of map (battle, campaign) as one.
-    pub(super) fn databases_of(&mut self, roots: &[PathBuf], kind: MapKind) -> Result<Arc<TileDatabase>, String> {
+    pub(super) fn databases_of(&mut self, e: &Editor, roots: &[PathBuf], kind: MapKind) -> Result<Arc<TileDatabase>, String> {
+        let files = e.files();
+        let mount = files.as_ref().map_or(0, |f| f.mount_id());
         let slot = if kind == MapKind::Campaign { &mut self.campaign_db } else { &mut self.db };
-        if let Some((r, db)) = slot.as_ref()
+        if let Some((r, m, db)) = slot.as_ref()
             && r == roots
+            && *m == mount
         {
             return Ok(db.clone());
         }
@@ -441,8 +444,20 @@ impl TerrainTool {
             return Err(format!("no {} in the kits", database_dir(kind)));
         }
 
-        let db = Arc::new(TileDatabase::load_layered(&folders.iter().map(PathBuf::as_path).collect::<Vec<_>>())?);
-        *slot = Some((roots.to_vec(), db.clone()));
+        let mut db = TileDatabase::load_layered(&folders.iter().map(PathBuf::as_path).collect::<Vec<_>>())?;
+        if let Some(files) = files {
+            let gone;
+            (db, gone) = crate::game_tiles::GameTiles::read(files.as_ref()).without_orphans(db, roots);
+            if gone > 0 {
+                log::warn(format!(
+                    "terrain: {gone} tile variations of the kits' databases are left out: no pack and no kit has their files (tiles deleted \
+                     without their TILES entry?)"
+                ));
+            }
+        }
+
+        let db = Arc::new(db);
+        *slot = Some((roots.to_vec(), mount, db.clone()));
         Ok(db)
     }
 
@@ -506,7 +521,7 @@ impl TerrainTool {
             }
 
             let raw = self.packs.as_ref().ok_or("no game files")?.raw()?;
-            let db = self.databases_of(std::slice::from_ref(&raw), map_kind(name).0)?;
+            let db = self.databases_of(e, std::slice::from_ref(&raw), map_kind(name).0)?;
             let render_lf = campaign_render_lf(std::slice::from_ref(&raw), map_kind(name).0);
             let built = Some(built_dir(e, name));
             return Ok(OpenInputs {
@@ -534,7 +549,7 @@ impl TerrainTool {
             .or_else(|| database_root(e))
             .ok_or("no Assembly Kit with a battle tile database in the settings")?;
         // Every kit's tiles (a project's few and the Assembly Kit's): the project's database alone misses the map's tiles.
-        let db = self.databases_of(&roots, map_kind(name).0)?;
+        let db = self.databases_of(e, &roots, map_kind(name).0)?;
         let render_lf = campaign_render_lf(&roots, map_kind(name).0);
         Ok(OpenInputs {
             name: name.to_owned(),
