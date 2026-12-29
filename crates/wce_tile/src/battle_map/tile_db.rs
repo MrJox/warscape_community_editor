@@ -360,6 +360,17 @@ impl TileDatabase {
         }
     }
 
+    /// The tile map's colours that name plain ground: the sets with tiles of one cell and none that link to others, but the sea.
+    pub fn plain_ground(&self) -> std::collections::HashSet<[u8; 3]> {
+        let of = |s: usize| self.tiles.iter().filter(move |t| t.set == Some(s));
+        let plain = |s: &usize| {
+            self.sets[*s].name != "sea"
+                && of(*s).any(|t| (t.width, t.height) == (1, 1))
+                && of(*s).all(|t| t.links.is_empty() && t.link_targets.is_empty())
+        };
+        (0..self.sets.len()).filter(plain).map(|s| self.sets[s].colour.map(|v| v as u8)).collect()
+    }
+
     /// `tile_from_id` (0x1029d150): any id without the set bit is `tiles[id & 0xffff]` (0 is the first tile).
     pub fn tile_from_id(&self, id: u32) -> Option<usize> {
         if id & SET_BIT != 0 {

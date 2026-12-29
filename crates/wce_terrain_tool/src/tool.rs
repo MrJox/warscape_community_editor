@@ -66,6 +66,9 @@ mod areas;
 #[path = "battle_towns.rs"]
 mod battle_towns;
 
+#[path = "town_place.rs"]
+mod town_place;
+
 #[path = "checks.rs"]
 mod checks;
 
@@ -1311,6 +1314,7 @@ impl Tool for TerrainTool {
         self.follow_areas(e);
         self.follow_checks(e);
         self.follow_battle_towns(e);
+        self.follow_put_town(e);
         self.follow_export(e);
         self.follow_launch(e);
 

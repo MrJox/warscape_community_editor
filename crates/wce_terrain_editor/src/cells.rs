@@ -68,6 +68,30 @@ impl Command<Option<MapModel>> for CellStrokeCommand {
     }
 }
 
+/// Edits done and undone together: one step on the history.
+pub struct StepsCommand {
+    pub name: String,
+    pub steps: Vec<Box<dyn Command<Option<MapModel>>>>,
+}
+
+impl Command<Option<MapModel>> for StepsCommand {
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+
+    fn apply(&mut self, model: &mut Option<MapModel>) {
+        self.steps.iter_mut().for_each(|s| s.apply(model));
+    }
+
+    fn revert(&mut self, model: &mut Option<MapModel>) {
+        self.steps.iter_mut().rev().for_each(|s| s.revert(model));
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 /// The watch's layer index for the explicit tiles (`explicit_tiles.txt`): an edit of them fills the map again too.
 pub const EXPLICIT: usize = usize::MAX;
 

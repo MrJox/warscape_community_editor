@@ -457,6 +457,22 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     });
 
     c.add(
+        "terrain_battle_town_put",
+        "terrain_battle_town_put <region> [<tile> [size]]",
+        "the Terrain tool: a settlement's tile put on the shown battle map (the suggested one, or this), moved to its new place, or a \
+         deleted one's taken away, with its battle areas; waited for",
+        |e, a| {
+            let Some(region) = a.first().cloned() else {
+                return CommandResult::fail("usage: terrain_battle_town_put <region> [<tile> [size]]");
+            };
+            with_terrain(e, |t, e| match t.put_town_now(e, &region, &a[1..]) {
+                Ok(m) => CommandResult::success(m),
+                Err(err) => CommandResult::fail(err),
+            })
+        },
+    );
+
+    c.add(
         "terrain_battle_towns",
         "terrain_battle_towns [look] [words]",
         "the Terrain tool: the campaign's settlements on the shown battle map, waited for: those whose line has the words, or those the \
@@ -523,7 +539,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "terrain_refill_wait",
         "terrain_refill_wait [seconds]",
-        "the Terrain tool: waits for the fill run again after a cell edit (scripts)",
+        "the Terrain tool: waits for the fill run again after a cell edit, and a put settlement's battle areas (scripts)",
         |e, a| {
             let limit = a.first().and_then(|v| v.parse::<f64>().ok()).unwrap_or(600.0);
             let started = std::time::Instant::now();
@@ -531,7 +547,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 let busy = with_terrain(e, |t, e| {
                     t.follow_cell_edits(e);
                     t.follow_refill(e);
-                    CommandResult::success(if t.refill.busy() || t.refill_wanted { "busy" } else { "idle" })
+                    t.follow_areas(e);
+                    t.follow_put_town(e);
+                    let busy = t.refill.busy() || t.refill_wanted || t.battle_towns.after.is_some();
+                    CommandResult::success(if busy { "busy" } else { "idle" })
                 });
 
                 if busy.message != "busy" {

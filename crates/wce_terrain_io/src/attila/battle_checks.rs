@@ -61,6 +61,15 @@ pub struct Settlement {
     pub name: String,
     pub places: Vec<(f64, f64)>,
     pub change: Change,
+
+    /// Where the game's campaign has it, when the project moved it.
+    pub was: Option<(f64, f64)>,
+
+    /// Its owner's subculture at the start; empty: it has no owner.
+    pub people: String,
+
+    /// Its region is its province's capital.
+    pub capital: bool,
 }
 
 impl Settlement {
@@ -74,6 +83,11 @@ impl Settlement {
         let r = tile.map(f64::from);
         let to = |&(x, y): &(f64, f64)| (r[0] - x).max(x - r[2]).max(0.0).hypot((r[1] - y).max(y - r[3]).max(0.0));
         self.places.iter().map(to).fold(f64::INFINITY, f64::min)
+    }
+
+    /// How far the place its battle is fought at ([`Self::place`]) is from a tile, in cells; 0 on it.
+    pub fn off(&self, tile: [i32; 4]) -> f64 {
+        Self { places: self.place().into_iter().collect(), ..Default::default() }.away(tile)
     }
 
     /// Its name and its region's key.
@@ -132,7 +146,8 @@ impl Battles {
 
         let name = row.get("mapname").ok_or("campaign_map_playable_areas_tables: no mapname")?;
         let start = source.start(name)?;
-        let found = cities::read(&source.map_file(name, "map_data.esf")?, &start.startpos, &DisplayTables::read(source))?;
+        let tables = DisplayTables::read(source);
+        let found = cities::read(&source.map_file(name, "map_data.esf")?, &start.startpos, &tables)?;
         let world = found.grid.world;
         let mut settlements: BTreeMap<&str, Vec<(f64, f64)>> = BTreeMap::new();
         for s in found.slots.iter().filter(|s| s.index == 0 || (s.index == 1 && s.kind.contains("port"))) {
@@ -140,8 +155,16 @@ impl Battles {
             settlements.entry(&s.region).or_default().push(at);
         }
 
-        let settlements =
-            settlements.into_iter().map(|(r, places)| Settlement { region: r.to_owned(), places, ..Default::default() }).collect();
+        let main: HashMap<&str, &str> =
+            found.slots.iter().filter(|s| s.index == 0).filter_map(|s| Some((s.region.as_str(), s.building.as_deref()?))).collect();
+        let settlements = settlements.into_iter().map(|(r, places)| Settlement {
+            region: r.to_owned(),
+            places,
+            people: found.owners.get(r).and_then(|f| tables.subculture.get(f)).cloned().unwrap_or_default(),
+            capital: tables.is_capital(r, main.get(r).copied()),
+            ..Default::default()
+        });
+        let settlements = settlements.collect();
         Ok(Self { campaign_map: name.clone(), settlements, presets, ..Default::default() })
     }
 
@@ -157,7 +180,10 @@ impl Battles {
             s.change = match was.get(s.region.as_str()) {
                 None => Change::Made,
                 Some(old) if same(s, old) => Change::None,
-                Some(_) => Change::Moved,
+                Some(old) => {
+                    s.was = old.place();
+                    Change::Moved
+                }
             };
         }
 
@@ -200,8 +226,22 @@ fn settlement_tiles(placed: &PlacedMap) -> Vec<&MapPlacement> {
     placed.placements.iter().filter(|p| settlement(p)).collect()
 }
 
-/// Each settlement with its tile: the closest pairs first, a tile for one settlement alone.
+/// Each settlement with its tile: the closest pairs first, a tile for one settlement alone. One moved far has the tile left where it was.
 fn paired<'p>(settlements: &[Settlement], tiles: &[&'p MapPlacement]) -> Vec<Option<&'p MapPlacement>> {
+    let mut out = closest(settlements, tiles);
+    let free: Vec<&MapPlacement> = tiles.iter().copied().filter(|t| !out.iter().flatten().any(|o| (o.x, o.y) == (t.x, t.y))).collect();
+    let before = |(s, has): (&Settlement, &Option<_>)| Settlement {
+        places: s.was.filter(|_| has.is_none()).into_iter().collect(),
+        ..Default::default()
+    };
+    let old: Vec<Settlement> = settlements.iter().zip(&out).map(before).collect();
+    for (o, was) in out.iter_mut().zip(closest(&old, &free)) {
+        *o = o.or(was);
+    }
+    out
+}
+
+fn closest<'p>(settlements: &[Settlement], tiles: &[&'p MapPlacement]) -> Vec<Option<&'p MapPlacement>> {
     let mut pairs: Vec<(f64, usize, usize)> = settlements
         .iter()
         .enumerate()
@@ -321,8 +361,8 @@ impl Field<'_> {
             };
 
             let (r, c) = (t.rect(), centre(t));
-            let away = s.away(r);
-            if s.change == Change::Moved && away > BESIDE {
+            if s.change == Change::Moved && s.off(r) > BESIDE {
+                let away = s.off(r);
                 out.push(Found {
                     error: false,
                     key: format!("away {}", s.region),
@@ -785,6 +825,18 @@ mod tests {
         let moved = |x| Battles { settlements: vec![Settlement { change: Change::Moved, ..town("a", x, 104.0) }], ..Default::default() };
         assert!(keys(&field(&areas), &moved(111.0)).is_empty());
         assert_eq!(keys(&field(&areas), &moved(115.0)), ["away a"]);
+
+        // One moved out of reach has the tile it left, once it has no other.
+        let far = Settlement { was: Some((104.0, 104.0)), change: Change::Moved, ..town("a", 180.0, 104.0) };
+        let far = Battles { settlements: vec![far], ..Default::default() };
+        assert_eq!(keys(&field(&areas), &far), ["away a"]);
+        let both = placed(&[(TOWN, "large", 100, 100), (TOWN, "large", 176, 100)]);
+        assert_eq!(far.tiles(&both)[0].map(|t| t.x), Some(176));
+
+        // A port's battle is at the port, however near the town is.
+        let mut port = moved(104.0);
+        port.settlements[0].places.push((130.0, 104.0));
+        assert_eq!(keys(&field(&areas), &port), ["away a", "no area a port_assault"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

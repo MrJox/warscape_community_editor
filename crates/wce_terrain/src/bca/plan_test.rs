@@ -168,7 +168,7 @@ fn a_part_of_the_map() {
     for b in &mut other.bcas {
         b.zones[0].regions[0].points[0].0 -= 0.5;
     }
-    let near = Scope::Cells([0.0, 0.0, 20.0, 20.0]);
+    let near = Scope::Cells(vec![[0.0, 0.0, 20.0, 20.0]]);
     assert_eq!(counts(&p, &other, &near), [0, 2, 0, 0, 0, 0]);
     let one = Scope::These([id_of(&p, "BCA 00001")].into());
     assert_eq!(counts(&p, &other, &one), [0, 1, 0, 0, 0, 0]);

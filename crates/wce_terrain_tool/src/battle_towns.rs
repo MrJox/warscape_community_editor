@@ -1,6 +1,6 @@
 //! The campaign's settlements on its battle map: each where its battles are fought, on its tile, those the project made, moved or deleted
 //! on the campaign map told apart (`attila::battle_checks`). Listed in the Export page, outlined on the ground, in the Map panel; read on a
-//! worker when a battle map is shown (the project's start is made of its tables, which takes seconds). Nothing here is edited.
+//! worker when a battle map is shown (the project's start is made of its tables, which takes seconds). `town_place` puts their tiles.
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -21,10 +21,13 @@ use wce_terrain_io::attila::battle_checks::{BESIDE, Battles, Change, Settlement}
 use wce_terrain_io::attila::lands::Lands;
 use wce_terrain_io::attila::start::{CampaignSource, CampaignStart};
 use wce_terrain_io::attila::tables::read_folder;
+use wce_terrain_io::attila::town_tiles::Pick;
 use wce_tile::battle_map::context::PlacedMap;
+use wce_tile::battle_map::tile_db::TileDatabase;
 use wce_vfs::files::Files;
 
 use super::open::map_kind;
+use super::town_place::{After, Chosen};
 use super::{TerrainTool, layouts_dir, make_start};
 use crate::cell_marks::{CellMarks, Mark, Shape};
 use crate::map_panel::MapPlace;
@@ -94,9 +97,12 @@ impl From {
 
 /// A settlement as it is shown: the cells of its tile, its battle's.
 #[derive(Clone)]
-struct Spot {
-    tile: Option<[i32; 4]>,
-    at: (i32, i32),
+pub(super) struct Spot {
+    pub(super) tile: Option<[i32; 4]>,
+    pub(super) at: (i32, i32),
+
+    /// Which tile it is.
+    pub(super) pick: Option<Pick>,
 }
 
 /// A settlement's line in the list.
@@ -130,6 +136,11 @@ pub(crate) struct BattleTowns {
     pub(crate) hidden: bool,
     filter: String,
     marks: CellMarks,
+
+    /// The one whose tile is being chosen, and the one put last, while its battle areas are made.
+    pub(super) chosen: Option<Chosen>,
+    pub(super) after: Option<After>,
+    pub(super) filters: wce_editor::pickers::Filters,
 }
 
 /// "2 made, 1 moved" of the settlements; none when the project changed none.
@@ -155,7 +166,7 @@ fn colour(s: &Settlement, spot: &Spot) -> [f32; 4] {
 
 /// What there is to say of it; empty: nothing.
 fn state(s: &Settlement, spot: &Spot) -> String {
-    let away = spot.tile.map(|t| s.away(t));
+    let away = spot.tile.map(|t| s.off(t));
     match (s.change, away) {
         (Change::Gone, None) => "deleted in the project".to_owned(),
         (Change::Gone, Some(_)) => "deleted in the project, its tile still there".to_owned(),
@@ -180,12 +191,12 @@ impl BattleTowns {
     }
 
     /// Each settlement with where it is, the deleted ones last.
-    fn shown(&self) -> impl Iterator<Item = (&Settlement, &Spot)> {
+    pub(super) fn shown(&self) -> impl Iterator<Item = (&Settlement, &Spot)> {
         let all = self.battles().into_iter().flat_map(|b| b.settlements.iter().chain(&b.gone));
         all.zip(self.spots.iter().flat_map(|s| &s.1))
     }
 
-    fn follow_tiles(&mut self, placed: &Arc<PlacedMap>) {
+    fn follow_tiles(&mut self, placed: &Arc<PlacedMap>, db: &TileDatabase) {
         if self.spots.as_ref().is_some_and(|s| Arc::ptr_eq(&s.0, placed)) {
             return;
         }
@@ -193,11 +204,15 @@ impl BattleTowns {
         let Some(b) = self.battles() else { return };
         let tiles = b.tiles(placed);
         let spots = b.settlements.iter().chain(&b.gone).enumerate().map(|(i, s)| {
-            let tile = tiles.get(i).copied().flatten().map(|t| t.rect());
+            let found = tiles.get(i).copied().flatten();
+            let (tile, pick) = (found.map(|t| t.rect()), found.and_then(|t| Pick::of(db, t)));
             let (x, y) = s.place().unwrap_or_default();
-            Spot { tile, at: tile.map_or((x as i32, y as i32), |r| ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2)) }
+            Spot { tile, at: tile.map_or((x as i32, y as i32), |r| ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2)), pick }
         });
         self.spots = Some((placed.clone(), spots.collect()));
+        if let Some(c) = &mut self.chosen {
+            c.look_again();
+        }
     }
 
     /// The cells to outline: a settlement's tile, or where one is missing or was.
@@ -254,7 +269,7 @@ impl TerrainTool {
             (t.of, t.reading, t.worker, t.spots) = (of, reading, Some(worker), None);
         }
 
-        self.battle_towns.follow_tiles(&d.placed);
+        self.battle_towns.follow_tiles(&d.placed, &d.db);
         let mut marks: Vec<Mark> = vec![];
         let frame = self.view.frame();
         if let Some(f) = frame.as_ref().filter(|_| !self.battle_towns.hidden) {
@@ -348,16 +363,19 @@ impl TerrainTool {
                 Row { text, region: s.region.clone(), colour: colour(s, spot), at: spot.at, changed: !state.is_empty() }
             })
             .collect();
-        let tip = |r: &Row| format!("{}\nCell {}, {}. Click to go there", r.region, r.at.0, r.at.1);
+        let tip = |r: &Row| format!("{}\nCell {}, {}. Click to go there, and to choose its tile", r.region, r.at.0, r.at.1);
+        let chosen = self.battle_towns.chosen.as_ref().map(|c| c.region.clone());
         let mut go = None;
         for r in rows.iter().filter(|r| r.changed) {
             gui::push_id(&r.region);
             if super::checks::wrapped_row(&r.text, r.colour, Some(&tip(r))) {
-                go = Some(r.at);
+                go = Some((r.at, r.region.clone()));
             }
 
             gui::pop_id();
         }
+
+        self.draw_town_tile(e);
 
         if gui::collapsing_header("All of them###battle_towns", 0) {
             gui::set_next_item_width(-1.0);
@@ -369,8 +387,8 @@ impl TerrainTool {
                 gui::clipped(listed.len(), |i| {
                     let r = listed[i];
                     gui::push_style_color(gui::COL_TEXT, theme::v4(r.colour));
-                    if gui::selectable(&format!("{}##{}", r.text, r.region), false, 0) {
-                        go = Some(r.at);
+                    if gui::selectable(&format!("{}##{}", r.text, r.region), chosen.as_deref() == Some(&*r.region), 0) {
+                        go = Some((r.at, r.region.clone()));
                     }
 
                     gui::pop_style_color(1);
@@ -383,8 +401,9 @@ impl TerrainTool {
             gui::end_child();
         }
 
-        if let Some(at) = go {
+        if let Some((at, region)) = go {
             self.look_at_cell(e, at);
+            self.battle_towns.chosen = Some(Chosen::new(region));
         }
     }
 

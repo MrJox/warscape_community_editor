@@ -2,8 +2,8 @@
 
 ## Status
 
-2026-12-29, branch `feature/terrain-battle-finish`. Phases 0 to 2, 4 and 6 done, Phase 3 but its step 2, which waits for TDD's raw
-battle map (decision 1), and Phase 5 but its step 3, which comes after the in-game round (decision 4) and can start.
+2026-12-30, branch `feature/terrain-battle-finish`. Phases 0 to 2, 4 and 6 done, Phase 3 but its step 2, which waits for TDD's raw
+battle map (decision 1), and Phase 5 (its step 3, *Put its battle tile here*, 2026-12-30: not seen in game yet).
 Phase 7's in-game round on `main_attila_map` is done (the user, no problem reported): a hill, a siege, a river crossing, an ambush, a
 coastal landing and a protected area, launched from the new dialog (`~/wce_re/scratch/terrain_battle/p7/`: `round/start.sh` opens the
 editor on it, `edit.txt` makes its edits again). Fixed on the way: the sculpt brushes' radius on battle maps, shown as a quarter of
@@ -233,6 +233,24 @@ Each finding with its place, whole messages, and those of the unedited map set a
   a settlement is never set apart as the game's own: the kit's map has none.
 - An area on its settlement's tile and off the middle (TDD's Erebor, 2 cells) is said to be so, no longer that no tile makes it.
 - The campaign is read as saved: an edit shows on the battle map after Save.
+
+**Step 3 done**, 2026-12-30 (`attila::town_tiles`, the tool's `town_place`; "A battle map's settlements" in
+[terrain.md](../tools/terrain.md)). It is learnt from the map's own settlements. Measured on the two maps (M,
+`settlement_battles_check`, each settlement as if it had no tile):
+
+- **Which tile:** the set is the map's for 177 of Attila's 186 and 141 of TDD's 156, the size for 184 and 149. Attila paints capitals
+  `small`, TDD nearly all `minor`.
+- **Rivers:** some tiles have a river through them (`western_city_a`, `nordic_city_c`, `sassanid_city_b`, `eastern_city_c`...), and the
+  fill takes them nowhere else. The game's 22 have it straight through cells 3 and 4 of two opposite sides; of its 97 other towns one
+  touches a river. The ground is level at the river's bed.
+- **Ports:** all 67 have sea along one side and, on both flanks from the sea, four cells of sea and two of coast. Erased and looked for
+  again, 66 go back to the same cell facing the same way; the other finds none. **Most of the coast takes none as it is painted**: 13
+  of 278 cells of coast taken evenly have a place within 8 cells. The panel then says where the nearest is, and the coast has to be
+  painted straight by hand first. Open: whether the tool should straighten it.
+- **The ground:** the game has a town's 8 by 8 cells level to their edges, and a port's at 0.14 m but for its last cell inland.
+- Some grounds have no tile of one cell (swamps, cliffs, pieces of up to 40 by 36 cells): a small one that is cut is painted over, a
+  large one is never touched.
+- Not done: nothing is made of the rest of the campaign map's edits (a deleted region's land, roads).
 
 ### 6. Launch and view
 

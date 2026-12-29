@@ -551,6 +551,11 @@ impl MapDocument {
         self.history.break_merge();
     }
 
+    /// Finished edits onto the history as one step (they are in the model already).
+    pub fn push_steps(&mut self, cmd: crate::cells::StepsCommand) {
+        self.push_command(Box::new(cmd));
+    }
+
     /// An edit of the explicit tiles onto the history (applied by pushing it).
     pub fn push_explicit(&mut self, cmd: crate::cells::ExplicitCommand) {
         use wce_editor_core::command::History;
