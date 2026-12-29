@@ -148,6 +148,8 @@ their 780 zones, 1 088 regions and 8 317 polyline points (to 5 cm) agrees (gate 
   that type is there or it is within `map_border_for_outfield` of the edge; named `BCA %05d` by the count so far. Another instance of
   `infield_restriction` in the 8 x 8 cells around it (-4 .. 3; a cell's instance is the first whose unmasked subtiles cover it): "Infield
   contains restricted tiles".
+- **What it removes first** (Attila's own DLL, fn 0x10062b40, 2026-12-29): the BCAs whose entity `is_procedural` (QtToolUtility: it has an
+  `ECProcedural` and that component is active), and what is under them. One without the component, or with `active="false"`, stays.
 - **Deployment zones** (types with a `<deployment category>`), per configuration (one, 0; `dual_config` two):
   - the instances of the 8 x 8 cells around the centre; each one's region in 1/128 cells relative to the centre cell's corner: its
     variation's `deployment_mask.png` for the configuration (mirrored vertically, `width / tile width` pixels a cell, luminance
