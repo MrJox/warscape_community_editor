@@ -279,8 +279,9 @@ pub(crate) struct ExportInputs {
 }
 
 /// A project an export compiles: its variation folder, its scene as tile.wce text, its kit walls as the editor laid them, and whether
-/// it makes buildings (walls, road bridges: lowered with the walls' export).
-pub(crate) type ExportPart = (PathBuf, Vec<u8>, Vec<wce_walls::export::KitWall>, bool);
+/// it makes buildings (walls, road bridges: lowered with the walls' export); and its radar when it can't lie in that folder
+/// ([`crate::minimap_panel::ExportRadar::put`]).
+pub(crate) type ExportPart = (PathBuf, Vec<u8>, Vec<wce_walls::export::KitWall>, bool, Option<Vec<u8>>);
 
 /// The parts of a combined project's export (`TileDocument::materialize_variations`): each variation's folder, scene, kit walls and
 /// whether it makes buildings.
@@ -292,7 +293,7 @@ fn variation_parts(made: Vec<wce_tile_editor::tile_document::kit::VariationExpor
     made.into_iter()
         .map(|x| {
             std::fs::read(x.made.dir.join(wce_tile::project_files::WCE_FILE))
-                .map(|t| (x.made.dir.clone(), t, x.kit_walls, x.generated))
+                .map(|t| (x.made.dir.clone(), t, x.kit_walls, x.generated, None))
                 .map_err(|err| format!("{}: {err}", x.made.dir.display()))
         })
         .collect()
@@ -306,7 +307,8 @@ fn variation_parts(made: Vec<wce_tile_editor::tile_document::kit::VariationExpor
 fn parts_of(radar: &crate::minimap_panel::ExportRadar, d: &mut TileDocument, only: &[String]) -> Result<Vec<ExportPart>, String> {
     if d.project().is_combined() {
         let made = d.materialize_variations_with(only, false, &mut |tile, dir| {
-            radar.put(tile, dir);
+            // A folder of the export's own.
+            radar.put(tile, dir, true);
             Ok(())
         })?;
         return variation_parts(made);
@@ -315,8 +317,21 @@ fn parts_of(radar: &crate::minimap_panel::ExportRadar, d: &mut TileDocument, onl
     let text = d.text_for_export(false)?;
     let generated = d.tile().has_generated_buildings();
     let dir = d.project().dir.clone();
-    radar.put(d.tile_mut(), &dir);
-    Ok(vec![(dir, text, d.tile_mut().kit_walls_for_export(), generated)])
+    // An Assembly Kit's tile that was not changed is compiled from the kit's folder, which nothing may be written into.
+    let own = dir.join(wce_tile::project_files::WCE_FILE).is_file();
+    let radar = radar.put(d.tile_mut(), &dir, own);
+    Ok(vec![(dir, text, d.tile_mut().kit_walls_for_export(), generated, radar)])
+}
+
+/// Writes the radar an exported folder could not take from its project's ([`ExportPart`]).
+///
+/// # Errors
+///
+/// The file can't be written.
+fn write_radar(saved: &Path, radar: Option<Vec<u8>>) -> Result<(), String> {
+    let Some(bytes) = radar else { return Ok(()) };
+    let path = saved.join(crate::minimap_panel::RADAR_FILE);
+    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 impl ExportInputs {
@@ -369,7 +384,7 @@ impl ExportInputs {
         };
 
         let mut done = vec![];
-        for (project_dir, text, kit_walls, generated) in std::mem::take(&mut self.parts) {
+        for (project_dir, text, kit_walls, generated, radar) in std::mem::take(&mut self.parts) {
             // A tile with procedural walls: lowered to buildings of their own, which go into a pack with the tile.
             if let (true, Some((files, _)), Some(schema)) = (generated, &self.walls, &schema) {
                 let (pack, saved, notes) = wce_walls::export::save_exported_walls(
@@ -387,6 +402,7 @@ impl ExportInputs {
                     log::info(format!("{}: {n}", saved.display()));
                 }
 
+                write_radar(&saved, radar)?;
                 done.push(Exported { dir: saved, pack: Some(pack), notes: notes.len() });
                 continue;
             }
@@ -398,6 +414,7 @@ impl ExportInputs {
                 log::info(format!("{}: {n}", saved.display()));
             }
 
+            write_radar(&saved, radar)?;
             done.push(Exported { dir: saved, pack: None, notes: notes.notes.len() });
         }
 
@@ -428,7 +445,7 @@ impl ExportInputs {
         };
 
         let (total, mut folders, mut count) = (parts.len(), vec![], 0);
-        for (i, (dir, text, kit_walls, generated)) in parts.into_iter().enumerate() {
+        for (i, (dir, text, kit_walls, generated, radar)) in parts.into_iter().enumerate() {
             let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             step(format!("Compiling {name} (stages A, B and C)"), i, total);
 
@@ -445,12 +462,27 @@ impl ExportInputs {
                     self.building_scale,
                 )?;
                 no_terrain(&folder, &notes)?;
+                if let Some(bytes) = radar {
+                    wce_vfs::mod_pack::write_files(
+                        &game.profile,
+                        pack,
+                        &[],
+                        &[(format!("{folder}/{}", crate::minimap_panel::RADAR_FILE), bytes)],
+                    )?;
+                }
+
                 (folder, notes)
             } else {
                 // Compiled first, written only with its terrain.
                 let (scene, _) = wce_tile::project_files::to_ted_for_compile(text, self.building_scale)?;
                 let (folder, mut files, notes) = wce_tile_io::attila::workflow::exported_pack_files(&game, &dir, Some(scene), &|_| None)?;
                 no_terrain(&folder, &notes.notes)?;
+                if let Some(bytes) = radar {
+                    let name = format!("{folder}/{}", crate::minimap_panel::RADAR_FILE);
+                    files.retain(|(n, _)| !n.eq_ignore_ascii_case(&name));
+                    files.push((name, bytes));
+                }
+
                 wce_tile_io::attila::workflow::keep_pack_entries(&game, pack, &folder, &mut files)?;
                 wce_vfs::mod_pack::write_files(&game.profile, pack, &[&folder], &files)?;
                 (folder, notes.notes)

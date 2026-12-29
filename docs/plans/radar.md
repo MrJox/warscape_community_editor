@@ -54,7 +54,9 @@ carries the file from the project's folder (`wce_tile_io::attila::compile::carri
   `minimap_panel::ExportRadar`), which the compile carries: the project's folder, or each variation of a combined project in its own
   written folder, while that variation is viewed alone. Its rivers, lakes and cliffs come from stage B of that folder (the kits and
   the packs as the editor has them; about 2.5 s a variation on middle_men_port_a). A radar without the `wce radar generator` mark (a
-  hand-made one, CA's in a decompiled tile) is exported as it is.
+  hand-made one, CA's in a decompiled tile) is exported as it is. A tile exported from an Assembly Kit's folder (not saved in the
+  projects folder: no `tile.wce`) has its radar put into the exported tile or the pack instead: nothing is written into the kit, nor by
+  `radar_save` without a path (2026-12-29).
 
 ## Status (2026-11-22)
 
