@@ -368,12 +368,23 @@ impl TileTool {
         };
 
         // The painted area is the selected one, at once: left to the next frame, the Inspector is drawn without it in between.
+        let kept_off = !stroke.erase
+            && stroke.soft.as_ref().is_some_and(|s| {
+                d.tile().biome_named(&s.biome).is_some_and(|b| b.exclude_zones) && d.tile().in_exclusion_zones(&stroke.dabs)
+            });
         let items = d.take_selection_hint();
         let items = items.unwrap_or_else(|| out.first().map(|&a| wce_tile_editor::tile_document::item_of(a)).into_iter().collect());
         self.poly_point = None;
         e.selection.clear();
         for item in items {
             e.selection.add(wce_scene::render_scene::SourceRef { doc: id, item });
+        }
+
+        if kept_off {
+            return Ok(
+                "nothing grows here: it is inside a vegetation exclusion area of the tile (the biome's Keep out of, Exclusion areas)"
+                    .to_owned(),
+            );
         }
 
         Ok(match (stroke.erase, stroke.area, out.len()) {

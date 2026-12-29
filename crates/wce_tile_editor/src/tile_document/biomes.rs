@@ -6,11 +6,12 @@ use std::any::Any;
 use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
 
-use wce_editor_core::command::Command;
+use wce_editor_core::command::{Command, History};
 use wce_foundation::math::{Double3, Float4x4};
 use wce_scene::render_scene::{EntityId, MeshInstance, Payload, RenderScene, SourceRef};
 use wce_tile::biome_mask::{MASK_ATTR, OBJECTS_ATTR, StrengthMask};
 use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, Biome, SEED_ATTR};
+use wce_tile::roads::WaterMap;
 use wce_tile::ted_scene::TedScene;
 use wce_tile::vegetation_sets::VegetationSet;
 
@@ -24,6 +25,12 @@ pub const EXPORT_LAYER: &str = "WCE biomes";
 /// Metres the contents keep from a road's texture and from a real building's footprint.
 const KEEP_OFF_ROAD: f64 = 1.5;
 const KEEP_OFF_BUILDING: f32 = 1.0;
+
+/// Metres a biome keeps off a building's walls: room for a small crown.
+const KEEP_OFF_WALLS: f32 = 2.0;
+
+/// How far under the water the ground must be for a biome to keep off it, metres (a bank the water laps stays green).
+const UNDER_WATER: f64 = 0.05;
 
 /// A tree, a plant of the undergrowth or a rock of an area: its element's text (its world position in it, scene units) and that position.
 #[derive(Clone, Debug)]
@@ -70,19 +77,47 @@ struct Patch {
 }
 
 /// What the contents keep off (world metres): the real buildings (x, z, radius), the roads' pixels on the blend map (from its corner;
-/// `ppm` pixels a metre, `border` metres from its corner to the tile's origin) and the clearings (the plain vegetation exclusion
-/// polygons, no biome's: a biome area's contents give way inside them, as the game's own vegetation does).
+/// `ppm` pixels a metre, `border` metres from its corner to the tile's origin).
 #[derive(Clone, Default)]
 pub(super) struct KeepOff {
     buildings: Vec<[f64; 3]>,
     roads: Option<(wce_tile::texture_rules::Distances, (f64, f64), f64)>,
-    clearings: Vec<Clearing>,
 }
 
-/// The heights the contents stand on and what they keep off, as a job takes them.
+/// The heights the contents stand on and what they keep off, as a job takes them: the roads always; the buildings, the water and
+/// the clearings (the plain vegetation exclusion polygons, no biome's) if the biome says so ([`Biome::exclude_buildings`],
+/// [`Biome::exclude_water`], [`Biome::exclude_zones`]).
 pub(crate) struct BiomeGround {
     fields: Option<wce_tile::texture_rules::Fields>,
     keep_off: KeepOff,
+    buildings: Vec<Building>,
+    water: WaterMap,
+    clearings: Vec<Clearing>,
+}
+
+/// A building from above (world metres): the corners of its model's box, turned as it stands.
+#[derive(Clone, Debug, PartialEq)]
+struct Building([(f32, f32); 4]);
+
+impl Building {
+    /// Whether it is within `margin` of a square (x0, z0, x1, z1), by its bounds.
+    fn reaches(&self, [x0, z0, x1, z1]: [f64; 4], margin: f32) -> bool {
+        let of = |f: fn(f32, f32) -> f32, from: f32| self.0.iter().fold((from, from), |a, p| (f(a.0, p.0), f(a.1, p.1)));
+        let (lo, hi) = (of(f32::min, f32::INFINITY), of(f32::max, f32::NEG_INFINITY));
+        let m = f64::from(margin);
+        f64::from(lo.0) - m <= x1 && f64::from(hi.0) + m >= x0 && f64::from(lo.1) - m <= z1 && f64::from(hi.1) + m >= z0
+    }
+
+    /// Whether a place is in it or nearer than `margin` to its walls.
+    fn holds(&self, x: f32, z: f32, margin: f32) -> bool {
+        let side = |i: usize| {
+            let (a, b) = (self.0[i], self.0[(i + 1) % 4]);
+            let (dx, dz) = (b.0 - a.0, b.1 - a.1);
+            let t = (((x - a.0) * dx + (z - a.1) * dz) / (dx * dx + dz * dz).max(1e-9)).clamp(0.0, 1.0);
+            (x - a.0 - dx * t).hypot(z - a.1 - dz * t)
+        };
+        (0..4).any(|i| side(i) < margin) || wce_tile::scatter::inside(&self.0, x, z)
+    }
 }
 
 /// A clearing's outline (world metres, x and z) and its bounds.
@@ -99,6 +134,12 @@ impl Clearing {
         Self { points, bounds }
     }
 
+    /// Whether it reaches into a square (x0, z0, x1, z1).
+    fn reaches(&self, [x0, z0, x1, z1]: [f64; 4]) -> bool {
+        let b = self.bounds.map(f64::from);
+        b[0] <= x1 && b[2] >= x0 && b[1] <= z1 && b[3] >= z0
+    }
+
     fn holds(&self, x: f32, z: f32) -> bool {
         let b = self.bounds;
         x >= b[0] && z >= b[1] && x <= b[2] && z <= b[3] && wce_tile::scatter::inside(&self.points, x, z)
@@ -110,7 +151,7 @@ impl KeepOff {
         let near_building =
             self.buildings.iter().any(|&[bx, bz, r]| (f64::from(x) - bx).hypot(f64::from(z) - bz) < r + f64::from(KEEP_OFF_BUILDING));
         let on_road = self.roads.as_ref().is_some_and(|(d, _, border)| d.at(f64::from(x) + border, f64::from(z) + border) < KEEP_OFF_ROAD);
-        near_building || on_road || self.clearings.iter().any(|c| c.holds(x, z))
+        near_building || on_road
     }
 }
 
@@ -147,6 +188,13 @@ pub struct BiomeArea {
 }
 
 impl Tile {
+    /// Whether every one of these places is inside a vegetation exclusion polygon of the tile (no biome's).
+    #[must_use]
+    pub fn in_exclusion_zones(&self, places: &[(f32, f32)]) -> bool {
+        let clearings = self.clearings();
+        places.iter().all(|&(x, z)| clearings.iter().any(|c| c.holds(x, z)))
+    }
+
     /// The clearings biome areas keep off: the plain vegetation exclusion polygons (no `wce_biome`) of three points or more.
     pub(super) fn clearings(&self) -> Vec<Clearing> {
         let sc = self.tscene();
@@ -279,7 +327,7 @@ impl Tile {
 
     /// What the areas' contents are made by, each with its signature: what its contents are made from, its own only (an edit elsewhere
     /// leaves it): its points (painted: its strength there), biome and seed,
-    /// the biome, the heights under it, the real buildings whose keep-off reaches it, the clearings over it, the roads' layers, the sets
+    /// the biome, the heights under it, the buildings and the water by it (if it keeps off them), the clearings over it, the roads' layers, the sets
     /// given (`biome_sets`).
     fn biome_patches(&self, areas: Vec<BiomeArea>) -> Vec<Patch> {
         let fnv = |h: &mut u64, bytes: &[u8]| {
@@ -297,8 +345,11 @@ impl Tile {
             }
         }
 
-        let buildings = if areas.is_empty() { vec![] } else { self.real_buildings(true) };
-        let clearings = if areas.is_empty() { vec![] } else { self.clearings() };
+        // Looked for only when a biome of the areas asks for them.
+        let biomes = areas.iter().filter(|a| !a.objects).filter_map(|a| self.biome_named(&a.biome)).collect::<Vec<_>>();
+        let buildings = if biomes.iter().any(|b| b.exclude_buildings) { self.building_footprints() } else { vec![] };
+        let water = if biomes.iter().any(|b| b.exclude_water) { self.water_map() } else { WaterMap::default() };
+        let clearings = if biomes.iter().any(|b| b.exclude_zones) { self.clearings() } else { vec![] };
         let p = &self.project;
         let (mx, mz, border) = (p.mpp_x(), p.mpp_z(), p.border_m());
         // An area's own, then where each of its patches reaches (metres; x0, z0, x1, z1).
@@ -320,6 +371,7 @@ impl Tile {
                 fnv(&mut h, &(u64::from(base.is_some())).to_le_bytes());
             }
 
+            let keeps = biome.as_ref().map_or((false, false, false), |b| (b.exclude_buildings, b.exclude_water, b.exclude_zones));
             let a = Arc::new(a);
             if let Some(s) = &a.strength {
                 let m = biome.as_ref().zip(sets.as_ref()).map_or(0.0, |(b, s)| b.block_margin(s));
@@ -330,7 +382,7 @@ impl Tile {
                     fnv(&mut h, &block[0].to_le_bytes());
                     fnv(&mut h, &block[1].to_le_bytes());
                     s.mask.eat(r, &mut |bytes| fnv(&mut h, bytes));
-                    out.push((a.clone(), Some(block), h, r.map(f64::from)));
+                    out.push((a.clone(), Some(block), h, r.map(f64::from), keeps));
                 }
 
                 continue;
@@ -343,11 +395,11 @@ impl Tile {
 
             let r = a.points.iter().map(|&(x, z)| (f64::from(x), f64::from(z)));
             let r = r.fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |r, (x, z)| [r[0].min(x), r[1].min(z), r[2].max(x), r[3].max(z)]);
-            out.push((a.clone(), None, h, r));
+            out.push((a.clone(), None, h, r, keeps));
         }
 
         out.into_iter()
-            .map(|(area, block, mut h, [x0, z0, x1, z1])| {
+            .map(|(area, block, mut h, [x0, z0, x1, z1], (off_buildings, off_water, off_zones))| {
                 if let Some(hf) = p.height.as_ref()
                     && x0 <= x1
                 {
@@ -361,25 +413,28 @@ impl Tile {
                     fnv(&mut h, &region.to_le_bytes());
                 }
 
-                for c in &clearings {
-                    let b = c.bounds;
-                    if f64::from(b[0]) <= x1 && f64::from(b[2]) >= x0 && f64::from(b[1]) <= z1 && f64::from(b[3]) >= z0 {
-                        for &(x, z) in &c.points {
-                            fnv(&mut h, &x.to_le_bytes());
-                            fnv(&mut h, &z.to_le_bytes());
-                        }
+                if off_zones {
+                    for &(x, z) in clearings.iter().filter(|c| c.reaches([x0, z0, x1, z1])).flat_map(|c| &c.points) {
+                        fnv(&mut h, &x.to_le_bytes());
+                        fnv(&mut h, &z.to_le_bytes());
                     }
                 }
 
-                let keep = f64::from(KEEP_OFF_BUILDING);
-                for b in &buildings {
-                    let [bx, bz, r] = *b;
-                    let (dx, dz) = ((x0 - bx).max(bx - x1).max(0.0), (z0 - bz).max(bz - z1).max(0.0));
-                    if dx.hypot(dz) <= r + keep + 0.01 {
-                        for v in b {
-                            fnv(&mut h, &v.to_le_bytes());
-                        }
+                if off_buildings {
+                    for (x, z) in buildings.iter().filter(|b| b.reaches([x0, z0, x1, z1], KEEP_OFF_WALLS)).flat_map(|b| b.0) {
+                        fnv(&mut h, &x.to_le_bytes());
+                        fnv(&mut h, &z.to_le_bytes());
                     }
+                }
+
+                if off_water {
+                    let near = water.near([x0, z0, x1, z1]);
+                    let planes = near.planes.iter().flat_map(|(c, y)| c.iter().flatten().chain([y]));
+                    for v in near.rivers.iter().flatten().flatten().chain(planes) {
+                        fnv(&mut h, &v.to_le_bytes());
+                    }
+
+                    fnv(&mut h, &[u8::from(near.sea)]);
                 }
 
                 Patch { area, block, signature: h }
@@ -460,13 +515,32 @@ impl Tile {
         };
         super::jobs::spawn("biomes", move || {
             wce_foundation::wce_prof!("tile.biomes");
-            let BiomeGround { fields, keep_off } = &*ground;
+            let BiomeGround { fields, keep_off, buildings, water, clearings } = &*ground;
             let height = |x: f32, z: f32| fields.as_ref().map_or(0.0, |f| f.height(f64::from(x) + border, f64::from(z) + border) as f32);
             let mut out = vec![];
             for Patch { area: a, block, signature } in &patches {
                 let mut items = vec![];
                 if let Some(Some((biome, sets))) = biomes.get(&a.biome) {
-                    let off = |x: f32, z: f32| keep_off.blocked(x, z);
+                    // Those by it only.
+                    let rect = match block {
+                        Some(b) => {
+                            let (r, m) = (StrengthMask::block_rect(*b), biome.block_margin(sets));
+                            [r[0] - m, r[1] - m, r[2] + m, r[3] + m].map(f64::from)
+                        }
+                        None => Clearing::new(a.points.clone()).bounds.map(f64::from),
+                    };
+                    let walls = |b: &&Building| biome.exclude_buildings && b.reaches(rect, KEEP_OFF_WALLS);
+                    let walls = buildings.iter().filter(walls).collect::<Vec<_>>();
+                    let zones = clearings.iter().filter(|c| biome.exclude_zones && c.reaches(rect)).collect::<Vec<_>>();
+                    let water = if biome.exclude_water { water.near(rect) } else { WaterMap::default() };
+                    let under =
+                        |x: f32, z: f32| water.level(f64::from(x), f64::from(z)).is_some_and(|y| f64::from(height(x, z)) < y - UNDER_WATER);
+                    let off = |x: f32, z: f32| {
+                        keep_off.blocked(x, z)
+                            || zones.iter().any(|c| c.holds(x, z))
+                            || walls.iter().any(|b| b.holds(x, z, KEEP_OFF_WALLS))
+                            || under(x, z)
+                    };
                     let made = match &a.strength {
                         Some(s) => wce_tile::biomes::generate_painted(biome, sets, &s.mask, *block, &height, &off, a.seed),
                         None => wce_tile::biomes::generate(biome, sets, &a.points, &height, &off, a.seed),
@@ -496,16 +570,30 @@ impl Tile {
         let p = &self.project;
         let mpp = (p.mpp_x(), p.mpp_z());
         let fields = p.height.as_ref().map(|hf| wce_tile::texture_rules::Fields::from_height_field(hf, mpp, self.unit()));
-        Arc::new(BiomeGround { fields, keep_off: self.keep_off() })
+        let (keep_off, buildings) = (self.keep_off_with(vec![]), self.building_footprints());
+        Arc::new(BiomeGround { fields, keep_off, buildings, water: self.water_map(), clearings: self.clearings() })
     }
 
-    /// What biome areas' contents keep off: the real buildings, the roads' texture and the clearings.
-    pub(super) fn keep_off(&self) -> KeepOff {
-        KeepOff { clearings: self.clearings(), ..self.keep_off_with(true) }
+    /// The real buildings from above: the tile's and those its building splines lay. One whose model is not known yet is a point.
+    fn building_footprints(&self) -> Vec<Building> {
+        let mut out = self
+            .real_building_elems(true)
+            .into_iter()
+            .map(|e| {
+                let world = self.world_matrix(e);
+                let (lo, hi) = self.model_of(e).filter(|m| m.ok && m.resolved).map_or_else(Default::default, |m| (m.bmin, m.bmax));
+                Building([(lo.x, lo.z), (hi.x, lo.z), (hi.x, hi.z), (lo.x, hi.z)].map(|(x, z)| {
+                    let p = world.transform_point(wce_foundation::math::Float3::new(x, 0.0, z));
+                    (p.x, p.z)
+                }))
+            })
+            .collect::<Vec<_>>();
+        out.extend(self.building_spline_corners().into_iter().map(Building));
+        out
     }
 
-    /// [`Self::keep_off`], the bridges' circles left out if not `bridges` (the shores keep off their footprints instead, `shores.rs`).
-    pub(super) fn keep_off_with(&self, bridges: bool) -> KeepOff {
+    /// What is kept off by all that is laid: `buildings` (circles), the roads' texture.
+    pub(super) fn keep_off_with(&self, buildings: Vec<[f64; 3]>) -> KeepOff {
         let p = &self.project;
         let border = p.border_m();
         let roads = p.blend.as_ref().zip(p.layers.as_ref().and_then(|l| l.blend.as_ref())).and_then(|(bf, stack)| {
@@ -516,7 +604,7 @@ impl Tile {
                 (0..bh).flat_map(|y| (0..bw).map(move |x| (x, y))).map(|(x, y)| stack.owned_at("road:", x, y, empty)).collect::<Vec<_>>();
             mask.iter().any(|&m| m).then(|| (wce_tile::texture_rules::Distances::from_mask(bw, bh, ppm, &mask), ppm, border))
         });
-        KeepOff { buildings: self.real_buildings(bridges), roads, clearings: vec![] }
+        KeepOff { buildings, roads }
     }
 
     /// The areas' contents in the viewport: those of the areas made again (or renumbered) only, the others' entities stay.
@@ -683,7 +771,10 @@ impl TileDocument {
 
     /// The areas' contents made now, waiting for those being made (an export; scripts).
     pub fn finish_biomes(&mut self) {
-        self.tile_mut().refresh_biomes(true);
+        let version = self.history.version();
+        let t = self.tile_mut();
+        t.history_version = version;
+        t.refresh_biomes(true);
     }
 
     /// The biomes the tile keeps.
@@ -776,5 +867,21 @@ mod tests {
         let at = wce_tile::world_transform::world_transform(&scene, root).rotation * Double3::new(3.0, 0.0, 1.0);
         let (x, z) = wce_tile::rock_plants::turned((3.0, 1.0), 30.0);
         assert!((f64::from(x) - at.x).abs() < 1e-4 && (f64::from(z) - at.z).abs() < 1e-4, "{x} {z} for {at:?}");
+    }
+
+    #[test]
+    fn a_building_is_kept_off_by_its_walls_not_by_a_circle_round_it() {
+        // A wall 40 m long and 2 m deep, turned 30 degrees.
+        let (s, c) = 30f32.to_radians().sin_cos();
+        let at = |x: f32, z: f32| (100.0 + x * c + z * s, 100.0 + z * c - x * s);
+        let wall = super::Building([at(-20.0, -1.0), at(20.0, -1.0), at(20.0, 1.0), at(-20.0, 1.0)]);
+        let holds = |x: f32, z: f32| {
+            let p = at(x, z);
+            wall.holds(p.0, p.1, 2.0)
+        };
+        assert!(holds(0.0, 0.0) && holds(19.0, 2.5) && holds(-21.5, 0.0), "in it, by its side, by its end");
+        assert!(!holds(0.0, 3.5) && !holds(10.0, -8.0) && !holds(23.0, 0.0), "the ground beside it is free");
+        assert!(!wall.reaches([0.0, 0.0, 70.0, 200.0], 2.0) && wall.reaches([90.0, 90.0, 110.0, 110.0], 2.0));
+        assert!(super::Building([(5.0, 5.0); 4]).holds(6.0, 5.0, 2.0), "one whose model is not known: round its place");
     }
 }

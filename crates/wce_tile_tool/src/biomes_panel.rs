@@ -461,6 +461,16 @@ pub(crate) fn range_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut (f
     })
 }
 
+/// A biome's switch by its file attribute's name (`biomes set`: 0 or 1).
+pub(crate) fn switch_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut bool> {
+    Some(match name {
+        "exclude_water" => &mut b.exclude_water,
+        "exclude_buildings" => &mut b.exclude_buildings,
+        "exclude_zones" => &mut b.exclude_zones,
+        _ => return None,
+    })
+}
+
 /// What a biome grows of one sort by its file attribute's name (`biomes set`).
 pub(crate) fn props_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut Props> {
     Some(match name {
@@ -645,6 +655,28 @@ impl TileTool {
                 20.0,
                 "%.1f m",
             );
+        }
+
+        gui::separator_text("Keep out of");
+        let half = (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
+        let tip = "Nothing of the biome stands in the tile's water: its rivers, its lakes and the sea. The banks stay green";
+        if styled::toggle_chip("offwater", "Water", b.exclude_water, half, tip) {
+            b.exclude_water = !b.exclude_water;
+            changed = true;
+        }
+
+        gui::same_line();
+        let tip = "Nothing of the biome stands in a building or right by its walls (houses, walls, towers, gates and bridges)";
+        if styled::toggle_chip("offbuildings", "Buildings", b.exclude_buildings, half, tip) {
+            b.exclude_buildings = !b.exclude_buildings;
+            changed = true;
+        }
+
+        let tip = "Nothing of the biome stands inside the tile's own vegetation exclusion areas. Many of the game's farms and towns lie \
+                   whole inside one: turn this off to paint there";
+        if styled::toggle_chip("offzones", "Exclusion areas", b.exclude_zones, half, tip) {
+            b.exclude_zones = !b.exclude_zones;
+            changed = true;
         }
 
         gui::separator_text("Edge");

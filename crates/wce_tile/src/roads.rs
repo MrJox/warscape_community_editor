@@ -426,6 +426,26 @@ pub struct WaterMap {
 }
 
 impl WaterMap {
+    /// The part of it that may be over a square (x0, z0, x1, z1): the rivers' stretches and the planes that reach it.
+    #[must_use]
+    pub fn near(&self, [x0, z0, x1, z1]: [f64; 4]) -> Self {
+        let reaches = |lo: [f64; 2], hi: [f64; 2]| lo[0] <= x1 && hi[0] >= x0 && lo[1] <= z1 && hi[1] >= z0;
+        let stretch = |w: &[[f64; 4]]| {
+            let (a, b, half) = (w[0], w[1], w[0][3].max(w[1][3]));
+            reaches([a[0].min(b[0]) - half, a[1].min(b[1]) - half], [a[0].max(b[0]) + half, a[1].max(b[1]) + half])
+        };
+        let plane = |c: &[[f64; 2]; 4]| {
+            let of = |k: usize, f: fn(f64, f64) -> f64, from: f64| c.iter().map(|p| p[k]).fold(from, f);
+            let (lo, hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            reaches([of(0, f64::min, lo), of(1, f64::min, lo)], [of(0, f64::max, hi), of(1, f64::max, hi)])
+        };
+        Self {
+            rivers: self.rivers.iter().flat_map(|r| r.windows(2).filter(|w| stretch(w)).map(<[_]>::to_vec)).collect(),
+            planes: self.planes.iter().filter(|(c, _)| plane(c)).copied().collect(),
+            sea: self.sea,
+        }
+    }
+
     /// The highest water surface over a place, if any is.
     #[must_use]
     pub fn level(&self, x: f64, z: f64) -> Option<f64> {
@@ -1299,6 +1319,24 @@ mod tests {
         let p = plan(&l, &raw, &vec![None; l.len()], &s, &|_, _| false);
         assert!(p.fords.is_empty() && p.decks.is_empty());
         assert_eq!(p.gaps.len(), 1, "{:?}", p.gaps);
+    }
+
+    #[test]
+    fn the_water_near_a_square_is_the_water_over_it() {
+        let river = (0..40).map(|i| [f64::from(i) * 5.0, 50.0 + f64::from(i % 7), 3.0 + f64::from(i) * 0.1, 6.0]).collect::<Vec<_>>();
+        let lake = ([[120.0, 80.0], [160.0, 90.0], [150.0, 130.0], [110.0, 120.0]], 9.0);
+        let map = WaterMap { rivers: vec![river], planes: vec![lake], sea: false };
+        for (x0, z0) in [(0.0, 40.0), (90.0, 40.0), (100.0, 80.0), (0.0, 150.0)] {
+            let near = map.near([x0, z0, x0 + 48.0, z0 + 48.0]);
+            for i in 0..=48 {
+                for j in 0..=48 {
+                    let (x, z) = (x0 + f64::from(i), z0 + f64::from(j));
+                    assert_eq!(near.level(x, z), map.level(x, z), "{x} {z}");
+                }
+            }
+        }
+
+        assert!(map.near([0.0, 150.0, 48.0, 198.0]).rivers.is_empty());
     }
 
     #[test]

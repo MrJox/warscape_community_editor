@@ -1717,6 +1717,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     } else if let Some(slot) = crate::biomes_panel::number_field(&mut b, &field) {
                         let Some(v) = number(&value) else { return fail("usage: biomes set <field> <value>") };
                         *slot = v;
+                    } else if let Some(slot) = crate::biomes_panel::switch_field(&mut b, &field) {
+                        *slot = match value.as_str() {
+                            "1" => true,
+                            "0" => false,
+                            _ => return fail(format!("usage: biomes set {field} <0 | 1>")),
+                        };
                     } else if let Some(slot) = crate::biomes_panel::range_field(&mut b, &field) {
                         let ends = value.split_whitespace().map(number).collect::<Option<Vec<f32>>>();
                         let Some(&[lo, hi]) = ends.as_deref() else {

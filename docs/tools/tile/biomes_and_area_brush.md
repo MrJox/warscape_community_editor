@@ -8,7 +8,7 @@ area drawn at once, its points clicked or painted with the area brush below), a 
 keys each), their densities, an edge band (smaller, sparser trees and denser undergrowth towards the boundary) and texture rules. An
 area of one is a vegetation exclusion polygon with `wce_biome` and `wce_biome_seed` (TEd and BOB get the plain polygon, so the game's
 procedural trees give way there); a plain vegetation exclusion polygon (no biome) inside an area is a clearing: the area's contents
-give way inside it too; its contents are made live off the editor's thread, drawn locked (each area's again only when its own
+give way inside it too, unless its biome's `exclude_zones` is off; its contents are made live off the editor's thread, drawn locked (each area's again only when its own
 inputs change: its points, biome and seed, the heights under it, the buildings near it, the roads, the sets; an edit elsewhere leaves
 its contents and entities as they are), and written by the exports in a layer `WCE biomes`; its texture rules go into the texture
 rules' layer, inside the area only. The tile keeps the biomes its areas use in `biomes.wce` beside `tile.wce`; presets are files in the
@@ -73,6 +73,15 @@ of the floor) and rocks. The trees keep `tree_spacing` from each other and the b
 well, only 0.8 m off its trunk, and nothing spaces the undergrowth. The brush multiplies every group's own density alike (the rocks' up to
 1). A biome made before bushes were a group (2026-12-29) has none, its bushes in its undergrowth, and lays what it did; a tile keeps its own
 copy of the biomes it uses, so its areas do not follow the built-in ones.
+
+**Keep out of** water, buildings and exclusion areas (`exclude_water`, `exclude_buildings`, `exclude_zones`; all on for a new biome, the
+water off for *Reeds and marsh*).
+Water: where the ground is over 5 cm under a river's, a lake's or the sea's surface (`Tile::water_map`, as the roads find it). Buildings:
+inside or within 2 m of the box of a building's model as it stands turned, the building splines' too; what counts as one is
+`placing::AVOIDED_CATEGORIES` (not rocks and props). Moving a building or the water lays the areas by it again. A biome from before
+2026-12-29 (no attribute) grows in the water and keeps off the buildings and the exclusion areas. The roads are kept off always. Exclusion areas: inside the tile's
+plain vegetation exclusion polygons. Many kit farms and towns lie whole inside one, where a biome paints nothing until this is off (a
+stroke all inside one says so in the status bar).
 
 **Plants around rocks** (`rock_plants`, 0 to 1; `wce_tile::rock_plants`): that share of the undergrowth's plants within 5 m of a rock moves
 to its base, fewer the farther they were and fewer on one side of each rock, and another plant grows where it stood
