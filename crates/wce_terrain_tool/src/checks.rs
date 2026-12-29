@@ -13,24 +13,22 @@ use wce_foundation::worker::{Poll, Worker};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::MapKind;
 use wce_terrain_editor::{MapDocument, MapSource};
-use wce_terrain_io::attila::battle_checks::Battles;
-use wce_terrain_io::attila::start::CampaignSource;
 use wce_tile::battle_map::context::PlacedMap;
 
 use super::open::{OpenInputs, kit_map_dir, map_kind, open_map};
 use super::{TerrainTool, kit_roots};
 use crate::validate::{Finding, Severity, Sources, Subject, check, mark_own};
 
+/// The keys of the findings about a settlement (`battle_checks`).
+const SETTLEMENTS: [&str; 4] = ["no tile ", "no area ", "gone ", "away "];
+
 /// What was read for a map, kept for the next check: the map's name, the packs and the kits it was read with.
 type For = (String, u64, Vec<PathBuf>);
 
-/// What a check of a map takes that its edits don't change.
+/// The findings of the Assembly Kit's own copy; none yet, or there is no copy.
 #[derive(Clone)]
 struct Kept {
     of: For,
-    battles: Result<Arc<Battles>, String>,
-
-    /// The findings of the Assembly Kit's own copy; none yet, or there is no copy.
     before: Option<Arc<HashSet<String>>>,
 }
 
@@ -99,6 +97,12 @@ impl Checks {
     }
 }
 
+/// What a check of the map as it was says of it. A settlement's findings are not of the map alone: the kit's have none, so one that
+/// comes with a campaign's change is the project's, or the mod's, to mend.
+fn keys_of(findings: &[Finding]) -> HashSet<String> {
+    findings.iter().filter(|f| !SETTLEMENTS.iter().any(|s| f.key.starts_with(s))).map(|f| f.key.clone()).collect()
+}
+
 /// The findings of the kit's own copy.
 fn findings_before(i: &OpenInputs, of: &Subject, from: &Sources) -> Result<HashSet<String>, String> {
     let l = open_map(i)?;
@@ -111,7 +115,7 @@ fn findings_before(i: &OpenInputs, of: &Subject, from: &Sources) -> Result<HashS
         rules: of.rules.clone(),
         battle: of.battle,
     };
-    Ok(check(&kit, from).into_iter().map(|f| f.key).collect())
+    Ok(keys_of(&check(&kit, from)))
 }
 
 impl TerrainTool {
@@ -148,30 +152,21 @@ impl TerrainTool {
         }
 
         self.give_rules(e);
+        self.follow_battle_towns(e);
         let d = e.docs.find_as::<MapDocument>(self.shown).ok_or("no map shown")?;
         let (roots, files) = (kit_roots(e), e.files());
         let of: For = (d.name.clone(), files.as_ref().map_or(0, |f| f.mount_id()), roots.clone());
-        let kept = self.checks.kept.clone().filter(|k| k.of == of && k.battles.is_ok());
+        let kept = self.checks.kept.clone().filter(|k| k.of == of);
         let before = if kept.as_ref().is_some_and(|k| k.before.is_some()) { Before::No } else { self.map_before(e, d) };
         let (subject, moment) = (Subject::of(d), Moment::of(self.shown, d));
-        let (game, install) = (e.game(), e.settings_ref().game_dir());
+        let battles = self.battle_towns.reading(self.shown);
         let worker = Worker::spawn("terrain check", move || {
-            let read = || {
-                if !subject.battle || subject.model.as_ref().is_none_or(|m| m.built) {
-                    return Ok(Arc::default());
-                }
-
-                let source = CampaignSource::open(files.clone().ok_or("no game files")?, game, install.clone())?;
-                Battles::read(&source, map_kind(&of.0).1, (subject.placed.width, subject.placed.height)).map(Arc::new)
-            };
-            let mut kept = match kept {
-                Some(k) => k,
-                None => Kept { battles: read(), before: None, of: of.clone() },
-            };
-            let from = Sources { roots, files, battles: kept.battles.clone() };
+            let battles = battles.map_or_else(|| Ok(Arc::default()), |b| b.wait().clone());
+            let mut kept = kept.unwrap_or(Kept { before: None, of });
+            let from = Sources { roots, files, battles };
             let mut found = check(&subject, &from);
             match &before {
-                Before::Itself => kept.before = Some(Arc::new(found.iter().map(|f| f.key.clone()).collect())),
+                Before::Itself => kept.before = Some(Arc::new(keys_of(&found))),
                 Before::Kit(i) => match findings_before(i, &subject, &from) {
                     Ok(keys) => kept.before = Some(Arc::new(keys)),
                     Err(err) => log::warn(format!("terrain check: the Assembly Kit's own {} is not checked: {err}", i.name)),
@@ -255,7 +250,7 @@ impl TerrainTool {
         let Some(done) = &self.checks.done else { return };
         let Some(d) = e.docs.find_as::<MapDocument>(self.shown).filter(|_| done.doc == self.shown) else { return };
         if !done.still(d) {
-            push_colour(theme::dim());
+            gui::push_style_color(gui::COL_TEXT, theme::v4(theme::dim()));
             gui::text_wrapped("The map has changed since it was checked.");
             gui::pop_style_color(1);
         }
@@ -290,28 +285,31 @@ impl TerrainTool {
     }
 }
 
-fn push_colour(c: [f32; 4]) {
-    gui::push_style_color(gui::COL_TEXT, gui::v4(c[0], c[1], c[2], c[3]));
+/// A finding; the cell to go to when it is clicked.
+fn draw_finding(i: usize, f: &Finding) -> Option<(i32, i32)> {
+    let colour = if f.severity == Severity::Error { theme::error() } else { theme::warning() };
+    gui::push_id_int(i as i32);
+    let clicked = wrapped_row(&f.text, colour, f.cell.map(|_| "Click to go there"));
+    gui::pop_id();
+    f.cell.filter(|_| clicked)
 }
 
-/// A finding, its whole text over as many lines as it takes; the cell to go to when it is clicked.
-fn draw_finding(i: usize, f: &Finding) -> Option<(i32, i32)> {
+/// A list's row, its whole text over as many lines as it takes; clicked when it has a tooltip.
+pub(crate) fn wrapped_row(text: &str, colour: [f32; 4], tip: Option<&str>) -> bool {
     let at = gui::cursor_screen_pos();
-    let height = gui::calc_text_size_wrapped(&f.text, gui::content_region_avail().x).y;
-    gui::push_id_int(i as i32);
+    let height = gui::calc_text_size_wrapped(text, gui::content_region_avail().x).y;
     let mut clicked = false;
-    if f.cell.is_some() {
-        clicked = gui::selectable_sized("##finding", false, 0, gui::v2(0.0, height));
+    if let Some(tip) = tip {
+        clicked = gui::selectable_sized("##row", false, 0, gui::v2(0.0, height));
         if gui::is_item_hovered() {
-            gui::set_tooltip("Click to go there");
+            gui::set_tooltip(tip);
         }
 
         gui::set_cursor_screen_pos(at);
     }
 
-    push_colour(if f.severity == Severity::Error { theme::error() } else { theme::warning() });
-    gui::text_wrapped(&f.text);
+    gui::push_style_color(gui::COL_TEXT, theme::v4(colour));
+    gui::text_wrapped(text);
     gui::pop_style_color(1);
-    gui::pop_id();
-    f.cell.filter(|_| clicked)
+    clicked
 }

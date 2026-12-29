@@ -156,11 +156,11 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
   cells no tile fits, explicit tiles unknown, off the map or unreadable, tiles in no kit, zones of no BCA; on a battle map what its
   battles lack (`attila::battle_checks`: a campaign's settlements without a tile or a BCA they need, painted sizes `tile_upgrades.xml`
   does not change or turns into tiles no pack has, unwalled BCAs on walled sizes, ambush tiles without `DAC_AMBUSH` zones, BCAs off the
-  tile that makes them or twice on one, custom battles on no BCA of their type); on a campaign map the painted tiles against
-  `map_data.esf`'s hex cells, which alone decide where armies walk and sail (`attila::movement`: ground at sea, sea or coast on land,
-  roads where there is none, and roads of 8 hexes or more left without tiles; the shipped maps set the tolerances, one or two hexes).
-  They run on a worker, and on a battle map against the Assembly Kit's own copy too: what that has as well is listed apart
-  (`Finding::own`). Not checked: BCAs whose infield holds restricted tiles.
+  tile that makes them or twice on one, custom battles on no BCA of their type, towns a project moved off their tile or deleted); on a
+  campaign map the painted tiles against `map_data.esf`'s hex cells, which alone decide where armies walk and sail (`attila::movement`:
+  ground at sea, sea or coast on land, roads where there is none, and roads of 8 hexes or more left without tiles; the shipped maps set
+  the tolerances, one or two hexes). They run on a worker, and on a battle map against the Assembly Kit's own copy too: what that has
+  as well is listed apart (`Finding::own`). Not checked: BCAs whose infield holds restricted tiles.
 - **Built form** (the maps of a game without kit maps, Rome 2's, and the packs' campaign maps of any game, a mod's among them;
   `wce_terrain_io::built`, the model marked `built`; other pack maps open read-only): the LF painted (its DDS
   and CHMF made again), the placements of a `terrain.tile_list` or a version 6 tile map (the Placements section: select, variation, turn,

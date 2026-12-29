@@ -263,6 +263,7 @@ impl TerrainTool {
             }
             Page::Tiles => self.draw_tiles(e),
             Page::Export => {
+                self.draw_battle_towns(e);
                 self.draw_battle_areas(e);
                 self.draw_checks(e);
                 self.draw_export(e);

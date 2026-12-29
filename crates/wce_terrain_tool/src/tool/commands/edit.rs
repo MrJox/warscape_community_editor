@@ -456,6 +456,20 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     });
 
     c.add(
+        "terrain_battle_towns",
+        "terrain_battle_towns [look] [words]",
+        "the Terrain tool: the campaign's settlements on the shown battle map, waited for: those whose line has the words, or those the \
+         project changed and those without a tile; look: the camera over the first",
+        |e, a| {
+            let look = a.first().is_some_and(|v| v == "look");
+            with_terrain(e, |t, e| match t.battle_towns_told(e, &a[usize::from(look)..], look) {
+                Ok(m) => CommandResult::success(m),
+                Err(err) => CommandResult::fail(err),
+            })
+        },
+    );
+
+    c.add(
         "terrain_validate",
         "terrain_validate [all]",
         "the Terrain tool: the shown map's checks (the Export page's Check section), waited for: a count, then each finding; all: those of \
