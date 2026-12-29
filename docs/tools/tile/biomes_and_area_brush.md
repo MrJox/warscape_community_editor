@@ -25,27 +25,30 @@ the ground, and those of a tile just opened, do not.
 
 (`wce_tile::biome_mask`, `tile_document/biome_paint.rs`; `biome_brush`, `biome_soften`, `biome_objects`;
 [plans/biome_painting.md](../../plans/biome_painting.md)): a biome is painted with a soft brush, its plants and textures showing while the
-stroke goes. *Radius*, *Softness* (how much of the radius is falloff; the viewport's inner ring is where it starts) and *Strength* (the
-share of the biome's density a stroke adds, 0.5 at first). A left drag adds to the biome area under the mouse, whatever its biome, or makes a new one; Ctrl + drag takes away; Esc
+stroke goes. *Radius*, *Softness* (how much of the radius is falloff; the viewport's inner ring is where it starts) and *Strength* (how
+fast it paints, 0.5 at first). A left drag adds to the biome area under the mouse, whatever its biome, or makes a new one; Ctrl + drag takes away; Esc
 gives the stroke up. Each stroke is one undo entry.
 
-Each stroke is a pass that adds to the last (`biome_mask::Pass`): at 0.5 the first leaves gaps, the second brings the biome to its own
-density, more fill it up to three times that (its rocks only to their own). Within a stroke a place gets the most the brush gave it, once:
-holding still or crossing the stroke's own way adds nothing. Ctrl + drag thins by as much; at strength 1 it takes all there is. A pass adds
-trees between those there and hardly ever moves one: the places are taken in the order of their random numbers, not row by row
-(`layers::Region::passes`).
+The brush works as a spray can (`biome_mask::Spray`, `TileTool::spray_biome`): for as long as it is held, moved or not, it adds to the
+density under it, 6 times the biome's own a second at strength 1. A quick sweep leaves gaps, going over them again in the same stroke
+or another fills them, up to three times the biome's density (its rocks only to their own). Ctrl + drag takes away as fast.
 
-What is painted is that density, 0 to 3, on a grid of 2 m, kept on the area as `wce_biome_mask` ([tile_wce.md](../../formats/tile_wce.md)).
-The biome's edge band runs along the border of what is painted, however dense it is there. Areas painted before 2026-12-29, and polygons
-softened, have a **cover** instead: 0 to 1, up to 0.35 the biome thinning out to nothing, its trees before its bushes, from there to 1 its
-edge band. They stay as they were until they are painted on: they then become a density, all of them, and some of their trees move.
+What stands stays: a plant comes when its own place gets dense enough, and neither goes, moves nor changes size while the brush goes
+on. Everything that could ever stand there is settled first, at the most density (which trees find room among each other, which plants
+gather at which rock), and the density only says which of it does (`layers::lay_painted`).
+
+What is painted is that density, 0 to 3, on a grid of 2 m, kept on the area as `wce_biome_mask`
+([tile_wce.md](../../formats/tile_wce.md)). It has no edge band: a border that moves with the brush would change the plants along it,
+and the brush's falloff thins the wood there. Areas painted before 2026-12-29, and polygons softened, have a **cover** instead: 0 to 1,
+up to 0.35 the biome thinning out to nothing, its trees before its bushes, from there to 1 its edge band. They stay as they were until
+they are painted on: they then become a density, all of them, and their contents change once.
 
 The area's polygon runs round all of it with a few metres to spare, so every plant is inside the exclusion the game and BOB see; what a
 cut leaves in pieces becomes as many areas, with the same seed, so that nothing in them changes. The strength follows the polygon when
 it is moved, turned or scaled; when its points are edited by hand the area is that polygon, with its edge band, until it is painted
 again.
 
-The textures follow a cover: a density's is full where the biome has its own density or more, past its edge band
+The textures follow a cover: a density's is full where the biome has its own density or more, past the biome's `edge` from the border
 (`StrengthMask::to_cover`), so sparse woods keep some of the ground they stand on. Their edge is broken into patches by noise, reaching
 into hollows and stopping short on humps (`texture_rules::PaintedMask`).
 

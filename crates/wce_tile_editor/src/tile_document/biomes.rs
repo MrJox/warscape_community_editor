@@ -9,7 +9,7 @@ use std::sync::Arc;
 use wce_editor_core::command::Command;
 use wce_foundation::math::{Double3, Float4x4};
 use wce_scene::render_scene::{EntityId, MeshInstance, Payload, RenderScene, SourceRef};
-use wce_tile::biome_mask::{CELL, MASK_ATTR, OBJECTS_ATTR, StrengthMask};
+use wce_tile::biome_mask::{MASK_ATTR, OBJECTS_ATTR, StrengthMask};
 use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, Biome, SEED_ATTR};
 use wce_tile::ted_scene::TedScene;
 use wce_tile::vegetation_sets::VegetationSet;
@@ -329,9 +329,7 @@ impl Tile {
                     let mut h = h;
                     fnv(&mut h, &block[0].to_le_bytes());
                     fnv(&mut h, &block[1].to_le_bytes());
-                    // A density's edge band goes by the border as far off as it is wide, a cell or two past that.
-                    let e = biome.as_ref().filter(|_| s.mask.is_density()).map_or(0.0, |b| b.edge.max(0.0) + 4.0 * CELL);
-                    s.mask.eat([r[0] - e, r[1] - e, r[2] + e, r[3] + e], &mut |bytes| fnv(&mut h, bytes));
+                    s.mask.eat(r, &mut |bytes| fnv(&mut h, bytes));
                     out.push((a.clone(), Some(block), h, r.map(f64::from)));
                 }
 

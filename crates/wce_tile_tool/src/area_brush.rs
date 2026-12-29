@@ -8,7 +8,7 @@ use wce_editor::editor::Editor;
 use wce_editor::{gui, icons};
 use wce_foundation::math::Float3;
 use wce_scene::render_scene::{Overlay, OverlayVertex, overlay_colour};
-use wce_tile::biome_mask::{Brush, Pass};
+use wce_tile::biome_mask::{Brush, Spray};
 use wce_tile_editor::tile_document::TileDocument;
 use wce_tile_editor::tile_document::area_brush::{NewArea, paintable_kind, stroke_cell};
 
@@ -22,8 +22,12 @@ pub const DEFAULT_RADIUS: f32 = 12.0;
 /// How much of a biome's brush is falloff, at first.
 const DEFAULT_SOFTNESS: f32 = 0.5;
 
-/// The share of a biome's density a pass of its brush adds, at first: one leaves gaps, a second fills them.
+/// How fast a biome's brush paints, at first: of [`SPRAY_RATE`].
 const DEFAULT_STRENGTH: f32 = 0.5;
+
+/// How many times a biome's density its brush gives in a second at full strength, and what the click itself gives, in seconds.
+const SPRAY_RATE: f32 = 6.0;
+const CLICK: f32 = 0.06;
 
 /// The area brush's state, shared by every closed type.
 pub struct AreaBrushUi {
@@ -36,7 +40,7 @@ pub struct AreaBrushUi {
     /// The radius (0: the default).
     pub radius: f32,
 
-    /// A biome's brush: how much of its radius is falloff (0..1), and the share of the biome's density a pass adds (0..1).
+    /// A biome's brush: how much of its radius is falloff (0..1), and how fast it paints (0..1).
     pub softness: f32,
     pub strength: f32,
 
@@ -61,9 +65,10 @@ impl Default for AreaBrushUi {
     }
 }
 
-/// A biome's stroke: its pass over the area's strength so far, and (a new area) the biome and the seed.
+/// A biome's stroke: its spray over the area's strength so far, where along the dabs it has got, and (a new area) the biome and the seed.
 struct SoftStroke {
-    pass: Pass,
+    spray: Spray,
+    sprayed: usize,
     biome: String,
     seed: u64,
 }
@@ -216,15 +221,16 @@ impl TileTool {
 
         let (area, points) = target.map_or((None, vec![]), |(a, p)| (Some(a), p));
         let soft = painting_biome.then(|| {
-            let mut pass = Pass::new(&area.and_then(|a| d.tile().biome_strength(a)).unwrap_or_default());
-            pass.paint(at, at, &brush);
+            let mut spray = Spray::new(&area.and_then(|a| d.tile().biome_strength(a)).unwrap_or_default());
+            spray.paint(at, at, &brush, SPRAY_RATE * CLICK);
             let attr = |k: &str| self.draft.as_ref().and_then(|dr| dr.attrs.get(k)).cloned().unwrap_or_default();
             let soft = SoftStroke {
-                pass,
+                spray,
+                sprayed: 0,
                 biome: attr(wce_tile::biomes::BIOME_ATTR),
                 seed: attr(wce_tile::biomes::SEED_ATTR).parse().unwrap_or(1),
             };
-            d.show_biome_live(area, &soft.biome, soft.seed, soft.pass.mask());
+            d.show_biome_live(area, &soft.biome, soft.seed, soft.spray.mask());
             soft
         });
         let stroke = AreaStroke { erase, cliff: false, area, points, dabs: vec![at], soft, fill: vec![], outline: vec![] };
@@ -237,16 +243,10 @@ impl TileTool {
     pub(crate) fn area_dab(&mut self, e: &mut Editor) {
         let r = self.area_radius();
         let at = (self.cursor.x, self.cursor.z);
-        let brush = self.area_brush.stroke.as_ref().map(|s| self.biome_brush(s.erase));
-        if let Some(AreaStroke { soft: Some(soft), dabs, area, .. }) = self.area_brush.stroke.as_mut() {
-            // Painted along the way from the last place: a quick move leaves no gaps.
-            let last = *dabs.last().expect("the first dab");
-            if (last.0 - at.0).hypot(last.1 - at.1) >= (r * 0.1).max(0.5)
-                && let (Some(brush), Some(d)) = (brush, document(e))
-            {
-                soft.pass.paint(last, at, &brush);
+        if let Some(AreaStroke { soft: Some(_), dabs, .. }) = self.area_brush.stroke.as_mut() {
+            // Painted each frame, moved or not (`spray_biome`).
+            if dabs.last() != Some(&at) {
                 dabs.push(at);
-                d.show_biome_live(*area, &soft.biome, soft.seed, soft.pass.mask());
             }
 
             return;
@@ -257,6 +257,31 @@ impl TileTool {
         {
             s.dabs.push(at);
             self.area_stroke_preview(e);
+        }
+    }
+
+    /// A biome's stroke under way goes on by a frame of `dt` seconds: the brush sprays along the way it went since the last one, or where
+    /// it is held.
+    pub(crate) fn spray_biome(&mut self, e: &mut Editor, dt: f32) {
+        let Some(brush) = self.area_brush.stroke.as_ref().map(|s| self.biome_brush(s.erase)) else { return };
+        let Some(AreaStroke { soft: Some(soft), dabs, area, .. }) = self.area_brush.stroke.as_mut() else { return };
+        let way = &dabs[soft.sprayed..];
+        let long = |w: &[(f32, f32)]| (w[0].0 - w[1].0).hypot(w[0].1 - w[1].1);
+        let whole = way.windows(2).map(long).sum::<f32>();
+        // A frame that hung is not made up for.
+        let amount = SPRAY_RATE * dt.min(0.1);
+        let mut changed = false;
+        if whole > 0.0 {
+            for w in way.windows(2) {
+                changed |= soft.spray.paint(w[0], w[1], &brush, amount * long(w) / whole);
+            }
+        } else if let Some(&at) = way.last() {
+            changed = soft.spray.paint(at, at, &brush, amount);
+        }
+
+        soft.sprayed = dabs.len() - 1;
+        if changed && let Some(d) = document(e) {
+            d.show_biome_live(*area, &soft.biome, soft.seed, soft.spray.mask());
         }
     }
 
@@ -295,6 +320,11 @@ impl TileTool {
     ///
     /// No tile, nowhere to put a new area (a holder's shape with no holder), or the stroke made nothing.
     pub(crate) fn end_area_stroke(&mut self, e: &mut Editor) -> Result<String, String> {
+        // Where it went since the last frame.
+        if self.area_brush.stroke.as_ref().is_some_and(|s| s.soft.as_ref().is_some_and(|soft| soft.sprayed + 1 < s.dabs.len())) {
+            self.spray_biome(e, e.clock.dt());
+        }
+
         let Some(stroke) = self.area_brush.stroke.take() else { return Ok(String::new()) };
         let radius = self.area_radius();
         if stroke.cliff {
@@ -308,7 +338,7 @@ impl TileTool {
         let d = document(e).ok_or("no tile is open")?;
         let out = match stroke.area {
             Some(area) if let Some(soft) = &stroke.soft => {
-                let out = d.paint_biome(Some(area), 0, &Default::default(), soft.pass.mask());
+                let out = d.paint_biome(Some(area), 0, &Default::default(), soft.spray.mask());
                 d.end_biome_live();
                 out?
             }
@@ -319,7 +349,7 @@ impl TileTool {
                     let draft = self.draft.clone().ok_or("nothing is being drawn")?;
                     let into = self.drawing_into(d, sel)?;
                     if let Some(soft) = &stroke.soft {
-                        return d.paint_biome(None, into, &draft.attrs, soft.pass.mask());
+                        return d.paint_biome(None, into, &draft.attrs, soft.spray.mask());
                     }
 
                     let new = NewArea { kind: &draft.kind, into, key: &draft.key, attrs: &draft.attrs };
@@ -458,8 +488,8 @@ impl TileTool {
         gui::slider_float("##biome_softness", &mut self.area_brush.softness, 0.0, 1.0, "%.2f");
         let row = row_of(
             "Strength",
-            "The share of the biome's density each stroke adds: 1 paints it whole, less leaves gaps that further strokes fill, up to three \
-             times its density. Ctrl + drag thins it by as much; at 1 it takes all away",
+            "How fast the brush paints: plants come in for as long as it is held, and going over a place again fills its gaps, until it \
+             is full. Ctrl + drag takes them away as fast",
         );
         gui::set_next_item_width(row.width);
         gui::slider_float("##biome_strength", &mut self.area_brush.strength, 0.05, 1.0, "%.2f");

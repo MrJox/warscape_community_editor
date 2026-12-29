@@ -6290,6 +6290,7 @@ impl Tool for TileTool {
         }
 
         crate::biomes_panel::feed_sets(self, e);
+        self.spray_biome(e, e.clock.dt());
         let non_vanilla = e.settings().non_vanilla_features();
         if let Some(d) = document(e) {
             d.set_non_vanilla_features(non_vanilla);

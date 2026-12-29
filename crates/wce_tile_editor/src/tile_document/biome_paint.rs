@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use wce_foundation::math::Float3;
-use wce_tile::biome_mask::{Brush, MASK_ATTR, OBJECTS_ATTR, Pass, StrengthMask};
+use wce_tile::biome_mask::{Brush, MASK_ATTR, OBJECTS_ATTR, Spray, StrengthMask};
 use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, SEED_ATTR};
 
 use super::biomes::{BiomeArea, Strength};
@@ -84,7 +84,7 @@ impl TileDocument {
         self.create_with(AREA_TYPE, into, &Create::Line(points), "", &attrs).map(|e| vec![e])
     }
 
-    /// A whole stroke (`dabs`: its way, world metres) on `area`, or (none) making an area of `biome`: [`Self::paint_biome`].
+    /// A whole stroke (`dabs`: its way, world metres; at an even pace, a radius in the time the brush gives its strength once) on `area`, or (none) making an area of `biome`: [`Self::paint_biome`].
     ///
     /// # Errors
     ///
@@ -97,19 +97,21 @@ impl TileDocument {
         dabs: &[(f32, f32)],
         brush: &Brush,
     ) -> Result<Vec<usize>, String> {
-        let mut pass = Pass::new(&match area {
+        let mut spray = Spray::new(&match area {
             Some(e) => self.tile().biome_strength(e).ok_or("not a biome area")?,
             None => StrengthMask::default(),
         });
         let mut last = dabs.first().copied();
         for &at in dabs {
-            pass.paint(last.unwrap_or(at), at, brush);
+            let from = last.unwrap_or(at);
+            let amount = if from == at { 1.0 } else { (at.0 - from.0).hypot(at.1 - from.1) / brush.radius.max(0.1) };
+            spray.paint(from, at, brush, amount);
             last = Some(at);
         }
 
         let attrs = [(BIOME_ATTR, biome), (SEED_ATTR, &dabs.len().to_string()), ("name", biome)];
         let attrs = attrs.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        self.paint_biome(area, into, &attrs, pass.mask())
+        self.paint_biome(area, into, &attrs, spray.mask())
     }
 
     /// An area drawn as a polygon made a painted one whose edge thins out past it (one undo entry). Its middle stays as it is.

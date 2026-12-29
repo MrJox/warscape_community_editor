@@ -57,6 +57,8 @@ pub fn turned((x, z): (f32, f32), yaw: f32) -> (f32, f32) {
 
 /// A rock's base on the ground.
 struct Base {
+    /// Which of the rocks it is.
+    rock: usize,
     x: f32,
     z: f32,
     radius: f32,
@@ -67,11 +69,11 @@ struct Base {
 }
 
 impl Base {
-    fn of(rock: &Placed, base: &[(f32, f32)], seed: u64) -> Self {
+    fn of(i: usize, rock: &Placed, base: &[(f32, f32)], seed: u64) -> Self {
         let s = rock.scale;
         let outline = base.iter().map(|&p| turned(p, rock.yaw)).map(|(x, z)| (rock.x + x * s, rock.z + z * s)).collect();
         let (bz, bx) = (draw(seed, 4, rock.x, rock.z) * std::f32::consts::TAU).sin_cos();
-        Self { x: rock.x, z: rock.z, radius: radius(base) * s, outline, bare: (bx, bz) }
+        Self { rock: i, x: rock.x, z: rock.z, radius: radius(base) * s, outline, bare: (bx, bz) }
     }
 
     /// How far a place is from the base (negative: inside it), and the nearest point of its edge.
@@ -117,42 +119,84 @@ fn draw(seed: u64, what: u64, x: f32, z: f32) -> f32 {
     (v >> 40) as f32 / (1u64 << 24) as f32
 }
 
-/// Moves plants of the undergrowth to the bases of the rocks near them: `share` (0 .. 1) of those right by one, on its fuller side. Trees
-/// and plants inside a rock go (the plants to its base, those there is room for). `free(x, z)`: whether a plant may stand there; `height`
-/// the ground. A rock without a base in `bases` is left alone.
-pub fn gather(items: &mut Items, share: f32, bases: &Bases, free: &dyn Fn(f32, f32) -> bool, height: &dyn Fn(f32, f32) -> f32, seed: u64) {
-    let rocks = items.rocks.iter().filter_map(|r| Some(Base::of(r, bases.get(&r.key)?, seed))).collect::<Vec<_>>();
-    if rocks.is_empty() || share <= 0.0 {
-        return;
+/// What becomes of a plant by the rocks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fate {
+    Stays,
+    Goes,
+
+    /// It stands at `to` instead, by the rock of that number.
+    Moves {
+        to: (f32, f32),
+        rock: usize,
+    },
+}
+
+/// Rocks, and the plants gathered at their bases so far.
+pub struct Gathering<'a> {
+    rocks: Vec<Base>,
+    share: f32,
+    seed: u64,
+
+    /// Whether a plant may stand at a place.
+    free: &'a dyn Fn(f32, f32) -> bool,
+    taken: Vec<(f32, f32)>,
+}
+
+impl<'a> Gathering<'a> {
+    /// `share` (0 .. 1) of the plants right by a rock move to its base, on its fuller side. None: nothing to gather at (a rock without a
+    /// base in `bases` is left alone).
+    #[must_use]
+    pub fn new(rocks: &[Placed], share: f32, bases: &Bases, free: &'a dyn Fn(f32, f32) -> bool, seed: u64) -> Option<Self> {
+        let rocks = rocks.iter().enumerate().filter_map(|(i, r)| Some(Base::of(i, r, bases.get(&r.key)?, seed))).collect::<Vec<_>>();
+        (!rocks.is_empty() && share > 0.0).then_some(Self { rocks, share, seed, free, taken: vec![] })
     }
 
-    items.trees.retain(|t| nearest(&rocks, t.x, t.z, TREE_GAP).is_none());
-    let mut taken: Vec<(f32, f32)> = vec![];
-    items.undergrowth.retain_mut(|p| {
-        let (x, z) = (p.x, p.z);
-        let Some((rock, d, edge)) = nearest(&rocks, x, z, REACH) else { return true };
+    /// Whether a tree has room there.
+    #[must_use]
+    pub fn tree(&self, x: f32, z: f32) -> bool {
+        nearest(&self.rocks, x, z, TREE_GAP).is_none()
+    }
+
+    /// What the next plant, laid at `(x, z)`, does. One inside a rock goes, to its base if there is room.
+    pub fn plant(&mut self, x: f32, z: f32) -> Fate {
+        let Some((rock, d, edge)) = nearest(&self.rocks, x, z, REACH) else { return Fate::Stays };
         // Where it would go: straight off the edge's nearest point (a plant inside: out through it).
         let out = if d < 0.0 { (edge.0 - x, edge.1 - z) } else { (x - edge.0, z - edge.1) };
         let len = out.0.hypot(out.1);
         let out = if len > 1e-4 { (out.0 / len, out.1 / len) } else { (0.0, 0.0) };
         let side = 0.5 - 0.5 * (out.0 * rock.bare.0 + out.1 * rock.bare.1);
-        let chance = share * (0.3 + 0.7 * side) * (1.0 - 0.5 * d.max(0.0) / REACH);
-        let stays = d > 0.0;
-        if draw(seed, 1, x, z) >= chance {
-            return stays;
+        let chance = self.share * (0.3 + 0.7 * side) * (1.0 - 0.5 * d.max(0.0) / REACH);
+        let otherwise = if d > 0.0 { Fate::Stays } else { Fate::Goes };
+        if draw(self.seed, 1, x, z) >= chance {
+            return otherwise;
         }
 
-        let gap = GAP.0 + (GAP.1 - GAP.0) * draw(seed, 2, x, z);
+        let gap = GAP.0 + (GAP.1 - GAP.0) * draw(self.seed, 2, x, z);
         let to = (edge.0 + out.0 * gap, edge.1 + out.1 * gap);
-        let room = taken.iter().all(|t| (t.0 - to.0).hypot(t.1 - to.1) >= APART);
-        if !room || !free(to.0, to.1) || nearest(&rocks, to.0, to.1, 0.0).is_some() {
-            return stays;
+        let room = self.taken.iter().all(|t| (t.0 - to.0).hypot(t.1 - to.1) >= APART);
+        if !room || !(self.free)(to.0, to.1) || nearest(&self.rocks, to.0, to.1, 0.0).is_some() {
+            return otherwise;
         }
 
-        taken.push(to);
-        (p.x, p.z) = to;
-        p.y = height(to.0, to.1);
-        true
+        self.taken.push(to);
+        Fate::Moves { to, rock: rock.rock }
+    }
+}
+
+/// Moves plants of the undergrowth to the bases of the rocks near them ([`Gathering`]). Trees and plants inside a rock go (the plants to
+/// its base, those there is room for). `free(x, z)`: whether a plant may stand there; `height` the ground.
+pub fn gather(items: &mut Items, share: f32, bases: &Bases, free: &dyn Fn(f32, f32) -> bool, height: &dyn Fn(f32, f32) -> f32, seed: u64) {
+    let Some(mut g) = Gathering::new(&items.rocks, share, bases, free, seed) else { return };
+    items.trees.retain(|t| g.tree(t.x, t.z));
+    items.undergrowth.retain_mut(|p| match g.plant(p.x, p.z) {
+        Fate::Stays => true,
+        Fate::Goes => false,
+        Fate::Moves { to, .. } => {
+            (p.x, p.z) = to;
+            p.y = height(to.0, to.1);
+            true
+        }
     });
 }
 

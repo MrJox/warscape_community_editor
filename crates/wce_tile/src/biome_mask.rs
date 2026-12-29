@@ -4,9 +4,8 @@
 //!
 //! A mask is one of two kinds:
 //!
-//! - a **density** (what the brush paints): how many times the biome's own density a place has, up to [`MOST_DENSITY`]. Each stroke is a
-//!   pass ([`Pass`]) that adds to it, so more passes fill the gaps the first ones left; the biome's edge band runs along the border of what
-//!   is painted ([`StrengthMask::depths`]).
+//! - a **density** (what the brush paints): how many times the biome's own density a place has, up to [`MOST_DENSITY`]. The brush sprays
+//!   ([`Spray`]): it adds to it for as long as it is held over a place, so going over it again fills the gaps left. It has no edge band.
 //! - a **cover** (areas painted before 2026-12-29, and polygons softened): from the outside in, the **fringe** (up to [`FRINGE`]) thins
 //!   the biome out to nothing, trees before bushes; past it the biome's own edge band goes from its boundary's values to its inside's
 //!   (`layers::Band`), at full strength. So a polygon made a mask ([`StrengthMask::from_polygon`]) holds what it held. Painting on one
@@ -48,8 +47,8 @@ const MARGIN: usize = 2;
 /// How far a moved outline's points may be from where the painted ones went (metres) for the strength to follow them.
 const TOLERANCE: f32 = 0.3;
 
-/// A soft brush's dabs: `softness` of the radius (0..1) is falloff, `strength` (0..1) the share of the biome's density a pass adds; or
-/// takes away (at 1: all there is).
+/// A soft brush's dabs: `softness` of the radius (0..1) is falloff, `strength` (0..1) how fast the brush adds to the
+/// density; or takes away.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Brush {
     pub radius: f32,
@@ -134,7 +133,7 @@ impl StrengthMask {
         }
 
         let mut out = Self { full: FULL, ..self.clone() };
-        let depths = self.depths(None, edge);
+        let depths = self.depths(edge);
         for j in 0..self.nz {
             for i in 0..self.nx {
                 let (x, z) = Self::centre(self.i0 + i, self.j0 + j);
@@ -147,17 +146,12 @@ impl StrengthMask {
         out
     }
 
-    /// How far (metres, up to a little over `most`) each place is from where nothing is painted; `within`: only in that square.
-    fn depths(&self, within: Option<[f32; 4]>, most: f32) -> Depths {
+    /// How far (metres, up to a little over `most`) each place is from where nothing is painted.
+    fn depths(&self, most: f32) -> Depths {
         // A cell more than asked for, for the places between cells.
         let r = (most.max(0.0) / CELL).ceil() as i32 + 1;
-        let (mut i0, mut j0, mut i1, mut j1) = (self.i0 - 1, self.j0 - 1, self.i0 + self.nx + 1, self.j0 + self.nz + 1);
-        if let Some(w) = within {
-            let w = w.map(|v| (v / CELL).floor() as i32);
-            (i0, j0, i1, j1) = (i0.max(w[0] - 1), j0.max(w[1] - 1), i1.min(w[2] + 2), j1.min(w[3] + 2));
-        }
-
-        let (nx, nz) = ((i1 - i0).max(0), (j1 - j0).max(0));
+        let (i0, j0, j1) = (self.i0 - 1, self.j0 - 1, self.j0 + self.nz + 1);
+        let (nx, nz) = (self.nx + 2, self.nz + 2);
         // Down and up each column (`r` more columns either side): how far the nearest unpainted cell in it is.
         let wide = nx + 2 * r;
         let mut column = vec![r; (wide * nz) as usize];
@@ -256,25 +250,6 @@ impl StrengthMask {
         }
 
         *self = Self { full: self.full, i0, j0, nx, nz, values };
-    }
-
-    /// The cells within the brush going `from` .. `to`, each with how much of the brush it gets.
-    fn brushed(&self, from: (f32, f32), to: (f32, f32), brush: &Brush, mut each: impl FnMut(usize, f32)) {
-        let rect = brush.rect(from, to).map(|v| v / CELL);
-        let (i0, i1) = ((rect[0].floor() as i32 - self.i0).max(0), (rect[2].ceil() as i32 - self.i0).min(self.nx));
-        let (j0, j1) = ((rect[1].floor() as i32 - self.j0).max(0), (rect[3].ceil() as i32 - self.j0).min(self.nz));
-        let (dx, dz) = (to.0 - from.0, to.1 - from.1);
-        let len2 = dx * dx + dz * dz;
-        for j in j0..j1 {
-            for i in i0..i1 {
-                let (x, z) = Self::centre(self.i0 + i, self.j0 + j);
-                let t = if len2 <= 0.0 { 0.0 } else { (((x - from.0) * dx + (z - from.1) * dz) / len2).clamp(0.0, 1.0) };
-                let w = brush.at((x - from.0 - dx * t).hypot(z - from.1 - dz * t));
-                if w > 0.0 {
-                    each((j * self.nx + i) as usize, w);
-                }
-            }
-        }
     }
 
     fn cell(&self, i: i32, j: i32) -> f32 {
@@ -583,52 +558,63 @@ impl Depths {
     }
 }
 
-/// A stroke on a mask: one pass of the brush. A place gets the most the brush gave it anywhere along the stroke, once, so that neither
-/// holding still nor crossing its own way adds up; the next pass adds to what this one leaves.
+/// A stroke on a mask, as a spray can's: a place gets the more the longer the brush is over it, up to [`MOST_DENSITY`].
 #[derive(Clone, Debug)]
-pub struct Pass {
+pub struct Spray {
     start: StrengthMask,
 
-    /// The most the brush gave each place so far, on the grid of the other two.
-    reach: Vec<f32>,
+    /// What the brush gave each place so far, on the grid of the other two.
+    given: Vec<f32>,
     mask: StrengthMask,
 }
 
-impl Pass {
+impl Spray {
     /// On `start` (a cover is made a density).
     #[must_use]
     pub fn new(start: &StrengthMask) -> Self {
         let start = start.to_density();
-        Self { reach: vec![0.0; start.values.len()], mask: start.clone(), start }
+        Self { given: vec![0.0; start.values.len()], mask: start.clone(), start }
     }
 
-    /// The mask as the pass has it so far.
+    /// The mask as the stroke has it so far.
     #[must_use]
     pub fn mask(&self) -> &StrengthMask {
         &self.mask
     }
 
-    /// The brush along `from` .. `to` (metres; the same: one dab).
-    pub fn paint(&mut self, from: (f32, f32), to: (f32, f32), brush: &Brush) {
+    /// The brush going evenly `from` .. `to` (metres; the same: held still) while it gives `amount` times its strength in its middle.
+    /// Whether that changed anything.
+    pub fn paint(&mut self, from: (f32, f32), to: (f32, f32), brush: &Brush, amount: f32) -> bool {
+        let rect = brush.rect(from, to);
         if !brush.erase {
-            self.cover(brush.rect(from, to));
+            self.cover(rect);
         }
 
-        let Self { start, reach, mask } = self;
-        start.brushed(from, to, brush, |k, w| {
-            if w <= reach[k] {
-                return;
+        let Self { start, given, mask } = self;
+        let rect = rect.map(|v| (v / CELL).floor() as i32);
+        let (i0, i1) = ((rect[0] - start.i0).max(0), (rect[2] + 1 - start.i0).min(start.nx));
+        let (j0, j1) = ((rect[1] - start.j0).max(0), (rect[3] + 1 - start.j0).min(start.nz));
+        let (dx, dz) = (to.0 - from.0, to.1 - from.1);
+        let steps = (dx.hypot(dz) / (brush.radius * 0.25).max(0.5)).ceil().max(1.0) as usize;
+        let mut changed = false;
+        for j in j0..j1 {
+            for i in i0..i1 {
+                let (x, z) = StrengthMask::centre(start.i0 + i, start.j0 + j);
+                let at = |k: usize| {
+                    let t = (k as f32 + 0.5) / steps as f32;
+                    brush.at((x - from.0 - dx * t).hypot(z - from.1 - dz * t))
+                };
+                let w = (0..steps).map(at).sum::<f32>() * amount / steps as f32;
+                if w > 0.0 {
+                    let k = (j * start.nx + i) as usize;
+                    given[k] += if brush.erase { -w } else { w };
+                    let v = start.level(f32::from(start.values[k]) / f32::from(DENSITY_FULL) + given[k]);
+                    changed |= v != std::mem::replace(&mut mask.values[k], v);
+                }
             }
+        }
 
-            reach[k] = w;
-            let was = f32::from(start.values[k]) / f32::from(DENSITY_FULL);
-            mask.values[k] = start.level(match brush.erase {
-                false => was + w,
-                // At full strength all there is goes, however dense.
-                true if brush.strength >= 0.995 => (was - w).min(was * (1.0 - w)),
-                true => was - w,
-            });
-        });
+        changed
     }
 
     /// Makes the grids reach over `rect`.
@@ -641,17 +627,17 @@ impl Pass {
             return;
         }
 
-        let mut reach = vec![0.0; s.values.len()];
+        let mut given = vec![0.0; s.values.len()];
         for j in 0..nz {
             for i in 0..nx {
                 let (a, b) = (i0 + i - s.i0, j0 + j - s.j0);
                 if a < s.nx && b < s.nz {
-                    reach[(b * s.nx + a) as usize] = self.reach[(j * nx + i) as usize];
+                    given[(b * s.nx + a) as usize] = self.given[(j * nx + i) as usize];
                 }
             }
         }
 
-        self.reach = reach;
+        self.given = given;
     }
 }
 
@@ -685,23 +671,12 @@ fn from_text(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// A painted area as what a biome is laid over. A cover: its fringe a fade, the rest its edge band (`edge` metres wide in the biome). A
-/// density: that many times the biome's, its edge band along the border of what is painted.
+/// A cover as what a biome is laid over: its fringe a fade, the rest its edge band (`edge` metres wide in the biome). `within`: only that
+/// square of it (metres).
 pub struct Painted<'a> {
-    mask: &'a StrengthMask,
-    edge: f32,
-    within: Option<[f32; 4]>,
-
-    /// A density's.
-    depths: Option<Depths>,
-}
-
-impl<'a> Painted<'a> {
-    /// `within`: only that square of it (metres).
-    #[must_use]
-    pub fn new(mask: &'a StrengthMask, edge: f32, within: Option<[f32; 4]>) -> Self {
-        Self { mask, edge, within, depths: mask.is_density().then(|| mask.depths(within, edge)) }
-    }
+    pub mask: &'a StrengthMask,
+    pub edge: f32,
+    pub within: Option<[f32; 4]>,
 }
 
 impl Region for Painted<'_> {
@@ -713,21 +688,12 @@ impl Region for Painted<'_> {
 
     fn here(&self, x: f32, z: f32) -> Here {
         let s = self.mask.at(x, z);
-        let edge = match &self.depths {
-            _ if s <= 0.0 => 1.0,
-            Some(d) => -d.at(x, z).max(1e-3),
-            None => -((s - FRINGE) / (1.0 - FRINGE)).max(1e-3) * self.edge.max(1.0),
-        };
+        let edge = if s <= 0.0 { 1.0 } else { -((s - FRINGE) / (1.0 - FRINGE)).max(1e-3) * self.edge.max(1.0) };
         Here { edge, level: f32::NAN, along: f32::NAN, across: f32::NAN }
     }
 
     fn fade(&self, x: f32, z: f32) -> f32 {
-        let s = self.mask.at(x, z);
-        if self.depths.is_some() { s } else { (s / FRINGE).clamp(0.0, 1.0) }
-    }
-
-    fn passes(&self) -> Option<f32> {
-        self.depths.is_some().then_some(MOST_DENSITY)
+        (self.mask.at(x, z) / FRINGE).clamp(0.0, 1.0)
     }
 }
 
@@ -742,8 +708,14 @@ mod tests {
     }
 
     fn pass(m: &StrengthMask, from: (f32, f32), to: (f32, f32), brush: &Brush) -> StrengthMask {
-        let mut p = Pass::new(m);
-        p.paint(from, to, brush);
+        let mut p = Spray::new(m);
+        // Two dabs' worth along a way: about the brush's strength in its middle.
+        for k in 0..20 {
+            let at = |t: f32| (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            let t = (k as f32 + 0.5) / 20.0;
+            p.paint(at(t), at(t), brush, 1.0 / 20.0 * ((to.0 - from.0).hypot(to.1 - from.1) / brush.radius).max(1.0));
+        }
+
         p.mask().clone()
     }
 
@@ -754,6 +726,8 @@ mod tests {
         let rim = m.at(100.0, 50.0 - 15.0);
         assert!(rim > 0.02 && rim < 0.8, "{rim}");
         assert_eq!(m.at(100.0, 20.0), 0.0);
+        let m = pass(&m, (130.0, 60.0), (130.0, 60.0), &Brush { softness: 0.0, erase: true, strength: 1.0, ..SOFT });
+        let m = pass(&m, (130.0, 60.0), (130.0, 60.0), &Brush { softness: 0.0, erase: true, ..SOFT });
         let m = pass(&m, (130.0, 60.0), (130.0, 60.0), &Brush { softness: 0.0, erase: true, ..SOFT });
         assert_eq!(m.at(130.0, 60.0), 0.0);
         assert_eq!(m.pieces().len(), 2, "cut in two");
@@ -804,26 +778,34 @@ mod tests {
     }
 
     #[test]
-    fn passes_add_up_and_a_stroke_is_one() {
+    fn the_brush_gives_the_more_the_longer_it_is_held_up_to_the_most() {
         let half = Brush { strength: 0.5, ..SOFT };
         let (a, b) = ((100.0, 50.0), (160.0, 70.0));
-        let mid = |m: &StrengthMask| m.at(130.0, 60.0);
-        let mut p = Pass::new(&StrengthMask::default());
-        for (from, to) in [(a, a), (a, b), (b, a), (a, b), (b, (300.0, 200.0))] {
-            p.paint(from, to, &half);
+        let mut p = Spray::new(&StrengthMask::default());
+        for want in [0.5, 1.0, 1.5] {
+            // However many frames it comes in.
+            for _ in 0..200 {
+                p.paint(a, a, &half, 1.0 / 200.0);
+            }
+
+            assert!((p.mask().at(a.0, a.1) - want).abs() < 0.03, "{} {want}", p.mask().at(a.0, a.1));
         }
 
-        assert!((mid(p.mask()) - 0.5).abs() < 0.02, "over itself, it is still one pass: {}", mid(p.mask()));
-        let mut m = p.mask().clone();
-        for want in [1.0, 1.5, 2.0, 2.5, 3.0, 3.0] {
-            m = pass(&m, a, b, &half);
-            assert!((mid(&m) - want).abs() < 0.03, "{} {want}", mid(&m));
-        }
-
-        m = pass(&m, a, b, &Brush { erase: true, ..half });
-        assert!((mid(&m) - 2.5).abs() < 0.03);
-        m = pass(&m, a, b, &Brush { erase: true, ..SOFT });
-        assert_eq!(mid(&m), 0.0, "at full strength all of it goes");
+        assert!(p.paint(a, a, &half, 20.0));
+        assert!((p.mask().at(a.0, a.1) - MOST_DENSITY).abs() < 1e-3);
+        assert!(!p.paint(a, a, &Brush { softness: 0.0, radius: 8.0, ..half }, 1.0), "full: nothing more comes");
+        // The faster, the less.
+        let along = |amount: f32| {
+            let mut p = Spray::new(&StrengthMask::default());
+            p.paint(a, b, &half, amount);
+            p.mask().at(130.0, 60.0)
+        };
+        assert!(along(1.0) > 0.1 && (along(2.0) - 2.0 * along(1.0)).abs() < 0.03);
+        p.paint(a, a, &Brush { erase: true, ..half }, 1.0);
+        assert!((p.mask().at(a.0, a.1) - 0.0).abs() > 1.0, "it takes away as it gives");
+        p = Spray::new(&p.mask().clone());
+        p.paint(a, a, &Brush { erase: true, ..SOFT }, 40.0);
+        assert_eq!(p.mask().at(a.0, a.1), 0.0);
     }
 
     #[test]
@@ -846,9 +828,9 @@ mod tests {
     }
 
     #[test]
-    fn depths_are_the_distances_to_the_border_whole_or_in_part() {
+    fn depths_are_the_distances_to_the_border() {
         let m = pass(&painted(), (110.0, 90.0), (110.0, 90.0), &Brush { softness: 0.0, radius: 9.0, ..SOFT });
-        let (whole, part) = (m.depths(None, 12.0), m.depths(Some([96.0, 40.0, 144.0, 88.0]), 12.0));
+        let whole = m.depths(12.0);
         let empty = (20..110).flat_map(|i| (0..70).map(move |j| (i, j))).filter(|&(i, j)| m.cell(i - m.i0, j - m.j0) == 0.0);
         let empty = empty.map(|(i, j)| StrengthMask::centre(i, j)).collect::<Vec<_>>();
         for i in 48..72 {
@@ -856,38 +838,35 @@ mod tests {
                 let (x, z) = StrengthMask::centre(i, j);
                 let want = empty.iter().map(|e| (e.0 - x).hypot(e.1 - z)).fold(f32::MAX, f32::min).min(14.0);
                 assert!((whole.at(x, z) - want).abs() < 1e-3, "{x} {z}: {} {want}", whole.at(x, z));
-                assert!((part.at(x, z) - want).abs() < 1e-3);
             }
         }
     }
 
     #[test]
-    fn another_pass_fills_the_gaps_and_leaves_the_trees_there() {
+    fn what_a_stroke_laid_stays_as_it_is_while_the_brush_goes_on() {
         use crate::biomes::{builtin, generate_painted};
+        use std::collections::BTreeSet;
 
-        let brush = Brush { radius: 60.0, softness: 0.5, strength: 0.5, erase: false };
+        let base = vec![(-3.0, -2.0), (3.0, -2.0), (3.0, 2.0), (-3.0, 2.0)];
         for name in ["Broadleaf wood", "Pine forest"] {
             let biome = builtin().into_iter().find(|b| b.name == name).unwrap();
-            let sets = biome.resolve(&[]);
-            let mut m = StrengthMask::default();
-            let mut was = crate::biomes::Items::default();
-            for k in 0..6 {
-                m = pass(&m, (60.0, 60.0), (260.0, 90.0), &brush);
-                let now = generate_painted(&biome, &sets, &m, None, &|_, _| 0.0, &|_, _| false, 3);
-                let gone = |a: &[crate::placing::Placed], b: &[crate::placing::Placed]| {
-                    let b = b.iter().map(|p| (p.x.to_bits(), p.z.to_bits())).collect::<std::collections::HashSet<_>>();
-                    a.iter().filter(|p| !b.contains(&(p.x.to_bits(), p.z.to_bits()))).count()
-                };
-                assert!(now.trees.len() > was.trees.len() && now.undergrowth.len() > was.undergrowth.len(), "{name} {k}");
-                let (trees, plants) = (gone(&was.trees, &now.trees), gone(&was.undergrowth, &now.undergrowth));
-                assert!(trees * 100 <= was.trees.len(), "{name} {k}: {trees} trees of {} went", was.trees.len());
-                assert!(plants * 40 <= was.undergrowth.len(), "{name} {k}: {plants} plants of {} went", was.undergrowth.len());
-                if k >= 2 {
-                    assert_eq!(gone(&was.rocks, &now.rocks), 0);
-                }
-
+            let mut sets = biome.resolve(&[]);
+            sets.bases = sets.rocks.entries.iter().map(|e| (e.key.clone(), base.clone())).collect();
+            let mut spray = Spray::new(&StrengthMask::default());
+            let mut was = BTreeSet::new();
+            // There and back again, and then held.
+            for k in 0..40i32 {
+                let x = |k: i32| 60.0 + 10.0 * (15 - (k.min(35) - 15).abs()) as f32;
+                spray.paint((x(k), 60.0), (x(k + 1), 60.0), &Brush { radius: 25.0, softness: 0.5, strength: 0.5, erase: false }, 0.4);
+                let now = generate_painted(&biome, &sets, spray.mask(), None, &|x, z| x * 0.1 - z * 0.2, &|_, _| false, 3);
+                let now =
+                    [&now.trees, &now.undergrowth, &now.rocks].map(|l| l.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>()).concat();
+                let now = now.into_iter().collect::<BTreeSet<_>>();
+                assert!(was.is_subset(&now), "{name} {k}: {:?}", was.difference(&now).next());
                 was = now;
             }
+
+            assert!(was.len() > 300, "{}", was.len());
         }
     }
 

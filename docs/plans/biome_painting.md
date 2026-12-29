@@ -2,7 +2,7 @@
 
 ## Status
 
-2026-12-29, branch `feature/biome-painting`. All four steps and painting in passes (below) are done and wait for the user's review; stable vegetation (docs/re/vegetation.md,
+2026-12-29, branch `feature/biome-painting`. All four steps and the brush as a spray can (below) are done and wait for the user's review; stable vegetation (docs/re/vegetation.md,
 *Stable tiles*) is done on the same branch. So are the plants round the rocks (below). Harness: the scripts in
 `~/wce_re/scratch/biome_paint` (`live1.txt` a stroke held, ended, cut and given up; `live2.txt` a 24,000 plant wood, run with `--live` for
 frame times; `soft.txt` a polygon softened).
@@ -32,23 +32,20 @@ edges blend, a stroke costs what it touches.
 A stroke over a wood of 24,000 plants on an 8x8 tile, held for 150 frames: 14 ms a frame on average, 25 ms at the 95th percentile. A block
 job takes 9 ms and a texture job 21 ms, both off the editor's thread. Making the wood objects takes one frame of about 140 ms.
 
-## Painting in passes (2026-12-29)
+## The brush as a spray can (2026-12-29)
 
-As Prehistoric Kingdom's brush: the strength is the density a stroke adds, and more strokes fill the gaps. Even passes of 0.5 over a flat
-240 m square (trees; ground more than 6 m from one):
+As Prehistoric Kingdom's nature brush, read off a recording frame by frame: plants come in one by one at random places under the brush
+for as long as it is held (its cost counter goes up with the mouse nearly still), going over a place again in the same stroke fills its
+gaps, the counter stops once it is full, and nothing placed changes. The first try here, a stroke adding its strength once, was not
+that.
 
-| Passes | Broadleaf wood | Pine forest |
-|---|---|---|
-| 1 | 468; 33% | 600; 24% |
-| 2 (the biome's density) | 761; 13% | 962; 8% |
-| 3 | 988; 6% | 1,227; 3% |
-| 6 | 1,362; 1% | 1,769; 0% |
-
-- **Order.** Row by row, a pass took away 15 to 22% of the trees there (new ones stood in their room); by their numbers none, or 0.3% with a
-  soft brush. About 1% of the undergrowth goes, where a new tree stands.
-- **The most is three times the density.** Stopping at the biome's own would leave its gaps.
-- **Older areas** keep their cover and their order: 12 built-in biomes by 3 polygons, all and by blocks, came out byte for byte the same.
-- Harness: `~/wce_re/scratch/passes` (`pine.txt` four passes, `passes.txt` six and two erasings, `live.txt` a dense wood's times).
+- **The density adds up by time**, 6 times the biome's own a second at full strength, up to 3 times it. Stopping at the biome's own would
+  leave its gaps (Broadleaf wood: 13% of the ground more than 6 m from a tree, at three times 1%).
+- **What stands stays**: over 40 steps of a stroke nothing that came went or changed (`what_a_stroke_laid_stays_as_it_is_...`). Settling
+  the trees' room as the density stood lost 15 to 22% of them a pass row by row, and a few at the brush's front by their numbers.
+- **No edge band** in what the brush paints, for the same reason: no bushier, lower border; the falloff thins it.
+- **Older areas** keep their cover: 12 built-in biomes by 3 polygons, whole and by blocks, came out the same.
+- Harness: `~/wce_re/scratch/passes` (`spray2.txt` three sweeps in one stroke and a held brush, `live.txt` a dense wood's times).
 
 ## Plants round the rocks (2026-12-29)
 

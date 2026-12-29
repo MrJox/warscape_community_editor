@@ -392,16 +392,9 @@ pub trait Region {
     /// A place against it.
     fn here(&self, x: f32, z: f32) -> Here;
 
-    /// How much of the layers' density a place has (0 .. 1, a painted area's fringe; up to [`Region::passes`]).
+    /// How much of the layers' density a place has (0 .. 1; a painted area's fringe).
     fn fade(&self, _x: f32, _z: f32) -> f32 {
         1.0
-    }
-
-    /// Painted in passes that add up: `fade` is how many times the layers' density a place has, up to this. The layers of their own salt
-    /// then take their places in the order of their numbers, so that a denser pass only adds to what stands: what comes with it finds room
-    /// among those there, instead of taking theirs.
-    fn passes(&self) -> Option<f32> {
-        None
     }
 
     /// The walk along its edge every `step` metres (none: no walk).
@@ -536,9 +529,6 @@ pub fn lay(region: &dyn Region, features: &dyn Features, l: &Lay) -> Vec<Item> {
     // Where each layer's things are, by cell, for its spacing.
     let mut spaced: Vec<std::collections::HashMap<(i32, i32), Vec<usize>>> = vec![Default::default(); l.layers.len()];
     let area = CELL * CELL;
-    let passes = region.passes();
-    // Painted in passes: the places whose number may be drawn, with their layers and grounds.
-    let mut drawn: Vec<(f32, usize, Cell, f32, Flags)> = vec![];
 
     if let Some([x0, z0, x1, z1]) = region.bounds(l.reach + CELL) {
         let (i0, i1) = ((x0 / CELL).floor() as i64, (x1 / CELL).ceil() as i64);
@@ -557,7 +547,7 @@ pub fn lay(region: &dyn Region, features: &dyn Features, l: &Lay) -> Vec<Item> {
                         if !features.take(&c, g, &flags, &mut out) {
                             let amounts = (l.amounts)(here.along);
                             for &li in &shared {
-                                match grid_at(l, li, &c, g, &flags, &amounts, area, passes, &mut spaced, &out) {
+                                match grid_at(l, li, &c, g, &flags, &amounts, area, &mut spaced, &out) {
                                     Laid::No => continue,
                                     Laid::Taken => break,
                                     Laid::Placed(p) => {
@@ -575,7 +565,7 @@ pub fn lay(region: &dyn Region, features: &dyn Features, l: &Lay) -> Vec<Item> {
                     let Place::Grid(gr) = &l.layers[li].place else { continue };
                     let n = cell_numbers(l.seed ^ gr.salt, i, j);
                     // Most places draw nothing: their number first, against the most there can be.
-                    let most = gr.density * area * gr.band.map_or(1.0, |b| b.density.max(1.0)) * passes.unwrap_or(1.0);
+                    let most = gr.density * area * gr.band.map_or(1.0, |b| b.density.max(1.0));
                     let early = match gr.draw {
                         Draw::Low => n[0] >= most,
                         Draw::High => n[0] <= 1.0 - most,
@@ -589,26 +579,12 @@ pub fn lay(region: &dyn Region, features: &dyn Features, l: &Lay) -> Vec<Item> {
                     let c = Cell { i, j, n, x, z, here, fade: region.fade(x, z) };
                     let Some(flags) = features.cell(&c) else { continue };
                     let g = (l.height)(x, z);
-                    if passes.is_some() {
-                        let order = if gr.draw == Draw::Low { n[0] } else { 1.0 - n[0] };
-                        drawn.push((order, li, c, g, flags));
-                        continue;
-                    }
-
                     let amounts = (l.amounts)(here.along);
-                    if let Laid::Placed(p) = grid_at(l, li, &c, g, &flags, &amounts, area, passes, &mut spaced, &out) {
+                    if let Laid::Placed(p) = grid_at(l, li, &c, g, &flags, &amounts, area, &mut spaced, &out) {
                         out.push(Item { bucket: l.layers[li].bucket.clone(), placed: p });
                     }
                 }
             }
-        }
-    }
-
-    drawn.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, li, c, g, flags) in &drawn {
-        let amounts = (l.amounts)(c.here.along);
-        if let Laid::Placed(p) = grid_at(l, *li, c, *g, flags, &amounts, area, passes, &mut spaced, &out) {
-            out.push(Item { bucket: l.layers[*li].bucket.clone(), placed: p });
         }
     }
 
@@ -644,6 +620,75 @@ pub fn lay(region: &dyn Region, features: &dyn Features, l: &Lay) -> Vec<Item> {
     out
 }
 
+/// Lays grid layers over a density that is painted (`density(x, z)`: how many times the layers' own a place has, up to `most`; what is
+/// not vegetation never passes its own) in the square `[x0, z0, x1, z1]`: everything that can stand there, in the order it comes as the
+/// density grows, each with whether it does. What finds room is settled among all that can come, wherever the density is, so a thing
+/// comes when its own place gets dense enough, and neither goes nor changes while it stays so. For layers of their own salt drawing low
+/// numbers, without clumps or a band.
+pub fn lay_painted(rect: [f32; 4], density: &dyn Fn(f32, f32) -> f32, most: f32, l: &Lay) -> Vec<(Item, bool)> {
+    let area = CELL * CELL;
+    let mosts = l.layers.iter().map(|ly| if ly.kind == Kind::Vegetation { most } else { 1.0 }).collect::<Vec<_>>();
+    // All there can be: the layers at their densest.
+    let mut layers = l.layers.to_vec();
+    for (ly, most) in layers.iter_mut().zip(&mosts) {
+        if let Place::Grid(g) = &mut ly.place {
+            debug_assert!(g.salt != 0 && g.draw == Draw::Low && g.clump.is_none() && g.band.is_none());
+            g.density *= most;
+        }
+    }
+
+    let full = Lay { layers: &layers, ..*l };
+    let [i0, j0, i1, j1] = [rect[0], rect[1], rect[2] + CELL, rect[3] + CELL].map(|v| (v / CELL).floor() as i64);
+    let mut places = vec![];
+    for (li, ly) in layers.iter().enumerate() {
+        let Place::Grid(g) = &ly.place else { continue };
+        for j in j0..j1 {
+            for i in i0..i1 {
+                let n = cell_numbers(l.seed ^ g.salt, i, j);
+                if n[0] < g.density * area {
+                    places.push((n[0] * mosts[li], li, i, j, n));
+                }
+            }
+        }
+    }
+
+    places.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| (a.1, a.3, a.2).cmp(&(b.1, b.3, b.2))));
+    let mut spaced: Vec<std::collections::HashMap<(i32, i32), Vec<usize>>> = vec![Default::default(); layers.len()];
+    let mut out = vec![];
+    let mut stands = vec![];
+    for (_, li, i, j, n) in places {
+        let (x, z) = ((i as f32 + n[1]) * CELL, (j as f32 + n[2]) * CELL);
+        let here = Here { edge: f32::MIN, level: f32::NAN, along: f32::NAN, across: f32::NAN };
+        let c = Cell { i, j, n, x, z, here, fade: 1.0 };
+        let (g, flags, amounts) = ((l.height)(x, z), Flags::default(), (l.amounts)(f32::NAN));
+        let Some(p) = chance(&full, li, &c, g, &flags, &amounts, area) else { continue };
+        if let Laid::Placed(placed) = grid_at(&full, li, &c, g, &flags, &amounts, area, &mut spaced, &out) {
+            out.push(Item { bucket: layers[li].bucket.clone(), placed });
+            stands.push(n[0] < p * (density(x, z) / mosts[li]).min(1.0));
+        }
+    }
+
+    // Layers kept clear of others: of all that can come of them.
+    let mut kept = vec![true; out.len()];
+    for ly in &layers {
+        let Place::Grid(Grid { clear_of: Some((other, dist)), .. }) = &ly.place else { continue };
+        let Some(other) = layers.iter().find(|o| &o.name == other) else { continue };
+        let at = |v: f32| (v / dist).floor() as i32;
+        let mut theirs: std::collections::HashMap<(i32, i32), Vec<(f32, f32)>> = Default::default();
+        for it in out.iter().filter(|it| it.bucket == other.bucket) {
+            theirs.entry((at(it.placed.x), at(it.placed.z))).or_default().push((it.placed.x, it.placed.z));
+        }
+
+        for (it, kept) in out.iter().zip(&mut kept).filter(|(it, _)| it.bucket == ly.bucket) {
+            let (x, z) = (it.placed.x, it.placed.z);
+            let mut near = (-1..=1).flat_map(|a| (-1..=1).map(move |b| (a, b))).filter_map(|(a, b)| theirs.get(&(at(x) + a, at(z) + b)));
+            *kept &= !near.any(|v| v.iter().any(|t| (t.0 - x).hypot(t.1 - z) < *dist));
+        }
+    }
+
+    out.into_iter().zip(stands).zip(kept).filter(|(_, kept)| *kept).map(|(laid, _)| laid).collect()
+}
+
 /// How far apart the slope's samples are (metres either side).
 const SLOPE_STEP: f32 = 1.0;
 
@@ -654,30 +699,18 @@ fn slope_at(height: &dyn Fn(f32, f32) -> f32, x: f32, z: f32) -> f32 {
     gx.hypot(gz).atan().to_degrees()
 }
 
-/// A grid layer at a place.
-#[allow(clippy::too_many_arguments)]
-fn grid_at(
-    l: &Lay,
-    li: usize,
-    c: &Cell,
-    g: f32,
-    flags: &Flags,
-    amounts: &Amounts,
-    area: f32,
-    passes: Option<f32>,
-    spaced: &mut [std::collections::HashMap<(i32, i32), Vec<usize>>],
-    out: &[Item],
-) -> Laid {
+/// How likely a grid layer is to lay at a place; none: never.
+fn chance(l: &Lay, li: usize, c: &Cell, g: f32, flags: &Flags, amounts: &Amounts, area: f32) -> Option<f32> {
     let layer = &l.layers[li];
-    let Place::Grid(gr) = &layer.place else { return Laid::No };
+    let Place::Grid(gr) = &layer.place else { return None };
     let amount = amounts[layer.group as usize];
     if (layer.group != Group::None && amount <= 0.0) || (gr.off_ford_banks && flags.ford_bank) || l.keys[li].is_empty() {
-        return Laid::No;
+        return None;
     }
 
     let (edge, level) = (c.here.edge, c.here.level);
     if !gr.edge.holds(edge) || !gr.depth.holds(level - g) || !gr.over.holds(g - level) {
-        return Laid::No;
+        return None;
     }
 
     let heart = gr.clump.map(|cl| cl.heart(l.seed, c.x, c.z, amount, flags.on_ford && edge < -2.0));
@@ -705,14 +738,31 @@ fn grid_at(
         p *= lerp(b.density, 1.0, t);
     }
 
-    if passes.is_some() {
-        // Passes make woods denser, not rockier.
-        p *= if layer.kind == Kind::Vegetation { c.fade } else { c.fade.min(1.0) };
-    } else if c.fade < 1.0 {
-        // What grows denser at the boundary (bushes) holds out past the rest.
+    // What grows denser at the boundary (bushes) holds out past the rest.
+    if c.fade < 1.0 {
         p *= if gr.band.is_some_and(|b| b.density > 1.0) { c.fade.sqrt() } else { c.fade * c.fade };
     }
+    Some(p)
+}
 
+/// A grid layer at a place.
+#[allow(clippy::too_many_arguments)]
+fn grid_at(
+    l: &Lay,
+    li: usize,
+    c: &Cell,
+    g: f32,
+    flags: &Flags,
+    amounts: &Amounts,
+    area: f32,
+    spaced: &mut [std::collections::HashMap<(i32, i32), Vec<usize>>],
+    out: &[Item],
+) -> Laid {
+    let layer = &l.layers[li];
+    let Place::Grid(gr) = &layer.place else { return Laid::No };
+    let Some(p) = chance(l, li, c, g, flags, amounts, area) else { return Laid::No };
+    let level = c.here.level;
+    let t = gr.band.map(|b| b.depth(c.here.edge));
     let a = c.n[0];
     let drawn = match gr.draw {
         Draw::Low => a < p,
