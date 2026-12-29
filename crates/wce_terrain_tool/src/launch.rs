@@ -1,7 +1,7 @@
 //! Launch in game (docs/plans/terrain_editor.md, Phase 7): the shown kit map's export (`crate::export`) in the launch pack, with a battle
 //! at a battle catchment area the user picks: the Tile tool's launch (`wce_launch::launch`: the battle XML, the launch pack, the
 //! command line, the start, the clean-up when the game exits) with the battle map `terrain/battles/<map>/` and the BCA's centre as the
-//! tile map position. One unit a side, the game's vanilla keys, day, dry, summer.
+//! tile map position. The battle's setup is the dialog's (`tool/launching.rs`), or [`fixed`], a script's.
 
 use std::path::PathBuf;
 
@@ -25,6 +25,9 @@ pub struct Spot {
 
     /// The climate of the tile at its centre (empty: none the database knows).
     pub climate: String,
+
+    /// The tiles there (location, variation).
+    pub tiles: Vec<(String, String)>,
 
     /// The minimap pictures the launch carries, turned as their tiles are.
     pub radars: Vec<(String, Vec<u8>)>,
@@ -62,7 +65,9 @@ pub fn spot(e: &Editor, doc: DocumentId, id: Option<u64>) -> Result<Spot, String
     let cell = (pos[0] / 256.0 + w, h - pos[2] / 256.0);
     let (cx, cy) = (cell.0.floor() as i32, cell.1.floor() as i32);
     let on = |r: [i32; 4]| r[0] <= cx && cx < r[2] && r[1] <= cy && cy < r[3];
-    let climate = d.placed.placements.iter().find(|p| on(p.rect())).and_then(|p| d.placed.climate_of(p));
+    let here: Vec<_> = d.placed.placements.iter().filter(|p| on(p.rect())).collect();
+    let climate = here.first().and_then(|p| d.placed.climate_of(p));
+    let tiles = here.iter().map(|p| (p.location.replace('\\', "/").to_lowercase(), p.variation.to_string())).collect();
     let (radars, bad) = e.files().map(|f| crate::launch_radar::turned(f.as_ref(), &d.placed, (cx, cy))).unwrap_or_default();
     for m in bad {
         wce_foundation::log::warn(format!("launch in game: the minimap: {m}"));
@@ -74,8 +79,29 @@ pub fn spot(e: &Editor, doc: DocumentId, id: Option<u64>) -> Result<Spot, String
         cells: ((size[0] / 256.0).round().max(1.0) as u32, (size[1] / 256.0).round().max(1.0) as u32),
         name: x.name.clone(),
         climate: climate.unwrap_or_default().to_owned(),
+        tiles,
         radars,
     })
+}
+
+/// A script's setup: the preset's armies straight into battle, a settlement's area as a siege.
+pub fn fixed(e: &Editor, s: &Spot) -> LaunchConfig {
+    let army = LaunchArmy::default().resolved(&e.game().launch);
+    LaunchConfig {
+        battle: Some(if s.kind.starts_with("settlement") { BattleType::SettlementStandard } else { BattleType::LandNormal }),
+        skip_deployment: true,
+        ..LaunchConfig::preset(&army)
+    }
+}
+
+/// A launch asked for: where, its setup, and the weather when the setup names none (the view's; none: the climate's summer day).
+#[derive(Clone, Debug)]
+pub struct Launch {
+    pub spot: Spot,
+    pub config: LaunchConfig,
+    pub weather: Option<String>,
+    pub dry_run: bool,
+    pub ignore_movie_packs: bool,
 }
 
 /// The battle's XML at a spot of a map `w` x `h` cells.
@@ -83,24 +109,20 @@ pub fn spot(e: &Editor, doc: DocumentId, id: Option<u64>) -> Result<Spot, String
 /// # Errors
 ///
 /// No weather file for it in the packs: the game would crash.
-pub fn battle_xml(e: &mut Editor, map: &str, w: u32, h: u32, s: &Spot) -> Result<String, String> {
+pub fn battle_xml(e: &mut Editor, map: &str, w: u32, h: u32, l: &Launch) -> Result<String, String> {
+    let (s, config) = (&l.spot, &l.config);
     let files = e.files().ok_or("the game's packs are not mounted")?;
-    let environment = crate::launch_weather::weather(&*files, &s.climate)
+    let chosen = Some(config.weather.environment.clone()).filter(|f| !f.is_empty()).or_else(|| l.weather.clone());
+    let environment = chosen
+        .or_else(|| crate::launch_weather::weather(&*files, &s.climate))
         .ok_or_else(|| format!("no weather file in the packs for a battle in the climate '{}': the game would crash", s.climate))?;
     let profile = e.game();
-    let army = LaunchArmy::default().resolved(&profile.launch);
-    // The Terrain tool's fixed setup (docs/plans/launch_in_game_rework.md, decision 8): the preset's armies straight into battle, a
-    // settlement placement as a siege.
-    let config = LaunchConfig {
-        battle: Some(if s.kind.starts_with("settlement") { BattleType::SettlementStandard } else { BattleType::LandNormal }),
-        skip_deployment: true,
-        ..LaunchConfig::preset(&army)
-    };
     let sea_surface = e.renderer().and_then(|r| {
         let wind = r.settings.sea_state.clone();
         r.sea_surface_of(&wind)
     });
-    let weather = BattleWeather { environment, season: "Summer", precipitation: "dry", time_of_day: "day", climate: s.climate.clone() };
+    let described = crate::launch_weather::described(&*files, &environment);
+    let weather = BattleWeather { climate: s.climate.clone(), ..BattleWeather::from_tile(&described) };
     Ok(launch::battle_xml(&Battle {
         map: BattleMap::Position {
             map: format!("terrain/battles/{map}/"),
@@ -110,7 +132,7 @@ pub fn battle_xml(e: &mut Editor, map: &str, w: u32, h: u32, s: &Spot) -> Result
         cells: s.cells,
         weather,
         sea_surface: sea_surface.unwrap_or_default(),
-        config: &config,
+        config,
         facts: &profile.launch,
         zones: &[],
     }))
@@ -136,15 +158,8 @@ pub fn stray_packs(e: &Editor) -> Vec<String> {
 ///
 /// No game folder, the game running, Steam not running, stray movie-type packs (unless `ignore_movie_packs`), a launch pack the editor
 /// did not write, no weather file for the place, the pack not written.
-pub fn prepare(
-    e: &mut Editor,
-    x: &crate::export::Exported,
-    w: u32,
-    h: u32,
-    s: &Spot,
-    dry_run: bool,
-    ignore_movie_packs: bool,
-) -> Result<Prepared, String> {
+pub fn prepare(e: &mut Editor, x: &crate::export::Exported, w: u32, h: u32, l: &Launch) -> Result<Prepared, String> {
+    let &Launch { ref spot, dry_run, ignore_movie_packs, .. } = l;
     let profile = e.game();
     let game_dir = e.settings_ref().game_dir().ok_or("no game folder (setup <game folder>)")?;
     let data = game_dir.join(profile.data_dir);
@@ -163,14 +178,14 @@ pub fn prepare(
         }
     }
 
-    let xml = battle_xml(e, &x.map, w, h, s)?;
+    let xml = battle_xml(e, &x.map, w, h, l)?;
     let pack = if dry_run { e.build_dir().join(format!("dry_{LAUNCH_PACK}")) } else { data.join(LAUNCH_PACK) };
     if let Some(p) = pack.parent() {
         std::fs::create_dir_all(p).map_err(|err| format!("{}: {err}", p.display()))?;
     }
 
     let mut files = crate::export::pack_files(&x.map, &x.files, &x.elsewhere);
-    files.extend(s.radars.iter().cloned());
+    files.extend(spot.radars.iter().cloned());
     launch::write_launch_pack(&pack, profile.key, files, &xml)?;
     Ok(Prepared { command: launch::command_line(&Delivery::Pack, &e.found_mod_packs()), pack, xml })
 }

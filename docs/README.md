@@ -120,8 +120,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 ### Tools (UI on the shared editor)
 
 - `wce_tool_ui` — what the Tile and Terrain tools share: the sculpt brushes' chip, Inspector rows, falloff curve, images and saved
-  settings, the placing of things (Alt to turn and size, the placement chips), and the viewport's pills of chips; `src/brushes.rs`,
-  `src/sculpt.rs`, `src/placing.rs`, `src/pills.rs`
+  settings, the placing of things (Alt to turn and size, the placement chips), the viewport's pills of chips, and Launch in game's
+  dialog; `src/brushes.rs`, `src/sculpt.rs`, `src/placing.rs`, `src/pills.rs`, `src/launch_dialog.rs`
 - `wce_tile_tool` — Tile and Prefab tools: tile viewport input, panels (Tile, Tiles, Scene, Create, Minimap), named commands;
   `src/tool.rs`, `src/commands/`, `src/prefab_tool.rs`
 - `wce_terrain_tool` — Terrain tool (Terry replacement): battle/campaign maps as documents, streamed with game terrain shaders, cell

@@ -4,6 +4,7 @@
 use wce_editor::chips::{chip, end_chip_popup};
 use wce_tool_ui::pills::{ChipValue, pill, popup_chip, top_left, value_chip};
 
+use super::campaign::BATTLE_WEATHERS;
 use super::*;
 use crate::layout_view::LayoutView;
 use crate::rows;
@@ -45,6 +46,13 @@ impl TerrainTool {
                 self.stage_chip(e);
                 self.weather_chip(e);
                 self.borders_chip(e);
+                gui::new_line();
+            });
+            self.look_chips_width = width;
+        } else {
+            let mut width = self.look_chips_width;
+            pill("##lookchips", top_left(e, origin, size, width), &mut width, || {
+                self.weather_chip(e);
                 gui::new_line();
             });
             self.look_chips_width = width;
@@ -119,15 +127,26 @@ impl TerrainTool {
 
     fn weather_chip(&mut self, e: &mut Editor) {
         let file = self.weather.clone();
-        let tip = format!(
-            "Lit by {}\nClick: the map's lighting files, or the map's own way (each of its lighting areas over its global lighting, blended at \
-             the camera, as the game does). The view only.",
-            file.as_deref().map_or("the map's lighting areas", file_name)
-        );
+        let campaign = self.campaign_shown(e);
+        let (tip, automatic) = if campaign {
+            let tip = format!(
+                "Lit by {}\nClick: the map's lighting files, or the map's own way (each of its lighting areas over its global lighting, \
+                 blended at the camera, as the game does). The view only.",
+                file.as_deref().map_or("the map's lighting areas", file_name)
+            );
+            (tip, "Automatic: the map's lighting areas")
+        } else {
+            let lit = e.weather_preview().map_or("the default light", file_name);
+            let tip = format!(
+                "Weather: {lit}\nClick: the game's battle weathers. The view's, and Launch in game's unless its setup names another; the map's \
+                 files have none."
+            );
+            (tip, "Automatic: a dry day of the map's climate")
+        };
         let mut pick = None;
         if popup_chip(file.is_some(), icons::CLOUD_SUN, "campaignweather", &tip) {
             title("Weather");
-            if gui::selectable("Automatic: the map's lighting areas", file.is_none(), 0) {
+            if gui::selectable(automatic, file.is_none(), 0) {
                 pick = Some(None);
             }
 
@@ -140,10 +159,27 @@ impl TerrainTool {
                 }
             }
 
-            let weathers = e.docs.find_as::<MapDocument>(self.shown).map(|d| Self::campaign_weathers(e, d)).unwrap_or_default();
+            let mut weathers = e.docs.find_as::<MapDocument>(self.shown).map(|d| Self::view_weathers(e, d)).unwrap_or_default();
+            if !campaign {
+                // As the game's fog is: from high up it is all there is to see.
+                let mut fog = e.viewport.fog > 0.0;
+                let tip = "The weather's fog, as the game has it. Off: a wide view of the map isn't lost in it. The view only; the Camera \
+                           chip has how much of it is drawn";
+                if rows::switch("Fog", tip, &mut fog) {
+                    e.viewport.fog = if fog { 1.0 } else { 0.0 };
+                }
+
+                let filter = self.view_filters.get_mut("battle_weather");
+                gui::set_next_item_width(POPUP_WIDTH);
+                gui::input_text("##battle_weather", Some("filter: a climate, au, night, rain..."), filter, 128, 0);
+                let words: Vec<String> = filter.to_lowercase().split_whitespace().map(str::to_owned).collect();
+                weathers.retain(|w| wce_editor::pickers::matches(w, &words));
+            }
+
             gui::begin_child("weathers", gui::v2(POPUP_WIDTH, 260.0), gui::CHILD_BORDERS, 0);
             for f in &weathers {
-                if gui::selectable(&format!("{}##{f}", file_name(f)), file.as_deref() == Some(f), 0) {
+                let name = if campaign { file_name(f) } else { f.trim_start_matches(BATTLE_WEATHERS).trim_end_matches(".environment") };
+                if gui::selectable(&format!("{name}##{f}"), file.as_deref() == Some(f), 0) {
                     pick = Some(Some(f.clone()));
                 }
 

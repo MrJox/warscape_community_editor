@@ -193,9 +193,9 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
   of 576-pixel chunks and one chunk of a 512-sample LF are handled; the other layouts keep the game's. A campaign map's:
   `attila::campaign_heights`.
 - Export (`export`, "Export built files..." in the Terrain panel, File > Export > Built files..., `terrain_export [--wait]`): on a worker, loose under the
-  output folder (`terrain/{battles,campaigns}/<map>/`) and as `terrain_<map>.pack`. Launch in game (`launch`, `terrain_launch [<id>]
-  [--dry-run]`): the export in the launch pack, a battle at the selected BCA (else the first), one unit a side, summer, day, dry; a
-  campaign map is refused (it starts a battle).
+  output folder (`terrain/{battles,campaigns}/<map>/`) and as `terrain_<map>.pack`. Launch in game (`launch`, `tool/launching.rs`,
+  `terrain_launch_dialog`): the export in the launch pack, a battle at the selected BCA (else the first), set up in the Tile tool's
+  dialog; `terrain_launch [<id>] [--dry-run]`: one unit a side, straight into battle. A campaign map is refused (it starts a battle).
 - Gates (Cargo examples, `scripts/gates.sh`): `map_roundtrip_check` and `map_built_roundtrip_check` (every map folder of the kits and
   every built map of the packs, Rome 2's too, through the model and back), and with a BOB scratch kit (`WCE_BOB_KIT`) per map
   `heights_build_check`, `tile_map_check`, `built_check`, `build_check` (battle and campaign); `bca_check` (`WCE_BCA_ORACLE`); Rome 2's

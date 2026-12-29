@@ -2354,9 +2354,12 @@ dependencies = [
  "serde",
  "wce_editor",
  "wce_foundation",
+ "wce_game_lists",
+ "wce_launch",
  "wce_scene",
  "wce_tile",
  "wce_tile_editor",
+ "wce_vfs",
 ]
 
 [[package]]

@@ -159,11 +159,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "terrain_weather",
         "terrain_weather [list | auto | <file or file name>]",
-        "the Terrain tool: a campaign map's weather in the view (its lighting files; auto: the season's global lighting); then which",
+        "the Terrain tool: the map's weather in the view (a campaign map's lighting files, auto: the season's global lighting; a battle map's the packs' environments, auto: its climate's day); then which",
         |e, a| {
             with_terrain(e, |t, e| {
                 let Some(d) = e.docs.find_as::<MapDocument>(t.shown) else { return CommandResult::fail("no map shown") };
-                let weathers = TerrainTool::campaign_weathers(e, d);
+                let campaign = map_kind(&d.name).0 == MapKind::Campaign;
+                let weathers = TerrainTool::view_weathers(e, d);
                 match a.first().map(String::as_str) {
                     None => {}
                     Some("list") => return CommandResult::success(weathers.join("; ")),
@@ -175,10 +176,9 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 }
 
                 let weights = t.lighting.as_ref().map(|l| format!("; at the camera: {}", l.weights_note(e))).unwrap_or_default();
-                CommandResult::success(format!(
-                    "weather {}{weights}",
-                    t.weather.as_deref().unwrap_or("automatic (the season's global lighting)")
-                ))
+                let lit = e.weather_preview().unwrap_or("none").to_owned();
+                let automatic = || if campaign { "automatic (the season's global lighting)".to_owned() } else { format!("automatic ({lit})") };
+                CommandResult::success(format!("weather {}{weights}", t.weather.clone().unwrap_or_else(automatic)))
             })
         },
     );

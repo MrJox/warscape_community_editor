@@ -187,7 +187,17 @@ impl Battles {
 
 /// The settlements' tiles of a map.
 fn settlement_tiles(placed: &PlacedMap) -> Vec<&MapPlacement> {
-    placed.placements.iter().filter(|p| is_settlement(p)).collect()
+    // A tile's placements share its location's text, which is looked at once.
+    let mut known: HashMap<*const u8, bool> = HashMap::new();
+    let mut last = (std::ptr::null(), false);
+    let mut settlement = |p: &MapPlacement| {
+        let text = p.location.as_ptr();
+        if last.0 != text {
+            last = (text, *known.entry(text).or_insert_with(|| is_settlement(p)));
+        }
+        last.1
+    };
+    placed.placements.iter().filter(|p| settlement(p)).collect()
 }
 
 /// Each settlement with its tile: the closest pairs first, a tile for one settlement alone.

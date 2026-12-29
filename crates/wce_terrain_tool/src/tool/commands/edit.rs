@@ -576,29 +576,49 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add("terrain_launch", "terrain_launch [<BCA id>] [--dry-run] [--ignore-movie-packs]", "the Terrain tool: Launch in game on the shown kit map at a battle catchment area (its id in hex; else the selected one, else the first), after an export when needed (waits for it)", |e, a| {
         let id = a.iter().find(|v| !v.starts_with("--")).and_then(|v| u64::from_str_radix(v, 16).ok());
         let (dry, ignore) = (a.iter().any(|v| v == "--dry-run"), a.iter().any(|v| v == "--ignore-movie-packs"));
-        let r = with_terrain(e, |t, e| match t.launch(e, id, dry, ignore) {
+        let r = with_terrain(e, |t, e| match t.launch_fixed(e, id, dry, ignore) {
             Ok(m) => CommandResult::success(m),
             Err(err) => CommandResult::fail(err),
         });
 
-        if !r.ok || !r.message.ends_with("(then the launch)") {
+        launched(e, r)
+    });
+
+    c.add(
+        "terrain_launch_dialog",
+        "terrain_launch_dialog open [<BCA id>] | launch [--dry-run] [--ignore-movie-packs] | show | problems | close | <launch_dialog's other words>",
+        "the Terrain tool: Launch in game...'s dialog at a battle catchment area (its id in hex; else the selected one, else the first): open \
+         it on the area's last setup (else the preset), change it as the Tile tool's launch_dialog command does, launch it (waits for the \
+         export) or close it",
+        |e, a| {
+            let r = with_terrain(e, |t, e| match t.launch_dialog_command(e, a) {
+                Ok(m) => CommandResult::success(m),
+                Err(err) => CommandResult::fail(err),
+            });
+            launched(e, r)
+        },
+    );
+}
+
+/// The end of a launch that waits for its export.
+fn launched(e: &mut Editor, r: CommandResult) -> CommandResult {
+    if !r.ok || !r.message.ends_with("(then the launch)") {
+        return r;
+    }
+
+    loop {
+        let r = with_terrain(e, |t, e| match t.follow_export(e) {
+            Some(Ok(m)) => CommandResult::success(m),
+            Some(Err(err)) => CommandResult::fail(err),
+            None => CommandResult::success("busy"),
+        });
+
+        if !(r.ok && r.message == "busy") {
             return r;
         }
 
-        loop {
-            let r = with_terrain(e, |t, e| match t.follow_export(e) {
-                Some(Ok(m)) => CommandResult::success(m),
-                Some(Err(err)) => CommandResult::fail(err),
-                None => CommandResult::success("busy"),
-            });
-
-            if !(r.ok && r.message == "busy") {
-                return r;
-            }
-
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-    });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 /// The `.terry` height of the ground drawn at the point a command names.
