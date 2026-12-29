@@ -704,7 +704,7 @@ pub fn generate_painted(
     let rect = block.map(crate::biome_mask::StrengthMask::block_rect);
     let m = biome.block_margin(sets);
     let within = rect.map(|r| [r[0] - m, r[1] - m, r[2] + m, r[3] + m]);
-    let mut out = generate_over(biome, sets, &crate::biome_mask::Painted { mask, edge: biome.edge, within }, height, keep_off, seed);
+    let mut out = generate_over(biome, sets, &crate::biome_mask::Painted::new(mask, biome.edge, within), height, keep_off, seed);
     if let Some(r) = rect {
         for list in [&mut out.trees, &mut out.undergrowth, &mut out.rocks] {
             list.retain(|p| p.x >= r[0] && p.z >= r[1] && p.x < r[2] && p.z < r[3]);

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use wce_foundation::math::Float3;
-use wce_tile::biome_mask::{Brush, MASK_ATTR, OBJECTS_ATTR, StrengthMask};
+use wce_tile::biome_mask::{Brush, MASK_ATTR, OBJECTS_ATTR, Pass, StrengthMask};
 use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, SEED_ATTR};
 
 use super::biomes::{BiomeArea, Strength};
@@ -68,7 +68,7 @@ impl TileDocument {
         if let Some(e) = area {
             let was = self.tile().biome_areas().into_iter().find(|a| a.elem == e).ok_or("not a biome area")?;
             // Nothing painted: nothing to undo.
-            if was.strength.is_some_and(|s| *s.mask == mask.trimmed()) {
+            if was.strength.is_some_and(|s| s.mask.to_density().trimmed() == mask.trimmed()) {
                 return Ok(vec![e]);
             }
 
@@ -97,19 +97,19 @@ impl TileDocument {
         dabs: &[(f32, f32)],
         brush: &Brush,
     ) -> Result<Vec<usize>, String> {
-        let mut mask = match area {
+        let mut pass = Pass::new(&match area {
             Some(e) => self.tile().biome_strength(e).ok_or("not a biome area")?,
             None => StrengthMask::default(),
-        };
+        });
         let mut last = dabs.first().copied();
         for &at in dabs {
-            mask.paint(last.unwrap_or(at), at, brush);
+            pass.paint(last.unwrap_or(at), at, brush);
             last = Some(at);
         }
 
         let attrs = [(BIOME_ATTR, biome), (SEED_ATTR, &dabs.len().to_string()), ("name", biome)];
         let attrs = attrs.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        self.paint_biome(area, into, &attrs, &mask)
+        self.paint_biome(area, into, &attrs, pass.mask())
     }
 
     /// An area drawn as a polygon made a painted one whose edge thins out past it (one undo entry). Its middle stays as it is.

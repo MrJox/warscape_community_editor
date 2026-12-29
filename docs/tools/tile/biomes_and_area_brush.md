@@ -26,18 +26,28 @@ the ground, and those of a tile just opened, do not.
 (`wce_tile::biome_mask`, `tile_document/biome_paint.rs`; `biome_brush`, `biome_soften`, `biome_objects`;
 [plans/biome_painting.md](../../plans/biome_painting.md)): a biome is painted with a soft brush, its plants and textures showing while the
 stroke goes. *Radius*, *Softness* (how much of the radius is falloff; the viewport's inner ring is where it starts) and *Strength* (the
-most it paints). A left drag adds to the biome area under the mouse, whatever its biome, or makes a new one; Ctrl + drag takes away; Esc
+share of the biome's density a stroke adds, 0.5 at first). A left drag adds to the biome area under the mouse, whatever its biome, or makes a new one; Ctrl + drag takes away; Esc
 gives the stroke up. Each stroke is one undo entry.
 
-What is painted is a strength from 0 to 1 on a grid of 2 m, kept on the area as `wce_biome_mask`
-([tile_wce.md](../../formats/tile_wce.md)). Up to 0.35 the biome thins out to nothing, its trees before its bushes; from there to 1 is the
-biome's own edge band (its `edge` in metres is then the falloff's width). The area's polygon runs round all of it with a few metres to
-spare, so every plant is inside the exclusion the game and BOB see; what a cut leaves in pieces becomes as many areas, with the same seed,
-so that nothing in them changes. The strength follows the polygon when it is moved, turned or scaled; when its points are edited by hand
-the area is that polygon, with its edge band, until it is painted again.
+Each stroke is a pass that adds to the last (`biome_mask::Pass`): at 0.5 the first leaves gaps, the second brings the biome to its own
+density, more fill it up to three times that (its rocks only to their own). Within a stroke a place gets the most the brush gave it, once:
+holding still or crossing the stroke's own way adds nothing. Ctrl + drag thins by as much; at strength 1 it takes all there is. A pass adds
+trees between those there and hardly ever moves one: the places are taken in the order of their random numbers, not row by row
+(`layers::Region::passes`).
 
-The textures' edge follows the strength, broken into patches by noise, reaching into hollows and stopping short on humps
-(`texture_rules::PaintedMask`).
+What is painted is that density, 0 to 3, on a grid of 2 m, kept on the area as `wce_biome_mask` ([tile_wce.md](../../formats/tile_wce.md)).
+The biome's edge band runs along the border of what is painted, however dense it is there. Areas painted before 2026-12-29, and polygons
+softened, have a **cover** instead: 0 to 1, up to 0.35 the biome thinning out to nothing, its trees before its bushes, from there to 1 its
+edge band. They stay as they were until they are painted on: they then become a density, all of them, and some of their trees move.
+
+The area's polygon runs round all of it with a few metres to spare, so every plant is inside the exclusion the game and BOB see; what a
+cut leaves in pieces becomes as many areas, with the same seed, so that nothing in them changes. The strength follows the polygon when
+it is moved, turned or scaled; when its points are edited by hand the area is that polygon, with its edge band, until it is painted
+again.
+
+The textures follow a cover: a density's is full where the biome has its own density or more, past its edge band
+(`StrengthMask::to_cover`), so sparse woods keep some of the ground they stand on. Their edge is broken into patches by noise, reaching
+into hollows and stopping short on humps (`texture_rules::PaintedMask`).
 
 An area drawn as a polygon stays one until it is painted on, or **Soften its edge** (its middle stays as it is). **Make objects** puts an
 area's trees, plants and rocks into a new layer as ordinary objects, to be edited one by one, and nothing is generated in the area any more
