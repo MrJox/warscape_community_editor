@@ -1,12 +1,13 @@
-//! What replacing a map's generated battle catchment areas costs, step by step (docs/plans/terrain_battle_finish.md, Phase 0): the
-//! generator, the removal of the old entities for growing numbers of them, and the removal's parts alone.
+//! What replacing a map's generated battle catchment areas costs, step by step (docs/plans/terrain_battle_finish.md): the
+//! generator, the removal of all the old entities, and the plan of what differs, done and made again (nothing must be left to do).
 //!
 //!   cargo run --release -p wce_terrain --example bca_regenerate_bench -- <kit raw_data/terrain> <map> <bca_generation_spec.xml>
 
 use std::path::PathBuf;
 use std::time::Instant;
 
-use wce_terrain::bca::{Bca, Spec, generate, load_masks, procedural, terry_xml};
+use wce_terrain::bca::plan::{Fate, Made, Plan, Scope};
+use wce_terrain::bca::{Bca, Spec, cell_instances, generate, load_masks, procedural, terry_xml};
 use wce_terrain::terry::TerryProject;
 use wce_tile::battle_map::kit_battle_field;
 use wce_tile::battle_map::tile_db::TileDatabase;
@@ -44,27 +45,25 @@ fn main() {
     let mut p = project.clone();
     timed("insert all", || p.insert_entities(&xml).expect("inserted"));
 
-    for n in [50, 100, 200] {
-        let mut p = project.clone();
-        let ids = &old[..n.min(old.len())];
-        timed(&format!("remove {} areas", ids.len()), || p.remove_entities(ids).expect("removed"));
+    let mut p = project.clone();
+    timed(&format!("remove {} areas", old.len()), || p.remove_entities(&old).expect("removed"));
+
+    let made = Made { cells: timed("cells", || cell_instances(&db, w, h, &field)), spec, w, h, bcas: all };
+    let plan = timed("plan", || Plan::new(&project, &made, &Scope::All));
+    for f in [Fate::New, Fate::Changed, Fate::Gone, Fate::LeftOut, Fate::Protected, Fate::Same] {
+        println!("  {f:?}: {}", plan.count(f));
+        for r in plan.of(f).iter().take(6) {
+            println!("    {} ({}) at {:?}: {}", r.name, r.kind, r.at, r.note);
+        }
     }
 
-    // The parts of a removal, for all of them: the lookups in a list, and the text cut in one go.
-    let gone = project.with_descendants(old.iter().copied());
-    let list: Vec<u64> = gone.iter().copied().collect();
-    timed(&format!("look {} ids up in a list", list.len()), || {
-        println!("  {} found", list.iter().filter(|id| list.contains(id)).count());
-    });
-    let elems: Vec<usize> = gone.iter().filter_map(|&id| project.entity(id).map(|e| e.elem)).collect();
-    let mut doc = project.doc.clone();
-    timed("cut 100 elements one by one", || {
-        for &e in elems.iter().take(100).collect::<std::collections::BTreeSet<_>>().into_iter().rev() {
-            doc.remove_element_inplace(e).expect("cut");
+    let mut p = project.clone();
+    timed("apply", || plan.apply(&mut p, &made, &|_, _| 0.0).expect("applied"));
+    let again = timed("plan again", || Plan::new(&p, &made, &Scope::All));
+    println!("changes left: {}", again.changes());
+    for f in [Fate::New, Fate::Changed, Fate::Gone] {
+        for r in again.of(f).iter().take(6) {
+            println!("  {f:?} {} ({}) at {:?}: {}", r.name, r.kind, r.at, r.note);
         }
-    });
-    let mut doc = project.doc.clone();
-    let mark = doc.journal_mark();
-    timed(&format!("cut {} elements in one splice", elems.len()), || doc.remove_elements_inplace(&elems).expect("cut"));
-    println!("  {} splices", doc.journal_since(mark).len());
+    }
 }

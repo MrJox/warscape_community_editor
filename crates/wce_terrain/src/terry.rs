@@ -519,26 +519,20 @@ impl TerryProject {
     pub fn remove_entities(&mut self, ids: &[u64]) -> Result<Vec<XmlSplice>, XmlError> {
         self.doc.bake_pending()?;
         let mark = self.doc.journal_mark();
-        let mut gone: Vec<u64> = vec![];
+        let mut gone: HashSet<u64> = HashSet::new();
         let mut todo: Vec<u64> = ids.to_vec();
         while let Some(id) = todo.pop() {
-            if gone.contains(&id) {
-                continue;
-            }
-
-            gone.push(id);
-            if let Some(e) = self.entity(id) {
+            if gone.insert(id)
+                && let Some(e) = self.entity(id)
+            {
                 todo.extend(e.children.iter().copied());
             }
         }
 
-        // The entities' elements and the references to them, last first (the earlier elements' indices stay).
+        // The entities' elements and the references to them.
         let elems = self.doc.elements();
         let mut doomed: Vec<usize> = gone.iter().filter_map(|&id| self.entity(id).map(|e| e.elem)).collect();
-        let is_ref = |k: usize| {
-            elems[k].name == "child"
-                && self.doc.get(k, "id").and_then(|v| u64::from_str_radix(&v, 16).ok()).is_some_and(|i| gone.contains(&i))
-        };
+        let is_ref = |k: usize| elems[k].name == "child" && self.id_of(k).is_some_and(|i| gone.contains(&i));
         doomed.extend((0..elems.len()).filter(|&k| is_ref(k)));
         doomed.sort_unstable();
         doomed.dedup();
@@ -566,14 +560,52 @@ impl TerryProject {
             .filter(|p| !gone.contains(p))
             .collect();
         let top: Vec<usize> = doomed.iter().copied().filter(|&k| !inside(k)).collect();
-        for &k in top.iter().rev() {
-            self.doc.remove_element_inplace(k)?;
-        }
-
+        self.doc.remove_elements_inplace(&top)?;
         gone.extend(parents);
+        let gone: Vec<u64> = gone.into_iter().collect();
         let out = self.doc.journal_since(mark);
         self.follow(&gone);
         self.touched.extend(gone);
+        Ok(out)
+    }
+
+    /// Marks entities as the generator's own or not (`ECProcedural`, whose `active` Terry goes by): the component switched on or off, or
+    /// added where there is none to switch on. The splices that did it.
+    pub fn set_generated(&mut self, ids: &[u64], on: bool) -> Result<Vec<XmlSplice>, XmlError> {
+        self.doc.bake_pending()?;
+        let mark = self.doc.journal_mark();
+        let (mut bare, mut touched) = (vec![], vec![]);
+        for &id in ids {
+            let Some(e) = self.entity(id) else { continue };
+            match self.component(e, "ECProcedural") {
+                Some(c) if (self.doc.get(c, "active").as_deref() != Some("false")) != on => {
+                    self.doc.set(c, "active", if on { "true" } else { "false" });
+                    touched.push(id);
+                }
+                None if on => bare.extend(e.components.last().map(|&(_, c)| (c, id))),
+                _ => {}
+            }
+        }
+
+        self.doc.bake_pending()?;
+        // After their last component, the last entity first: the elements before keep their numbers.
+        bare.sort_unstable();
+        let (eol, _) = self.style();
+        for &(c, id) in bare.iter().rev() {
+            let t = self.doc.original_text();
+            let el = &self.doc.elements()[c];
+            let ls = t[..el.start_off].iter().rposition(|&b| b == b'\n').map_or(0, |p| p + 1);
+            let before = &t[ls..el.start_off];
+            let own_line = before.iter().all(u8::is_ascii_whitespace);
+            let lead = if own_line { format!("{eol}{}", String::from_utf8_lossy(before)) } else { String::new() };
+            let at = el.end_off;
+            self.doc.splice(at, 0, format!("{lead}<ECProcedural active=\"true\"/>").as_bytes())?;
+            touched.push(id);
+        }
+
+        let out = self.doc.journal_since(mark);
+        self.follow(&touched);
+        self.touched.extend(touched);
         Ok(out)
     }
 

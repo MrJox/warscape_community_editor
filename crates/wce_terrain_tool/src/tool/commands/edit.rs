@@ -306,8 +306,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("terrain_terry", "terrain_terry count | bca <x> <z> | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | points <id> <x> <z> ... | zone <x> <z> <x> <z> <x> <z> ... | delete <id> | duplicate <id> | look <id> | ground <id> | turn <id> <degrees> | scale <id> <by> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>", "the Terrain tool: the shown kit map's .terry entities (metres from the map's centre, ids in hex; one step on the history each)", |e, a| {
-        let usage = "usage: terrain_terry count | bca <x> <z> | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | points <id> <x> <z> ... | zone <x> <z> ... | delete <id> | duplicate <id> | look <id> | ground <id> | turn <id> <degrees> | scale <id> <by> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>";
+    c.add("terrain_terry", "terrain_terry count | bca <x> <z> | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | plan [selected|near] | protect <id>... | unprotect <id>... | points <id> <x> <z> ... | zone <x> <z> <x> <z> <x> <z> ... | delete <id> | duplicate <id> | look <id> | ground <id> | turn <id> <degrees> | scale <id> <by> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>", "the Terrain tool: the shown kit map's .terry entities (metres from the map's centre, ids in hex; one step on the history each)", |e, a| {
+        let usage = "usage: terrain_terry count | bca <x> <z> | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | plan [selected|near] | protect <id>... | unprotect <id>... | points <id> <x> <z> ... | zone <x> <z> ... | delete <id> | duplicate <id> | look <id> | ground <id> | turn <id> <degrees> | scale <id> <by> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>";
         let hex = |v: &String| u64::from_str_radix(v, 16).ok();
         let nums: Vec<f64> = a.iter().skip(1).filter_map(|v| v.parse().ok()).collect();
         with_terrain(e, |t, e| {
@@ -336,7 +336,17 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     (Ok(i), Ok(o)) => crate::terry_view::new_environment_volume(e, doc, [nums[0], nums[1]], height(t, e, &nums), &a[3], [i, o]),
                     _ => Err(usage.to_owned()),
                 },
-                (Some("generate"), 1) => crate::terry_view::generate_bcas(e, doc),
+                (Some("generate"), 1) => t.generate_areas_now(e),
+                (Some("plan"), 1 | 2) => match a.get(1).map(String::as_str) {
+                    None => t.plan_areas_now(e, crate::tool::areas::Ask::All),
+                    Some("selected") => t.plan_areas_now(e, crate::tool::areas::Ask::Selected),
+                    Some("near") => t.plan_areas_now(e, crate::tool::areas::Ask::Near),
+                    Some(_) => Err(usage.to_owned()),
+                },
+                (Some(what @ ("protect" | "unprotect")), 2..) => match a[1..].iter().map(hex).collect::<Option<Vec<u64>>>() {
+                    Some(ids) => crate::tool::areas::protect(e, doc, &ids, what == "protect"),
+                    None => Err(usage.to_owned()),
+                },
                 (Some("points"), n) if n >= 8 && n % 2 == 0 => match hex(&a[1]) {
                     Some(id) => {
                         let v: Vec<f64> = a[2..].iter().filter_map(|v| v.parse().ok()).collect();

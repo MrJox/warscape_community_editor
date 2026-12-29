@@ -14,6 +14,9 @@
 //!
 //! A BCA's entity (fn 0x10007ee0): an `ECRectangle` of 8 unit tiles (2048 m), its `Catchment Region` child `boundary` unit tiles larger.
 
+pub mod plan;
+#[cfg(test)]
+mod plan_test;
 pub mod zones;
 
 use std::collections::{HashMap, HashSet};
@@ -21,6 +24,8 @@ use std::collections::{HashMap, HashSet};
 use wce_tile::battle_map::fill::{Placement, rotate_in_tile_space};
 use wce_tile::battle_map::tile_db::TileDatabase;
 use wce_tile::vegetation::ca_xml;
+
+use crate::terry::{TerryEntity, TerryProject};
 
 /// A BCA type's deployment zones (`<deployment category split dual_config>` and its `restriction` list).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -519,11 +524,13 @@ active=\"true\" facing_direction=\"0\" deployment_zone_id=\"0\" alliance_id=\"{}
     (head + &tail, id - first_id)
 }
 
-/// The procedural BCAs of a project (`ECProcedural`: the generator's; Terry removes them first).
-pub fn procedural(p: &crate::terry::TerryProject) -> Vec<u64> {
-    p.entities
-        .iter()
-        .filter(|e| matches!(p.kind(e), crate::terry::EntityKind::Bca(_)) && p.component(e, "ECProcedural").is_some())
-        .map(|e| e.id)
-        .collect()
+/// Whether a BCA is the generator's own: Terry's rule (docs/re/terry.md), an `ECProcedural` that is active. Any other is protected: the
+/// generator leaves it as it is.
+pub fn is_generated(p: &TerryProject, e: &TerryEntity) -> bool {
+    p.component(e, "ECProcedural").is_some_and(|c| p.doc.get(c, "active").as_deref() != Some("false"))
+}
+
+/// The generated BCAs of a project (Terry removes them first).
+pub fn procedural(p: &TerryProject) -> Vec<u64> {
+    p.with_component("ECBattleCatchmentArea").filter(|e| is_generated(p, e)).map(|e| e.id).collect()
 }

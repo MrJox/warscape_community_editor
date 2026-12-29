@@ -4,7 +4,7 @@
 
 use wce_editor::editor::Editor;
 use wce_editor::scene_tree::{self, Event, Head, Row, Rows, Switch, Tree, Type};
-use wce_editor::{gui, icons, shortcuts};
+use wce_editor::{gui, icons, shortcuts, theme};
 use wce_scene::render_scene::{DocumentId, SourceRef};
 use wce_terrain_editor::MapDocument;
 use wce_terrain_editor::forest::item_tree;
@@ -21,6 +21,9 @@ pub enum Act {
     PutDown,
     LookAt,
     EditPoints,
+
+    /// Battle catchment areas kept from the generator, or given to it.
+    Protect(bool),
     Delete,
 }
 
@@ -104,6 +107,7 @@ impl Rows for MapRows<'_> {
         }
         let key = self.key(i);
         let (shown, free) = self.o.own(key);
+        let protected = matches!(at, At::Item(id) if self.d.is_protected_area(id));
         Row {
             depth,
             branch: kids > 0,
@@ -111,10 +115,10 @@ impl Rows for MapRows<'_> {
             kids,
             label,
             colour: None,
-            mark: None,
+            mark: protected.then(|| (icons::SHIELD, theme::text())),
             note: None,
             icon,
-            tip: tip.to_owned(),
+            tip: if protected { format!("{tip}, protected: Generate leaves it as it is") } else { tip.to_owned() },
             shown: Switch { own: shown, whole: self.o.shows(key) },
             selectable: Switch { own: free, whole: !self.o.locks(key) },
         }
@@ -158,12 +162,15 @@ impl Rows for MapRows<'_> {
 
 /// The lines of the things' menu that work on what is picked.
 fn menu_acts(d: &MapDocument, id: u64) -> Option<Act> {
+    let (area, kept) = (d.is_battle_area(id), d.is_protected_area(id));
     let points = d.project().and_then(|p| p.polyline(p.entity(id)?)).is_some();
     let lines = [
         (Act::More, icons::PLUS, "Place more like it", None, d.terry_frame.y_from_lf),
         (Act::Duplicate, icons::COPY, "Duplicate", Some("terrain.duplicate"), true),
         (Act::PutDown, icons::ARROW_DOWN_TO_LINE, "To the ground", None, d.terry_frame.y_from_lf),
         (Act::EditPoints, icons::SPLINE, "Edit its points", None, points),
+        (Act::Protect(true), icons::SHIELD, "Protect from Generate", None, area && !kept),
+        (Act::Protect(false), icons::SHIELD, "Give to Generate", None, kept),
         (Act::LookAt, icons::CROSSHAIR, "Look at it", None, true),
         (Act::Delete, icons::TRASH_2, "Delete", Some("terrain.delete"), true),
     ];
@@ -320,7 +327,9 @@ impl TerrainTool {
                 }
             }
             Asked::BattleAreas => {
-                let said = crate::terry_view::generate_bcas(e, doc);
+                self.set_page(super::Page::Export);
+                e.pending_focus = Some("Terrain".to_owned());
+                let said = self.plan_areas(e, super::areas::Ask::All);
                 crate::armies::Armies::say(e, said);
             }
         }
@@ -336,6 +345,11 @@ impl TerrainTool {
             }
             Act::Delete => {
                 let said = crate::picked::delete_selected(e, doc);
+                crate::armies::Armies::say(e, said);
+            }
+            Act::Protect(on) => {
+                let ids: Vec<u64> = e.selection.items().iter().filter(|s| s.doc == doc).map(|s| s.item).collect();
+                let said = super::areas::protect(e, doc, &ids, on);
                 crate::armies::Armies::say(e, said);
             }
             Act::PutDown => self.put_down = true,

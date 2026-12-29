@@ -59,6 +59,9 @@ use paint::{LfPaint, LfPick, Painting};
 #[path = "lf_region.rs"]
 mod lf_region;
 
+#[path = "areas.rs"]
+mod areas;
+
 #[path = "scene_panel.rs"]
 mod scene_panel;
 
@@ -178,6 +181,9 @@ pub struct TerrainTool {
     /// The last checks of the shown map.
     findings: Vec<crate::validate::Finding>,
     refill: crate::refill::Refill,
+
+    /// The battle catchment areas' generator and its preview.
+    areas: areas::Areas,
     refill_wanted: bool,
     painting: Option<Painting>,
 
@@ -290,6 +296,7 @@ impl Default for TerrainTool {
             hexes_read: 0,
             findings: vec![],
             refill: Default::default(),
+            areas: Default::default(),
             refill_wanted: false,
             painting: None,
             said: None,
@@ -1313,6 +1320,7 @@ impl Tool for TerrainTool {
         self.follow_lf_edits(e);
         self.follow_cell_edits(e);
         self.follow_refill(e);
+        self.follow_areas(e);
         self.follow_export(e);
         if let Some(m) = self.launched.as_mut().and_then(wce_launch::launch::Running::poll) {
             self.launched = None;
