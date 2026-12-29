@@ -24,6 +24,9 @@ pub enum Act {
 
     /// Battle catchment areas kept from the generator, or given to it.
     Protect(bool),
+
+    /// Their deployment zones made again.
+    Zones,
     Delete,
 }
 
@@ -171,6 +174,7 @@ fn menu_acts(d: &MapDocument, id: u64) -> Option<Act> {
         (Act::EditPoints, icons::SPLINE, "Edit its points", None, points),
         (Act::Protect(true), icons::SHIELD, "Protect from Generate", None, area && !kept),
         (Act::Protect(false), icons::SHIELD, "Give to Generate", None, kept),
+        (Act::Zones, icons::FLAG, "Make its deployment zones", None, area),
         (Act::LookAt, icons::CROSSHAIR, "Look at it", None, true),
         (Act::Delete, icons::TRASH_2, "Delete", Some("terrain.delete"), true),
     ];
@@ -336,7 +340,7 @@ impl TerrainTool {
     }
 
     /// Does something to what is picked.
-    fn do_to_selected(&mut self, e: &mut Editor, act: Act) {
+    pub(crate) fn do_to_selected(&mut self, e: &mut Editor, act: Act) {
         let doc = self.shown;
         match act {
             Act::Duplicate => {
@@ -352,15 +356,17 @@ impl TerrainTool {
                 let said = super::areas::protect(e, doc, &ids, on);
                 crate::armies::Armies::say(e, said);
             }
+            Act::Zones => {
+                let ids: Vec<u64> = e.selection.items().iter().filter(|s| s.doc == doc).map(|s| s.item).collect();
+                let said = super::areas::zones(e, doc, &ids);
+                crate::armies::Armies::say(e, said);
+            }
             Act::PutDown => self.put_down = true,
             Act::LookAt => self.look_at = e.selection.items().iter().find(|s| s.doc == doc).map(|s| s.item),
             Act::EditPoints => {
                 self.stop_making(e);
                 self.terry.mode = crate::terry_view::Mode::EditPoints;
-                e.status(
-                    "click a point, then where it goes; Shift + click a side adds one, Ctrl + click a point removes it; Esc stops",
-                    false,
-                );
+                e.status("drag a point where it goes; Shift + click a side adds one, Ctrl + click a point removes it; Esc stops", false);
             }
             Act::More => self.place_more(e),
         }

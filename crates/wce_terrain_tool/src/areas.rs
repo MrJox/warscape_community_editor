@@ -11,6 +11,7 @@ use wce_editor::{gui, icons, styled, theme};
 use wce_foundation::worker::{Poll, Worker};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::bca::Spec;
+use wce_terrain::bca::one::{Rules, placement};
 use wce_terrain::bca::plan::{Fate, Made, Plan, Row, Scope};
 use wce_terrain_editor::MapDocument;
 use wce_tile::battle_map::context::PlacedMap;
@@ -54,8 +55,8 @@ pub struct Areas {
     made: Option<Of<Arc<Made>>>,
     preview: Option<Preview>,
 
-    /// The spec's empty border (cells), of the kits it was read from.
-    border: Option<(Vec<PathBuf>, i32)>,
+    /// The generator's rules, of the kits they were read from (none: no kit has them).
+    rules: Option<(Vec<PathBuf>, Option<Arc<Rules>>)>,
 }
 
 const FATES: [(Fate, &str, &str); 6] = [
@@ -99,15 +100,7 @@ fn battle_field(
         .filter_map(|p| {
             let key = format!("{}\\{}", p.location.replace('/', "\\").trim_matches('\\'), p.variation).to_lowercase();
             let &(tile, variation) = by_name.get(&key)?;
-            Some(wce_tile::battle_map::fill::Placement {
-                tile,
-                variation,
-                x: p.x as i16,
-                y: p.y as i16,
-                flags: (p.rotation & 0xf0) | if p.flipped { 4 } else { 0 },
-                climate: p.climate,
-                lf: [0.0, 0.0],
-            })
+            Some(placement(p, tile, variation))
         })
         .collect()
 }
@@ -125,6 +118,11 @@ fn make(roots: &[PathBuf], db: &TileDatabase, placed: &PlacedMap) -> Result<Made
 pub fn protect(e: &mut Editor, doc: DocumentId, ids: &[u64], on: bool) -> Result<String, String> {
     let n = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?.protect_areas(ids, on)?;
     Ok(format!("{n} battle catchment areas {}", if on { "protected" } else { "given to the generator" }))
+}
+
+/// Makes the deployment zones of BCAs again.
+pub fn zones(e: &mut Editor, doc: DocumentId, ids: &[u64]) -> Result<String, String> {
+    e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?.remake_zones(ids)
 }
 
 fn summary(plan: &Plan) -> String {
@@ -147,15 +145,21 @@ impl Areas {
         self.preview = Some(Preview { doc, scope, plan, revision: d.terry_revision.now(), by_hand, listed });
     }
 
-    /// The empty border the spec leaves, in cells.
-    fn border(&mut self, e: &Editor) -> Option<i32> {
+    fn rules(&mut self, e: &Editor) -> Option<Arc<Rules>> {
         let roots = kit_roots(e);
-        if self.border.as_ref().is_none_or(|b| b.0 != roots) {
-            let border = spec_path(&roots).and_then(|p| read_spec(&p)).map_or(-1, |s| s.map_border_for_outfield);
-            self.border = Some((roots, border));
+        if self.rules.as_ref().is_none_or(|r| r.0 != roots) {
+            let read = spec_path(&roots).and_then(|p| read_spec(&p));
+            let rules = read.map(|spec| Arc::new(Rules { spec, roots: roots.clone() }));
+            let rules = rules.map_err(|err| wce_foundation::log::warn(format!("battle catchment areas: {err}"))).ok();
+            self.rules = Some((roots, rules));
         }
 
-        self.border.as_ref().map(|b| b.1).filter(|&b| b >= 0)
+        self.rules.as_ref().and_then(|r| r.1.clone())
+    }
+
+    /// The empty border the spec leaves, in cells.
+    fn border(&mut self, e: &Editor) -> Option<i32> {
+        self.rules(e).map(|r| r.spec.map_border_for_outfield).filter(|&b| b >= 0)
     }
 }
 
@@ -203,8 +207,22 @@ impl TerrainTool {
         Ok("making the battle catchment areas of the map's tiles...".to_owned())
     }
 
+    /// Gives the shown battle map the generator's rules, for the areas made by hand.
+    pub(crate) fn give_rules(&mut self, e: &mut Editor) {
+        let wants = |d: &MapDocument| d.area_rules.is_none() && d.project().is_some() && !d.terry_frame.y_from_lf;
+        if !e.docs.find_as::<MapDocument>(self.shown).is_some_and(wants) {
+            return;
+        }
+
+        let rules = self.areas.rules(e);
+        if let Some(d) = e.docs.find_as_mut::<MapDocument>(self.shown) {
+            d.area_rules = rules;
+        }
+    }
+
     /// The generator's result, when it is done; the preview kept to the scene as it is edited.
     pub(crate) fn follow_areas(&mut self, e: &mut Editor) {
+        self.give_rules(e);
         if let Some(job) = &self.areas.job {
             match job.it.1.poll() {
                 Poll::Running => {}

@@ -109,7 +109,7 @@ pub fn centre(p: &TerryProject, id: u64, w: u32, h: u32) -> (f64, f64) {
 }
 
 /// Whether a zone of a project is one the generator makes.
-fn same_zone(p: &TerryProject, z: &TerryEntity, d: &Dz, made: &Made) -> bool {
+fn same_zone(p: &TerryProject, z: &TerryEntity, d: &Dz, (w, h): (u32, u32)) -> bool {
     let Some(c) = p.component(z, "ECDeploymentZone") else { return false };
     let is = |a: &str, v: &str| p.doc.get(c, a).as_deref() == Some(v);
     if !is("alliance_id", &d.alliance.to_string())
@@ -120,7 +120,7 @@ fn same_zone(p: &TerryProject, z: &TerryEntity, d: &Dz, made: &Made) -> bool {
         return false;
     }
 
-    let (cw, ch) = (f64::from(made.w / 2), f64::from(made.h / 2));
+    let (cw, ch) = (f64::from(w / 2), f64::from(h / 2));
     z.children.iter().zip(&d.regions).all(|(&id, r)| {
         let Some(e) = p.entity(id) else { return false };
         let kind = p.component(e, "ECDeploymentZoneRegion").and_then(|c| p.doc.get(c, "region_type"));
@@ -138,6 +138,11 @@ fn same_zone(p: &TerryProject, z: &TerryEntity, d: &Dz, made: &Made) -> bool {
     })
 }
 
+/// Whether zones of a project are those of `b`, in their order.
+pub(super) fn same_zones(p: &TerryProject, zones: &[&TerryEntity], b: &Bca, size: (u32, u32)) -> bool {
+    zones.len() == b.zones.len() && zones.iter().zip(&b.zones).all(|(z, d)| same_zone(p, z, d, size))
+}
+
 /// What of a BCA of the project (of the type and at the place of `b`) is not as the generator makes it: nothing, or in words. Its height
 /// isn't looked at (it goes nowhere: BOB writes none).
 fn difference(p: &TerryProject, e: &TerryEntity, b: &Bca, made: &Made) -> Option<&'static str> {
@@ -151,7 +156,7 @@ fn difference(p: &TerryProject, e: &TerryEntity, b: &Bca, made: &Made) -> Option
         _ => return Some("its size"),
     }
 
-    let same = zones.len() == b.zones.len() && zones.iter().zip(&b.zones).all(|(z, d)| same_zone(p, z, d, made));
+    let same = same_zones(p, &zones, b, (made.w, made.h));
     (!same).then_some("its deployment zones")
 }
 

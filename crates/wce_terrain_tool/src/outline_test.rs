@@ -114,8 +114,9 @@ fn the_rows_are_by_type_and_folder() {
         "        oak.m 1 0",
         "        oak.m 2 0",
         "  Battle areas 1",
-        "    e30 1",
-        "      e31 0",
+        "    land_normal 1",
+        "      e30 1",
+        "        e31 0",
     ];
     // (A test tree's model has no real extension.)
     assert_eq!(rows(&o, &d)[1..], want[1..]);
@@ -129,7 +130,18 @@ fn the_rows_are_by_type_and_folder() {
 fn the_rows_follow_every_edit() {
     let (mut d, mut o) = (document(), Outline::default());
     follows(&mut o, &d, "as read");
-    let steps: [(&str, fn(&mut MapDocument)); 6] = [
+    let steps: [(&str, fn(&mut MapDocument)); 7] = [
+        ("an area of another type", |d| {
+            d.push_terry(Box::new(wce_terrain_editor::terry::TerryAttrCommand {
+                id: 30,
+                component: "ECBattleCatchmentArea".to_owned(),
+                attr: "catchment_type".to_owned(),
+                before: "land_normal".to_owned(),
+                after: "land_ambush".to_owned(),
+                key: 0,
+                revision: d.terry_revision.clone(),
+            }));
+        }),
         ("props deleted", |d| remove(d, &[10, 12])),
         ("the last effect deleted", |d| remove(d, &[20])),
         ("an area deleted with its region", |d| remove(d, &[30])),

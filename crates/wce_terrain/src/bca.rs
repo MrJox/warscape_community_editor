@@ -14,6 +14,7 @@
 //!
 //! A BCA's entity (fn 0x10007ee0): an `ECRectangle` of 8 unit tiles (2048 m), its `Catchment Region` child `boundary` unit tiles larger.
 
+pub mod one;
 pub mod plan;
 #[cfg(test)]
 mod plan_test;
@@ -450,8 +451,7 @@ fn point_text(v: f32) -> String {
 /// cells, z north); `height` gives a point's y. The number of ids used with it.
 pub fn terry_xml(spec: &Spec, bcas: &[&Bca], w: u32, h: u32, first_id: u64, height: &dyn Fn(f64, f64) -> f64) -> (String, u64) {
     let n = |v: f64| crate::terry::number_text(v);
-    let (cw, ch) = ((w / 2) as f32, (h / 2) as f32);
-    let world = |x: f32, y: f32| ((x - cw) * 256.0, (ch - y) * 256.0);
+    let world = world_of(w, h);
     let mut id = first_id;
     let mut take = || {
         let v = id;
@@ -487,41 +487,57 @@ pub fn terry_xml(spec: &Spec, bcas: &[&Bca], w: u32, h: u32, first_id: u64, heig
             b.kind
         );
 
-        for (d, (did, rids)) in b.zones.iter().zip(&dz_ids) {
-            let kids: String = rids.iter().map(|r| format!("{{i}}{{i}}<child id=\"{r:x}\"/>\n")).collect();
-            let kids = if kids.is_empty() { "{i}<children/>\n".to_owned() } else { format!("{{i}}<children>\n{kids}{{i}}</children>\n") };
-            tail += &format!(
-                "<entity id=\"{did:x}\" name=\"{}\">\n{{i}}<components>\n{{i}}{{i}}<ECDeploymentZone deployment_category=\"DZC_{}\" deployment_type=\"DZT_1V1\" \
-active=\"true\" facing_direction=\"0\" deployment_zone_id=\"0\" alliance_id=\"{}\" configuration=\"{}\"/>\n{{i}}</components>\n{kids}</entity>\n",
-                d.name,
-                d.category.to_uppercase(),
-                d.alliance,
-                d.configuration
-            );
-
-            for (r, rid) in d.regions.iter().zip(rids) {
-                let pts: Vec<(f32, f32)> = r.points.iter().map(|&(x, y)| world(x, y)).collect();
-                let (x0, z0) = pts[0];
-                let points: String = pts
-                    .iter()
-                    .map(|&(x, z)| format!("{{i}}{{i}}{{i}}{{i}}<point x=\"{}\" y=\"{}\"/>\n", point_text(x - x0), point_text(z - z0)))
-                    .collect();
-                let (x0, z0) = (f64::from(x0), f64::from(z0));
-                tail += &format!(
-                    "<entity id=\"{rid:x}\" name=\"{}\">\n{{i}}<components>\n{{i}}{{i}}<ECDeploymentZoneRegion active=\"true\" region_type=\"{}\"/>\n\
-{{i}}{{i}}<ECPolyline active=\"true\">\n{{i}}{{i}}{{i}}<polyline closed=\"true\">\n{points}{{i}}{{i}}{{i}}</polyline>\n{{i}}{{i}}</ECPolyline>\n\
-{{i}}{{i}}<ECTransform rotation=\"0 0 0\" scale=\"1 1 1\" active=\"true\" position=\"{} {} {}\"/>\n{{i}}</components>\n{{i}}<children/>\n</entity>\n",
-                    r.name,
-                    if r.subtractive { "DZRT_SUBTRACTIVE" } else { "DZRT_ADDITIVE" },
-                    n(x0),
-                    n(height(x0, z0)),
-                    n(z0)
-                );
-            }
-        }
+        tail += &zones_xml(b, &dz_ids, w, h, height);
     }
 
     (head + &tail, id - first_id)
+}
+
+/// The entities of a BCA's deployment zones and their regions, of the ids given (a zone's, its regions').
+fn zones_xml(b: &Bca, ids: &[(u64, Vec<u64>)], w: u32, h: u32, height: &dyn Fn(f64, f64) -> f64) -> String {
+    let n = |v: f64| crate::terry::number_text(v);
+    let world = world_of(w, h);
+    let mut tail = String::new();
+    for (d, (did, rids)) in b.zones.iter().zip(ids) {
+        let kids: String = rids.iter().map(|r| format!("{{i}}{{i}}<child id=\"{r:x}\"/>\n")).collect();
+        let kids = if kids.is_empty() { "{i}<children/>\n".to_owned() } else { format!("{{i}}<children>\n{kids}{{i}}</children>\n") };
+        tail += &format!(
+            "<entity id=\"{did:x}\" name=\"{}\">\n{{i}}<components>\n{{i}}{{i}}<ECDeploymentZone deployment_category=\"DZC_{}\" deployment_type=\"DZT_1V1\" \
+active=\"true\" facing_direction=\"0\" deployment_zone_id=\"0\" alliance_id=\"{}\" configuration=\"{}\"/>\n{{i}}</components>\n{kids}</entity>\n",
+            d.name,
+            d.category.to_uppercase(),
+            d.alliance,
+            d.configuration
+        );
+
+        for (r, rid) in d.regions.iter().zip(rids) {
+            let pts: Vec<(f32, f32)> = r.points.iter().map(|&(x, y)| world(x, y)).collect();
+            let (x0, z0) = pts[0];
+            let points: String = pts
+                .iter()
+                .map(|&(x, z)| format!("{{i}}{{i}}{{i}}{{i}}<point x=\"{}\" y=\"{}\"/>\n", point_text(x - x0), point_text(z - z0)))
+                .collect();
+            let (x0, z0) = (f64::from(x0), f64::from(z0));
+            tail += &format!(
+                "<entity id=\"{rid:x}\" name=\"{}\">\n{{i}}<components>\n{{i}}{{i}}<ECDeploymentZoneRegion active=\"true\" region_type=\"{}\"/>\n\
+{{i}}{{i}}<ECPolyline active=\"true\">\n{{i}}{{i}}{{i}}<polyline closed=\"true\">\n{points}{{i}}{{i}}{{i}}</polyline>\n{{i}}{{i}}</ECPolyline>\n\
+{{i}}{{i}}<ECTransform rotation=\"0 0 0\" scale=\"1 1 1\" active=\"true\" position=\"{} {} {}\"/>\n{{i}}</components>\n{{i}}<children/>\n</entity>\n",
+                r.name,
+                if r.subtractive { "DZRT_SUBTRACTIVE" } else { "DZRT_ADDITIVE" },
+                n(x0),
+                n(height(x0, z0)),
+                n(z0)
+            );
+        }
+    }
+
+    tail
+}
+
+/// A point in cells as metres from the map's centre, z north.
+fn world_of(w: u32, h: u32) -> impl Fn(f32, f32) -> (f32, f32) {
+    let (cw, ch) = ((w / 2) as f32, (h / 2) as f32);
+    move |x, y| ((x - cw) * 256.0, (ch - y) * 256.0)
 }
 
 /// Whether a BCA is the generator's own: Terry's rule (docs/re/terry.md), an `ECProcedural` that is active. Any other is protected: the

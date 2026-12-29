@@ -2,9 +2,8 @@
 
 ## Status
 
-2026-12-29, branch `feature/terrain-battle-finish`. Phase 0 done but for a last look in game (step 3): the three launches play; their
-minimap faults and missing tiles are fixed, to be launched again. Phase 1 done, but `bca_check` not run (Thrones' kit isn't on this
-machine; the generator's own code is unchanged). Next: that look, then Phase 2 (not started, the user's go-ahead first). Harness:
+2026-12-29, branch `feature/terrain-battle-finish`. Phases 0 to 2 done; the three launches play right in game (the user). `bca_check`
+not run (Thrones' kit isn't on this machine; the generator's own code is unchanged). Next: Phase 3, its normals first. Harness:
 `scripts/terrain_battle_check.sh` and `scripts/terrain_areas_check.sh` (gates), the example `bca_regenerate_bench`, and
 `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the BCAs of a `.terry`; `l.txt`: the three launches, dry).
 
@@ -103,7 +102,7 @@ Each ends in a state that can be merged. "In game" steps are the user's, on a pr
    export and the three launches work dry; the user's to play. If one fails, it comes first. First try (2026-12-29): Thermopylae
    crashed (`+0x1c3b50`), as any launch of this tool would have: its battle XML had no weather
    ([../re/battle_xml.md](../re/battle_xml.md)). It now takes the game's summer day for the climate at the BCA. Second try
-   (2026-12-29): all three play, with three faults, fixed and to be looked at again in game:
+   (2026-12-29): all three play, with three faults, fixed, and right in game since:
    - Thermopylae's minimap had broken borders: the playable area (2929) was larger than the ground loaded (2048). Now 1802.
    - `BCA 01102`'s minimap was the wrong way round: the port is turned 180 degrees there, and the game turns the picture only in a
      campaign's battles ([../re/battle_maps.md](../re/battle_maps.md), "Radar"). The launch pack carries it turned.
@@ -142,6 +141,10 @@ Done, 2026-12-29 (`wce_terrain::bca::plan`, `wce_terrain_editor::areas`, the too
    rules.
 3. Zones and their points moved with the gizmo; which alliance is which shown by colour.
 4. The Scene panel by type, with 24,900 rows kept quick.
+
+Done, 2026-12-29 (`wce_terrain::bca::one`, `wce_terrain_editor::areas`, `terry_view.rs`). An area deleted and made again by hand, a
+little off its place, is the generator's own to the point: given back to Generate, nothing changes (`terrain_areas_check.sh`). Other
+than planned: points are dragged themselves, not with the gizmo.
 
 ### 3. Tiles and heights
 

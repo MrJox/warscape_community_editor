@@ -90,6 +90,13 @@ pub struct MapDocument {
 
     /// The generated battle catchment areas as they were when the map was opened, and as the generator made them since (`crate::areas`).
     pub(crate) areas: crate::areas::Seen,
+
+    /// The generator's rules, for the areas made and changed by hand (the tool reads them; none: no kit has them).
+    pub area_rules: Option<Arc<wce_terrain::bca::one::Rules>>,
+
+    /// The tile at the centre of the area last inspected (its cell, the placements it was looked for in).
+    pub(crate) area_tile: Option<((i32, i32), Arc<PlacedMap>, String)>,
+
     /// How the `.terry`'s coordinates sit on the view's frame.
     pub terry_frame: TerryFrame,
     gesture: Option<Gesture>,
@@ -200,6 +207,9 @@ impl TerryFrame {
 struct Gesture {
     id: u64,
     starts: std::collections::HashMap<u64, GestureStart>,
+
+    /// The regions of a moved battle area's deployment zones, which stand on the map by themselves: each with the area it follows.
+    followers: std::collections::HashMap<u64, u64>,
     trees: Vec<(TreeId, wce_terrain::forest::Tree)>,
     moved: [f64; 3],
     delta: wce_foundation::math::Float4x4,
@@ -210,10 +220,10 @@ const TURNED: f32 = 1e-4;
 
 /// An entity's `ECTransform` when a gesture started.
 #[derive(Clone)]
-struct GestureStart {
+pub(crate) struct GestureStart {
     /// Its position and its rotation as they were written.
     texts: [String; 2],
-    position: [f64; 3],
+    pub(crate) position: [f64; 3],
     scale: [f64; 3],
 
     /// Its marker's matrix (`campaign::matrix`).
@@ -221,7 +231,7 @@ struct GestureStart {
 }
 
 /// Three numbers of an `ECTransform`.
-fn texts(v: [f64; 3]) -> String {
+pub(crate) fn texts(v: [f64; 3]) -> String {
     v.map(wce_terrain::terry::number_text).join(" ")
 }
 
@@ -237,7 +247,7 @@ pub fn shown_placed(placed: &Arc<PlacedMap>, roads: Option<&wce_terrain_io::atti
     }
 }
 
-fn choices_of(attr: &str) -> &'static [&'static str] {
+pub(crate) fn choices_of(attr: &str) -> &'static [&'static str] {
     match attr {
         "catchment_type" => &[
             "land_normal",
@@ -245,10 +255,20 @@ fn choices_of(attr: &str) -> &'static [&'static str] {
             "land_bridge",
             "coastal_battle",
             "naval_normal",
+            "naval_blockade",
+            "naval_breakout",
             "settlement_standard",
+            "settlement_sally",
+            "settlement_relief",
             "settlement_unfortified",
             "port_assault",
             "unfortified_port",
+            "fort_standard",
+            "fort_sally",
+            "fort_relief",
+            "town_normal",
+            "battle_arena",
+            "unspecified",
         ],
         "deployment_category" => &["DZC_RIVER", "DZC_COAST"],
         "deployment_type" => &["DZT_1V1"],
@@ -272,6 +292,8 @@ impl MapDocument {
         let areas = crate::areas::Seen::of(model.as_ref());
         Self {
             areas,
+            area_rules: None,
+            area_tile: None,
             io_changes,
             io_gate: Default::default(),
             normal_source_bytes: Default::default(),
@@ -468,8 +490,23 @@ impl MapDocument {
     /// An entity's position in the view's frame (scene units).
     pub fn frame_position(&self, id: u64) -> Option<wce_foundation::math::Float3> {
         let p = self.project()?;
-        p.entity(id)?;
-        let w = p.world_position(id);
+        let e = p.entity(id)?;
+        // A deployment zone has no place: its regions'.
+        let w = if p.component(e, "ECTransform").is_none() && !e.children.is_empty() {
+            // The middle of their outlines.
+            let middle = |c: u64| {
+                let w = p.world_position(c);
+                let pts = p.entity(c).and_then(|r| p.polyline(r)).map_or(vec![], |l| l.0);
+                let (lo, hi) = pts.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), q| {
+                    ([lo[0].min(q[0]), lo[1].min(q[1])], [hi[0].max(q[0]), hi[1].max(q[1])])
+                });
+                if pts.is_empty() { w } else { [w[0] + (lo[0] + hi[0]) / 2.0, w[1], w[2] + (lo[1] + hi[1]) / 2.0] }
+            };
+            let at: Vec<[f64; 3]> = e.children.iter().map(|&c| middle(c)).collect();
+            std::array::from_fn(|k| at.iter().map(|v| v[k]).sum::<f64>() / at.len() as f64)
+        } else {
+            p.world_position(id)
+        };
         let t = self.terry_frame;
         let (x, z) = t.to_frame(w[0], w[2]);
         Some(wce_foundation::math::Float3::new(x as f32, (w[1] / t.unit.max(1e-9)) as f32, z as f32))
@@ -763,11 +800,7 @@ impl Document for MapDocument {
                         set(b.to_string());
                     }
                 } else if !choices_of(&a).is_empty() {
-                    let mut list: Vec<String> = choices_of(&a).iter().map(|s| (*s).to_owned()).collect();
-                    if !list.contains(&v) {
-                        list.push(v.clone());
-                    }
-
+                    let list = self.choices(&a, &v);
                     let mut k = list.iter().position(|x| *x == v).unwrap_or(0) as i32;
                     if ins.edit_choice(&field, &label, &mut k, &list) {
                         set(list[k.max(0) as usize].clone());
@@ -788,6 +821,7 @@ impl Document for MapDocument {
             }
         }
 
+        let remake = areas && self.inspect_zones_button(ents.len(), true, ins);
         let ended = ins.gesture_ended();
         if let Some((component, attr, after)) = edit {
             let mut key: u64 = 0xcbf2_9ce4_8422_2325;
@@ -817,6 +851,10 @@ impl Document for MapDocument {
         if let Some(on) = protect {
             let ids: Vec<u64> = ents.iter().map(|e| e.id).collect();
             let _ = self.protect_areas(&ids, on);
+        }
+
+        if remake {
+            self.remake_zones_said(&ents.iter().map(|e| e.id).collect::<Vec<_>>());
         }
 
         if ended {
@@ -859,11 +897,24 @@ impl Document for MapDocument {
         }
 
         let area = self.is_battle_area(e.id);
+        let zone = matches!(p.kind(&e), wce_terrain::terry::EntityKind::DeploymentZone);
         let protect = area.then(|| self.inspect_protected(&[e.id], ins)).flatten();
         ins.text("id", "id", &format!("{:x}", e.id));
-        let w = p.world_position(e.id);
-        ins.text("world", "on the map (m)", &format!("{:.1}, {:.1}, {:.1}", w[0], w[1], w[2]));
-        for (cname, c) in e.components.iter().filter(|(n, _)| !(area && n == "ECProcedural")) {
+        if !zone {
+            let w = p.world_position(e.id);
+            ins.text("world", "on the map (m)", &format!("{:.1}, {:.1}, {:.1}", w[0], w[1], w[2]));
+        }
+
+        let asked = if area {
+            self.inspect_area(&e, ins)
+        } else if zone {
+            self.inspect_zone(&e, ins)
+        } else {
+            crate::areas::Asked::default()
+        };
+        let Some(p) = self.project() else { return };
+        let known = |n: &str| (area && crate::areas::KNOWN.contains(&n)) || (zone && n == "ECDeploymentZone");
+        for (cname, c) in e.components.iter().filter(|(n, _)| !known(n)) {
             ins.section(cname);
             let attrs: Vec<(String, String)> =
                 p.doc.elements()[*c].attrs.iter().map(|a| (a.name.clone(), p.doc.get(*c, &a.name).unwrap_or_default())).collect();
@@ -888,11 +939,7 @@ impl Document for MapDocument {
                         push(b.to_string());
                     }
                 } else if !choices_of(&a).is_empty() {
-                    let mut list: Vec<String> = choices_of(&a).iter().map(|s| (*s).to_owned()).collect();
-                    if !list.contains(&v) {
-                        list.push(v.clone());
-                    }
-
+                    let list = self.choices(&a, &v);
                     let mut k = list.iter().position(|x| *x == v).unwrap_or(0) as i32;
                     if ins.edit_choice(&field, &a, &mut k, &list) {
                         push(list[k.max(0) as usize].clone());
@@ -930,6 +977,8 @@ impl Document for MapDocument {
         if let Some(on) = protect {
             let _ = self.protect_areas(&[e.id], on);
         }
+
+        self.do_area_asked(e.id, asked);
 
         if ended {
             self.history.break_merge();
@@ -976,7 +1025,9 @@ impl Document for MapDocument {
         let Some(p) = self.project() else { return };
         let (acc, campaign) = (g.moved, self.terry_frame.y_from_lf);
         let mut sets = vec![];
-        for (&id, start) in &g.starts {
+        // What each battle area moved by, once it stands on the cells' grid.
+        let mut went = std::collections::HashMap::new();
+        for (&id, start) in g.starts.iter().filter(|s| !g.followers.contains_key(s.0)) {
             let Some(e) = p.entity(id) else { continue };
             if campaign && turned {
                 sets.extend(self.turned(id, start, &g.delta, g.starts.len() == 1));
@@ -998,10 +1049,17 @@ impl Document for MapDocument {
                 l[1] = self.lf_metres_at(l[0], l[2]);
             }
 
+            went.insert(id, [l[0] - start[0], l[2] - start[2]]);
             sets.push((id, "position", if l == start { was[0].clone() } else { texts(l) }));
             if campaign {
                 // Both of them in every step of a gesture, or its steps would not be one.
                 sets.push((id, "rotation", was[1].clone()));
+            }
+        }
+
+        for (&id, area) in &g.followers {
+            if let Some((start, by)) = g.starts.get(&id).zip(went.get(area)) {
+                sets.push((id, "position", self.region_moved(start, *by)));
             }
         }
 
@@ -1060,7 +1118,19 @@ mod tests {
 
 /// Entities under the gizmo.
 impl MapDocument {
-    fn gesture_start(&self, id: u64) -> Option<GestureStart> {
+    /// The values offered for an enumerated attribute: the kit's own battle area types, when it has them; the file's `v` with them.
+    fn choices(&self, attr: &str, v: &str) -> Vec<String> {
+        let mut list = if attr == "catchment_type" { self.area_types() } else { vec![] };
+        if list.is_empty() {
+            list = choices_of(attr).iter().map(|s| (*s).to_owned()).collect();
+        }
+        if !list.iter().any(|x| x == v) {
+            list.push(v.to_owned());
+        }
+        list
+    }
+
+    pub(crate) fn gesture_start(&self, id: u64) -> Option<GestureStart> {
         let p = self.project()?;
         let e = p.entity(id)?;
         let scale = p.component(e, "ECTransform").and_then(|c| p.doc.get(c, "scale")).unwrap_or_default();
@@ -1078,11 +1148,12 @@ impl MapDocument {
         if self.gesture.as_ref().is_some_and(|g| g.id == id) {
             return;
         }
-        let starts = items.iter().filter_map(|i| Some((i.item, self.gesture_start(i.item)?))).collect();
+        let (ids, followers) = self.moved_with(items.iter().map(|i| i.item));
+        let starts = ids.into_iter().filter_map(|i| Some((i, self.gesture_start(i)?))).collect();
         let trees = self
             .forest()
             .map_or_else(Vec::new, |f| items.iter().filter_map(|i| item_tree(i.item)).filter_map(|id| Some((id, *f.tree(id)?))).collect());
-        self.gesture = Some(Gesture { id, starts, trees, moved: [0.0; 3], delta: wce_foundation::math::Float4x4::IDENTITY });
+        self.gesture = Some(Gesture { id, starts, followers, trees, moved: [0.0; 3], delta: wce_foundation::math::Float4x4::IDENTITY });
     }
 
     /// The turn a gesture gives an entity, and the place when others turn with it: its new attributes.
@@ -1109,7 +1180,7 @@ impl MapDocument {
     }
 
     /// Sets attributes of entities' `ECTransform`, as steps of a gesture.
-    fn set_transforms(&mut self, sets: Vec<(u64, &'static str, String)>, gesture: u64) {
+    pub(crate) fn set_transforms(&mut self, sets: Vec<(u64, &'static str, String)>, gesture: u64) {
         let Some(p) = self.project() else { return };
         let mut edits = vec![];
         for (id, attr, after) in sets {
