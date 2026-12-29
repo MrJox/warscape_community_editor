@@ -13,6 +13,7 @@ mod factions_ui;
 mod founding;
 mod kin;
 mod launch;
+mod launch_weather;
 mod layout_view;
 mod lighting;
 mod lines;

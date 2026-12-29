@@ -3,8 +3,9 @@
 ## Status
 
 2026-12-29, branch `feature/terrain-battle-finish`. Phase 0 done but for the user's launches in game (step 3); from their first
-try: *Launch anyway* for stray movie-type packs, and the ground's detail no longer slides as the camera moves. Phase 1 done, but
-`bca_check` not run (Thrones' kit isn't on this machine; the generator's own code is unchanged). Next: Phase 2. Harness:
+try: *Launch anyway* for stray movie-type packs, and the ground's detail no longer slides as the camera moves. Thermopylae crashed
+the game while loading: the launch named no weather file; fixed, to be launched again. Phase 1 done, but `bca_check` not run (Thrones'
+kit isn't on this machine; the generator's own code is unchanged). Next: the three launches, then Phase 2. Harness:
 `scripts/terrain_battle_check.sh` and `scripts/terrain_areas_check.sh` (gates), the example `bca_regenerate_bench`, and
 `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the BCAs of a `.terry`; `l.txt`: the three launches, dry).
 
@@ -100,7 +101,9 @@ Each ends in a state that can be merged. "In game" steps are the user's, on a pr
 1. (Done) Generate profiled: "Findings".
 2. (Done) Terry's rule read: "Findings".
 3. **In game, unedited:** `main_attila_map` launched at Thermopylae (land), `BCA 01102` (settlement) and `BCA 02237` (river). The
-   export and the three launches work dry; the user's to play. If one fails, it comes first.
+   export and the three launches work dry; the user's to play. If one fails, it comes first. First try (2026-12-29): Thermopylae
+   crashed (`+0x1c3b50`), as any launch of this tool would have: its battle XML had no weather
+   ([../re/battle_xml.md](../re/battle_xml.md)). It now takes the game's summer day for the climate at the BCA.
 4. (Done) The gate: a battle map edited, saved, exported, opened again and exported (`terrain_battle_check.sh`).
 
 ### 1. BCA generation
