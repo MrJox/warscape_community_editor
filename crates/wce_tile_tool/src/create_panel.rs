@@ -762,6 +762,7 @@ impl TileTool {
                 self.draft = Some(d);
                 self.veg_sets.current = Some(if name.is_empty() { SetInUse::New } else { SetInUse::Saved(name.clone()) });
                 self.placing = Some(crate::tool::Placing::Draft);
+                self.pick_placing(e);
             }
 
             Make::Place { kind, key } => {
@@ -769,6 +770,7 @@ impl TileTool {
                 d.key.clone_from(key);
                 self.draft = Some(d);
                 self.placing = Some(crate::tool::Placing::Draft);
+                self.pick_placing(e);
             }
 
             Make::Biome { name } => {
@@ -889,7 +891,7 @@ impl TileTool {
     }
 
     /// Keeps the draft's values for the next time its type is made.
-    fn keep_draft(&mut self) {
+    pub(crate) fn keep_draft(&mut self) {
         if let Some(d) = &self.draft {
             self.create.drafts.insert(d.kind.clone(), d.clone());
         }
@@ -1158,6 +1160,11 @@ impl TileTool {
             draft.key.clone_from(&en.key);
         }
 
+        // The next one's turn and scale, when they are random.
+        if placed.is_ok() {
+            self.pick_placing(e);
+        }
+
         placed
     }
 
@@ -1185,7 +1192,8 @@ impl TileTool {
         let at = d.tile().pick_terrain(from, towards).ok_or("there is no ground where it was dropped")?;
         let at = self.snap_point(d, at, None);
         let into = self.new_items_layer(d).ok_or("this tile has no scene graph")?;
-        let text = d.draft_text(&wce_tile_editor::tile_document::Draft::new("BUILDING_INSTANCE", key)).ok_or("nothing to place")?;
+        let text = self.random_building_text(e, key).ok_or("nothing to place")?;
+        let d = document(e).ok_or("no tile is open")?;
 
         // As a click places it, but the slope under a drop is only the terrain's.
         let text = self.apply_placement_modes_on(text, None);
@@ -1310,6 +1318,11 @@ impl TileTool {
             return true;
         }
 
+        if let Some(d) = document(e) {
+            ins.begin(d.id(), u64::MAX - 7);
+        }
+
+        self.inspect_place_random(e, ins);
         let Some(mut draft) = self.draft.clone() else { return false };
         let holder = (self.drawing && !wce_tile::parents::holders(&draft.kind).is_empty())
             .then(|| Self::selected_holder(e, &draft.kind).or(self.create.holder))
@@ -1348,6 +1361,7 @@ impl TileTool {
             self.keep_draft();
         }
 
+        let mut reset = false;
         if styled::wide_button(
             &format!("{}  Reset to the defaults", icons::UNDO_2),
             gui::content_region_avail().x,
@@ -1360,6 +1374,7 @@ impl TileTool {
             dr.attrs.extend(role.map(|r| ("name".to_owned(), r)));
             dr.yaw = 0.0;
             self.keep_draft();
+            reset = true;
         }
 
         // Where it goes: the holder's own values, as they are now (changed here as when it is selected).
@@ -1374,6 +1389,10 @@ impl TileTool {
             }
 
             _ => {}
+        }
+
+        if reset {
+            self.pick_placing(e);
         }
 
         true

@@ -105,6 +105,9 @@ pub struct TileSettings {
     pub place_surface: SurfaceMode,
     pub place_rotation: RotationMode,
 
+    /// How the buildings being placed vary.
+    pub place_random: PlaceRandom,
+
     /// The vegetation brush.
     pub veg_brush: VegBrush,
 
@@ -219,6 +222,24 @@ pub enum RotationMode {
     Slope,
 }
 
+/// Random placement of buildings (`place_random.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaceRandom {
+    /// Each one turned at random.
+    pub rotation: bool,
+
+    /// Each one scaled at random, between these.
+    pub scale: bool,
+    pub scale_range: (f32, f32),
+}
+
+impl Default for PlaceRandom {
+    fn default() -> Self {
+        Self { rotation: false, scale: false, scale_range: (0.8, 1.25) }
+    }
+}
+
 /// The vegetation brush (`veg_brush.rs`): how big, how dense, how far from what is there, how varied.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -317,6 +338,7 @@ impl Default for TileSettings {
             boundary_reach: 0.0,
             place_surface: SurfaceMode::default(),
             place_rotation: RotationMode::default(),
+            place_random: PlaceRandom::default(),
             veg_brush: VegBrush::default(),
             brush_curve: BrushCurve::default(),
             brush_image: ImageBrush::default(),

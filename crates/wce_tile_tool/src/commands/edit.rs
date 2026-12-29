@@ -848,6 +848,37 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     });
 
     c.add(
+        "place_random",
+        "place_random [rotation on|off | scale on|off|<from> <to>]",
+        "the Inspector's Random placement of the buildings placed; answers with the settings and what is placed next",
+        |e, a| {
+            with_tile(e, |t, e| {
+                let mut r = t.place_random(e);
+                match (a.first().map(String::as_str), a.get(1).map(String::as_str)) {
+                    (None, _) => {}
+                    (Some("rotation"), Some(v @ ("on" | "off"))) => r.rotation = v == "on",
+                    (Some("scale"), Some(v @ ("on" | "off"))) => r.scale = v == "on",
+                    (Some("scale"), Some(_)) => match (number(&a[1]), a.get(2).and_then(|v| number(v))) {
+                        (Some(lo), Some(hi)) if lo > 0.0 && hi > 0.0 => (r.scale, r.scale_range) = (true, (lo, hi)),
+                        _ => return fail("usage: place_random scale <from> <to>"),
+                    },
+                    _ => return fail("usage: place_random [rotation on|off | scale on|off|<from> <to>]"),
+                }
+
+                if !a.is_empty() {
+                    t.set_place_random(e, r);
+                }
+
+                let next = t.draft.as_ref().filter(|_| t.placing.is_some()).map_or_else(String::new, |d| {
+                    format!("; next: turn {:.1}, scale {}", d.yaw, d.attrs.get("scale").map_or("default", String::as_str))
+                });
+                let on = |v: bool| if v { "on" } else { "off" };
+                ok(format!("rotation {}, scale {} ({} to {}){next}", on(r.rotation), on(r.scale), r.scale_range.0, r.scale_range.1))
+            })
+        },
+    );
+
+    c.add(
         "place_preview",
         "place_preview <type | building | prefab> <x m> <z m> [key] | place_preview off",
         "start placing (a Create type, a building or a prefab) and show its preview at x z as if the mouse were there",
