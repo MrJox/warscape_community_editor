@@ -2,8 +2,9 @@
 
 ## Status
 
-2026-12-29, branch `feature/terrain-battle-finish`. Planned; Phase 0 under way. Harness: `~/wce_re/scratch/terrain_battle/` (`a.txt` the campaign battle map, `b.txt` a settlement map, `bca_stats.py` the
-BCAs of a `.terry`; settings and projects of its own).
+2026-12-29, branch `feature/terrain-battle-finish`. Phase 0 done but for the user's launches in game (step 3). Next: Phase 1. Harness:
+`scripts/terrain_battle_check.sh` (a gate), the example `bca_regenerate_bench`, and `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`:
+the BCAs of a `.terry`; `l.txt`: the three launches, dry).
 
 Goal: what [terrain_finish.md](terrain_finish.md) did for campaign maps, for battle maps (`terrain/battles/<map>`): edit one, save it,
 generate its battle catchment areas (BCAs) without losing the ones made by hand, export it, and play it. Attila first:
@@ -27,14 +28,16 @@ generate its battle catchment areas (BCAs) without losing the ones made by hand,
   - one whose `ECProcedural` *active* switch was turned off in the Inspector: only the component's presence counts.
 - **What survives isn't looked at** (C): the generator makes its own BCA of the same type on top of a kept one, and gives out names
   that kept ones already have.
-- **It hangs** (M): on `main_attila_map`, release build, it had not finished after more than 90 s, the editor frozen. The generator
-  alone took 3.2 s (D). Likely cause (C, not profiled): `TerryProject::remove_entities` removes elements one at a time from a 32 MB
-  text and searches a list for each; `remove_elements_inplace`, written for the same problem with trees, isn't used there.
+- **It hangs** (M, `bca_regenerate_bench`): on `main_attila_map` about 37 ms an area, so some 15 minutes for its 24,882 (extrapolated
+  from 50 to 500), the editor frozen. `TerryProject::remove_entities` cuts over 53,000 elements out of a 32 MB text one at a time, 13
+  ms each; cut in one splice (`remove_elements_inplace`) they take 0.06 s. The rest is quick: the generator 2.4 s, the new entities 0.4
+  s.
 - It replaces everything even when nothing changed: about 50,000 entities, new ids, one huge undo step.
 - Settlement maps: 64 x 64 cells with a 32-cell border, so it can never make one there (M). The button is offered all the same.
 - Its errors are the first 20 lines of a status text. BCAs left out for an error aren't listed anywhere to click.
-- The modding notes say Terry's Generate also wipes hand-added BCAs; our notes and the shipped file say only procedural ones go. To
-  settle in Phase 0, as it decides whether a protected BCA is also safe in Terry.
+- **Terry keeps protected ones too** (C, Attila's own DLL; re/terry.md): it removes a BCA only when it has `ECProcedural` and that is
+  active. The modding notes' "Generate wipes hand-added BCAs" holds for copies of generated ones. Ours goes by the component alone:
+  `active="false"` must count.
 
 ### Tiles and heights
 
@@ -42,8 +45,10 @@ generate its battle catchment areas (BCAs) without losing the ones made by hand,
   placements in 72 % of origins. Campaign maps no longer have this problem, as their edits are spliced into the shipped placements.
 - **Packs' battle maps are read-only** (C). TDD's ships as `tile_map.index` / `.tiles`, without a `terrain.tile_list` (M, v1.2.0
   packs), which the campaign maps' path (`built::painted`, version 11 lists) does not take. Its raw map isn't on this machine.
-- **Normals across a reopen** (D): the original they are moved from is kept only while the map is open. Campaign maps use the packs'
-  own files as the baseline.
+- **Normals are lost by a reopen** (M): heights edited, saved and exported give their normal chunks; the same project opened again
+  exports none, nor did a further edit, saved and exported. Everything else exports the same. The original they are moved from is kept
+  only while the map is open (D); why the further edit gave none is not looked into yet. Campaign maps use the packs' own files as the
+  baseline.
 - Unedited kit maps show fill errors that are CA's own: 4 on `main_attila_map`, 16 on `settlement_western_city_a_small` (M).
 
 ### Campaign and battle map together
@@ -61,11 +66,12 @@ streets.
 
 ## Protected BCAs: the design
 
-**A protected BCA is one without `ECProcedural`.** No new data: it is Terry's own mark, it is what CA's 25 have, it lives in the
-`.terry`, and BOB ignores it.
+**A protected BCA is one without an active `ECProcedural`**: Terry's own rule, so Terry keeps it as well. Nothing new is stored: it
+lives in the `.terry`, and BOB ignores it. CA's 25 have no such component.
 
-- **Marking:** *Protected* in the Inspector (one or many), in the right-click menu, and `terrain_terry protect|unprotect <id>...`. It
-  removes or adds the component, as one undo step. The raw `ECProcedural` section is no longer shown.
+- **Marking:** *Protected* in the Inspector (one or many), in the right-click menu, and `terrain_terry protect|unprotect <id>...`, one
+  undo step. A generated BCA is protected by `active="false"` on its component (one attribute changes); a hand-made one is unprotected
+  by adding the component. The raw `ECProcedural` section is no longer shown.
 - **Hand-made BCAs start protected**, and so do duplicates. Unprotecting one hands it to the generator, which deletes it at the next
   run; the tooltip says so.
 - **Seeing it:** a lock in the Scene panel's rows, another colour for the outline on the ground, a filter "protected".
@@ -86,11 +92,11 @@ Each ends in a state that can be merged. "In game" steps are the user's, on a pr
 
 ### 0. Baseline
 
-1. A profile of Generate on `main_attila_map`, to confirm the cause before fixing it.
-2. Does Terry keep the BCAs without `ECProcedural`? Read "Removing old BCAs" in Thrones' DLL, whose generator is already mapped.
-3. **In game, unedited:** `main_attila_map` exported and launched at a land, a settlement and a river BCA. If this fails, it comes
-   first.
-4. A battle-map gate in `gates.sh`: open, edit, save, reopen, export; digests of the files.
+1. (Done) Generate profiled: "Findings".
+2. (Done) Terry's rule read: "Findings".
+3. **In game, unedited:** `main_attila_map` launched at Thermopylae (land), `BCA 01102` (settlement) and `BCA 02237` (river). The export
+   and the three launches work dry; the user's to play. If one fails, it comes first.
+4. (Done) The gate: a battle map edited, saved, exported, opened again and exported (`terrain_battle_check.sh`).
 
 ### 1. BCA generation
 
@@ -120,7 +126,8 @@ Each ends in a state that can be merged. "In game" steps are the user's, on a pr
    alone, as on campaign maps. BOB's full fill stays as a command.
 2. **Packs' battle maps edited** (TDD's): the cells made from `tile_map.index` / `.tiles`, painted, spliced back, and the BCAs from
    `locations.blm` and `deployment/`. Gate: unedited, every file comes back byte for byte.
-3. Normals: the packs' files as the baseline, so save and reopen between edits gives the same export.
+3. Normals (**first of this phase**: what an edit loses today): the packs' files as the baseline, so save and reopen between edits
+   gives the same export. The gate then takes them in.
 4. Bedding: flattening to the beach, port and sea heights as brush presets (map pipeline item 4).
 
 ### 4. Checks
