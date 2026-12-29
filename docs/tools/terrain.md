@@ -28,7 +28,8 @@ has a chip for the sculpt brushes and one for the tiles. Esc stops what is being
   the cursor. A brush or rectangle over a part of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and
   says how many of its cells would stay empty: painting any of it takes all of it away.
 - **Export** (a battle map's first page): *Check the map*, *Export built files...* (also File > Export > Built files...,
-  `terrain_export`) and *Launch in game* (`terrain_launch`, as the Tile tool's); for a battle map, *Generate battle catchment areas*.
+  `terrain_export`) and *Launch in game* (`terrain_launch`, as the Tile tool's, with its question about stray movie-type
+  packs); for a battle map, *Generate battle catchment areas*.
 
 `terrain_page` shows a page from a script.
 

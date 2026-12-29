@@ -7,6 +7,9 @@ pub(super) const EXPORT_KEY: &str = "terrain";
 
 pub(super) const EXPORT_TIP: &str = "What BOB_Terrain builds (tile map, battle field, LF heights, locations.blm and its masks, deployment files; an edited campaign map's normals, trees and camera heights too), made from the map as it is, loose under a folder you choose and as a mod pack there";
 
+/// The title of the question about stray movie-type packs.
+const LAUNCH_QUESTION: &str = "Launch in game";
+
 impl TerrainTool {
     /// Export starts a build of the shown map on a worker (one at a time), written under `out`.
     pub(crate) fn start_export(&mut self, e: &mut Editor, out: PathBuf) -> Result<String, String> {
@@ -117,6 +120,51 @@ impl TerrainTool {
         });
     }
 
+    /// Launch in game from the panel: its result in the status bar.
+    fn launch_clicked(&mut self, e: &mut Editor, ignore_movie_packs: bool) {
+        match self.launch(e, None, false, ignore_movie_packs) {
+            Ok(m) => e.status(&m, false),
+            Err(err) => e.status(&format!("launch in game: {err}"), true),
+        }
+    }
+
+    /// The question when stray movie-type packs are in `data\`: launch anyway, or not. Asked before the export, which takes a while.
+    fn draw_launch_question(&mut self, e: &mut Editor) {
+        if !gui::begin_popup_modal(LAUNCH_QUESTION, None, gui::WINDOW_ALWAYS_AUTO_RESIZE) {
+            return;
+        }
+
+        gui::text_colored(
+            theme::warning(),
+            &format!(
+                "{}  These movie-type packs in data\\ load whatever the mod list says and can shadow the mods' files:",
+                icons::TRIANGLE_ALERT
+            ),
+        );
+        for p in self.launch_question.iter().flatten() {
+            gui::text_disabled(&format!("  {p}"));
+        }
+
+        gui::text("Move them out of data\\ to test the map as the mods have it.");
+        gui::separator();
+        let launch = gui::button(&format!("{}  Launch anyway", icons::PLAY));
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Launches the battle with those packs left in data\\.");
+        }
+
+        gui::same_line();
+        let cancel = gui::button("Cancel") || gui::is_key_pressed(gui::KEY_ESCAPE, false);
+        if launch || cancel || self.launch_question.is_none() {
+            self.launch_question = None;
+            gui::close_current_popup();
+        }
+
+        gui::end_popup();
+        if launch {
+            self.launch_clicked(e, true);
+        }
+    }
+
     pub(super) fn draw_export(&mut self, e: &mut Editor) {
         gui::separator_text("Build");
 
@@ -134,9 +182,12 @@ impl TerrainTool {
         gui::same_line();
         gui::begin_disabled(!can || self.export.is_some() || self.launched.is_some());
         if gui::button("Launch in game") {
-            match self.launch(e, None, false, false) {
-                Ok(m) => e.status(&m, false),
-                Err(err) => e.status(&format!("launch in game: {err}"), true),
+            let stray = crate::launch::stray_packs(e);
+            if stray.is_empty() {
+                self.launch_clicked(e, false);
+            } else {
+                self.launch_question = Some(stray);
+                gui::open_popup(LAUNCH_QUESTION);
             }
         }
 
@@ -147,6 +198,7 @@ impl TerrainTool {
             );
         }
 
+        self.draw_launch_question(e);
         if !can {
             gui::text_disabled("Open a map to export it.");
         } else if let Some(x) = &self.exported {
