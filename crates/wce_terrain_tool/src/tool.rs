@@ -230,6 +230,9 @@ pub struct TerrainTool {
     /// A launch waiting for its export (the BCA, dry run, ignore movie packs), and the game launched.
     launch_after_export: Option<(crate::launch::Spot, bool, bool)>,
     launched: Option<wce_launch::launch::Running>,
+
+    /// The stray movie-type packs the launch question lists, while it is open.
+    launch_question: Option<Vec<String>>,
 }
 
 impl Default for TerrainTool {
@@ -316,6 +319,7 @@ impl Default for TerrainTool {
             export: None,
             exported: None,
             launch_after_export: None,
+            launch_question: None,
             launched: None,
         }
     }

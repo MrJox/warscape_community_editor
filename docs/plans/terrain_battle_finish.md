@@ -2,7 +2,8 @@
 
 ## Status
 
-2026-12-29, branch `feature/terrain-battle-finish`. Phase 0 done but for the user's launches in game (step 3). Next: Phase 1. Harness:
+2026-12-29, branch `feature/terrain-battle-finish`. Phase 0 done but for the user's launches in game (step 3); from their first
+try: *Launch anyway* for stray movie-type packs, and the ground's detail no longer slides as the camera moves. Next: Phase 1. Harness:
 `scripts/terrain_battle_check.sh` (a gate), the example `bca_regenerate_bench`, and `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`:
 the BCAs of a `.terry`; `l.txt`: the three launches, dry).
 

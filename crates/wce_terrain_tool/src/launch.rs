@@ -99,6 +99,13 @@ pub struct Prepared {
     pub xml: String,
 }
 
+/// The movie-type packs in `data\` that are neither the game's nor the editor's: they load whatever the mod list says.
+pub fn stray_packs(e: &Editor) -> Vec<String> {
+    let profile = e.game();
+    let Some(game_dir) = e.settings_ref().game_dir() else { return vec![] };
+    launch::stray_movie_packs(&game_dir.join(profile.data_dir), &profile.release_pack_names(&game_dir))
+}
+
 /// Writes the launch pack (the export's files under `terrain/battles/<map>/`, the battle XML) and the command line.
 ///
 /// # Errors
@@ -119,7 +126,7 @@ pub fn prepare(
     let data = game_dir.join(profile.data_dir);
     if !dry_run {
         launch::preflight(&game_dir, profile)?;
-        let stray = launch::stray_movie_packs(&data, &profile.release_pack_names(&game_dir));
+        let stray = stray_packs(e);
         if !stray.is_empty() && !ignore_movie_packs {
             return Err(format!(
                 "movie-type packs in data\\ may shadow the mods' files: {}; move them out, or launch anyway (--ignore-movie-packs)",
