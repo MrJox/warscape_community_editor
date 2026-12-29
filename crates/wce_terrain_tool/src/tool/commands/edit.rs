@@ -37,7 +37,7 @@ impl Dabs<'_> {
             "smooth" => (self.amount, LfOp::Smooth),
             "flatten" => (self.amount, LfOp::Flatten(there)),
             "level" => (self.amount, LfOp::Level),
-            "noise" => (1.0, LfOp::Noise { amount: raw, scale: 400.0 / sample }),
+            "noise" => (1.0, LfOp::Noise { amount: raw, scale: 400.0 * f64::from(t.paint.across) / sample }),
             name => match BEDDING.iter().find(|h| h.name == name).filter(|_| !self.sea && has_bedding(d)) {
                 Some(h) => (self.amount, LfOp::Flatten(t.raw_zero() + t.raw_of(f64::from(h.metres), false))),
                 None => {
@@ -111,9 +111,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     return CommandResult::fail("the shown map has no LF to paint (a map of the packs)");
                 }
 
+                let across = [t.paint.across, 1.0];
                 let b = &mut t.brushes.brush;
-                for (v, set) in a.iter().skip(1).filter_map(|v| v.parse::<f32>().ok()).zip([&mut b.radius_m, &mut b.strength]) {
-                    *set = v;
+                for ((v, set), across) in a.iter().skip(1).filter_map(|v| v.parse::<f32>().ok()).zip([&mut b.radius_m, &mut b.strength]).zip(across) {
+                    *set = v / across;
                 }
                 if let Some(at) = a.iter().find(|v| *v == "sea" || *v == "land") {
                     t.paint.sea = at == "sea";

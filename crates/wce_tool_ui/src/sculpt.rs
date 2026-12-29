@@ -155,6 +155,9 @@ pub fn brush_chip(name: &str, icon: &str, items: &[BrushItem], note: &str, keys:
 pub struct Ranges {
     /// The metres in one of the units the brush keeps its lengths in.
     pub unit: f32,
+
+    /// The same for its lengths along the ground (the radius, the noise's features).
+    pub across: f32,
     pub radius: (f32, f32),
 
     /// Metres a second.
@@ -173,7 +176,7 @@ impl Brushes {
     pub fn radius_row(&mut self, of: &Ranges) {
         let row = styled::row("Radius", "The brush's reach from its middle, metres (an image brush spans a square this far each way)");
         gui::set_next_item_width(row.width);
-        units::slider_m("##radius", &mut self.brush.radius_m, of.unit, of.radius.0, of.radius.1, "%.1f m");
+        units::slider_m("##radius", &mut self.brush.radius_m, of.across, of.radius.0, of.radius.1, "%.1f m");
     }
 
     /// The Smooth brushes' strength (the heights' and the ground textures').
@@ -244,7 +247,7 @@ impl Brushes {
                      second at the brush's middle.",
                 );
                 gui::set_next_item_width(row.width);
-                units::slider_m("##noise_scale", &mut b.noise_scale_m, u, of.noise.0, of.noise.1, "%.0f m");
+                units::slider_m("##noise_scale", &mut b.noise_scale_m, of.across, of.noise.0, of.noise.1, "%.0f m");
             }
 
             _ => {}

@@ -400,6 +400,7 @@ impl TerrainTool {
         e.scene.terrain_units = if frame.is_some() { 0.2 } else { 0.0 };
         e.scene.z_stretch = if frame.is_some() { wce_scene::campaign_lighting::CAMPAIGN_Z_SCALE as f32 } else { 1.0 };
         e.scene.campaign = frame.is_some();
+        self.paint.across = if frame.is_some() { 1.0 } else { paint::BATTLE_ACROSS };
         let fog = self.lines.fog.clone();
         e.scene.campaign_shroud = frame.and(s.frame().lf.clone()).map(|lf| wce_scene::render_scene::CampaignShroud { lf, fog });
         if let Some(sky) = self.skybox.take() {

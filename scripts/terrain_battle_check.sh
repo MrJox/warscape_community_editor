@@ -36,7 +36,7 @@ step() { # step <name>: runs the script on stdin, which must end well
 step edit <<S
 terrain_start $MAP
 terrain_wait 60
-terrain_paint raise 40 40 60 5
+terrain_paint raise 40 40 240 5
 terrain_cells climate brush 30 30 3 255 0 0
 terrain_refill_wait 40
 terrain_terry bca 0 0
@@ -44,7 +44,7 @@ terrain_terry zone -500 -500 -500 500 -100 500
 terrain_terry zone 500 -500 500 500 100 500
 save
 terrain_export "$(mixpath "$dir/first")" --wait
-terrain_paint raise 60 60 40 5
+terrain_paint raise 60 60 160 5
 terrain_export "$(mixpath "$dir/both")" --wait
 quit
 S
@@ -53,7 +53,7 @@ terrain_start $MAP
 terrain_wait 60
 terrain_export "$(mixpath "$dir/second")" --wait
 terrain_launch --dry-run
-terrain_paint raise 60 60 40 5
+terrain_paint raise 60 60 160 5
 save
 terrain_export "$(mixpath "$dir/apart")" --wait
 quit
