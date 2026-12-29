@@ -37,6 +37,15 @@ culture, `att_rom_onager_bastion`...), per faction in `mountable_artillery_units
 groups `level1` (a settlement's `minor` variation to `small`) and `level2` (to `medium`), plus culture and custom battle groups; no
 `escalation*` group (the benchmark's `escalation3` names none).
 
+## Every battle names its weather (game, 2026-12-08, 2026-12-13, 2026-12-29)
+
+Without `<weather><environment_key>` the game crashes while loading, whatever the map: a null read at `Empire.Retail.dll+0x1c3b50`,
+called from `+0x181e3ec`. Seen with a tile alone, and at a position of `main_attila_map` (the Terrain tool's launch at Thermopylae).
+The call that faults (`+0x181e380`, code) builds the map as a single tile and doesn't find that tile in the database; it is taken when
+the map's folder has neither `terrain.tile_list` nor `tile_map.index`. So the map's name seems lost by then; why the weather decides
+that is not known. The same address with a weather named: a tile the database lacks
+([custom_battle_maps.md](custom_battle_maps.md), [game_command_line.md](game_command_line.md)).
+
 ## The battle types (code, game files; 2026-12-12)
 
 `<battle_description><type>` (`empire.retail.dll`, the strings beside `land_normal`): `land_normal`, `land_ambush`, `land_bridge`,

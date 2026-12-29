@@ -49,7 +49,7 @@ pub enum BattleMap {
 /// The battle's weather, as the battle XML words it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BattleWeather {
-    /// An `.environment` of the packs; empty: the game's choice.
+    /// An `.environment` of the packs. Attila crashes while loading a battle without one (docs/re/battle_xml.md).
     pub environment: String,
 
     /// `Spring` .. `Winter`.

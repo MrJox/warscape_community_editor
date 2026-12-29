@@ -20,6 +20,9 @@ pub struct Spot {
     pub kind: String,
     pub cells: (u32, u32),
     pub name: String,
+
+    /// The climate of the tile at its centre (empty: none the database knows).
+    pub climate: String,
 }
 
 /// The BCA to launch at: the selected one (or the BCA of a selected region or zone), else the one given by id, else the first.
@@ -52,16 +55,28 @@ pub fn spot(e: &Editor, doc: DocumentId, id: Option<u64>) -> Result<Spot, String
     let (w, h) = (f64::from(d.placed.width / 2), f64::from(d.placed.height / 2));
     let region = x.children.iter().filter_map(|&c| p.entity(c)).find(|c| matches!(p.kind(c), EntityKind::CatchmentRegion));
     let size = region.and_then(|r| p.rectangle(r)).or_else(|| p.rectangle(x)).unwrap_or([2048.0, 2048.0]);
+    let cell = (pos[0] / 256.0 + w, h - pos[2] / 256.0);
+    let (cx, cy) = (cell.0.floor() as i32, cell.1.floor() as i32);
+    let on = |r: [i32; 4]| r[0] <= cx && cx < r[2] && r[1] <= cy && cy < r[3];
+    let climate = d.placed.placements.iter().find(|p| on(p.rect())).and_then(|p| d.placed.climate_of(p));
     Ok(Spot {
-        cell: (pos[0] / 256.0 + w, h - pos[2] / 256.0),
+        cell,
         kind,
         cells: ((size[0] / 256.0).round().max(1.0) as u32, (size[1] / 256.0).round().max(1.0) as u32),
         name: x.name.clone(),
+        climate: climate.unwrap_or_default().to_owned(),
     })
 }
 
 /// The battle's XML at a spot of a map `w` x `h` cells.
-pub fn battle_xml(e: &mut Editor, map: &str, w: u32, h: u32, s: &Spot) -> String {
+///
+/// # Errors
+///
+/// No weather file for it in the packs: the game would crash.
+pub fn battle_xml(e: &mut Editor, map: &str, w: u32, h: u32, s: &Spot) -> Result<String, String> {
+    let files = e.files().ok_or("the game's packs are not mounted")?;
+    let environment = crate::launch_weather::weather(&*files, &s.climate)
+        .ok_or_else(|| format!("no weather file in the packs for a battle in the climate '{}': the game would crash", s.climate))?;
     let profile = e.game();
     let army = LaunchArmy::default().resolved(&profile.launch);
     // The Terrain tool's fixed setup (docs/plans/launch_in_game_rework.md, decision 8): the preset's armies straight into battle, a
@@ -75,9 +90,8 @@ pub fn battle_xml(e: &mut Editor, map: &str, w: u32, h: u32, s: &Spot) -> String
         let wind = r.settings.sea_state.clone();
         r.sea_surface_of(&wind)
     });
-    let weather =
-        BattleWeather { environment: String::new(), season: "Summer", precipitation: "dry", time_of_day: "day", climate: String::new() };
-    launch::battle_xml(&Battle {
+    let weather = BattleWeather { environment, season: "Summer", precipitation: "dry", time_of_day: "day", climate: s.climate.clone() };
+    Ok(launch::battle_xml(&Battle {
         map: BattleMap::Position {
             map: format!("terrain/battles/{map}/"),
             x: s.cell.0 / f64::from(w.max(1)),
@@ -89,7 +103,7 @@ pub fn battle_xml(e: &mut Editor, map: &str, w: u32, h: u32, s: &Spot) -> String
         config: &config,
         facts: &profile.launch,
         zones: &[],
-    })
+    }))
 }
 
 /// A launch made ready: the pack in `data\` and the command line; a dry run stops here (the pack written into the project's build folder).
@@ -111,7 +125,7 @@ pub fn stray_packs(e: &Editor) -> Vec<String> {
 /// # Errors
 ///
 /// No game folder, the game running, Steam not running, stray movie-type packs (unless `ignore_movie_packs`), a launch pack the editor
-/// did not write, the pack not written.
+/// did not write, no weather file for the place, the pack not written.
 pub fn prepare(
     e: &mut Editor,
     x: &crate::export::Exported,
@@ -139,7 +153,7 @@ pub fn prepare(
         }
     }
 
-    let xml = battle_xml(e, &x.map, w, h, s);
+    let xml = battle_xml(e, &x.map, w, h, s)?;
     let pack = if dry_run { e.build_dir().join(format!("dry_{LAUNCH_PACK}")) } else { data.join(LAUNCH_PACK) };
     if let Some(p) = pack.parent() {
         std::fs::create_dir_all(p).map_err(|err| format!("{}: {err}", p.display()))?;
