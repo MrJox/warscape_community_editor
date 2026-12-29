@@ -40,6 +40,7 @@ pub mod minimap_panel;
 pub mod new_tile_dialog;
 mod open_progress;
 pub mod pack_export;
+mod place_random;
 pub mod placement_modes;
 pub mod prefab_panel;
 pub mod prefab_tool;

@@ -793,6 +793,9 @@ pub struct TileTool {
     /// The building technology chip's width (tech_chip.rs), last frame.
     pub(crate) tech_chip_width: f32,
 
+    /// Random placement's settings (read from the settings on first use).
+    pub(crate) place_random: Option<crate::settings::PlaceRandom>,
+
     /// The vegetation brush's settings (read from the settings on first use) and its random numbers (its stroke: `gesture`).
     pub(crate) veg: Option<crate::settings::VegBrush>,
     pub(crate) random: crate::veg_brush::Random,
@@ -1271,6 +1274,7 @@ impl Default for TileTool {
             surface_hit: None,
             surface_px: None,
             place_chips_width: 0.0,
+            place_random: None,
             veg: None,
             random: crate::veg_brush::Random::new(),
             new_tile: None,

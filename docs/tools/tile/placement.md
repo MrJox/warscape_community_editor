@@ -36,6 +36,12 @@ text that will be inserted, markers and polygon outlines on the ground; not pick
 it as "New <type>" (`TileDocument::inspect_draft`: TEd's Property Editor rows with the kit's defaults and its rules, and the turn); its
 values go into every copy and are kept per type until *Reset to the defaults* (`Draft`).
 
+**Random placement** (`place_random.rs`; in the Inspector while a building is placed, one of a set too; kept in the Tile settings, off by
+default): *Random rotation* turns each copy at random, *Random scale* gives each a scale between the two of *Scales*. The next copy's are
+picked when the one before is placed, so the preview shows them and R, Alt and the Inspector still change them. Turning one off puts it
+back to its default. A building dropped from the list follows them too. The scale needs the non-vanilla features (twdll's building scale)
+or a building that exports as a prop. `place_random [rotation on|off | scale on|off|<from> <to>]`.
+
 Script commands: `draw_finish` (Enter), `draft_set <attribute> <value>`. The preview and a click insert the same text (`draft_text`,
 `place_text`). `create <type> <x> <z> [key]`, `add_polygon`, `draw_polygon <type> [hint]`, `place_preview <type | building | prefab>
 <x> <z> [key]` from scripts.
