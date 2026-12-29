@@ -73,7 +73,16 @@ const PAINT_BRUSHES: [(TileMode, &str, &str, &str); 3] = [
 
 /// A brush's settings, in the game's metres.
 fn ranges(unit: f32) -> Ranges {
-    Ranges { unit, radius: (2.0, 240.0), strength: (1.0, 60.0), noise: (4.0, 400.0), stamp: 1000.0, terrace: (0.2, 200.0), drag: 0.1 }
+    Ranges {
+        unit,
+        across: unit,
+        radius: (2.0, 240.0),
+        strength: (1.0, 60.0),
+        noise: (4.0, 400.0),
+        stamp: 1000.0,
+        terrace: (0.2, 200.0),
+        drag: 0.1,
+    }
 }
 
 /// The Ground brush on a prefab's stage (its tooltip).

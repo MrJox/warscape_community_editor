@@ -92,7 +92,8 @@ says how they work): the Sculpt chip and its flyout, the brush in the Inspector,
 settings kept, Shift for Smooth, Ctrl + Shift + click for a straight stroke and Alt / Ctrl + Alt to turn and size it. They work on the
 map's LF (`tool/paint.rs`; `lf_edit.rs` does the arithmetic, tested against the tiles' `HeightField`). The Inspector adds what a map
 needs: *Land* or *Sea bed*, *Stretch*, *Rotation* and *Spacing*. The strokes along a selected line are the Tile tool's only. The
-settings are kept apart from the tiles', as a map's brush is far larger.
+settings are kept apart from the tiles', as a map's brush is far larger; a battle map and a campaign map share them, and a battle map
+shows the radius in its own metres (its heights have a sample every 64 m, `BATTLE_ACROSS`).
 
 The **Map** menu has what is done to the heights without a brush: *Heights as a picture...* (a part of the land as a 16-bit PNG, out
 and in) and *Apply the tiles' height patches* (`lf_mask.tif`). Commands: `terrain_brush` picks a brush, `terrain_paint` paints with it.

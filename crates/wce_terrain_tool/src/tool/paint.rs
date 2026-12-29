@@ -56,6 +56,9 @@ pub(super) struct LfPaint {
     /// The most between two dabs along the stroke's path, as a share of the radius.
     pub(super) spacing: f32,
 
+    /// The metres along the ground in one of the units the brushes keep their radius in (`BATTLE_ACROSS`; a campaign map: 1).
+    pub(super) across: f32,
+
     /// Shift held: Smooth stands in for the brush.
     shift: ShiftSmooth<SculptBrush>,
 
@@ -75,6 +78,7 @@ impl Default for LfPaint {
             aspect: 1.0,
             rotation_deg: 0.0,
             spacing: 0.25,
+            across: 1.0,
             shift: ShiftSmooth::default(),
             spread: false,
             last_end: None,
@@ -95,16 +99,26 @@ pub(super) fn first_brush() -> BrushSettings {
     }
 }
 
+/// The metres along a battle map's ground in one of the units the brushes keep their radius in: they are kept for both kinds of map with
+/// 16 of them a sample of the heights, and a battle map's samples are 64 m apart (a cell is 256 m).
+pub(super) const BATTLE_ACROSS: f32 = 4.0;
+
+/// The least and most radius, as the brushes keep it.
+const RADIUS: (f32, f32) = (20.0, 5000.0);
+
 /// The brushes' settings on a map, in metres.
-const RANGES: Ranges = Ranges {
-    unit: 1.0,
-    radius: (20.0, 5000.0),
-    strength: (1.0, 200.0),
-    noise: (32.0, 5000.0),
-    stamp: 1000.0,
-    terrace: (1.0, 500.0),
-    drag: 0.5,
-};
+fn ranges(across: f32) -> Ranges {
+    Ranges {
+        unit: 1.0,
+        across,
+        radius: (RADIUS.0 * across, RADIUS.1 * across),
+        strength: (1.0, 200.0),
+        noise: (32.0 * across, 5000.0 * across),
+        stamp: 1000.0,
+        terrace: (1.0, 500.0),
+        drag: 0.5,
+    }
+}
 
 /// A height the game's battle maps keep under some tiles, for Flatten: the coast's and the ports' tiles are made for it.
 pub(super) struct Bedding {
@@ -160,9 +174,14 @@ impl TerrainTool {
         if self.paint.sea { self.sea_mirror.clone() } else { self.mirror.clone() }
     }
 
+    /// What is between two samples of the brush's field, in the units the brushes keep their radius in.
+    fn sample_kept(&self) -> f64 {
+        self.target_lf().map_or(16.0, |lf| f64::from(lf.step) / UNIT)
+    }
+
     /// Metres between two samples of the brush's field.
     pub(super) fn sample_metres(&self) -> f64 {
-        self.target_lf().map_or(16.0, |lf| f64::from(lf.step) / UNIT)
+        self.sample_kept() * f64::from(self.paint.across)
     }
 
     /// The sample of the brush's field (x along the columns, y down the rows of the file) under a frame point.
@@ -184,7 +203,7 @@ impl TerrainTool {
         let brush = wce_tile::height_field::Brush {
             cx,
             cy,
-            radius: (f64::from(b.radius_m) / self.sample_metres()).max(1.0),
+            radius: (f64::from(b.radius_m) / self.sample_kept()).max(1.0),
             strength,
             falloff: f64::from(b.falloff),
             curve: b.curve,
@@ -217,7 +236,7 @@ impl TerrainTool {
             SculptBrush::Flatten => (soft, LfOp::Flatten(self.raw_zero() + raw(b.flatten_height))),
             SculptBrush::Level => (soft, LfOp::Level),
             SculptBrush::Noise => {
-                (1.0, LfOp::Noise { amount: raw(b.strength * dt), scale: f64::from(b.noise_scale_m) / self.sample_metres() })
+                (1.0, LfOp::Noise { amount: raw(b.strength * dt), scale: f64::from(b.noise_scale_m) / self.sample_kept() })
             }
             SculptBrush::Stamp => (1.0, LfOp::Raise(raw(b.stamp_height_m))),
             SculptBrush::Terrace => {
@@ -287,8 +306,8 @@ impl TerrainTool {
         let by = AltAdjust {
             on: self.paint.on,
             cursor: self.cursor.map(|c| c.0),
-            radius: RANGES.radius,
-            unit: RANGES.unit,
+            radius: RADIUS,
+            unit: self.paint.across,
             angle_step: TURN_STEP,
         };
         if let Some(said) = self.brushes.alt_adjust::<TerrainSettings>(e, &by) {
@@ -879,7 +898,7 @@ impl TerrainTool {
     pub(super) fn draw_sculpt_turn(&self, e: &Editor, origin: gui::Vec2) {
         if let Some(lf) = self.target_lf().filter(|_| self.paint.on) {
             // The picture's y goes down the rows, which is south.
-            let k = self.sample_metres() as f32;
+            let k = self.sample_kept() as f32;
             self.brushes.draw_turn(e, origin, (lf.step / k, -lf.dz() / k));
         }
     }
@@ -905,8 +924,9 @@ impl TerrainTool {
             gui::text_wrapped("This map has no sea bed to shape (no lf_sea_heights.tif).");
         }
 
-        self.brushes.radius_row(&RANGES);
-        self.brushes.sculpt_rows(b, &RANGES);
+        let ranges = ranges(self.paint.across);
+        self.brushes.radius_row(&ranges);
+        self.brushes.sculpt_rows(b, &ranges);
         if b == SculptBrush::Flatten && !self.paint.sea && e.docs.find_as::<MapDocument>(self.shown).is_some_and(has_bedding) {
             let row =
                 styled::row("Flatten for", "The heights the game's battle maps keep under some tiles. For a swamp or a lake use Level");
