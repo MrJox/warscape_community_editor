@@ -276,6 +276,7 @@ impl Renderer {
         eye: Float3,
         frustum: Option<&Frustum>,
         oit: Option<((f32, f32), bool)>,
+        origin: Float3,
     ) -> (Vec<f32>, Vec<(Arc<crate::model_cache::GpuModel>, usize, u32)>) {
         let units = self.camera.terrain_units;
         let reach = GRASS_DISTANCE / units + PATCH_RADIUS;
@@ -310,7 +311,6 @@ impl Renderer {
                 }
 
                 let o = mesh.offset;
-                let origin = self.camera.origin;
                 for &k in &near {
                     let m = &set.instances[k as usize];
                     for (r, origin) in [origin.x, origin.y, origin.z].into_iter().enumerate() {
@@ -355,7 +355,7 @@ impl Renderer {
 
         let (Some(vs), Some(ps)) = (self.shader(GRASS_SHADOW_VS), self.shader(GRASS_SHADOW_PS)) else { return };
         let Some(layout) = self.grass_layout(&vs) else { return };
-        let (all, runs) = self.gather_grass(eye, None, None);
+        let (all, runs) = self.gather_grass(eye, None, None, self.camera.origin);
         let Some(inst_vb) = self.upload_grass(&all) else { return };
         let dissolve = self
             .textures
@@ -419,7 +419,8 @@ impl Renderer {
         let frustum = Frustum::from_view_projection(&self.camera.view_proj);
         // gfx_alpha_blend: the near patches are the order-independent transparency's (`pass_oit`).
         let oit = self.oit_range().map(|range| (range, false));
-        let (all, runs) = self.gather_grass(self.camera.eye, Some(&frustum), oit);
+        let shift = self.ground_shift();
+        let (all, runs) = self.gather_grass(self.camera.eye, Some(&frustum), oit, self.camera.origin + shift);
         let Some(inst_vb) = self.upload_grass(&all) else { return };
 
         if self.grass.bs.is_none() {
@@ -440,6 +441,7 @@ impl Renderer {
             self.grass.bs = self.dev.create_blend_state(&desc).ok();
         }
 
+        self.shift_camera_constants(shift);
         self.grass_constants();
         let rtvs = self.gbuffer.scene_rtvs()[..4].to_vec();
         self.ctx.set_render_targets(&rtvs, self.gbuffer.scene_dsv().as_ref());
@@ -452,6 +454,8 @@ impl Renderer {
         self.bind(&ps);
         self.bind_grass_inputs(&ps, scene);
         self.draw_grass_runs(&ps, runs, &inst_vb);
+        self.shift_camera_constants(Float3::default());
+        self.upload();
         null_ps_srvs(&self.ctx, 16);
         self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
         self.ctx.set_rasterizer_state(self.states.rs_back.as_ref());
@@ -467,12 +471,14 @@ impl Renderer {
         let Some(vs) = self.shader(GRASS_VS) else { return };
         let Some(layout) = self.grass_layout(&vs) else { return };
         let frustum = Frustum::from_view_projection(&self.camera.view_proj);
-        let (all, runs) = self.gather_grass(self.camera.eye, Some(&frustum), Some((range, true)));
+        let shift = self.ground_shift();
+        let (all, runs) = self.gather_grass(self.camera.eye, Some(&frustum), Some((range, true)), self.camera.origin + shift);
         if runs.is_empty() {
             return;
         }
 
         let Some(inst_vb) = self.upload_grass(&all) else { return };
+        self.shift_camera_constants(shift);
         self.grass_constants();
         self.ctx.set_input_layout(Some(&layout));
         self.ctx.set_topology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -481,6 +487,8 @@ impl Renderer {
         self.bind_grass_inputs(ps, scene);
         self.bind_forward_inputs(ps);
         self.draw_grass_runs(ps, runs, &inst_vb);
+        self.shift_camera_constants(Float3::default());
+        self.upload();
     }
 
     /// grass_PS as the grass draw (FUN_118858a0) sets it: g_alpha = the grass_alpha_mul / grass_alpha_add tweakers (2.5, 0: the roots blend

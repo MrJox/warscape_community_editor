@@ -927,6 +927,14 @@ const NEAR_MAX: f32 = 100.0;
 /// not move when the origin does.
 pub const ORIGIN_REACH: f32 = 1216.0;
 
+/// The patterns the terrain's resolve and the grass lay by world position, whose repeats do not divide the origin's grid (rounding them to
+/// it, as `tiling` does, would put the 550 of the mid-distance detail 10 % off): the game units after which they all repeat
+/// (`Renderer::ground_shift`). Attila's detail at 550 and 4; with snow, its normals at world xz * 0.0005 and * 0.07 too (2000, 100 / 7);
+/// Rome 2's detail at 400 and noise at 1000.
+const GROUND_REPEAT: f32 = 1100.0;
+const GROUND_REPEAT_SNOW: f32 = 22000.0;
+const GROUND_REPEAT_ROME2: f32 = 2000.0;
+
 /// A terrain layer's tiling (`blend_pixel_scale`, game units) rounded to a whole division of the origin grid (`grid`, game units).
 pub(crate) fn tiling(scale: f32, grid: f32) -> f32 {
     if scale <= 0.0 { scale } else { grid / (grid / scale).round().max(1.0) }
@@ -1822,6 +1830,25 @@ impl Renderer {
 
         self.cbs.set_f("shadowmap_PS", "g_amHardSplit", &splits);
         self.set_baked_constants(shift);
+    }
+
+    /// From the render origin to the frame the ground's resolve and the grass are drawn in (scene units; for `shift_camera_constants`): the
+    /// nearest whole number of repeats of the patterns their shaders lay by world position (`GROUND_REPEAT`), so that these stay on the
+    /// ground when the render origin moves. A campaign map's origin never moves: none.
+    pub(crate) fn ground_shift(&self) -> Float3 {
+        if self.camera.campaign {
+            return Float3::default();
+        }
+
+        let repeat = if self.game == game::RenderGame::Rome2 {
+            GROUND_REPEAT_ROME2
+        } else if self.snow_weather > 0.0 || self.snow_region.is_some() {
+            GROUND_REPEAT_SNOW
+        } else {
+            GROUND_REPEAT
+        } / self.camera.units;
+        let shift = |o: f32| (o / repeat).round() * repeat - o;
+        Float3::new(shift(self.camera.origin.x), 0.0, shift(self.camera.origin.z))
     }
 
     /// The full-screen triangle with a pixel shader.

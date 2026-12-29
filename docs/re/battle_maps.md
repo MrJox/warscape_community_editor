@@ -320,7 +320,11 @@ plains (aa .. ad) elsewhere.
   stone as the camera moved; within about 1.2 km, as a game battle is of its own origin, it does not). DEVIATION: the terrain layers'
   tilings are rounded to whole divisions of the grid (`tiling`: 9, 40.1, 620, 1200.1 m become 9.007, 40.53, 608, 1216, at most 1.9 %
   off), so the ground's patterns do not move when the origin does; the grid is a multiple of the LF samples (32), its normal texels (64)
-  and the alpha texels (4). A move rolls the LF normal map on the GPU (one level, from an unrolled copy: up to four region copies),
+  and the alpha texels (4). What the terrain's resolve and the grass lay by world position does not fit that grid (the mid-distance
+  detail repeats every 550 units, the snow's normals every 2000 and 100 / 7; Rome 2's detail 400, noise 1000), and rounding 550 to it
+  would be 10 % off: those two draws take a frame of their own, a whole number of all the repeats from the world's origin
+  (`Renderer::ground_shift`, 2026-12-29). Before, each move of the origin slid the detail over the ground (31 to 52 % of a view's pixels
+  changed, now 0.4 %, the foliage swaying; Rome 2's by its shaders' code only, not run). A move rolls the LF normal map on the GPU (one level, from an unrolled copy: up to four region copies),
   shifts the decals' instances, makes the sea bed again (5 to 8 ms) and the particles alive keep their old places. The shadow cascades are fitted around the camera relative to it too (fitted absolute and
   moved to the origin after, their matrices lost the precision: the shadows, the trees' most, flickered as the camera moved); culling keeps
   an absolute copy. Its height is the sea's (`RenderScene::sea_level`, the map context's `-median LF / unit`): the shaders get heights
