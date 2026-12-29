@@ -1,12 +1,14 @@
 //! A biome's small plants round its rocks (`Biome::rock_plants`): of those laid near a rock some move to its base, more of them the nearer
 //! they were and fewer on one side of it, and nothing is left standing inside one. Works on what the biome's layers laid (`crate::biomes`),
-//! each plant's draws from its own place, so a block of a painted area gets what the whole has there.
+//! each plant's draws from its own place, so a block of a painted area gets what the whole has there. Where a plant left, another may grow.
+//! The rocks are sunk into the ground here too, each by its own share of its height.
 
 use std::collections::HashMap;
 
 use crate::biomes::Items;
 use crate::placing::Placed;
 use crate::scatter::inside;
+use crate::vegetation_sets::VegetationSet;
 
 /// Metres from a rock's base the plants that may move to it stand within.
 pub const REACH: f32 = 5.0;
@@ -21,18 +23,61 @@ const TREE_GAP: f32 = 0.3;
 /// Metres above the ground a rock's base is cut at: the game's rocks go as deep under it as they rise, widest about there.
 const CUT: f32 = 0.2;
 
-/// The rocks' base outlines by key (metres round the model's origin at scale 1; convex).
-pub type Bases = HashMap<String, Vec<(f32, f32)>>;
+/// The rocks' shapes by key.
+pub type Bases = HashMap<String, RockShape>;
 
-/// The outline of a model's base, of its triangles (metres; the ground at 0): the convex hull of where the ground cuts them, none when it
-/// cuts none.
-#[must_use]
-pub fn base_outline(triangles: impl Iterator<Item = [[f32; 3]; 3]>) -> Option<Vec<(f32, f32)>> {
+/// The deepest a rock may be sunk: this share of its height over the ground.
+pub const SINK_MOST: f32 = 0.8;
+
+/// The sinkings a rock's outline is kept at: this many, evenly from none to [`SINK_MOST`].
+const LEVELS: usize = 9;
+
+/// What a rock is at the ground, at scale 1 (metres).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RockShape {
+    /// How high it rises over the ground.
+    pub height: f32,
+
+    /// Where the ground cuts it, round the model's origin (convex), the deeper it is sunk ([`LEVELS`]; at least one).
+    outlines: Vec<Vec<(f32, f32)>>,
+}
+
+impl RockShape {
+    /// Of a model's triangles (metres; the ground at 0): the convex hulls of where the ground cuts them, none when it cuts none.
+    #[must_use]
+    pub fn of(triangles: &[[[f32; 3]; 3]]) -> Option<Self> {
+        let height = triangles.iter().flatten().map(|p| p[1]).fold(0.0, f32::max);
+        let mut outlines = vec![outline_at(triangles, CUT)?];
+        for k in 1..LEVELS {
+            let at = height * SINK_MOST * k as f32 / (LEVELS - 1) as f32;
+            let outline = if at > CUT { outline_at(triangles, at) } else { None };
+            outlines.push(outline.unwrap_or_else(|| outlines[k - 1].clone()));
+        }
+
+        Some(Self { height, outlines })
+    }
+
+    /// The outline when it is sunk by a share of its height.
+    #[must_use]
+    pub fn outline(&self, sink: f32) -> &[(f32, f32)] {
+        let k = (sink / SINK_MOST * (LEVELS - 1) as f32).round().max(0.0) as usize;
+        self.outlines.get(k.min(self.outlines.len().max(1) - 1)).map_or(&[], Vec::as_slice)
+    }
+
+    /// The farthest a point of its outlines is from the model's origin.
+    #[must_use]
+    pub fn radius(&self) -> f32 {
+        self.outlines.iter().map(|o| radius(o)).fold(0.0, f32::max)
+    }
+}
+
+/// The convex hull of where a level cuts triangles.
+fn outline_at(triangles: &[[[f32; 3]; 3]], level: f32) -> Option<Vec<(f32, f32)>> {
     let mut cuts = vec![];
     for t in triangles {
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            if (a[1] < CUT) != (b[1] < CUT) {
-                let f = (CUT - a[1]) / (b[1] - a[1]);
+            if (a[1] < level) != (b[1] < level) {
+                let f = (level - a[1]) / (b[1] - a[1]);
                 cuts.push([f64::from(a[0] + (b[0] - a[0]) * f), f64::from(a[2] + (b[2] - a[2]) * f)]);
             }
         }
@@ -43,9 +88,54 @@ pub fn base_outline(triangles: impl Iterator<Item = [[f32; 3]; 3]>) -> Option<Ve
 }
 
 /// The farthest a point of an outline is from the model's origin.
-#[must_use]
-pub fn radius(base: &[(f32, f32)]) -> f32 {
+fn radius(base: &[(f32, f32)]) -> f32 {
     base.iter().map(|&(x, z)| x.hypot(z)).fold(0.0, f32::max)
+}
+
+/// The share of its height a rock is sunk by, between two (0 .. [`SINK_MOST`]): its place's own.
+fn sink_of(rock: &Placed, (lo, hi): (f32, f32), seed: u64) -> f32 {
+    (lo + (hi - lo) * draw(seed, 6, rock.x, rock.z)).clamp(0.0, SINK_MOST)
+}
+
+/// Sinks rocks into the ground, each by its own share of its height between two; one without a shape stays.
+pub fn sink(rocks: &mut [Placed], range: (f32, f32), bases: &Bases, seed: u64) {
+    for r in rocks {
+        if let Some(shape) = bases.get(&r.key) {
+            r.y -= sink_of(r, range, seed) * shape.height * r.scale;
+        }
+    }
+}
+
+/// What a biome says of its rocks and the plants round them.
+#[derive(Clone, Copy)]
+pub struct Settings<'a> {
+    /// How many (0 .. 1) of the plants right by a rock move to its base.
+    pub share: f32,
+
+    /// The shares of its height a rock is sunk by, least and most.
+    pub sink: (f32, f32),
+    pub bases: &'a Bases,
+
+    /// The small plants and their sizes, for those that come where one left.
+    pub plants: &'a VegetationSet,
+    pub plant_size: (f32, f32),
+}
+
+impl Settings<'_> {
+    /// The plant that grows where `left` stood before it moved to a rock: one of its own, not a copy.
+    #[must_use]
+    pub fn replacement(&self, left: &Placed, seed: u64) -> Option<Placed> {
+        let n = |what: u64| draw(seed, what, left.x, left.z);
+        let entry = self.plants.pick(n(7))?;
+        let (lo, hi) = entry.scale.unwrap_or(self.plant_size);
+        Some(Placed { key: entry.key.clone(), scale: lo + (hi - lo) * n(8), yaw: 360.0 * n(9), ..left.clone() })
+    }
+}
+
+/// Whether the plant that grows where one left is there, at a share (0 .. 1) of the most there can be.
+#[must_use]
+pub fn grown_back(left: &Placed, share: f32, seed: u64) -> bool {
+    draw(seed, 5, left.x, left.z) < share
 }
 
 /// A point round a model's origin (x, z) as an instance turned `yaw` degrees has it.
@@ -125,10 +215,11 @@ pub enum Fate {
     Stays,
     Goes,
 
-    /// It stands at `to` instead, by the rock of that number.
+    /// It stands at `to` instead, by the rock of that number; `leaves` room where it stood (it was not in the rock).
     Moves {
         to: (f32, f32),
         rock: usize,
+        leaves: bool,
     },
 }
 
@@ -144,15 +235,16 @@ pub struct Gathering<'a> {
 }
 
 impl<'a> Gathering<'a> {
-    /// `share` (0 .. 1) of the plants right by a rock move to its base, on its fuller side. None: nothing to gather at (a rock without a
+    /// A share of the plants right by a rock ([`Settings::share`]) move to its base, on its fuller side; the rocks not sunk yet. None: nothing to gather at (a rock without a
     /// base in `bases` is left alone).
     #[must_use]
-    pub fn new(rocks: &[Placed], share: f32, bases: &Bases, free: &'a dyn Fn(f32, f32) -> bool, seed: u64) -> Option<Self> {
-        let rocks = rocks.iter().enumerate().filter_map(|(i, r)| Some(Base::of(i, r, bases.get(&r.key)?, seed))).collect::<Vec<_>>();
-        (!rocks.is_empty() && share > 0.0).then_some(Self { rocks, share, seed, free, taken: vec![] })
+    pub fn new(rocks: &[Placed], s: &Settings, free: &'a dyn Fn(f32, f32) -> bool, seed: u64) -> Option<Self> {
+        let base = |i: usize, r: &Placed| Some(Base::of(i, r, s.bases.get(&r.key)?.outline(sink_of(r, s.sink, seed)), seed));
+        let rocks = rocks.iter().enumerate().filter_map(|(i, r)| base(i, r)).collect::<Vec<_>>();
+        (!rocks.is_empty() && s.share > 0.0).then_some(Self { rocks, share: s.share, seed, free, taken: vec![] })
     }
 
-    /// Whether a tree has room there.
+    /// Whether a tree or a bush has room there.
     #[must_use]
     pub fn tree(&self, x: f32, z: f32) -> bool {
         nearest(&self.rocks, x, z, TREE_GAP).is_none()
@@ -180,24 +272,35 @@ impl<'a> Gathering<'a> {
         }
 
         self.taken.push(to);
-        Fate::Moves { to, rock: rock.rock }
+        Fate::Moves { to, rock: rock.rock, leaves: d > 0.0 }
     }
 }
 
-/// Moves plants of the undergrowth to the bases of the rocks near them ([`Gathering`]). Trees and plants inside a rock go (the plants to
-/// its base, those there is room for). `free(x, z)`: whether a plant may stand there; `height` the ground.
-pub fn gather(items: &mut Items, share: f32, bases: &Bases, free: &dyn Fn(f32, f32) -> bool, height: &dyn Fn(f32, f32) -> f32, seed: u64) {
-    let Some(mut g) = Gathering::new(&items.rocks, share, bases, free, seed) else { return };
-    items.trees.retain(|t| g.tree(t.x, t.z));
-    items.undergrowth.retain_mut(|p| match g.plant(p.x, p.z) {
-        Fate::Stays => true,
-        Fate::Goes => false,
-        Fate::Moves { to, .. } => {
-            (p.x, p.z) = to;
-            p.y = height(to.0, to.1);
-            true
-        }
-    });
+/// Moves plants of the undergrowth to the bases of the rocks near them ([`Gathering`]), others growing where they stood, and sinks the
+/// rocks. Trees, bushes and plants inside a rock go (the plants to its base, those there is room for). `free(x, z)`: whether a plant may
+/// stand there; `height` the ground.
+pub fn gather(items: &mut Items, s: &Settings, free: &dyn Fn(f32, f32) -> bool, height: &dyn Fn(f32, f32) -> f32, seed: u64) {
+    if let Some(mut g) = Gathering::new(&items.rocks, s, free, seed) {
+        items.trees.retain(|t| g.tree(t.x, t.z));
+        items.bushes.retain(|t| g.tree(t.x, t.z));
+        let mut grown = vec![];
+        items.undergrowth.retain_mut(|p| match g.plant(p.x, p.z) {
+            Fate::Stays => true,
+            Fate::Goes => false,
+            Fate::Moves { to, leaves, .. } => {
+                if leaves {
+                    grown.extend(s.replacement(p, seed));
+                }
+
+                (p.x, p.z) = to;
+                p.y = height(to.0, to.1);
+                true
+            }
+        });
+        items.undergrowth.append(&mut grown);
+    }
+
+    sink(&mut items.rocks, s.sink, s.bases, seed);
 }
 
 #[cfg(test)]
@@ -213,10 +316,19 @@ mod tests {
             [[at(a, -1.0), at(b, -1.0), at(b, 2.0)], [at(a, -1.0), at(b, 2.0), at(a, 2.0)]]
         });
         let slab = [[-9.0, 3.0, -9.0], [9.0, 3.0, -9.0], [9.0, 3.0, 9.0]];
-        let base = base_outline(walls.chain([slab])).unwrap();
-        assert!((crate::biomes::polygon_area(&base) - 8.0).abs() < 1e-4, "its base only");
-        assert_eq!(base_outline([slab].into_iter()), None, "nothing at the ground");
+        let base = RockShape::of(&walls.chain([slab]).collect::<Vec<_>>()).unwrap();
+        assert!((crate::biomes::polygon_area(base.outline(0.0)) - 8.0).abs() < 1e-4, "its base only");
+        assert_eq!(base.height, 3.0);
+        assert_eq!(RockShape::of(&[slab]), None, "nothing at the ground");
         Bases::from([("rock".to_owned(), base)])
+    }
+
+    fn settings<'a>(share: f32, bases: &'a Bases, plants: &'a VegetationSet) -> Settings<'a> {
+        Settings { share, sink: (0.0, 0.0), bases, plants, plant_size: (1.0, 1.0) }
+    }
+
+    fn plants() -> VegetationSet {
+        VegetationSet::from_keys("", ["new"])
     }
 
     /// Plants every 0.8 m and a tree every 2 m round a rock turned a quarter and twice its size.
@@ -227,6 +339,7 @@ mod tests {
         };
         Items {
             trees: grid(2.0).map(|(x, z)| at(x, z)).collect(),
+            bushes: grid(2.0).map(|(x, z)| at(x, z)).collect(),
             undergrowth: grid(0.8).map(|(x, z)| at(x, z)).collect(),
             rocks: vec![Placed { key: "rock".to_owned(), x: 20.0, z: 20.0, scale: 2.0, yaw: 90.0, ..Placed::default() }],
         }
@@ -241,12 +354,18 @@ mod tests {
     #[test]
     fn plants_gather_at_the_base_and_nothing_stands_inside() {
         let mut made = items();
-        gather(&mut made, 0.8, &bases(), &|_, _| true, &|x, _| x, 5);
+        gather(&mut made, &settings(0.8, &bases(), &plants()), &|_, _| true, &|x, _| x, 5);
         let count = |list: &[Placed], lo: f32, hi: f32| list.iter().filter(|p| off(p) > lo && off(p) <= hi).count();
-        assert_eq!((count(&made.trees, -9.0, 0.25), count(&made.undergrowth, -9.0, 0.0)), (0, 0), "none inside");
+        assert_eq!(
+            (count(&made.trees, -9.0, 0.25) + count(&made.bushes, -9.0, 0.25), count(&made.undergrowth, -9.0, 0.0)),
+            (0, 0),
+            "none inside"
+        );
         let (was, now) = (count(&items().undergrowth, 0.0, 0.7), count(&made.undergrowth, 0.0, 0.7));
         assert!(now > 2 * was && was > 0, "{was} at its base, then {now}");
-        assert!(count(&made.undergrowth, 0.7, REACH) < count(&items().undergrowth, 0.7, REACH), "taken from round it");
+        assert_eq!(count(&made.undergrowth, 0.7, REACH), count(&items().undergrowth, 0.7, REACH), "the room they left taken again");
+        let grown = made.undergrowth.iter().filter(|p| p.key == "new").collect::<Vec<_>>();
+        assert!(!grown.is_empty() && grown.iter().all(|g| items().undergrowth.iter().any(|o| (o.x, o.z) == (g.x, g.z))));
         assert_eq!(count(&made.undergrowth, REACH, 99.0), count(&items().undergrowth, REACH, 99.0), "none from farther");
         assert!(made.undergrowth.iter().filter(|p| off(p) <= 0.7).any(|p| p.y == p.x), "on the ground where they went");
     }
@@ -254,13 +373,29 @@ mod tests {
     #[test]
     fn plants_go_only_where_they_may_and_without_a_share_nothing_moves() {
         let mut made = items();
-        gather(&mut made, 1.0, &bases(), &|x, _| x < 20.0, &|_, _| 0.0, 5);
+        gather(&mut made, &settings(1.0, &bases(), &plants()), &|x, _| x < 20.0, &|_, _| 0.0, 5);
         let old = items().undergrowth;
         assert!(made.undergrowth.iter().all(|p| p.x < 20.0 || old.iter().any(|o| (o.x, o.z) == (p.x, p.z))));
         for (share, bases) in [(0.0, bases()), (1.0, Bases::default())] {
             let mut made = items();
-            gather(&mut made, share, &bases, &|_, _| true, &|_, _| 0.0, 5);
+            gather(&mut made, &settings(share, &bases, &plants()), &|_, _| true, &|_, _| 0.0, 5);
             assert_eq!(made, items());
         }
+    }
+
+    #[test]
+    fn rocks_sink_by_shares_of_their_height_and_the_plants_follow_their_outline() {
+        // A pyramid: 8 m wide at the ground, 4 m high.
+        let c = [[-8.0f32, -4.0, -8.0], [8.0, -4.0, -8.0], [8.0, -4.0, 8.0], [-8.0, -4.0, 8.0]];
+        let shape = RockShape::of(&[0, 1, 2, 3].map(|i| [c[i], c[(i + 1) % 4], [0.0, 4.0, 0.0]])).unwrap();
+        let wide = |s: f32| shape.outline(s).iter().map(|p| p.0).fold(0.0, f32::max);
+        assert!((wide(0.0) - 3.8).abs() < 1e-3 && (wide(0.4) - 2.4).abs() < 1e-3 && (wide(0.8) - 0.8).abs() < 1e-3, "narrower as it sinks");
+        let bases = Bases::from([("rock".to_owned(), shape)]);
+        let mut rocks =
+            (0..50).map(|i| Placed { key: "rock".into(), x: i as f32, y: 10.0, scale: 2.0, ..Placed::default() }).collect::<Vec<_>>();
+        sink(&mut rocks, (0.1, 0.6), &bases, 3);
+        let deep = rocks.iter().map(|r| (10.0 - r.y) / 8.0).collect::<Vec<_>>();
+        assert!(deep.iter().all(|d| (0.1..=0.6).contains(d)), "{deep:?}");
+        assert!(deep.iter().any(|d| *d < 0.25) && deep.iter().any(|d| *d > 0.45), "at different depths");
     }
 }

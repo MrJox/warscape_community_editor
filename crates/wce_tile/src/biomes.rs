@@ -1,6 +1,6 @@
-//! Biomes (docs/plans/auto_detail.md, C): a kind of ground laid in areas of a tile. A biome is its trees, undergrowth and rocks (a set by
-//! name, or keys inline), how dense they are, how far apart the trees stand, an edge band (towards an area's boundary the trees get smaller
-//! and sparser and the undergrowth denser, so that a wood does not end at a line) and texture rules (`texture_rules`) that apply inside its
+//! Biomes (docs/plans/auto_detail.md, C): a kind of ground laid in areas of a tile. A biome is its trees, bushes, undergrowth and rocks (a
+//! set by name, or keys inline), how dense each is, how far apart the trees stand and how far the bushes, an edge band (towards an area's
+//! boundary the trees get smaller and sparser, the bushes and the undergrowth denser, so that a wood does not end at a line) and texture rules (`texture_rules`) that apply inside its
 //! areas.
 //!
 //! The editor's files, as the vegetation sets: a preset is `<name>.wce` in the projects' `raw_data/art/biomes`; a tile keeps the biomes its
@@ -15,7 +15,8 @@
 //! ```
 //!
 //! Densities are per square metre; a tile's file holds several `<BIOME>` elements under a `<BIOMES>` root. `rock_scale` is written only
-//! when it is not `1 1` (a file without it: rocks at their model's size); so are a shore biome's sizes of its water's own buildings
+//! when it is not `1 1`, and `bushes`, `bush_density`, `bush_spacing`, `bush_scale` and `edge_bushes` only when one of them is not what a
+//! biome without bushes has (a file without it: rocks at their model's size); so are a shore biome's sizes of its water's own buildings
 //! (`ford_stone_scale`, `rapids_scale`, `falls_rock_scale`, `end_rock_scale`: `crate::shores::FeatureSizes`).
 
 use std::path::{Path, PathBuf};
@@ -95,6 +96,11 @@ pub struct Biome {
     pub path: Option<PathBuf>,
 
     pub trees: Props,
+
+    /// Bushes: with their own density and spacing, under the trees' crowns too.
+    pub bushes: Props,
+
+    /// The small plants of the floor.
     pub undergrowth: Props,
 
     /// Rocks: buildings.
@@ -102,25 +108,35 @@ pub struct Biome {
 
     /// Per square metre, inside past the edge band.
     pub tree_density: f32,
+    pub bush_density: f32,
     pub undergrowth_density: f32,
     pub rock_density: f32,
 
     /// Metres the trees keep from each other at least.
     pub tree_spacing: f32,
 
+    /// Metres the bushes keep from each other at least (not from the trees: only off their trunks).
+    pub bush_spacing: f32,
+
     /// Metres in from the boundary the edge band reaches. At the boundary the trees are `edge_tree_scale` times their size and
-    /// `edge_tree_density` times as many, the undergrowth `edge_undergrowth` times as dense; inside, as the biome says. Smoothly between.
+    /// `edge_tree_density` times as many, the bushes `edge_bushes` and the undergrowth
+    /// `edge_undergrowth` times as dense; inside, as the biome says. Smoothly between.
     pub edge: f32,
     pub edge_tree_scale: f32,
     pub edge_tree_density: f32,
+    pub edge_bushes: f32,
     pub edge_undergrowth: f32,
 
     pub tree_scale: (f32, f32),
+    pub bush_scale: (f32, f32),
     pub undergrowth_scale: (f32, f32),
 
     /// The rocks' sizes (times the model's), written as their buildings' scale: the game draws it with twdll's building scale
     /// (docs/plans/building_scale.md), else at the model's size.
     pub rock_scale: (f32, f32),
+
+    /// The shares of its height over the ground a rock is sunk by, least and most (0 .. `rock_plants::SINK_MOST`), each its own.
+    pub rock_sink: (f32, f32),
 
     /// How many of the plants of the undergrowth near a rock move to its base (0 .. 1; `crate::rock_plants`). 0: they and the trees stand
     /// wherever they fall, in the rocks too.
@@ -147,19 +163,25 @@ impl Default for Biome {
             folder: String::new(),
             path: None,
             trees: Props::default(),
+            bushes: Props::default(),
             undergrowth: Props::default(),
             rocks: Props::default(),
             tree_density: 1.0 / 50.0,
+            bush_density: 1.0 / 25.0,
             undergrowth_density: 1.0 / 12.0,
             rock_density: 0.0,
             tree_spacing: 4.0,
+            bush_spacing: 1.5,
             edge: 12.0,
             edge_tree_scale: 0.6,
             edge_tree_density: 0.4,
+            edge_bushes: 2.0,
             edge_undergrowth: 2.0,
-            tree_scale: (0.85, 1.15),
+            tree_scale: (0.7, 1.3),
+            bush_scale: (0.8, 1.2),
             undergrowth_scale: (0.8, 1.2),
             rock_scale: (1.0, 1.0),
+            rock_sink: (0.0, 0.0),
             rock_plants: 0.0,
             rules: vec![],
             shore: false,
@@ -179,19 +201,22 @@ pub fn presets_root(raw_data: &Path) -> PathBuf {
 #[derive(Clone, Debug, Default)]
 pub struct Resolved {
     pub trees: VegetationSet,
+    pub bushes: VegetationSet,
     pub undergrowth: VegetationSet,
     pub rocks: VegetationSet,
 
-    /// The rocks' base outlines, for the plants round them (`Biome::rock_plants`): the caller's, who has the models. None: they stay.
+    /// The rocks' shapes, for the plants round them (`Biome::rock_plants`) and their sinking: the caller's, who has the models. None: they
+    /// stay.
     pub bases: crate::rock_plants::Bases,
 }
 
 impl Biome {
-    /// Its sets resolved among `sets` (trees and undergrowth among the vegetation sets, rocks among the building sets: the caller's).
+    /// Its sets resolved among `sets` (trees, bushes and undergrowth among the vegetation sets, rocks among the building sets: the caller's).
     #[must_use]
     pub fn resolve(&self, sets: &[VegetationSet]) -> Resolved {
         Resolved {
             trees: self.trees.resolve(sets),
+            bushes: self.bushes.resolve(sets),
             undergrowth: self.undergrowth.resolve(sets),
             rocks: self.rocks.resolve(sets),
             bases: crate::rock_plants::Bases::default(),
@@ -224,8 +249,26 @@ impl Biome {
             pair(self.tree_scale),
             pair(self.undergrowth_scale),
         );
+        // A biome made before bushes were a sort of their own reads and writes as it did.
+        let d = Self::default();
+        let bushes = |b: &Self| (b.bushes.clone(), b.bush_density, b.bush_spacing, b.bush_scale, b.edge_bushes);
+        if bushes(self) != bushes(&d) {
+            out += &format!(
+                " bushes=\"{}\" bush_density=\"{}\" bush_spacing=\"{}\" bush_scale=\"{}\" edge_bushes=\"{}\"",
+                escape(&self.bushes.text()),
+                num(self.bush_density),
+                num(self.bush_spacing),
+                pair(self.bush_scale),
+                num(self.edge_bushes),
+            );
+        }
+
         if self.rock_scale != (1.0, 1.0) {
             out += &format!(" rock_scale=\"{}\"", pair(self.rock_scale));
+        }
+
+        if self.rock_sink != (0.0, 0.0) {
+            out += &format!(" rock_sink=\"{}\"", pair(self.rock_sink));
         }
 
         if self.rock_plants != 0.0 {
@@ -278,19 +321,25 @@ impl Biome {
             folder: String::new(),
             path: None,
             trees: Props::parse(&doc.get(e, "trees").unwrap_or_default()),
+            bushes: Props::parse(&doc.get(e, "bushes").unwrap_or_default()),
             undergrowth: Props::parse(&doc.get(e, "undergrowth").unwrap_or_default()),
             rocks: Props::parse(&doc.get(e, "rocks").unwrap_or_default()),
             tree_density: num("tree_density", d.tree_density),
+            bush_density: num("bush_density", d.bush_density),
             undergrowth_density: num("undergrowth_density", d.undergrowth_density),
             rock_density: num("rock_density", d.rock_density),
             tree_spacing: num("tree_spacing", d.tree_spacing),
+            bush_spacing: num("bush_spacing", d.bush_spacing),
             edge: num("edge", d.edge),
             edge_tree_scale: num("edge_tree_scale", d.edge_tree_scale),
             edge_tree_density: num("edge_tree_density", d.edge_tree_density),
+            edge_bushes: num("edge_bushes", d.edge_bushes),
             edge_undergrowth: num("edge_undergrowth", d.edge_undergrowth),
             tree_scale: pair("tree_scale", d.tree_scale),
+            bush_scale: pair("bush_scale", d.bush_scale),
             undergrowth_scale: pair("undergrowth_scale", d.undergrowth_scale),
             rock_scale: pair("rock_scale", d.rock_scale),
+            rock_sink: pair("rock_sink", d.rock_sink),
             rock_plants: num("rock_plants", d.rock_plants),
             rules: rules.collect(),
             shore: doc.get(e, "shore").as_deref().map(str::trim) == Some("1"),
@@ -446,11 +495,17 @@ pub fn builtin() -> Vec<Biome> {
         Biome {
             name: "Broadleaf wood".to_owned(),
             trees: Props::keys("oak.oak_g oak.oak_f beech.beech_e beech.beech_f birch.birch_d birch.birch_e"),
-            undergrowth: Props::keys(
-                "shrubs.shrub_rosec shrubs.shrub_burdockb shrubs.shrub_roseb shrubs.shrub_tansyb shrubs.shrub_flowerb",
-            ),
+            bushes: Props::keys("shrubs.shrub_rosec shrubs.shrub_roseb"),
+            undergrowth: Props::keys("shrubs.shrub_burdockb shrubs.shrub_tansyb shrubs.shrub_flowerb"),
             rocks: rocks.clone(),
-            rock_density: 1.0 / 400.0,
+            tree_density: 0.035,
+            bush_density: 0.04,
+            undergrowth_density: 0.06,
+            tree_spacing: 2.0,
+            bush_spacing: 1.2,
+            rock_density: 1.0 / 1000.0,
+            rock_scale: (0.6, 1.4),
+            rock_sink: (0.0, 0.6),
             rock_plants: 0.75,
             rules: vec![forest_floor("Leaf litter")],
             ..Biome::default()
@@ -458,26 +513,34 @@ pub fn builtin() -> Vec<Biome> {
         Biome {
             name: "Pine forest".to_owned(),
             trees: Props::keys("pine.pine_h pine.pine_g spruce.spruce_g spruce.spruce_f spruce.spruce_e"),
-            undergrowth: Props::keys("shrubs.shrub_dryshrubb shrubs.shrub_dryshrubc shrubs.shrub_tallflowerb"),
+            bushes: Props::keys("shrubs.shrub_dryshrubb shrubs.shrub_dryshrubc"),
+            undergrowth: Props::keys("shrubs.shrub_tallflowerb"),
             rocks,
-            tree_density: 1.0 / 40.0,
-            undergrowth_density: 1.0 / 25.0,
-            rock_density: 1.0 / 250.0,
+            tree_density: 0.05,
+            bush_density: 0.04,
+            undergrowth_density: 0.03,
+            rock_density: 1.0 / 1000.0,
+            rock_scale: (0.6, 1.4),
+            rock_sink: (0.0, 0.6),
             rock_plants: 0.75,
-            tree_spacing: 3.5,
+            tree_spacing: 1.5,
+            bush_spacing: 1.2,
             rules: vec![forest_floor("Needles")],
             ..Biome::default()
         },
         Biome {
             name: "Olive grove".to_owned(),
             trees: Props::keys("olive.olive_d olive.olive_c"),
-            undergrowth: Props::keys("shrubs_med.shruba_a shrubs_med.yellow_flowera shrubs_med.white_flowera shrubs_med.shruba_c"),
-            tree_density: 1.0 / 90.0,
-            undergrowth_density: 1.0 / 30.0,
-            tree_spacing: 7.0,
+            bushes: Props::keys("shrubs_med.shruba_a shrubs_med.shruba_c"),
+            undergrowth: Props::keys("shrubs_med.yellow_flowera shrubs_med.white_flowera"),
+            tree_density: 0.02,
+            bush_density: 0.04,
+            undergrowth_density: 0.03,
+            tree_spacing: 4.0,
             edge: 6.0,
             edge_tree_scale: 0.85,
             edge_tree_density: 0.8,
+            edge_bushes: 1.5,
             edge_undergrowth: 1.5,
             ..Biome::default()
         },
@@ -502,10 +565,12 @@ pub fn builtin() -> Vec<Biome> {
         Biome {
             name: "Palm grove".to_owned(),
             trees: Props::keys("palm_date.palm_date_f palm_date.palm_date_g palm_date.palm_date_e palm_date.palm_date_d"),
-            undergrowth: Props::keys("shrubs_desert.papyrus_a shrubs_desert.papyrus_b shrubs_med.shrubb_a"),
-            tree_density: 1.0 / 60.0,
-            undergrowth_density: 1.0 / 20.0,
-            tree_spacing: 5.0,
+            bushes: Props::keys("shrubs_med.shrubb_a"),
+            undergrowth: Props::keys("shrubs_desert.papyrus_a shrubs_desert.papyrus_b"),
+            tree_density: 0.035,
+            bush_density: 0.025,
+            undergrowth_density: 0.03,
+            tree_spacing: 2.0,
             edge: 8.0,
             ..Biome::default()
         },
@@ -545,11 +610,23 @@ pub use crate::scatter::{boundary_distance, inside};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Items {
     pub trees: Vec<Placed>,
+    pub bushes: Vec<Placed>,
     pub undergrowth: Vec<Placed>,
     pub rocks: Vec<Placed>,
 }
 
 impl Biome {
+    /// What it says of its rocks and the plants round them.
+    fn rock_settings<'a>(&self, sets: &'a Resolved) -> crate::rock_plants::Settings<'a> {
+        crate::rock_plants::Settings {
+            share: self.rock_plants,
+            sink: self.rock_sink,
+            bases: &sets.bases,
+            plants: &sets.undergrowth,
+            plant_size: self.undergrowth_scale,
+        }
+    }
+
     /// How far around a block of a painted area what it holds depends on, metres: a tree there is one that found room among those before
     /// it, which hardly ever matters past a few spacings; a plant by a rock, one that may have come from the far side of `rock_plants`' reach.
     #[must_use]
@@ -565,12 +642,13 @@ impl Biome {
 
         // The plant from within the reach of a base, and that rock or a nearer one from as far again.
         let rock =
-            sets.bases.values().map(|b| crate::rock_plants::radius(b)).fold(0.0, f32::max) * self.rock_scale.0.max(self.rock_scale.1);
+            sets.bases.values().map(crate::rock_plants::RockShape::radius).fold(0.0, f32::max) * self.rock_scale.0.max(self.rock_scale.1);
         laid.max(2.0 * crate::rock_plants::REACH + 1.0 + rock)
     }
 
-    /// Its trees, undergrowth and rocks as layers (`crate::layers`), each drawing on its own: the trees sparser and smaller through the
-    /// edge band and `tree_spacing` apart, the undergrowth denser there and clear of the trees, the rocks even, 2 m apart and
+    /// Its trees, bushes, undergrowth and rocks as layers (`crate::layers`), each drawing on its own: the trees sparser and smaller
+    /// through the edge band and `tree_spacing` apart, the bushes denser there and `bush_spacing` apart, the undergrowth denser there, both
+    /// off the trees' trunks, the rocks even, 2 m apart and
     /// `rock_scale` in size.
     #[must_use]
     pub fn standard_layers(&self) -> Vec<Layer> {
@@ -603,6 +681,7 @@ impl Biome {
             group: Group::None,
             keys: match name {
                 "trees" => self.trees.clone(),
+                "bushes" => self.bushes.clone(),
                 "undergrowth" => self.undergrowth.clone(),
                 _ => self.rocks.clone(),
             },
@@ -619,6 +698,18 @@ impl Biome {
                     self.tree_spacing,
                     self.tree_scale,
                     None,
+                ),
+            ),
+            layer(
+                "bushes",
+                Kind::Vegetation,
+                grid(
+                    BUSHES_SALT,
+                    self.bush_density,
+                    Some(Band { width: edge, density: self.edge_bushes.max(0.0), scale: 1.0 }),
+                    self.bush_spacing,
+                    self.bush_scale,
+                    Some(("trees".to_owned(), 0.8)),
                 ),
             ),
             layer(
@@ -640,10 +731,11 @@ impl Biome {
 
 /// The standard layers' salts.
 const TREES_SALT: u64 = 0x7472_6565_0000_0001;
+const BUSHES_SALT: u64 = 0x6275_7368_0000_0004;
 const UNDERGROWTH_SALT: u64 = 0x756e_6465_0000_0002;
 const ROCKS_SALT: u64 = 0x726f_636b_0000_0003;
 
-/// An area's trees, undergrowth and rocks (metres; `height` the ground there): its biome's standard layers over it
+/// An area's trees, bushes, undergrowth and rocks (metres; `height` the ground there): its biome's standard layers over it
 /// ([`Biome::standard_layers`]), none where `keep_off(x, z)` (a building, a road). The same seed gives the same result, and a place keeps
 /// what it has when the area changes elsewhere.
 pub fn generate(
@@ -672,18 +764,19 @@ pub fn generate_over(
 ) -> Items {
     let mut out = Items::default();
     let layers = biome.standard_layers();
-    let keys = [sets.trees.clone(), sets.undergrowth.clone(), sets.rocks.clone()].map(Keys::of_set);
+    let keys = [sets.trees.clone(), sets.bushes.clone(), sets.undergrowth.clone(), sets.rocks.clone()].map(Keys::of_set);
     let l = Lay { layers: &layers, keys: &keys, seed, height, blocked: keep_off, amounts: &|_| FULL, reach: 0.0, step: 4.0 };
     for item in lay(region, &Plain { outer: 0.0, inner: f32::NEG_INFINITY }, &l) {
         match item.bucket.as_str() {
             "trees" => out.trees.push(item.placed),
+            "bushes" => out.bushes.push(item.placed),
             "undergrowth" => out.undergrowth.push(item.placed),
             _ => out.rocks.push(item.placed),
         }
     }
 
     let free = |x: f32, z: f32| region.here(x, z).edge < 0.0 && !keep_off(x, z);
-    crate::rock_plants::gather(&mut out, biome.rock_plants, &sets.bases, &free, height, seed);
+    crate::rock_plants::gather(&mut out, &biome.rock_settings(sets), &free, height, seed);
 
     out
 }
@@ -700,7 +793,8 @@ fn generate_density(
     keep_off: &dyn Fn(f32, f32) -> bool,
     seed: u64,
 ) -> Items {
-    use crate::rock_plants::{Fate, Gathering};
+    use crate::biome_mask::MOST_DENSITY;
+    use crate::rock_plants::{Fate, Gathering, grown_back};
 
     let mut layers = biome.standard_layers();
     for l in &mut layers {
@@ -709,14 +803,15 @@ fn generate_density(
         }
     }
 
-    let keys = [sets.trees.clone(), sets.undergrowth.clone(), sets.rocks.clone()].map(Keys::of_set);
+    let keys = [sets.trees.clone(), sets.bushes.clone(), sets.undergrowth.clone(), sets.rocks.clone()].map(Keys::of_set);
     let l = Lay { layers: &layers, keys: &keys, seed, height, blocked: keep_off, amounts: &|_| FULL, reach: 0.0, step: 4.0 };
     let m = biome.block_margin(sets);
     let around = [rect[0] - m, rect[1] - m, rect[2] + m, rect[3] + m];
-    let (mut trees, mut undergrowth, mut rocks, mut there) = (vec![], vec![], vec![], vec![]);
+    let (mut trees, mut bushes, mut undergrowth, mut rocks, mut there) = (vec![], vec![], vec![], vec![], vec![]);
     for (item, stands) in crate::layers::lay_painted(around, &|x, z| mask.at(x, z), crate::biome_mask::MOST_DENSITY, &l) {
         match item.bucket.as_str() {
             "trees" => trees.push((item.placed, stands)),
+            "bushes" => bushes.push((item.placed, stands)),
             "undergrowth" => undergrowth.push((item.placed, stands)),
             _ => {
                 rocks.push(item.placed);
@@ -726,12 +821,22 @@ fn generate_density(
     }
 
     let free = |x: f32, z: f32| !keep_off(x, z);
-    let mut gathering = Gathering::new(&rocks, biome.rock_plants, &sets.bases, &free, seed);
-    trees.retain(|(t, stands)| *stands && gathering.as_ref().is_none_or(|g| g.tree(t.x, t.z)));
+    let settings = biome.rock_settings(sets);
+    let mut gathering = Gathering::new(&rocks, &settings, &free, seed);
+    let mut grown = vec![];
+    for list in [&mut trees, &mut bushes] {
+        list.retain(|(t, stands)| *stands && gathering.as_ref().is_none_or(|g| g.tree(t.x, t.z)));
+    }
+
     undergrowth.retain_mut(|(p, stands)| match gathering.as_mut().map_or(Fate::Stays, |g| g.plant(p.x, p.z)) {
         Fate::Stays => *stands,
         Fate::Goes => false,
-        Fate::Moves { to, rock } => {
+        Fate::Moves { to, rock, leaves } => {
+            // The room it leaves is for another, which comes as the place gets denser.
+            if leaves && *stands && grown_back(p, mask.at(p.x, p.z) / MOST_DENSITY, seed) {
+                grown.extend(settings.replacement(p, seed));
+            }
+
             // One that gathers at a rock comes with it.
             if !*stands || !there[rock] || mask.at(to.0, to.1) <= 0.0 {
                 return false;
@@ -745,7 +850,10 @@ fn generate_density(
     let plain = |l: Vec<(Placed, bool)>| l.into_iter().map(|p| p.0).collect::<Vec<_>>();
     let mut there = there.into_iter();
     rocks.retain(|_| there.next() == Some(true));
-    Items { trees: plain(trees), undergrowth: plain(undergrowth), rocks }
+    crate::rock_plants::sink(&mut rocks, biome.rock_sink, &sets.bases, seed);
+    let mut undergrowth = plain(undergrowth);
+    undergrowth.append(&mut grown);
+    Items { trees: plain(trees), bushes: plain(bushes), undergrowth, rocks }
 }
 
 /// What a painted area holds: `block` of it ([`StrengthMask::blocks`]) or all of it. A block's contents are those the whole has there, but
@@ -771,7 +879,7 @@ pub fn generate_painted(
         generate_over(biome, sets, &crate::biome_mask::Painted { mask, edge: biome.edge, within }, height, keep_off, seed)
     };
     if let Some(r) = rect {
-        for list in [&mut out.trees, &mut out.undergrowth, &mut out.rocks] {
+        for list in [&mut out.trees, &mut out.bushes, &mut out.undergrowth, &mut out.rocks] {
             list.retain(|p| p.x >= r[0] && p.z >= r[1] && p.x < r[2] && p.z < r[3]);
         }
     }
@@ -1045,6 +1153,7 @@ mod tests {
     fn resolved() -> Resolved {
         Resolved {
             trees: set_of(&["oak.oak_g", "beech.beech_e"]),
+            bushes: VegetationSet::default(),
             undergrowth: set_of(&["shrubs.shrub_rosec"]),
             rocks: set_of(&["gaul_rock_01"]),
             bases: crate::rock_plants::Bases::default(),
@@ -1072,7 +1181,7 @@ mod tests {
     fn rocks_take_the_biomes_sizes_and_the_same_places() {
         let tri = vec![(0.0, 0.0), (100.0, 0.0), (0.0, 100.0)];
         let plain = generate(&wood(), &resolved(), &tri, &|_, _| 0.0, &|_, _| false, 3).rocks;
-        let sized = Biome { rock_scale: (0.8, 1.5), ..wood() };
+        let sized = Biome { rock_scale: (0.8, 1.5), rock_sink: (0.1, 0.5), ..wood() };
         let rocks = generate(&sized, &resolved(), &tri, &|_, _| 0.0, &|_, _| false, 3).rocks;
         assert_eq!(rocks.len(), plain.len());
         assert!(rocks.iter().zip(&plain).all(|(a, b)| (a.x, a.z, a.yaw) == (b.x, b.z, b.yaw)), "only their size changes");
@@ -1080,7 +1189,8 @@ mod tests {
         assert!(rocks.iter().any(|r| r.scale != rocks[0].scale), "sizes vary");
 
         let back = parse(sized.element_text("").as_bytes()).unwrap().remove(0);
-        assert_eq!(back.rock_scale, (0.8, 1.5));
+        assert_eq!((back.rock_scale, back.rock_sink), ((0.8, 1.5), (0.1, 0.5)));
+        assert!(!wood().element_text("").contains("rock_sink"), "not written at 0");
         assert!(!wood().element_text("").contains("rock_scale"), "not written at 1");
     }
 
@@ -1100,6 +1210,32 @@ mod tests {
             v.iter().sum::<f32>() / v.len().max(1) as f32
         };
         assert!(mean(&band) < 0.9 * mean(&core), "smaller trees at the edge");
+    }
+
+    #[test]
+    fn bushes_are_a_sort_of_their_own() {
+        let poly = square(80.0);
+        let sets = Resolved { bushes: set_of(&["shrubs.shrub_roseb"]), ..resolved() };
+        let lay = |b: &Biome| generate(b, &sets, &poly, &|_, _| 0.0, &|_, _| false, 3);
+        let b = Biome { bush_density: 1.0 / 4.0, bush_spacing: 2.0, ..wood() };
+        let items = lay(&b);
+        assert!(items.bushes.len() > 300, "{}", items.bushes.len());
+        for (i, a) in items.bushes.iter().enumerate() {
+            assert!(items.bushes[i + 1..].iter().all(|c| (a.x - c.x).hypot(a.z - c.z) >= 2.0 - 1e-4), "their own spacing");
+            assert!(items.trees.iter().all(|t| (a.x - t.x).hypot(a.z - t.z) >= 0.8), "off the trunks");
+        }
+
+        assert!(items.bushes.iter().any(|a| items.trees.iter().any(|t| (a.x - t.x).hypot(a.z - t.z) < 2.5)), "and under the crowns");
+
+        // Each sort's density is its own.
+        let none = lay(&Biome { bush_density: 0.0, ..b.clone() });
+        assert!(none.bushes.is_empty());
+        assert_eq!((&none.trees, &none.undergrowth, &none.rocks), (&items.trees, &items.undergrowth, &items.rocks));
+
+        // Written when a biome has them, and one from before reads as one without.
+        let b = Biome { bushes: Props::keys("shrubs.shrub_roseb"), ..b };
+        assert_eq!(parse(b.element_text("").as_bytes()).unwrap().remove(0), b);
+        assert!(!wood().element_text("").contains("bush"), "{}", wood().element_text(""));
     }
 
     #[test]

@@ -63,18 +63,28 @@ finish before the next one takes the stroke as it is by then. The grass waits fo
 An edit of the Inspector's settings goes to the tile once no field is being edited (a drag is one undo entry), when the tile keeps a
 biome of that name: its areas and waters follow, and it is saved with the tile. A biome the tile does not keep stays a draft until it is
 drawn, given to an area or a water, or saved as a preset. `biomes set <field> <value>` edits the draft the same way (a `<BIOME>`
-attribute: `trees`, `undergrowth`, `rocks` as `set:<name>` or `keys:<key> <key>...`; `tree_density`, `undergrowth_density`,
-`rock_density`, `rock_plants`, `tree_spacing`, `edge`, `edge_tree_scale`, `edge_tree_density`, `edge_undergrowth`; the size ranges `tree_scale`,
-`undergrowth_scale`, `rock_scale` and a shore biome's `ford_stone_scale`, `rapids_scale`, `falls_rock_scale`, `end_rock_scale` as
+attribute: `trees`, `bushes`, `undergrowth`, `rocks` as `set:<name>` or `keys:<key> <key>...`; `tree_density`, `bush_density`,
+`undergrowth_density`, `rock_density`, `rock_plants`, `tree_spacing`, `bush_spacing`, `edge`, `edge_tree_scale`, `edge_tree_density`,
+`edge_bushes`, `edge_undergrowth`; the size ranges `tree_scale`, `bush_scale`, `undergrowth_scale`, `rock_scale`, the shares `rock_sink` and a shore biome's `ford_stone_scale`, `rapids_scale`, `falls_rock_scale`, `end_rock_scale` as
 `<smallest> <largest>`).
 
+**What grows** is in four groups, each with its own density, sizes and share of the edge band: trees, bushes, undergrowth (the small plants
+of the floor) and rocks. The trees keep `tree_spacing` from each other and the bushes `bush_spacing`; a bush stands under a tree's crown as
+well, only 0.8 m off its trunk, and nothing spaces the undergrowth. The brush multiplies every group's own density alike (the rocks' up to
+1). A biome made before bushes were a group (2026-12-29) has none, its bushes in its undergrowth, and lays what it did; a tile keeps its own
+copy of the biomes it uses, so its areas do not follow the built-in ones.
+
 **Plants around rocks** (`rock_plants`, 0 to 1; `wce_tile::rock_plants`): that share of the undergrowth's plants within 5 m of a rock moves
-to its base, fewer the farther they were and fewer on one side of each rock; trees and plants that would stand inside a rock go. The base is
-the cut of the rock's model at the ground (`Tile::rock_bases`, its convex hull). Every plant decides from its own place, so an edit moves only
+to its base, fewer the farther they were and fewer on one side of each rock, and another plant grows where it stood
+(in a polygon always; under the brush as the place gets denser, all of them at the most); trees, bushes and plants that would stand inside a rock go. The base is
+the cut of the rock's model at the ground, as deep as the rock is sunk (`Tile::rock_bases`, its convex hull). Every plant decides from its own place, so an edit moves only
 those by it. 0 (a biome without the attribute, and any made before 2026-12-29): everything stands where it falls. The built-in *Broadleaf
 wood* and *Pine forest* have 0.75; a tile keeps its own copy of the biomes it uses, so its areas stay as they were until it is raised there.
 
-The rocks' sizes (the advanced view's *Rock sizes*, `rock_scale`, 1 by default and then not written) are written as each rock's
+**Rock depths** (`rock_sink`, two shares of the rock's height over the ground, 0 to 0.8; `0 0`, not varied, by default and then not
+written): each rock is sunk by a share of its own between them. It is only a lower position, so the game needs nothing for it.
+
+The rocks' sizes (*Rock sizes*, `rock_scale`, 1, not varied, by default and then not written) are written as each rock's
 building scale, and only when it is not 1; the game draws it with twdll's building scale (`twdll.battle.EnableBuildingScale`,
 [plans/building_scale.md](../../plans/building_scale.md)). They need the game's *Enable non-vanilla features* setting
 ([editor.md](../../editor.md)): without it the row is hidden and the rocks are generated at scale 1, the biome keeping its sizes. A size

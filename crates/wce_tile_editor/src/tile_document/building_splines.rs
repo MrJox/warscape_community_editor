@@ -37,8 +37,8 @@ pub(crate) struct BuildingSplines {
     /// Each building's footprint (metres, from its pivot), when found from its files (its logic file or its model).
     extents: std::cell::RefCell<HashMap<String, Option<Footprint>>>,
 
-    /// The rocks' base outlines ([`Tile::rock_bases`]), read once.
-    rock_bases: std::cell::RefCell<HashMap<String, Option<Vec<(f32, f32)>>>>,
+    /// The rocks' shapes ([`Tile::rock_bases`]), read once.
+    rock_bases: std::cell::RefCell<HashMap<String, Option<wce_tile::rock_plants::RockShape>>>,
 }
 
 impl Tile {
@@ -225,7 +225,7 @@ impl Tile {
         found
     }
 
-    /// The base outlines of a biome's rocks (`wce_tile::rock_plants`), of their models' triangles; those that can't be read left out.
+    /// The shapes of a biome's rocks (`wce_tile::rock_plants`), of their models' triangles; those that can't be read left out.
     pub(super) fn rock_bases(&self, rocks: &wce_tile::vegetation_sets::VegetationSet) -> wce_tile::rock_plants::Bases {
         let Some(files) = self.files.as_deref() else { return wce_tile::rock_plants::Bases::default() };
         let unit = self.unit() as f32;
@@ -243,7 +243,7 @@ impl Tile {
                 }
             }
 
-            wce_tile::rock_plants::base_outline(triangles.into_iter())
+            wce_tile::rock_plants::RockShape::of(&triangles)
         };
         let mut cache = self.building_splines.rock_bases.borrow_mut();
         rocks
