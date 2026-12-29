@@ -46,6 +46,14 @@ the map's folder has neither `terrain.tile_list` nor `tile_map.index`. So the ma
 that is not known. The same address with a weather named: a tile the database lacks
 ([custom_battle_maps.md](custom_battle_maps.md), [game_command_line.md](game_command_line.md)).
 
+## The ground loaded, and the playable area (code, game, 2026-12-29)
+
+A battle XML at a position of a map loads 2048 units of ground (8 x 8 cells; `BATTLE_MAP_DEFINITION_SETTINGS::m_base_terrain_size`, its
+default), whatever `<playable_area dimension>` says. The drawn minimap covers the playable area, so one larger than the ground shows
+broken terrain at its borders: seen at Thermopylae with 2929, not with 2028. The Terrain tool takes the size from the catchment area's
+own rectangle (2048, so 1802 playable), not from its `Catchment Region`, often larger: 23,813 of `main_attila_map`'s areas have one of
+2560. CA's benchmarks use 1924.
+
 ## The battle types (code, game files; 2026-12-12)
 
 `<battle_description><type>` (`empire.retail.dll`, the strings beside `land_normal`): `land_normal`, `land_ambush`, `land_bridge`,

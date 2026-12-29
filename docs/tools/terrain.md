@@ -29,9 +29,13 @@ has a chip for the sculpt brushes and one for the tiles. Esc stops what is being
   says how many of its cells would stay empty: painting any of it takes all of it away.
 - **Export** (a battle map's first page): *Check the map*, *Export built files...* (also File > Export > Built files...,
   `terrain_export`) and *Launch in game* (`terrain_launch`, as the Tile tool's, with its question about stray movie-type
-  packs); for a battle map, *Generate battle catchment areas...* ("A battle map's catchment areas").
+  packs; the launch pack also has the minimaps of turned settlements, turned); for a battle map, *Generate battle catchment areas...* ("A battle map's catchment areas").
 
 `terrain_page` shows a page from a script.
+
+**Tiles without files.** An export names its tiles and carries none, so a tile in no pack is a hole in game. The fill never picks a
+variation of the kits' databases whose files are in no pack and no kit (a tile deleted while its `TILES` entry stayed; the log says how
+many). One that is only in a kit is used, and *Check the map* warns about it: export the tile to a mod pack and choose that pack.
 
 The mouse is the Tile tool's on every page: the left button selects and works, the right one turns the camera, the middle one moves it.
 

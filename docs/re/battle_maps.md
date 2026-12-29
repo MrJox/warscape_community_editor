@@ -392,6 +392,11 @@ one: docs/plans/radar.md.
   Nothing in TEd or BOB makes it.
 - It covers **the tile without its border** (0 .. extent), north (+z) up: CA's port radars line up with the tile's coast and quays
   only that way (the bordered area is 1.25 x too big on a 1024 m tile with a 128 m border).
+- **On a map** (Linux build's code, 2026-12-29): the game takes the picture of any tile on the battle's ground that has one, the last
+  found winning. It turns it with the tile (90, 180, 270 degrees clockwise) only in a battle the campaign makes
+  (`BATTLE_SETUP_INFO::create_battle_map_definition`, when `m_auto_generator_input` is set). In one started from a battle XML a turned
+  settlement has its minimap the wrong way round (seen at `nordic_port_a\minor`, turned 180), so the Terrain tool's launch pack
+  carries the pictures of the turned tiles near the battle already turned (`launch_radar`).
 - CA's look, measured on nordic_city_b, sassanid_port_b, western_city_b, dunedain_city_c and the TDD ports:
   - parchment, median land about (147, 115, 78), with a faint pattern of rectangular field strips and grain;
   - roads cream-white, about 3 px (6 m) wide, an even network;

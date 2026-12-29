@@ -13,7 +13,9 @@ use wce_scene::render_scene::DocumentId;
 use wce_terrain::terry::EntityKind;
 use wce_terrain_editor::MapDocument;
 
-/// Where a launch's battle is: a BCA's centre cell, its type and its size in cells (its `Catchment Region`'s).
+/// Where a launch's battle is: a BCA's centre cell, its type and its size in cells. Its own rectangle's, not its `Catchment Region`'s: that
+/// is the part of the campaign map that fights there. The game loads 2048 units (8 cells) of ground for a battle XML, and a playable area
+/// beyond them gives the minimap broken edges (docs/re/battle_xml.md).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spot {
     pub cell: (f64, f64),
@@ -23,6 +25,9 @@ pub struct Spot {
 
     /// The climate of the tile at its centre (empty: none the database knows).
     pub climate: String,
+
+    /// The minimap pictures the launch carries, turned as their tiles are.
+    pub radars: Vec<(String, Vec<u8>)>,
 }
 
 /// The BCA to launch at: the selected one (or the BCA of a selected region or zone), else the one given by id, else the first.
@@ -53,18 +58,23 @@ pub fn spot(e: &Editor, doc: DocumentId, id: Option<u64>) -> Result<Spot, String
     let EntityKind::Bca(kind) = p.kind(x) else { return Err("not a battle catchment area".to_owned()) };
     let pos = p.world_position(bca);
     let (w, h) = (f64::from(d.placed.width / 2), f64::from(d.placed.height / 2));
-    let region = x.children.iter().filter_map(|&c| p.entity(c)).find(|c| matches!(p.kind(c), EntityKind::CatchmentRegion));
-    let size = region.and_then(|r| p.rectangle(r)).or_else(|| p.rectangle(x)).unwrap_or([2048.0, 2048.0]);
+    let size = p.rectangle(x).unwrap_or([2048.0, 2048.0]);
     let cell = (pos[0] / 256.0 + w, h - pos[2] / 256.0);
     let (cx, cy) = (cell.0.floor() as i32, cell.1.floor() as i32);
     let on = |r: [i32; 4]| r[0] <= cx && cx < r[2] && r[1] <= cy && cy < r[3];
     let climate = d.placed.placements.iter().find(|p| on(p.rect())).and_then(|p| d.placed.climate_of(p));
+    let (radars, bad) = e.files().map(|f| crate::launch_radar::turned(f.as_ref(), &d.placed, (cx, cy))).unwrap_or_default();
+    for m in bad {
+        wce_foundation::log::warn(format!("launch in game: the minimap: {m}"));
+    }
+
     Ok(Spot {
         cell,
         kind,
         cells: ((size[0] / 256.0).round().max(1.0) as u32, (size[1] / 256.0).round().max(1.0) as u32),
         name: x.name.clone(),
         climate: climate.unwrap_or_default().to_owned(),
+        radars,
     })
 }
 
@@ -159,7 +169,9 @@ pub fn prepare(
         std::fs::create_dir_all(p).map_err(|err| format!("{}: {err}", p.display()))?;
     }
 
-    launch::write_launch_pack(&pack, profile.key, crate::export::pack_files(&x.map, &x.files, &x.elsewhere), &xml)?;
+    let mut files = crate::export::pack_files(&x.map, &x.files, &x.elsewhere);
+    files.extend(s.radars.iter().cloned());
+    launch::write_launch_pack(&pack, profile.key, files, &xml)?;
     Ok(Prepared { command: launch::command_line(&Delivery::Pack, &e.found_mod_packs()), pack, xml })
 }
 
