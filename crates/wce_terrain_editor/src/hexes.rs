@@ -62,6 +62,20 @@ impl HexRead {
         }
         Ok(Self { game, hexes, file, on_disk })
     }
+
+    /// Whether a project (`raw`: its `raw_data`) has hexes of the campaign map `map`.
+    pub fn in_project(raw: &Path, map: &str) -> bool {
+        raw.join("EmpireDesignData/campaign_maps").join(map).join(FILE).is_file()
+    }
+
+    /// The files of the map that say where its settlements are, as `GameMap::view_files`; none when it is the game's.
+    ///
+    /// # Errors
+    ///
+    /// The map can't be built.
+    pub fn view_files(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
+        self.game.view_files(&self.hexes)
+    }
 }
 
 /// An edit of the hexes: the cells it changed, before and after, and the map without its cells where that changed.

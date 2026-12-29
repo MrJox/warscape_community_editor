@@ -62,6 +62,9 @@ mod lf_region;
 #[path = "areas.rs"]
 mod areas;
 
+#[path = "battle_towns.rs"]
+mod battle_towns;
+
 #[path = "checks.rs"]
 mod checks;
 
@@ -183,6 +186,7 @@ pub struct TerrainTool {
 
     /// The last checks of the shown map.
     checks: checks::Checks,
+    battle_towns: battle_towns::BattleTowns,
     refill: crate::refill::Refill,
 
     /// The battle catchment areas' generator and its preview.
@@ -298,6 +302,7 @@ impl Default for TerrainTool {
             hex_reading: None,
             hexes_read: 0,
             checks: checks::Checks::default(),
+            battle_towns: battle_towns::BattleTowns::default(),
             refill: Default::default(),
             areas: Default::default(),
             refill_wanted: false,
@@ -842,6 +847,7 @@ impl Tool for TerrainTool {
             let at = self.map_panel.input.filter(|_| self.cells.on)?.cell;
             self.cells.reach(at).map(|[x0, y0, x1, y1]| [x0, y0, x1 - 1, y1 - 1])
         });
+        self.map_panel.places = self.battle_town_dots();
         self.map_panel.marks = e
             .docs
             .find_as::<MapDocument>(self.shown)
@@ -1111,6 +1117,7 @@ impl Tool for TerrainTool {
     }
 
     fn viewport_overlay(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
+        self.draw_battle_town_names(e, origin, size);
         self.draw_view_chips(e, origin, size);
         self.draw_placement_chips(e, origin, gui::v2(size.x - self.view_chips_width - 4.0, size.y));
         // What the mouse does to a brush or a thing placed, beside it.
@@ -1289,6 +1296,7 @@ impl Tool for TerrainTool {
         self.follow_refill(e);
         self.follow_areas(e);
         self.follow_checks(e);
+        self.follow_battle_towns(e);
         self.follow_export(e);
         if let Some(m) = self.launched.as_mut().and_then(wce_launch::launch::Running::poll) {
             self.launched = None;

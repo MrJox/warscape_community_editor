@@ -264,10 +264,18 @@ impl TerrainTool {
 
     fn marks_chip(&mut self, e: &Editor) {
         let marked = e.docs.find_as::<MapDocument>(self.shown).filter(|d| d.project().is_some());
-        let Some(campaign) = marked.map(|d| d.terry_frame.y_from_lf) else { return };
+        let campaign = marked.map(|d| d.terry_frame.y_from_lf);
+        if campaign.is_none() && !self.has_battle_towns() {
+            return;
+        }
+
         if popup_chip(false, icons::MAP_PIN, "mapmarks", "Marks: which of the things placed have one on the ground") {
             title("Marks");
-            self.terry.draw_marks(campaign);
+            if let Some(campaign) = campaign {
+                self.terry.draw_marks(campaign);
+            }
+
+            self.draw_battle_town_switch();
             end_chip_popup();
         }
     }

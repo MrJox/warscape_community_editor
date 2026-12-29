@@ -2,13 +2,14 @@
 
 ## Status
 
-2026-12-29, branch `feature/terrain-battle-finish`. Phases 0 to 2 and 4 done, and Phase 3 but its step 2, which waits for TDD's raw
-battle map (decision 1). The three launches of Phase 0 play right in game (the user); nothing of Phase 3 has been played yet.
-`bca_check` not run (Thrones' kit isn't on this machine; the generator's own code is unchanged). Next: Phase 5, following the campaign
-map. Harness: `scripts/terrain_battle_check.sh`, `terrain_areas_check.sh`, `terrain_game_tiles_check.sh` and `terrain_checks_check.sh`
-(gates), the examples `bca_regenerate_bench`, `tile_game_base_check`, `tile_map_compare` and `settlement_battles_check` (a game's or a
-mod's battle map from the packs), and `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the BCAs of a `.terry`; `l.txt`: the three
-launches, dry; `ship/`: the packs' `main_attila_map`).
+2026-12-29, branch `feature/terrain-battle-finish`. Phases 0 to 2 and 4 done, Phase 3 but its step 2, which waits for TDD's raw battle
+map (decision 1), and Phase 5 but its step 3, which comes after the in-game round (decision 4). The three launches of Phase 0 play
+right in game (the user); nothing of Phase 3 has been played yet. `bca_check` not run (Thrones' kit isn't on this machine; the
+generator's own code is unchanged). Next: Phase 6, launch and view. Harness: `scripts/terrain_battle_check.sh`,
+`terrain_areas_check.sh`, `terrain_game_tiles_check.sh`, `terrain_checks_check.sh` and `terrain_towns_check.sh` (gates), the examples
+`bca_regenerate_bench`, `tile_game_base_check`, `tile_map_compare` and `settlement_battles_check` (a game's or a mod's battle map from
+the packs), and `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the BCAs of a `.terry`; `l.txt`: the three launches, dry; `ship/`:
+the packs' `main_attila_map`).
 
 Goal: what [terrain_finish.md](terrain_finish.md) did for campaign maps, for battle maps (`terrain/battles/<map>`): edit one, save it,
 generate its battle catchment areas (BCAs) without losing the ones made by hand, export it, and play it. Attila first:
@@ -213,6 +214,21 @@ Each finding with its place, whole messages, and those of the unedited map set a
 2. The campaign's settlements shown on the battle map, with the ones made or moved in the project marked.
 3. *Put its battle tile here*: the settlement tile of the right culture and size, flat ground under it, its BCAs. On request, never by
    itself.
+
+**Steps 1 and 2 done**, 2026-12-29 (`attila::battle_checks`, the tool's `battle_towns`).
+
+- **The rule** (M): a place's share of the campaign world is its share of the battle map, of its own rows. Attila's custom battles
+  agree with 1437 rows (0.07 cells off, sd 0.65), not with 1441 (1.55, sd 1.87).
+- **The 4 missing rows are the southernmost** (M): the settlement tiles were painted a cell to a cell of the campaign's tile map, from
+  the north (scale 1441.9 +- 0.65 rows, the same offset as in TDD's, which has all 1441). So the southern towns are up to 4 cells off
+  their tile's middle, and still on it. In TDD both agree.
+- **Shown** on a battle map, the packs' too: the settlements outlined and named on the ground, in the Map panel, and listed in the
+  Export page, those the project's saved campaign made, moved or deleted first and in their colours. The Marks chip hides them.
+  Scripts: `terrain_battle_towns`.
+- **Checked** too: a moved town more than 4 cells from its tile, and a deleted one whose battle areas are still there. A finding about
+  a settlement is never set apart as the game's own: the kit's map has none.
+- An area on its settlement's tile and off the middle (TDD's Erebor, 2 cells) is said to be so, no longer that no tile makes it.
+- The campaign is read as saved: an edit shows on the battle map after Save.
 
 ### 6. Launch and view
 

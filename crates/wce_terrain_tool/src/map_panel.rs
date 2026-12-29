@@ -66,8 +66,18 @@ pub struct MapPanel {
     /// Cells to outline (x0, y0, x1, y1; end exclusive) in a colour: the explicit tiles and the one being placed.
     pub marks: Vec<([i64; 4], [u8; 4])>,
 
+    pub places: Vec<MapPlace>,
+
     /// After `draw`: the cell under the cursor and the left button's state over the map this frame.
     pub input: Option<MapInput>,
+}
+
+/// A place marked on the map: its cell, its colour (IM_COL32), larger when it is to be found, and what the cursor there says.
+pub struct MapPlace {
+    pub cell: (i32, i32),
+    pub colour: u32,
+    pub marked: bool,
+    pub said: String,
 }
 
 /// The cursor over the map (`MapPanel::input`).
@@ -447,6 +457,17 @@ impl MapPanel {
             dl.rect(screen(m[0] as f64, m[1] as f64), screen(m[2] as f64, m[3] as f64), col32(c[0], c[1], c[2], c[3]), 0.0, 2.0);
         }
 
+        let on_screen = |at: (i32, i32)| screen(f64::from(at.0), f64::from(at.1));
+        let (few, many): (Vec<_>, Vec<_>) = self.places.iter().partition(|p| p.marked);
+        for p in many.into_iter().chain(few) {
+            let r = if p.marked { 4.5 } else { 2.0 };
+            dl.circle_filled(on_screen(p.cell), r + 1.0, col32(20, 20, 22, 255));
+            dl.circle_filled(on_screen(p.cell), r, p.colour);
+        }
+        let near = |p: Vec2| (p.x - mouse.x).hypot(p.y - mouse.y);
+        let place = self.places.iter().map(|p| (near(on_screen(p.cell)), &p.said)).filter(|p| p.0 < 6.0).min_by(|a, b| a.0.total_cmp(&b.0));
+        let place = place.map(|p| p.1.clone());
+
         if let Some(o) = self.outline {
             dl.rect(screen(o[0] as f64, o[1] as f64), screen(o[2] as f64 + 1.0, o[3] as f64 + 1.0), col32(255, 220, 60, 255), 0.0, 2.0);
         }
@@ -511,6 +532,10 @@ impl MapPanel {
                 if let Some(&i) = d.placed.in_rect([x, y, x + 1, y + 1]).first() {
                     let p = &d.placed.placements[i];
                     s += &format!("\nTile: {}\\{} at {}, {}", p.location, p.variation, p.x, p.y);
+                }
+
+                if let Some(place) = &place {
+                    s = format!("{place}\n{s}");
                 }
 
                 let left = if self.paint { "left: paints or places" } else { "left: the camera there" };
