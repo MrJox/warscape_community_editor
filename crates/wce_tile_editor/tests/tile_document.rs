@@ -3103,7 +3103,7 @@ fn a_biome_area_is_filled_and_exported_with_its_contents() {
 /// A plain vegetation exclusion polygon inside a biome area is a clearing: its contents give way there; taken away, they come back.
 #[test]
 fn a_biome_areas_contents_keep_off_a_clearing_inside_it() {
-    use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, SEED_ATTR, builtin};
+    use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, Biome, SEED_ATTR, builtin};
 
     let (_dir, mut d) = open();
     let layer = d.tile().tscene().find_all("LayerInstance")[0];
@@ -3121,9 +3121,53 @@ fn a_biome_areas_contents_keep_off_a_clearing_inside_it() {
     d.finish_biomes();
     let (open_trees, _) = d.tile().biome_item_counts();
     assert!((open_trees as f64) < trees as f64 * 0.7, "{trees} -> {open_trees}");
+    assert!(d.tile().in_exclusion_zones(&[(20.0, 20.0)]) && !d.tile().in_exclusion_zones(&[(20.0, 20.0), (5.0, 5.0)]));
+
+    // Not one that grows in them.
+    d.adopt_biome(&Biome { exclude_zones: false, ..pine.clone() });
+    d.finish_biomes();
+    assert_eq!(d.tile().biome_item_counts(), (trees, rocks));
+    d.adopt_biome(&pine);
+    d.finish_biomes();
+    assert_eq!(d.tile().biome_item_counts().0, open_trees);
     assert!(d.remove(clearing));
     d.finish_biomes();
     assert_eq!(d.tile().biome_item_counts(), (trees, rocks));
+}
+
+/// A biome keeps out of the water and off the buildings as it says, and takes the room back when they go.
+#[test]
+fn a_biome_keeps_out_of_the_water_and_off_the_buildings() {
+    use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, Biome, SEED_ATTR, builtin};
+
+    let (_dir, mut d) = open_with_river_links();
+    let y = |d: &TileDocument, x: f32, z: f32| d.tile().terrain_height(x, z);
+    let root = d.tile().tscene().scene_graph().unwrap();
+    let (a, b) = (Float3::new(60.0, y(&d, 60.0, 128.0) + 2.0, 128.0), Float3::new(200.0, y(&d, 200.0, 128.0) + 2.0, 128.0));
+    d.create("SplineRiverInstance", root, &Create::Line(vec![a, b]), "").unwrap();
+    let layer = d.tile().tscene().find_all("LayerInstance")[0];
+    let pine = Biome { rock_density: 0.0, ..builtin().into_iter().find(|b| b.name == "Pine forest").unwrap() };
+    let attrs = BTreeMap::from([(BIOME_ATTR.to_owned(), pine.name.clone()), (SEED_ATTR.to_owned(), "5".to_owned())]);
+    let corners = [(80.0, 90.0), (180.0, 90.0), (180.0, 166.0), (80.0, 166.0)];
+    let square = Create::Line(corners.map(|(x, z)| Float3::new(x, 0.0, z)).to_vec());
+    let count = |d: &mut TileDocument, water: bool, buildings: bool| {
+        d.adopt_biome(&Biome { exclude_water: water, exclude_buildings: buildings, ..pine.clone() });
+        d.tile_mut().finish_road_jobs();
+        d.finish_biomes();
+        d.tile().biome_item_counts().0
+    };
+    count(&mut d, false, true);
+    d.create_with(AREA_TYPE, layer, &square, "", &attrs).unwrap();
+    let all = count(&mut d, false, true);
+    let wet = (0..100).flat_map(|i| (0..76).map(move |j| (80.5 + i as f32, 90.5 + j as f32)));
+    let wet = wet.filter(|&(x, z)| d.tile().water_level(x, z).is_some_and(|l| l > y(&d, x, z) + 0.05)).count();
+    let dry = count(&mut d, true, true);
+    let (gone, share) = ((all - dry) as f64 / all as f64, wet as f64 / 7600.0);
+    assert!(wet > 200 && (gone - share).abs() < 0.08, "{gone} of the plants for {share} of the ground");
+    // Its number changed when the area came before it.
+    let river = d.tile().tscene().find_all("SplineRiverInstance")[0];
+    assert!(d.remove(river));
+    assert_eq!(count(&mut d, true, true), all, "the river gone, all of it");
 }
 
 #[test]

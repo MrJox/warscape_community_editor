@@ -253,6 +253,28 @@ impl Tile {
             .collect()
     }
 
+    /// The real buildings the building splines lay, from above: the corners of their footprints (world metres).
+    pub(super) fn building_spline_corners(&self) -> Vec<[(f32, f32); 4]> {
+        if self.building_spline_elems().is_empty() {
+            return vec![];
+        }
+
+        let (unit, kit) = (self.unit(), self.building_db());
+        let corners = |item: &SplineItem| {
+            let sc = TedScene::parse_any(item.text.clone()).ok()?;
+            let root = (0..sc.doc().elements().len()).find(|&e| sc.doc().elements()[e].parent.is_none())?;
+            let key = sc.get(root, "key")?;
+            kit.category(&key).filter(|c| wce_tile::placing::AVOIDED_CATEGORIES.contains(c))?;
+            let (f, s) = (self.building_extent(&key), sc.scale(root).map_or((1.0, 1.0), |s| (s.x, s.z)));
+            let turn = wce_tile::world_transform::world_transform(&sc, root).rotation;
+            Some([(f.x.0, f.z.0), (f.x.1, f.z.0), (f.x.1, f.z.1), (f.x.0, f.z.1)].map(|(x, z)| {
+                let p = turn * Double3::new(x * s.0, 0.0, z * s.1);
+                ((item.position[0] / unit + p.x) as f32, (item.position[2] / unit + p.z) as f32)
+            }))
+        };
+        self.lay_building_splines(false).iter().filter_map(corners).collect()
+    }
+
     /// Per frame: the buildings laid again when anything they are laid from may have changed (the document, the ground, the models), and
     /// put on the scene when they differ from those shown.
     pub(super) fn update_building_splines(&mut self, scene: &mut RenderScene) {

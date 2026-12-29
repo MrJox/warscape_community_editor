@@ -16,7 +16,7 @@
 //!
 //! Densities are per square metre; a tile's file holds several `<BIOME>` elements under a `<BIOMES>` root. `rock_scale` is written only
 //! when it is not `1 1`, and `bushes`, `bush_density`, `bush_spacing`, `bush_scale` and `edge_bushes` only when one of them is not what a
-//! biome without bushes has (a file without it: rocks at their model's size); so are a shore biome's sizes of its water's own buildings
+//! biome without bushes has; `exclude_water="1"` and `exclude_buildings="0"`, `exclude_zones="0"` (a file without them: in the water too, off the buildings and the exclusion polygons; a file without it: rocks at their model's size); so are a shore biome's sizes of its water's own buildings
 //! (`ford_stone_scale`, `rapids_scale`, `falls_rock_scale`, `end_rock_scale`: `crate::shores::FeatureSizes`).
 
 use std::path::{Path, PathBuf};
@@ -142,6 +142,15 @@ pub struct Biome {
     /// wherever they fall, in the rocks too.
     pub rock_plants: f32,
 
+    /// Whether nothing of it stands in the tile's water: under a river's or a lake's surface, or the sea's.
+    pub exclude_water: bool,
+
+    /// Whether nothing of it stands in a building or against its walls.
+    pub exclude_buildings: bool,
+
+    /// Whether nothing of it stands inside the tile's vegetation exclusion polygons (those of no biome).
+    pub exclude_zones: bool,
+
     /// Texture rules laid inside its areas (a shore biome: along its waters, `edge` metres out from them).
     pub rules: Vec<Rule>,
 
@@ -183,6 +192,9 @@ impl Default for Biome {
             rock_scale: (1.0, 1.0),
             rock_sink: (0.0, 0.0),
             rock_plants: 0.0,
+            exclude_water: true,
+            exclude_buildings: true,
+            exclude_zones: true,
             rules: vec![],
             shore: false,
             layers: vec![],
@@ -275,6 +287,19 @@ impl Biome {
             out += &format!(" rock_plants=\"{}\"", num(self.rock_plants));
         }
 
+        // As a biome of before it was asked has them: in the water, off the buildings.
+        if self.exclude_water {
+            out += " exclude_water=\"1\"";
+        }
+
+        if !self.exclude_buildings {
+            out += " exclude_buildings=\"0\"";
+        }
+
+        if !self.exclude_zones {
+            out += " exclude_zones=\"0\"";
+        }
+
         if self.shore {
             out += " shore=\"1\"";
         }
@@ -341,6 +366,9 @@ impl Biome {
             rock_scale: pair("rock_scale", d.rock_scale),
             rock_sink: pair("rock_sink", d.rock_sink),
             rock_plants: num("rock_plants", d.rock_plants),
+            exclude_water: doc.get(e, "exclude_water").as_deref().map(str::trim) == Some("1"),
+            exclude_buildings: doc.get(e, "exclude_buildings").as_deref().map(str::trim) != Some("0"),
+            exclude_zones: doc.get(e, "exclude_zones").as_deref().map(str::trim) != Some("0"),
             rules: rules.collect(),
             shore: doc.get(e, "shore").as_deref().map(str::trim) == Some("1"),
             layers: (e + 1..end).filter(|&i| els[i].name == "layer").filter_map(|i| Layer::from_attrs(&|k: &str| doc.get(i, k))).collect(),
@@ -552,6 +580,7 @@ pub fn builtin() -> Vec<Biome> {
             undergrowth_density: 1.0 / 4.0,
             tree_spacing: 8.0,
             edge: 5.0,
+            exclude_water: false,
             edge_undergrowth: 0.6,
             rules: vec![Rule {
                 name: "Mud".to_owned(),
@@ -1334,6 +1363,11 @@ mod tests {
         // A biome of no layers nor shore writes as it did.
         let wood = Biome { name: "w".into(), ..Biome::default() };
         let text = wood.element_text("");
+        assert_eq!(parse(text.as_bytes()).unwrap().remove(0), wood);
+        let was = parse(text.replace(" exclude_water=\"1\"", "").as_bytes()).unwrap().remove(0);
+        assert!(!was.exclude_water && was.exclude_buildings && was.exclude_zones, "one from before stands where it stood");
+        let all = Biome { exclude_water: false, exclude_buildings: false, exclude_zones: false, ..wood };
+        assert_eq!(parse(all.element_text("").as_bytes()).unwrap().remove(0), all);
         assert!(!text.contains("shore=") && !text.contains("<layer"), "{text}");
     }
 

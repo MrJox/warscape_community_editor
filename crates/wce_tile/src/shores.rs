@@ -1307,6 +1307,7 @@ pub fn shore_presets() -> Vec<crate::biomes::Biome> {
         layers,
         tree_density: 0.0,
         undergrowth_density: 0.0,
+        exclude_water: false,
         edge,
         rules,
         ..crate::biomes::Biome::default()
@@ -1598,6 +1599,7 @@ pub fn coast_presets() -> Vec<crate::biomes::Biome> {
                 layers: coast_layers(keys(), name),
                 tree_density: 0.0,
                 undergrowth_density: 0.0,
+                exclude_water: false,
                 edge: COAST_SAND_REACH,
                 rules,
                 ..crate::biomes::Biome::default()

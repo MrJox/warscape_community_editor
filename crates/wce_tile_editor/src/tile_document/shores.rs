@@ -466,7 +466,7 @@ impl Tile {
         let fields = p.height.as_ref().map(|hf| wce_tile::texture_rules::Fields::from_height_field(hf, (mx, mz), unit));
         let border = p.border_m();
         // The buildings but the bridges (round, they would clear the banks far up and down the river): their footprints instead, below.
-        let keep_off = self.keep_off_with(false);
+        let keep_off = self.keep_off_with(self.real_buildings(false));
         // What they are made of: the tables' (`tables/<game>/shores.toml`).
         let keys = wce_tile::shores::keys().clone();
         super::jobs::spawn("shores", move || {
