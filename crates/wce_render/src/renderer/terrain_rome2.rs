@@ -507,6 +507,7 @@ impl Renderer {
         cbs.set_f("ps_height_map_cb", "g_mid_distance_slope", &slope);
         cbs.set_f("ps_height_map_cb", "g_noise_params", &noise);
         cbs.set_f("shroud_PS", "g_shroud_enabled", &[fog]);
+        self.shift_camera_constants(self.ground_shift());
         self.upload();
         self.bind(&res_vs);
         self.bind(&res_ps);
@@ -537,6 +538,8 @@ impl Renderer {
         ctx.set_vertex_buffers(0, std::slice::from_ref(&self.terrain.resolve_vb), &[24], &[0]);
         ctx.set_topology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx.draw(6, 0);
+        self.shift_camera_constants(Float3::default());
+        self.upload();
         self.draw_stats.draw_calls += 1;
         null_ps_srvs(&ctx, 16);
 

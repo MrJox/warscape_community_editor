@@ -2588,6 +2588,7 @@ impl Renderer {
         }
         let cbs = &mut self.cbs;
         cbs.set_f("shroud_PS", "g_shroud_enabled", &[if self.shroud.fog_on { 1.0 } else { 0.0 }]);
+        self.shift_camera_constants(self.ground_shift());
         self.upload();
         self.bind(&res_vs);
         self.bind(&res_ps);
@@ -2648,6 +2649,8 @@ impl Renderer {
 
         self.ctx.draw(6, 0);
         self.draw_stats.draw_calls += 1;
+        self.shift_camera_constants(Float3::default());
+        self.upload();
         null_ps_srvs(&self.ctx, 16);
         self.ctx.set_rasterizer_state(self.states.rs_back.as_ref());
         self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
