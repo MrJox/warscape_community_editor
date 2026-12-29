@@ -37,6 +37,7 @@ pub mod shroud;
 pub mod start;
 pub mod table_db;
 pub mod tables;
+pub mod town_tiles;
 pub mod trade_routes;
 
 use std::collections::BTreeMap;

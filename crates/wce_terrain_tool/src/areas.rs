@@ -158,7 +158,7 @@ impl Areas {
     }
 
     /// The empty border the spec leaves, in cells.
-    fn border(&mut self, e: &Editor) -> Option<i32> {
+    pub(crate) fn border(&mut self, e: &Editor) -> Option<i32> {
         self.rules(e).map(|r| r.spec.map_border_for_outfield).filter(|&b| b >= 0)
     }
 }
@@ -177,13 +177,18 @@ impl TerrainTool {
                 let (x, z) = d.terry_frame.from_frame(f64::from(t.x), f64::from(t.z));
                 let (cx, cy) = d.terry_frame.cell_of(x, z, d.placed.width, d.placed.height);
                 let r = f64::from(self.terry.radius_m) / d.terry_frame.cell;
-                Ok(Scope::Cells([cx - r, cy - r, cx + r, cy + r]))
+                Ok(Scope::Cells(vec![[cx - r, cy - r, cx + r, cy + r]]))
             }
         }
     }
 
     /// Has the preview made of the shown map's BCAs: at once when its tiles are those the generator last read, else on a worker.
     pub(crate) fn plan_areas(&mut self, e: &Editor, ask: Ask) -> Result<String, String> {
+        let d = e.docs.find_as::<MapDocument>(self.shown).ok_or("no map shown")?;
+        self.plan_areas_of(e, self.areas_scope(e, d, ask)?)
+    }
+
+    pub(crate) fn plan_areas_of(&mut self, e: &Editor, scope: Scope) -> Result<String, String> {
         let doc = self.shown;
         let d = e.docs.find_as::<MapDocument>(doc).ok_or("no map shown")?;
         if d.project().is_none() || d.terry_frame.y_from_lf {
@@ -194,7 +199,6 @@ impl TerrainTool {
             return Err("the map's tiles are being chosen again: wait for them".to_owned());
         }
 
-        let scope = self.areas_scope(e, d, ask)?;
         if let Some(made) = self.areas.made_of(doc, d) {
             self.areas.show(doc, d, &made, scope);
             return Ok(self.areas.preview.as_ref().map(|p| summary(&p.plan)).unwrap_or_default());
@@ -284,6 +288,26 @@ impl TerrainTool {
     pub(crate) fn generate_areas_now(&mut self, e: &mut Editor) -> Result<String, String> {
         self.plan_areas_now(e, Ask::All)?;
         self.apply_areas(e)
+    }
+
+    /// The areas of these cells (x0, y0, x1, y1) generated, once their preview is made: none while it is being made. Areas edited by hand
+    /// are not touched: the preview is left to be looked at.
+    pub(crate) fn areas_of_cells(&mut self, e: &mut Editor, scope: &Scope) -> Option<Result<String, String>> {
+        if self.areas.job.is_some() {
+            return None;
+        }
+
+        let Some(v) = self.areas.preview.as_ref().filter(|v| v.doc == self.shown && v.scope == *scope) else {
+            return Some(Err("its battle areas could not be made".to_owned()));
+        };
+        if !v.by_hand.is_empty() {
+            return Some(Ok(format!(
+                "{} battle areas edited by hand are there: look at the Battle areas list below, then Apply",
+                v.by_hand.len()
+            )));
+        }
+
+        Some(self.apply_areas(e))
     }
 
     /// Does what the preview shows: one step on the history.

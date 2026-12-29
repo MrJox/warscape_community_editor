@@ -57,8 +57,8 @@ pub struct Row {
 pub enum Scope {
     All,
 
-    /// Those centred in a rectangle of cells (x0, y0, x1, y1; the ends not in it).
-    Cells([f64; 4]),
+    /// Those centred in one of these rectangles of cells (x0, y0, x1, y1; the ends not in it).
+    Cells(Vec<[f64; 4]>),
 
     /// These of the project.
     These(HashSet<u64>),
@@ -167,6 +167,10 @@ pub fn text_hash(p: &TerryProject, id: u64) -> u64 {
     h.finish()
 }
 
+fn within(rects: &[[f64; 4]], c: (f64, f64)) -> bool {
+    rects.iter().any(|r| c.0 >= r[0] && c.1 >= r[1] && c.0 < r[2] && c.1 < r[3])
+}
+
 impl Plan {
     pub fn new(p: &TerryProject, made: &Made, scope: &Scope) -> Self {
         let mut at: HashMap<(i32, i32), Vec<(&TerryEntity, String)>> = HashMap::new();
@@ -176,7 +180,7 @@ impl Plan {
             let c = centre(p, e.id, made.w, made.h);
             let asked = match scope {
                 Scope::All => true,
-                Scope::Cells(r) => c.0 >= r[0] && c.1 >= r[1] && c.0 < r[2] && c.1 < r[3],
+                Scope::Cells(r) => within(r, c),
                 Scope::These(ids) => ids.contains(&e.id),
             };
             let row = |fate, note: &str| Row {
@@ -231,7 +235,7 @@ impl Plan {
             let here = (f64::from(b.cell.0), f64::from(b.cell.1));
             let old = at.get(&b.cell).and_then(|v| v.iter().find(|x| x.1 == b.kind)).map(|x| x.0);
             let asked = match (scope, &asked_tiles) {
-                (Scope::Cells(r), _) => here.0 >= r[0] && here.1 >= r[1] && here.0 < r[2] && here.1 < r[3],
+                (Scope::Cells(r), _) => within(r, here),
                 (_, Some(tiles)) => old.is_some() || tiles.contains(&(b.kind.as_str(), b.instance as i32)),
                 _ => true,
             };

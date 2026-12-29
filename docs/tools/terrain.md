@@ -35,7 +35,7 @@ has a chip for the sculpt brushes and one for the tiles. Esc stops what is being
   area's menu): the Tile tool's battle setup dialog (`wce_tool_ui::launch_dialog`) at the selected area, else the first, with the
   area's own type and its last setup, then the question about stray movie-type packs, and an export when the map changed. The launch
   pack also has the minimaps of turned settlements, turned. A script's `terrain_launch` has a fixed setup. For a battle map, *Generate
-  battle catchment areas...* ("A battle map's catchment areas").
+  battle catchment areas...* ("A battle map's catchment areas"), and the campaign's settlements ("A battle map's settlements").
 
 `terrain_page` shows a page from a script.
 
@@ -72,6 +72,30 @@ remove it. The Scene panel lists the areas by type.
 
 From a script: `terrain_terry generate` (the whole map at once), `terrain_terry plan [selected|near]` (the list alone), `terrain_terry
 protect|unprotect <id>...`, `bca <x> <z> [type]`, `zones <id>...` (made again), `edit <id>` (its points).
+
+## A battle map's settlements
+
+The Export page of a campaign's battle map lists the campaign's settlements as the project has saved them (`battle_towns.rs`), first
+those it made, moved or deleted and those without a tile; they are outlined and named on the ground and in the Map panel. A click on
+one takes the camera there and shows its tile (`town_place.rs`, the rules in `wce_terrain_io::attila::town_tiles`):
+
+- **Put its battle tile here**, for one without a tile. The tile suggested is what the map's other settlements would have there: the
+  set of the owner's people, the ports' in a region with a port, the size by whether it is its province's capital, one with a river
+  through it if the place is on a river. Any other can be chosen.
+- **Move its battle tile to the town** (or *to the port*), for one moved more than 4 cells off. The old place is painted as what is
+  around it, with its river or its coast.
+- **Change its battle tile**, in the same place; one with a river for one without looks for another place.
+- **Take its battle tile away**, for a deleted one.
+
+A tile goes within 8 cells of the settlement: a dry one where no river touches it and it cuts no coast, one with a river where the
+river runs straight through its middle, a port's on a straight coast facing the sea. It covers no other settlement's and none of the
+map's large pieces, and stays 32 cells from the edges. If there is no such place, the panel says why, and where the nearest is. The
+ground under it is made level (a port's at the ports' height, a river town's at the river's bed) and goes back to what it was in two
+cells; under a tile taken away it stays level. The rest of a cut swamp or forest tile is painted as the ground beside it.
+
+Each is one undo step, and the battle areas about it are generated after, as another; if any there was edited by hand, the list of
+what would change is left to be looked at instead. From a script: `terrain_battle_towns`, `terrain_battle_town_put <region> [<tile>
+[size]]`, and `terrain_refill_wait` waits for the areas too.
 
 ## How the map is shown: the viewport's chips
 

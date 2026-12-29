@@ -155,17 +155,6 @@ fn palette(db: &TileDatabase, role: &LayerRole, used: &[Rgba]) -> Vec<Entry> {
     }
 }
 
-/// The colours of the tile map that name plain ground: the sets with tiles of one cell and none that link to others, but the sea.
-fn plain_ground(db: &TileDatabase) -> HashSet<[u8; 3]> {
-    let of = |s: usize| db.tiles.iter().filter(move |t| t.set == Some(s));
-    let plain = |s: &usize| {
-        db.sets[*s].name != "sea"
-            && of(*s).any(|t| (t.width, t.height) == (1, 1))
-            && of(*s).all(|t| t.links.is_empty() && t.link_targets.is_empty())
-    };
-    (0..db.sets.len()).filter(plain).map(|s| rgba(db.sets[s].colour)).map(|c| [c[0], c[1], c[2]]).collect()
-}
-
 fn capital(name: &str) -> String {
     let mut c = name.chars();
     c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
@@ -296,7 +285,7 @@ impl CellPaint {
     fn takes(&self, d: &MapDocument, layer: usize) -> impl Fn(&wce_terrain::cells::CellLayer, i64, i64) -> bool + use<> {
         let steep = self.steepness.clone().filter(|_| self.slopes.on).map(|s| (s, self.slopes.from));
         let tiles = d.model().and_then(|m| m.layers.get(layer)).is_some_and(|(r, _)| matches!(r, LayerRole::TileMap));
-        let plain = (self.slopes.on && self.slopes.keep && tiles).then(|| plain_ground(&d.db));
+        let plain = (self.slopes.on && self.slopes.keep && tiles).then(|| d.db.plain_ground());
         move |l, x, y| {
             let inside = x >= 0 && y >= 0 && x < i64::from(l.width()) && y < i64::from(l.height());
             inside

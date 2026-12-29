@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The campaign's settlements on its battle map in the Terrain tool of wce, scripted, in throw-away settings and projects folders (under
 # two minutes, most of it the campaign map's first fill): on the campaign map a town is moved, one deleted and one made, and saved; the
-# battle map opened after tells them from the game's, says which has no tile, and its checks find what each lacks. Without a project
-# they are the game's, each with its tile.
+# battle map opened after tells them from the game's, says which has no tile, and its checks find what each lacks; then their tiles are
+# put, moved and taken away, with their battle areas, and nothing is left to find; undone, all is found again. Without a project they
+# are the game's, each with its tile.
 #   scripts/terrain_towns_check.sh [out dir]        Environment: WCE_BIN (default target/release, or $CARGO_TARGET_DIR/release), WCE_GAME
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -55,6 +56,19 @@ terrain_start $MAP
 terrain_wait 90
 terrain_battle_towns
 terrain_validate
+terrain_battle_town_put att_reg_frisia_new_settlement
+terrain_battle_town_put att_reg_germano_sarmatia_palteskja
+terrain_battle_town_put att_reg_italia_neapolis
+terrain_validate
+undo
+undo
+undo
+undo
+undo
+undo
+terrain_refill_wait
+terrain_battle_towns
+terrain_validate
 quit
 S
 
@@ -69,5 +83,10 @@ has battle "^Error: .*att_reg_frisia_new_settlement) at cell .* no settlement ti
 has battle "^Warning: .*palteskja) was moved in the project" "the moved town is not found"
 has battle "^Warning: .*neapolis) is deleted in the project" "the deleted town's areas are not found"
 has battle "terrain_validate -> 1 error, 2 warnings (" "other findings"
-[ $bad = 0 ] && echo "passed: a town made, one moved and one deleted on the campaign map told on the battle map"
+has battle "_new_settlement -> .*: nordic_city_[ab], minor at cell 584, 310; .* new, " "the new town's tile is not put"
+has battle "palteskja -> .*: nordic_city_a, small at cell 1092, 207; .* new, " "the moved town's tile is not moved to it"
+has battle "neapolis -> .*'s tile taken away.* 0 new, 0 changed, [1-9][0-9]* removed" "the deleted town's tile is not taken away"
+[ "$(grep -c "terrain_validate -> 1 error, 2 warnings (" "$dir/battle.log")" = 2 ] || fail "battle: undone, not as it was"
+has battle "terrain_validate -> 0 errors, 0 warnings (" "something is left to find once the tiles are put"
+[ $bad = 0 ] && echo "passed: a town made, one moved and one deleted on the campaign map told on the battle map, and their tiles put"
 exit $bad
