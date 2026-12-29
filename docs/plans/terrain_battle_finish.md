@@ -3,9 +3,10 @@
 ## Status
 
 2026-12-29, branch `feature/terrain-battle-finish`. Phase 0 done but for the user's launches in game (step 3); from their first
-try: *Launch anyway* for stray movie-type packs, and the ground's detail no longer slides as the camera moves. Next: Phase 1. Harness:
-`scripts/terrain_battle_check.sh` (a gate), the example `bca_regenerate_bench`, and `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`:
-the BCAs of a `.terry`; `l.txt`: the three launches, dry).
+try: *Launch anyway* for stray movie-type packs, and the ground's detail no longer slides as the camera moves. Phase 1 done, but
+`bca_check` not run (Thrones' kit isn't on this machine; the generator's own code is unchanged). Next: Phase 2. Harness:
+`scripts/terrain_battle_check.sh` and `scripts/terrain_areas_check.sh` (gates), the example `bca_regenerate_bench`, and
+`~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the BCAs of a `.terry`; `l.txt`: the three launches, dry).
 
 Goal: what [terrain_finish.md](terrain_finish.md) did for campaign maps, for battle maps (`terrain/battles/<map>`): edit one, save it,
 generate its battle catchment areas (BCAs) without losing the ones made by hand, export it, and play it. Attila first:
@@ -17,6 +18,8 @@ generate its battle catchment areas (BCAs) without losing the ones made by hand,
 **M** measured or seen in a run, **C** read in the code, **D** from the docs or the modding notes, not checked again here.
 
 ### BCA generation
+
+As it was before Phase 1; what it is now is under that phase.
 
 - It is built already: `wce_terrain::bca`, a port of Thrones' Terry that agrees with its output on all 636 BCAs (D). What it lacks is
   protection, speed and a usable UI.
@@ -75,7 +78,8 @@ lives in the `.terry`, and BOB ignores it. CA's 25 have no such component.
   by adding the component. The raw `ECProcedural` section is no longer shown.
 - **Hand-made BCAs start protected**, and so do duplicates. Unprotecting one hands it to the generator, which deletes it at the next
   run; the tooltip says so.
-- **Seeing it:** a lock in the Scene panel's rows, another colour for the outline on the ground, a filter "protected".
+- **Seeing it:** a shield in the Scene panel's rows (a lock there already means "can't be selected"), a white line inside the outline
+  on the ground (its colour already tells the type), and "protected" in the Scene panel's filter.
 - **The whole BCA is kept:** its catchment region, zones, name and ids, byte for byte.
 - **The generator works around it:** it makes no BCA of the same type from a tile that a protected one's centre stands on. Other types
   are still made there (CA's MP_between_lakes, `land_normal`, shares its cell with a generated `land_ambush`). Generated names skip
@@ -95,11 +99,21 @@ Each ends in a state that can be merged. "In game" steps are the user's, on a pr
 
 1. (Done) Generate profiled: "Findings".
 2. (Done) Terry's rule read: "Findings".
-3. **In game, unedited:** `main_attila_map` launched at Thermopylae (land), `BCA 01102` (settlement) and `BCA 02237` (river). The export
-   and the three launches work dry; the user's to play. If one fails, it comes first.
+3. **In game, unedited:** `main_attila_map` launched at Thermopylae (land), `BCA 01102` (settlement) and `BCA 02237` (river). The
+   export and the three launches work dry; the user's to play. If one fails, it comes first.
 4. (Done) The gate: a battle map edited, saved, exported, opened again and exported (`terrain_battle_check.sh`).
 
 ### 1. BCA generation
+
+Done, 2026-12-29 (`wce_terrain::bca::plan`, `wce_terrain_editor::areas`, the tool's `areas.rs`). On `main_attila_map`:
+
+- The generator takes 3.3 s, on a worker; comparing 0.09 s, writing 0.4 s. Removing all 24,882 takes 0.14 s (it was some 15 minutes).
+- A BCA is the same when its type, cell, sizes and zones are (within 6 cm; heights aren't compared). A changed one is replaced and
+  keeps its name. Generated a second time, nothing changes.
+- **The unedited map isn't unchanged:** 586 new, 765 changed (their zones), 593 removed, 23,524 the same, 25 protected, 4,234 left out
+  for their errors. Likely because our tile fill isn't the shipped one (72 % of origins agree): not looked into; Phase 3, step 1
+  should tell. Until then *Selected only* or *Near the camera* suit a small edit better than the whole map.
+
 
 1. **Speed:** entities removed in one splice, the generator on a worker. Target: under 5 s on `main_attila_map`, with no frozen window.
 2. **Protection**, as designed above.

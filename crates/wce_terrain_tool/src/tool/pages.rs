@@ -287,21 +287,6 @@ impl TerrainTool {
         }
     }
 
-    /// A battle map's battle catchment areas made from its tiles.
-    fn draw_battle_areas(&mut self, e: &mut Editor) {
-        let battle = |d: &&MapDocument| d.project().is_some() && !d.terry_frame.y_from_lf;
-        if e.docs.find_as::<MapDocument>(self.shown).filter(battle).is_none() {
-            return;
-        }
-        gui::separator_text("Battle areas");
-        let tip = "Terry's generator: the procedural battle catchment areas replaced by those bca_generation_spec.xml makes from the map's \
-                   tiles, with their deployment zones";
-        if styled::wide_button("Generate battle catchment areas", gui::content_region_avail().x, true, tip) {
-            let said = crate::terry_view::generate_bcas(e, self.shown);
-            crate::armies::Armies::say(e, said);
-        }
-    }
-
     fn draw_tiles(&mut self, e: &mut Editor) {
         let Some(d) = e.docs.find_as::<MapDocument>(self.shown) else { return };
         let Some(m) = d.model() else {

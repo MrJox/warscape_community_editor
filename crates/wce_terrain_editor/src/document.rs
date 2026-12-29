@@ -87,6 +87,9 @@ pub struct MapDocument {
     /// The `.terry` scene: its revision (moves with every edit), the view's metres a scene unit, and the gizmo's gesture (its id, the
     /// items' positions when it started, the move so far: metres).
     pub terry_revision: crate::terry::TerryRevision,
+
+    /// The generated battle catchment areas as they were when the map was opened, and as the generator made them since (`crate::areas`).
+    pub(crate) areas: crate::areas::Seen,
     /// How the `.terry`'s coordinates sit on the view's frame.
     pub terry_frame: TerryFrame,
     gesture: Option<Gesture>,
@@ -266,7 +269,9 @@ impl MapDocument {
         let io_changes = Arc::new(std::sync::Mutex::new(wce_foundation::disk_changes::Changes::new(
             model.as_ref().and_then(|m| m.disk_source.as_deref()),
         )));
+        let areas = crate::areas::Seen::of(model.as_ref());
         Self {
+            areas,
             io_changes,
             io_gate: Default::default(),
             normal_source_bytes: Default::default(),
@@ -727,10 +732,12 @@ impl Document for MapDocument {
         kinds.sort();
         kinds.dedup();
         ins.text("kinds", "kinds", &kinds.join(", "));
+        let areas = ents.iter().all(|e| self.is_battle_area(e.id));
+        let protect = areas.then(|| self.inspect_protected(&ents.iter().map(|e| e.id).collect::<Vec<_>>(), ins)).flatten();
         let mut edit: Option<(String, String, String)> = None;
         for (cname, c) in &ents[0].components {
             let all: Vec<usize> = ents.iter().filter_map(|e| p.component(e, cname)).collect();
-            if all.len() != ents.len() {
+            if all.len() != ents.len() || (areas && cname == "ECProcedural") {
                 continue;
             }
 
@@ -807,6 +814,11 @@ impl Document for MapDocument {
             self.push_terry(Box::new(TerryAttrsCommand { edits, key: key | 1 }));
         }
 
+        if let Some(on) = protect {
+            let ids: Vec<u64> = ents.iter().map(|e| e.id).collect();
+            let _ = self.protect_areas(&ids, on);
+        }
+
         if ended {
             self.history.break_merge();
         }
@@ -846,10 +858,12 @@ impl Document for MapDocument {
             });
         }
 
+        let area = self.is_battle_area(e.id);
+        let protect = area.then(|| self.inspect_protected(&[e.id], ins)).flatten();
         ins.text("id", "id", &format!("{:x}", e.id));
         let w = p.world_position(e.id);
         ins.text("world", "on the map (m)", &format!("{:.1}, {:.1}, {:.1}", w[0], w[1], w[2]));
-        for (cname, c) in &e.components {
+        for (cname, c) in e.components.iter().filter(|(n, _)| !(area && n == "ECProcedural")) {
             ins.section(cname);
             let attrs: Vec<(String, String)> =
                 p.doc.elements()[*c].attrs.iter().map(|a| (a.name.clone(), p.doc.get(*c, &a.name).unwrap_or_default())).collect();
@@ -911,6 +925,10 @@ impl Document for MapDocument {
         let ended = ins.gesture_ended();
         for cmd in edits {
             self.push_terry(Box::new(cmd));
+        }
+
+        if let Some(on) = protect {
+            let _ = self.protect_areas(&[e.id], on);
         }
 
         if ended {
@@ -1204,7 +1222,15 @@ impl MapDocument {
         }
 
         let xml = xml.trim_end().to_owned();
-        self.edit_scene("duplicate entities", |p| p.insert_entities(&xml).map_err(|e| e.to_string()))?;
+        // A copy of a generated battle catchment area is not the generator's: it would take it away.
+        let campaign = self.terry_frame.y_from_lf;
+        self.edit_scene("duplicate entities", |p| {
+            let mut s = p.insert_entities(&xml).map_err(|e| e.to_string())?;
+            if !campaign {
+                s.extend(p.set_generated(&copies, false).map_err(|e| e.to_string())?);
+            }
+            Ok(s)
+        })?;
         Ok(copies)
     }
 }

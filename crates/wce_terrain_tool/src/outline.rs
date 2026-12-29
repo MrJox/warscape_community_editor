@@ -489,7 +489,10 @@ impl Outline {
     fn matches(&self, p: &TerryProject, id: u64) -> bool {
         let Some(x) = p.entity(id) else { return false };
         let kind = self.kind(id).map_or("", |k| KINDS[k].one);
+        // "protected" finds the battle catchment areas that are.
+        let area = self.kind(id) == Some(BATTLE_AREAS);
         x.name.to_lowercase().contains(&self.filtered)
+            || (area && self.filtered == "protected" && !wce_terrain::bca::is_generated(p, x))
             || kind.to_lowercase().contains(&self.filtered)
             || x.children.iter().any(|&c| self.matches(p, c))
     }

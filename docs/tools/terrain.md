@@ -29,11 +29,28 @@ has a chip for the sculpt brushes and one for the tiles. Esc stops what is being
   says how many of its cells would stay empty: painting any of it takes all of it away.
 - **Export** (a battle map's first page): *Check the map*, *Export built files...* (also File > Export > Built files...,
   `terrain_export`) and *Launch in game* (`terrain_launch`, as the Tile tool's, with its question about stray movie-type
-  packs); for a battle map, *Generate battle catchment areas*.
+  packs); for a battle map, *Generate battle catchment areas...* ("A battle map's catchment areas").
 
 `terrain_page` shows a page from a script.
 
 The mouse is the Tile tool's on every page: the left button selects and works, the right one turns the camera, the middle one moves it.
+
+## A battle map's catchment areas
+
+*Generate battle catchment areas...* (the Export page, or a right click in the Scene panel) works out Terry's areas from the tiles, for
+the whole map, *Selected only...* or *Near the camera...*, and lists what it would do before anything is written: new, changed,
+removed, left out (with their errors), protected, unchanged. A row takes the camera to its area; *Apply* is one undo step. Only what
+differs is written: the rest keeps its bytes and ids. The list follows edits made while it is open. A map too small for the generator's
+border (32 cells along each edge, so every `settlement_*` map) says so.
+
+**Protected areas** are left as they are, with their region and zones, and no area of the same type is made on the tile one stands on.
+Areas made by hand and copies start protected; *protected* in the Inspector or *Protect from Generate* in the Scene panel's menu does
+it for the others (*Give to Generate* takes it off). They have a shield in the Scene panel (its filter knows "protected") and a white
+line inside their outline. If generating would undo areas edited by hand since the map was opened, the list says so and offers *Protect
+them*. In the `.terry` a protected area is one without an active `ECProcedural`, which Terry respects too.
+
+From a script: `terrain_terry generate` (the whole map at once), `terrain_terry plan [selected|near]` (the list alone), `terrain_terry
+protect|unprotect <id>...`.
 
 ## How the map is shown: the viewport's chips
 
