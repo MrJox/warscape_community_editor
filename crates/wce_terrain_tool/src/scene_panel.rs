@@ -116,7 +116,7 @@ impl Rows for MapRows<'_> {
         let protected = matches!(at, At::Item(id) if self.d.is_protected_area(id));
         Row {
             depth,
-            branch: kids > 0,
+            branch: self.o.can_open(self.d, at),
             open: self.o.is_open(self.d, i),
             kids,
             label,

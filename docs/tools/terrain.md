@@ -109,7 +109,8 @@ out of `prop_marker.markers` (`built::markers`). Armies, settlements and faction
 - **Scene** (`scene_panel.rs`; what it lists is `outline.rs`): by kind, then by the folders of the model's path, trees by their model.
   Click, Ctrl and Shift select, a double click frames, F2 renames, the funnel filters by type. The eye and the arrow hide and lock
   **for this session only**: a map's files have no such flags, and what is hidden is still exported. A row is made only when it is
-  seen, and an edit updates the rows it touched, not the list (`Outline::follow`).
+  seen, and an edit updates the rows it touched, not the list (`Outline::follow`). A name filter opens what holds a match, and any row
+  still closes and opens; a match itself opens to all it holds. What an entity holds is listed whatever types are shown (greyed).
 - **Create** (`create_panel.rs`): Vegetation, Models, Effects and Lighting on a campaign map, Gameplay on a battle map. Entries that
   the map already has are green. A "forest: ..." entry is a whole forest's mix. The thing being placed is drawn under the mouse as it
   will stand; clicks place it, Esc stops, and the Inspector has its settings meanwhile. As in the Tile tool, R / Shift+R turn it, Alt
