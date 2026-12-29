@@ -25,6 +25,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     t.stop_making(e);
                     return CommandResult::success("");
                 }
+                t.give_rules(e);
                 t.make_by_name(e, a).map_or_else(|err| CommandResult::fail(&err), CommandResult::success)
             })
         },

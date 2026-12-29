@@ -133,6 +133,13 @@ pub struct NewCampaignEntity {
     pub any_turn: bool,
 }
 
+/// Where a battle area of a type goes for a cell of a map's tiles, and the tile it goes on.
+struct AreaPlace {
+    of: (String, (i32, i32), std::sync::Arc<wce_tile::battle_map::context::PlacedMap>),
+    at: [f64; 2],
+    tile: Option<String>,
+}
+
 pub struct TerryView {
     /// Which kinds are drawn: battle catchment areas, their catchment regions, deployment zones' regions, the others.
     pub show: [bool; 4],
@@ -147,8 +154,13 @@ pub struct TerryView {
     /// The deployment zone being drawn: its points (metres on the map).
     pub points: Vec<[f64; 2]>,
 
-    /// The point picked to move (entity, index).
+    /// The point picked to move (entity, index), and where it is dragged to.
     pub picked: Option<(u64, usize)>,
+    drag: Option<[f64; 2]>,
+
+    /// The battle area made next: its type; and where it goes for the cell the mouse is over.
+    pub area: String,
+    area_place: Option<AreaPlace>,
 
     layer: LayerId,
     shown: HashMap<u64, EntityId>,
@@ -176,6 +188,9 @@ impl Default for TerryView {
             mode: Mode::Select,
             points: vec![],
             picked: None,
+            drag: None,
+            area: "land_normal".to_owned(),
+            area_place: None,
             layer: 0,
             shown: HashMap::new(),
             places: None,
@@ -241,11 +256,6 @@ fn ring(at: [f64; 2], r: f64) -> Vec<[f64; 2]> {
     (0..48).map(of).map(|(s, c)| [at[0] + r * c, at[1] + r * s]).collect()
 }
 
-/// The place on the cell grid a battle catchment area made at a point takes.
-fn on_grid(at: [f64; 2]) -> [f64; 2] {
-    at.map(|v| (v / TERRY_CELL).round() * TERRY_CELL)
-}
-
 /// An entity's overlay, or none (a kind not shown, nothing to draw).
 fn overlay(d: &MapDocument, frame: &Frame, id: u64, show: [bool; 4], season: usize) -> Option<Overlay> {
     let p = d.project()?;
@@ -253,6 +263,11 @@ fn overlay(d: &MapDocument, frame: &Frame, id: u64, show: [bool; 4], season: usi
     let kind = p.kind(e);
     let (slot, c) = style(p, id, &kind);
     if !show[slot] || !in_season(p, e, season) {
+        return None;
+    }
+
+    // A deployment zone is its regions: it has no place itself.
+    if matches!(kind, EntityKind::DeploymentZone) {
         return None;
     }
 
@@ -389,13 +404,21 @@ impl TerryView {
         });
 
         let selected = e.selection.items().iter().filter(|s| s.doc == doc).map(|s| s.item).collect::<Vec<_>>();
-        let draft = draft.or_else(|| self.reach_under_mouse(&frame, d.terry_frame)).or_else(|| {
+        let draft = draft.or_else(|| self.reach_under_mouse(d, &frame, d.terry_frame)).or_else(|| {
             if self.mode != Mode::EditPoints {
-                return None;
+                return zones_picked(d, &frame, &selected);
             }
 
-            let (id, pts) = selected.iter().find_map(|&id| polyline_world(d, id).map(|p| (id, p)))?;
+            let (id, mut pts) = selected.iter().find_map(|&id| polyline_world(d, id).map(|p| (id, p)))?;
             let mut lines = vec![];
+            // The outline as it would be let go.
+            if let (Some((of, k)), Some(at)) = (self.picked, self.drag)
+                && of == id
+                && let Some(q) = pts.get_mut(k)
+            {
+                *q = at;
+                on_ground(&frame, &pts, true, d.terry_frame, overlay_colour(1.0, 1.0, 0.3, 1.0), &mut lines);
+            }
             for (k, q) in pts.iter().enumerate() {
                 let picked = self.picked == Some((id, k));
                 let cell = d.terry_frame.cell;
@@ -428,13 +451,14 @@ impl TerryView {
     }
 
     /// What a click would take in on the ground, for what has no model to show: a battle catchment area, a lighting area.
-    fn reach_under_mouse(&self, frame: &Frame, tf: TerryFrame) -> Option<Overlay> {
+    fn reach_under_mouse(&self, d: &MapDocument, frame: &Frame, tf: TerryFrame) -> Option<Overlay> {
         let [x, z] = self.hover?;
         let colour = overlay_colour(1.0, 1.0, 0.3, 1.0);
         let mut lines = vec![];
         match self.mode {
             Mode::NewBca => {
-                let ([x, z], r) = (on_grid([x, z]), 1024.0);
+                let [x, z] = self.area_place.as_ref().map_or_else(|| d.area_place(&self.area, [x, z]).0, |p| p.at);
+                let r = 1024.0;
                 on_ground(frame, &[[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]], true, tf, colour, &mut lines);
             }
             Mode::NewEnvironmentVolume => {
@@ -445,6 +469,63 @@ impl TerryView {
             _ => return None,
         }
         Some(Overlay { lines, depth_test: false, pickable: false, ..Default::default() })
+    }
+
+    /// Works out where a battle area goes for the cell the mouse is over, once a cell.
+    pub fn follow_area(&mut self, d: &MapDocument) {
+        let Some(at) = self.hover.filter(|_| self.mode == Mode::NewBca) else {
+            self.area_place = None;
+            return;
+        };
+        let c = d.terry_frame.cell_of(at[0], at[1], d.placed.width, d.placed.height);
+        // Half cells: without a tile it goes to the nearest corner.
+        let cell = ((c.0 * 2.0).floor() as i32, (c.1 * 2.0).floor() as i32);
+        let known =
+            self.area_place.as_ref().is_some_and(|p| p.of.0 == self.area && p.of.1 == cell && std::sync::Arc::ptr_eq(&p.of.2, &d.placed));
+        if !known {
+            let (at, tile) = d.area_place(&self.area, at);
+            self.area_place = Some(AreaPlace { of: (self.area.clone(), cell, d.placed.clone()), at, tile });
+        }
+    }
+
+    /// The tile the battle area under the mouse would go on; none: no tile there makes its type.
+    pub fn area_tile(&self) -> Option<&str> {
+        self.area_place.as_ref()?.tile.as_deref()
+    }
+
+    /// The left button over the map while points are edited: a point is dragged where it goes, as one step of the history. Else none:
+    /// it is a click's.
+    pub fn drag_point(&mut self, e: &mut Editor, doc: DocumentId, step: Drag, at: Option<[f64; 2]>) -> Option<Result<String, String>> {
+        if self.mode != Mode::EditPoints {
+            return None;
+        }
+
+        match step {
+            Drag::Begins => {
+                self.drag = None;
+                let at = at.filter(|_| !gui::is_key_down(gui::MOD_CTRL) && !gui::is_key_down(gui::MOD_SHIFT))?;
+                // With one picked already, the click is where it goes.
+                if self.picked.is_some() {
+                    return None;
+                }
+                let (id, pts) = selected_line(e, doc)?;
+                self.picked = Some((id, near_point(&pts, at)?));
+                Some(Ok("drag the point, or click where it goes".to_owned()))
+            }
+            Drag::Goes => {
+                if self.picked.is_some() {
+                    self.drag = at.or(self.drag);
+                }
+                None
+            }
+            Drag::Ends => {
+                let to = self.drag.take()?;
+                let (id, k) = self.picked.take()?;
+                let mut pts = e.docs.find_as::<MapDocument>(doc).and_then(|d| polyline_world(d, id))?;
+                *pts.get_mut(k)? = to;
+                Some(set_points(e, doc, id, &pts).map(|()| format!("point {k} moved")))
+            }
+        }
     }
 
     /// Nothing drawn (no kit map shown).
@@ -464,7 +545,7 @@ impl TerryView {
         match self.mode {
             Mode::Select => None,
             Mode::EditPoints => Some(self.edit_point(e, doc, at).unwrap_or_else(|err| err)),
-            Mode::NewBca => Some(new_bca(e, doc, at).unwrap_or_else(|err| err)),
+            Mode::NewBca => Some(new_bca(e, doc, at, &self.area.clone()).unwrap_or_else(|err| err)),
             Mode::NewProp => Some({
                 let made = new_prop(e, doc, at, y, &self.new.model, self.new.scale, rotation);
                 self.any_turn();
@@ -531,6 +612,38 @@ impl TerryView {
     }
 }
 
+/// A drag's steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drag {
+    Begins,
+    Goes,
+    Ends,
+}
+
+/// The regions of the deployment zones picked, which have no outline of their own to light up.
+fn zones_picked(d: &MapDocument, frame: &Frame, picked: &[u64]) -> Option<Overlay> {
+    let p = d.project()?;
+    let zones = picked.iter().filter_map(|&id| p.entity(id)).filter(|z| matches!(p.kind(z), EntityKind::DeploymentZone));
+    let mut lines = vec![];
+    for pts in zones.flat_map(|z| &z.children).filter_map(|&r| polyline_world(d, r)) {
+        on_ground(frame, &pts, true, d.terry_frame, overlay_colour(1.0, 1.0, 0.3, 1.0), &mut lines);
+    }
+    (!lines.is_empty()).then(|| Overlay { lines, depth_test: false, pickable: false, ..Default::default() })
+}
+
+/// The first line picked (a deployment region's), its points on the map.
+fn selected_line(e: &Editor, doc: DocumentId) -> Option<(u64, Vec<[f64; 2]>)> {
+    let d = e.docs.find_as::<MapDocument>(doc)?;
+    e.selection.items().iter().filter(|s| s.doc == doc).find_map(|s| polyline_world(d, s.item).map(|p| (s.item, p)))
+}
+
+/// The point of a line within half a cell of a place, the nearest.
+fn near_point(pts: &[[f64; 2]], at: [f64; 2]) -> Option<usize> {
+    let far = |q: &[f64; 2]| (q[0] - at[0]).hypot(q[1] - at[1]);
+    let near = pts.iter().enumerate().filter(|(_, q)| far(q) <= TERRY_CELL / 2.0);
+    near.min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|(k, _)| k)
+}
+
 /// A structural edit of the document's `.terry` onto its history.
 fn structural(
     e: &mut Editor,
@@ -541,35 +654,11 @@ fn structural(
     e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?.edit_scene(name, f)
 }
 
-/// A battle catchment area at the cell under `at`: a 2048 m rectangle on the cell grid on the LF, with a 2304 m `Catchment Region`, as
-/// Terry's (and the kit's) are.
-pub fn new_bca(e: &mut Editor, doc: DocumentId, at: [f64; 2]) -> Result<String, String> {
-    let d = e.docs.find_as::<MapDocument>(doc).ok_or("no map shown")?;
-    let p = d.project().ok_or("this map has no .terry project")?;
-    if d.terry_frame.y_from_lf {
-        return Err("battle catchment areas are a battle map's (a campaign map's .terry has props, VFX and environment volumes)".to_owned());
-    }
-
-    let [x, z] = on_grid(at);
-    let y = d.lf_metres_at(x, z);
-    let (id, cid) = (p.next_id(), p.next_id() + 1);
-    let n = |v: f64| wce_terrain::terry::number_text(v);
-    let name = format!("BCA {}", p.with_component("ECBattleCatchmentArea").count() + 1);
-    let xml = format!(
-        "<entity id=\"{id:x}\" name=\"{name}\">\n{{i}}<components>\n{{i}}{{i}}<ECRectangle width=\"2048\" height=\"2048\" active=\"true\"/>\n\
-{{i}}{{i}}<ECTransform rotation=\"0 0 0\" scale=\"1 1 1\" active=\"true\" position=\"{} {} {}\">\n{{i}}{{i}}{{i}}<children>\n\
-{{i}}{{i}}{{i}}{{i}}<child id=\"{cid:x}\"/>\n{{i}}{{i}}{{i}}</children>\n{{i}}{{i}}</ECTransform>\n{{i}}{{i}}<ECLandscapeAbove active=\"true\"/>\n\
-{{i}}{{i}}<ECTileAlignment active=\"true\"/>\n{{i}}{{i}}<ECBattleCatchmentArea catchment_type=\"land_normal\" active=\"true\"/>\n{{i}}</components>\n\
-{{i}}<children>\n{{i}}{{i}}<child id=\"{cid:x}\"/>\n{{i}}</children>\n</entity>\n<entity id=\"{cid:x}\" name=\"Catchment Region\">\n{{i}}<components>\n\
-{{i}}{{i}}<ECRectangle width=\"2304\" height=\"2304\" active=\"true\"/>\n{{i}}{{i}}<ECTransform rotation=\"0 0 0\" scale=\"1 1 1\" active=\"true\" position=\"0 0 0\"/>\n\
-{{i}}{{i}}<ECLandscapeAbove active=\"true\"/>\n{{i}}</components>\n{{i}}<children/>\n</entity>",
-        n(x),
-        n(y),
-        n(z)
-    );
-
-    structural(e, doc, "new battle catchment area", |p| p.insert_entities(&xml).map_err(|err| err.to_string()))?;
-    Ok(format!("{name} at {}, {} (land_normal; its type in the Inspector)", n(x), n(z)))
+/// A battle catchment area of a type at the tile under `at` that makes one, else at the nearest corner of cells; it is selected.
+pub fn new_bca(e: &mut Editor, doc: DocumentId, at: [f64; 2], kind: &str) -> Result<String, String> {
+    let (id, said) = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?.new_area(kind, at)?;
+    crate::picked::select(e, doc, &[id]);
+    Ok(said)
 }
 
 /// One campaign entity (the kit's components, in its order) at `at`, `y` high (none: on the LF), named `name`: one step on the history.
@@ -732,6 +821,15 @@ pub fn new_zone(e: &mut Editor, doc: DocumentId, pts: &[[f64; 2]]) -> Result<Str
         .entity(bca)
         .map_or(0, |b| b.children.iter().filter(|c| p.entity(**c).is_some_and(|x| p.component(x, "ECDeploymentZone").is_some())).count());
     let (pair, alliance) = (zones / 2, zones % 2);
+    // As the area's others, else as the generator gives its type.
+    let own = p.entity(bca).and_then(|b| b.children.iter().filter_map(|&c| p.entity(c)).find_map(|z| p.component(z, "ECDeploymentZone")));
+    let own = own.and_then(|c| p.doc.get(c, "deployment_category"));
+    let of_type = || {
+        let EntityKind::Bca(kind) = p.kind(p.entity(bca)?) else { return None };
+        let t = d.area_rules.as_ref()?.spec.types.iter().find(|t| t.name == kind)?;
+        t.deployment.as_ref().filter(|x| !x.category.is_empty()).map(|x| format!("DZC_{}", x.category.to_uppercase()))
+    };
+    let category = own.or_else(of_type).unwrap_or_else(|| "DZC_RIVER".to_owned());
     let n = |v: f64| wce_terrain::terry::number_text(v);
     let o = pts[0];
     let y = d.lf_metres_at(o[0], o[1]);
@@ -739,7 +837,7 @@ pub fn new_zone(e: &mut Editor, doc: DocumentId, pts: &[[f64; 2]]) -> Result<Str
         pts.iter().map(|q| format!("{{i}}{{i}}{{i}}{{i}}<point x=\"{}\" y=\"{}\"/>\n", n(q[0] - o[0]), n(q[1] - o[1]))).collect();
     let xml = format!(
         "<entity id=\"{id:x}\" name=\"DZ {pair}/{alliance}\">\n{{i}}<components>\n\
-{{i}}{{i}}<ECDeploymentZone deployment_category=\"DZC_RIVER\" deployment_type=\"DZT_1V1\" active=\"true\" facing_direction=\"0\" deployment_zone_id=\"0\" alliance_id=\"{alliance}\" configuration=\"0\"/>\n\
+{{i}}{{i}}<ECDeploymentZone deployment_category=\"{category}\" deployment_type=\"DZT_1V1\" active=\"true\" facing_direction=\"0\" deployment_zone_id=\"0\" alliance_id=\"{alliance}\" configuration=\"0\"/>\n\
 {{i}}</components>\n{{i}}<children>\n{{i}}{{i}}<child id=\"{rid:x}\"/>\n{{i}}</children>\n</entity>\n<entity id=\"{rid:x}\" name=\"DZR 0\">\n{{i}}<components>\n\
 {{i}}{{i}}<ECDeploymentZoneRegion active=\"true\" region_type=\"DZRT_ADDITIVE\"/>\n{{i}}{{i}}<ECPolyline active=\"true\">\n{{i}}{{i}}{{i}}<polyline closed=\"true\">\n\
 {points}{{i}}{{i}}{{i}}</polyline>\n{{i}}{{i}}</ECPolyline>\n{{i}}{{i}}<ECTransform rotation=\"0 0 0\" scale=\"1 1 1\" active=\"true\" position=\"{} {} {}\"/>\n\
@@ -768,20 +866,9 @@ fn polyline_world(d: &MapDocument, id: u64) -> Option<Vec<[f64; 2]>> {
 impl TerryView {
     /// A click of the point editing mode (see [`Mode::EditPoints`]).
     fn edit_point(&mut self, e: &mut Editor, doc: DocumentId, at: [f64; 2]) -> Result<String, String> {
-        let selected: Vec<u64> = e.selection.items().iter().filter(|s| s.doc == doc).map(|s| s.item).collect();
-        let d = e.docs.find_as::<MapDocument>(doc).ok_or("no map shown")?;
-        let (id, mut pts) = selected
-            .iter()
-            .find_map(|&id| polyline_world(d, id).map(|p| (id, p)))
-            .ok_or("select an entity with a polyline (a deployment zone region)")?;
+        let (id, mut pts) = selected_line(e, doc).ok_or("select an entity with a polyline (a deployment zone region)")?;
         let near = TERRY_CELL / 2.0;
-        let vertex = pts
-            .iter()
-            .enumerate()
-            .map(|(k, q)| (k, (q[0] - at[0]).hypot(q[1] - at[1])))
-            .filter(|v| v.1 <= near)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|v| v.0);
+        let vertex = near_point(&pts, at);
         let what;
         if gui::is_key_down(gui::MOD_CTRL) {
             let k = vertex.ok_or("Ctrl+click on a point to remove it")?;

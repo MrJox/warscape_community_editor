@@ -306,8 +306,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("terrain_terry", "terrain_terry count | bca <x> <z> | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | plan [selected|near] | protect <id>... | unprotect <id>... | points <id> <x> <z> ... | zone <x> <z> <x> <z> <x> <z> ... | delete <id> | duplicate <id> | look <id> | ground <id> | turn <id> <degrees> | scale <id> <by> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>", "the Terrain tool: the shown kit map's .terry entities (metres from the map's centre, ids in hex; one step on the history each)", |e, a| {
-        let usage = "usage: terrain_terry count | bca <x> <z> | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | plan [selected|near] | protect <id>... | unprotect <id>... | points <id> <x> <z> ... | zone <x> <z> ... | delete <id> | duplicate <id> | look <id> | ground <id> | turn <id> <degrees> | scale <id> <by> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>";
+    c.add("terrain_terry", "terrain_terry count | bca <x> <z> [type] | zones <id>... | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | plan [selected|near] | protect <id>... | unprotect <id>... | points <id> <x> <z> ... | edit <id> | zone <x> <z> <x> <z> <x> <z> ... | delete <id> | duplicate <id> | look <id> | ground <id> | turn <id> <degrees> | scale <id> <by> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>", "the Terrain tool: the shown kit map's .terry entities (metres from the map's centre, ids in hex; one step on the history each)", |e, a| {
+        let usage = "usage: terrain_terry count | bca <x> <z> [type] | zones <id>... | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | plan [selected|near] | protect <id>... | unprotect <id>... | points <id> <x> <z> ... | edit <id> | zone <x> <z> ... | delete <id> | duplicate <id> | look <id> | ground <id> | turn <id> <degrees> | scale <id> <by> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>";
         let hex = |v: &String| u64::from_str_radix(v, 16).ok();
         let nums: Vec<f64> = a.iter().skip(1).filter_map(|v| v.parse().ok()).collect();
         with_terrain(e, |t, e| {
@@ -325,7 +325,18 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     }))
                 }
 
-                (Some("bca"), 3) if nums.len() == 2 => crate::terry_view::new_bca(e, doc, [nums[0], nums[1]]),
+                (Some("bca"), 3 | 4) if nums.len() == 2 => {
+                    t.give_rules(e);
+                    crate::terry_view::new_bca(e, doc, [nums[0], nums[1]], a.get(3).map_or("land_normal", String::as_str))
+                        .map(|m| format!("{m}: {:x}", e.selection.items().first().map_or(0, |s| s.item)))
+                }
+                (Some("zones"), 2..) => match a[1..].iter().map(hex).collect::<Option<Vec<u64>>>() {
+                    Some(ids) => {
+                        t.give_rules(e);
+                        crate::tool::areas::zones(e, doc, &ids)
+                    }
+                    None => Err(usage.to_owned()),
+                },
                 (Some("prop"), 4 | 5) if a[1].parse::<f64>().is_ok() && a[2].parse::<f64>().is_ok() => {
                     let scale = a.get(4).and_then(|v| v.parse().ok()).unwrap_or(1.0);
                     crate::terry_view::new_prop(e, doc, [nums[0], nums[1]], height(t, e, &nums), &a[3], scale, [0.0; 3])
@@ -347,6 +358,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     Some(ids) => crate::tool::areas::protect(e, doc, &ids, what == "protect"),
                     None => Err(usage.to_owned()),
                 },
+                (Some("edit"), 2) => hex(&a[1]).ok_or_else(|| usage.to_owned()).map(|id| {
+                    crate::picked::select(e, doc, &[id]);
+                    t.do_to_selected(e, crate::tool::scene_panel::Act::EditPoints);
+                    "its points are edited in the viewport".to_owned()
+                }),
                 (Some("points"), n) if n >= 8 && n % 2 == 0 => match hex(&a[1]) {
                     Some(id) => {
                         let v: Vec<f64> = a[2..].iter().filter_map(|v| v.parse().ok()).collect();

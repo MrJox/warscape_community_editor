@@ -55,7 +55,7 @@ fn kind_of(p: &TerryProject, x: &TerryEntity) -> (usize, String) {
         EntityKind::Prop(model) => (MODELS, model),
         EntityKind::Vfx(effect) => (EFFECTS, effect),
         EntityKind::EnvironmentVolume(lighting) => (LIGHTING, lighting),
-        EntityKind::Bca(_) => (BATTLE_AREAS, String::new()),
+        EntityKind::Bca(kind) => (BATTLE_AREAS, kind),
         EntityKind::CatchmentRegion => (5, String::new()),
         EntityKind::DeploymentZone => (6, String::new()),
         EntityKind::DeploymentRegion => (7, String::new()),
@@ -266,8 +266,12 @@ impl Outline {
     /// `last`: the headings' order is made after all of them.
     fn put(&mut self, p: &TerryProject, x: &TerryEntity, last: bool) {
         let (kind, of) = kind_of(p, x);
-        let folder = if kind == MODELS { folder_of(&of).0 } else { String::new() };
-        let value = (!of.is_empty()).then(|| {
+        let folder = match kind {
+            MODELS => folder_of(&of).0,
+            BATTLE_AREAS => of.clone(),
+            _ => String::new(),
+        };
+        let value = (!of.is_empty() && kind != BATTLE_AREAS).then(|| {
             let new = self.values.len();
             let at = *self.value_at.entry((kind, of.clone())).or_insert(new);
             if at == new {

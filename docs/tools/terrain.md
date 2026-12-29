@@ -28,8 +28,9 @@ has a chip for the sculpt brushes and one for the tiles. Esc stops what is being
   the cursor. A brush or rectangle over a part of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and
   says how many of its cells would stay empty: painting any of it takes all of it away.
 - **Export** (a battle map's first page): *Check the map*, *Export built files...* (also File > Export > Built files...,
-  `terrain_export`) and *Launch in game* (`terrain_launch`, as the Tile tool's, with its question about stray movie-type
-  packs; the launch pack also has the minimaps of turned settlements, turned); for a battle map, *Generate battle catchment areas...* ("A battle map's catchment areas").
+  `terrain_export`) and *Launch in game* (`terrain_launch`, as the Tile tool's, with its question about stray movie-type packs; the
+  launch pack also has the minimaps of turned settlements, turned); for a battle map, *Generate battle catchment areas...* ("A battle
+  map's catchment areas").
 
 `terrain_page` shows a page from a script.
 
@@ -53,8 +54,19 @@ it for the others (*Give to Generate* takes it off). They have a shield in the S
 line inside their outline. If generating would undo areas edited by hand since the map was opened, the list says so and offers *Protect
 them*. In the `.terry` a protected area is one without an active `ECProcedural`, which Terry respects too.
 
+**By hand.** The Create panel has an area of each type the kit's `bca_generation_spec.xml` names. Over a tile that makes the type (a
+settlement, a bridge, a coast) it goes to the tile's centre, where the generator would put it; elsewhere to the nearest corner of
+cells, as the outline under the mouse shows. It is made with the deployment zones the generator gives the type there
+(`wce_terrain::bca::one`); if the ground gives none, it has none and the status line says why. A second one of a type at a place is
+refused. The Inspector has an area's type, cell, region, tile and zones, and a zone's side, category and configuration; *Make its
+zones* (there or in the menu) makes them again.
+
+**Moving.** An area goes by whole cells and takes its zones with it; a zone alone goes freely. The first side's zones are green, the
+second's magenta. *Edit its points* on a region: drag a point where it goes, Shift + click a side to add one, Ctrl + click a point to
+remove it. The Scene panel lists the areas by type.
+
 From a script: `terrain_terry generate` (the whole map at once), `terrain_terry plan [selected|near]` (the list alone), `terrain_terry
-protect|unprotect <id>...`.
+protect|unprotect <id>...`, `bca <x> <z> [type]`, `zones <id>...` (made again), `edit <id>` (its points).
 
 ## How the map is shown: the viewport's chips
 

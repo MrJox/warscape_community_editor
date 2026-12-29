@@ -63,7 +63,7 @@ mod lf_region;
 mod areas;
 
 #[path = "scene_panel.rs"]
-mod scene_panel;
+pub(crate) mod scene_panel;
 
 #[path = "create_panel.rs"]
 mod create_panel;
@@ -697,7 +697,22 @@ impl TerrainTool {
 
     /// The left button while something of the `.terry`'s is made, or a line's points are edited.
     fn terry_input(&mut self, e: &mut Editor, ev: &wce_editor::tool::ViewportEvent) -> bool {
+        use crate::terry_view::Drag;
         use wce_editor::tool::ViewportEventKind as K;
+        let step = match ev.kind {
+            K::Press => Some(Drag::Begins),
+            K::Drag => Some(Drag::Goes),
+            K::Release => Some(Drag::Ends),
+            _ => None,
+        };
+        if let Some(step) = step {
+            let at = self.cursor.map(|c| c.0).zip(e.docs.find_as::<MapDocument>(self.shown).map(|d| d.terry_frame));
+            let at = at.map(|(p, t)| t.from_frame(f64::from(p.x), f64::from(p.z)).into());
+            if let Some(said) = self.terry.drag_point(e, self.shown, step, at) {
+                crate::armies::Armies::say(e, said);
+                return true;
+            }
+        }
         if ev.kind != K::Press {
             return matches!(ev.kind, K::Drag | K::Release);
         }

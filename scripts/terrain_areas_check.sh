@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The battle catchment areas (BCAs) of the kit's main battle map generated again in the Terrain tool of wce, scripted, in throw-away
-# settings and projects folders (about half a minute): a protected one keeps its text whatever is generated, generating twice changes
-# nothing, and the saved map opened again has nothing left to change.
+# settings and projects folders (about a minute): a protected one keeps its text whatever is generated, generating twice changes
+# nothing, and the saved map opened again has nothing left to change. Then areas and zones made by hand (see below).
 #   scripts/terrain_areas_check.sh [out dir]        Environment: WCE_BIN (default target/release, or $CARGO_TARGET_DIR/release), WCE_GAME
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -66,6 +66,43 @@ for id in "$A" "$B"; do
     want="$(entity "$KIT" "$id" | sed 's/<ECProcedural active="true"/<ECProcedural active="false"/')"
     [ -n "$want" ] && [ "$want" = "$(entity "$SAVED" "$id")" ] || fail "the protected area $id is not as it was"
 done
+# By hand, on the generated map: the zones of some areas made again are those they have; an area deleted and made again a cell off its
+# centre is the generator's own; one moved takes its zones with it; and all of it undone is the file as it was.
+cp "$SAVED" "$dir/before.terry"
+of_type() { awk -v t="catchment_type=\"$1\"" '/<entity /{ e = $0 } index($0, t) { print e }' "$dir/before.terry" | grep -o ' id="[0-9a-f]*"' | cut -d'"' -f2 | sed -n "$2"; }
+SOME="$(of_type land_bridge '5~40p') $(of_type coastal_battle '3~20p')"
+BRIDGE="$(of_type land_bridge 20p)"
+LAST="$(grep -o '<entity [^>]*id="[0-9a-f]*"' "$dir/before.terry" | grep -v "\"$BRIDGE\"" | grep -o 'id="[0-9a-f]*"' | cut -d'"' -f2 | awk '{ printf "%16s\n", $0 }' | sort | tail -1 | tr -d ' ')"
+NEW="$(printf '%x' $((0x$LAST + 1)))"; REGION="$(printf '%x' $((0x$LAST + 4)))"
+read -r X Z < <(entity "$dir/before.terry" "$BRIDGE" | grep -o 'position="[^"]*"' | head -1 | tr -d '"' | sed 's/position=//' | awk '{ print $1 + 100, $3 - 90 }')
+step hand <<S
+terrain_start $MAP
+terrain_wait 90
+terrain_terry zones $(echo $SOME)
+terrain_terry plan
+terrain_terry delete $BRIDGE
+terrain_terry bca $X $Z land_bridge
+terrain_terry unprotect $NEW
+terrain_terry plan
+terrain_terry get $REGION
+terrain_terry move $NEW 1000 0
+terrain_terry get $REGION
+undo
+undo
+undo
+undo
+save
+quit
+S
+mapfile -t plans2 < <(said hand plan)
+[[ "$(said hand zones)" =~ again:\ 0\;\ as\ they\ were:\ $(echo $SOME | wc -w)$ ]] || fail "zones made again: $(said hand zones)"
+[[ "${plans2[0]:-}" =~ $none ]] || fail "after making zones again: ${plans2[0]:-nothing}"
+said hand bca | grep -q "$NEW$" || fail "the area made by hand: $(said hand bca)"
+[[ "${plans2[1]:-}" =~ $none ]] || fail "the area made by hand is not the generator's: ${plans2[1]:-nothing}"
+mapfile -t at < <(said hand get | sed -n 's/.* world \[\(-\?[0-9.]*\),.*/\1/p')
+[ "${#at[@]}" = 2 ] && [ "$(awk -v a="${at[0]}" -v b="${at[1]}" 'BEGIN { print b - a }')" = 1024 ] || fail "the zones did not move with their area: ${at[*]}"
+cmp -s "$dir/before.terry" "$SAVED" || fail "undone, the map's file is not as it was"
+
 [ "$kit_before" = "$(sha256sum < "$KIT")" ] || fail "the kit's map changed"
 [ $bad = 0 ] && { echo "battle areas: ${plans[0]}; again: ${plans[1]}"; rm -rf "$dir"; }
 exit $bad

@@ -110,7 +110,8 @@ pub enum Make {
     Lighting(String),
     Tree(String),
     Forest(String, Vec<String>),
-    BattleArea,
+    /// Of a type.
+    BattleArea(String),
     DeploymentZone,
 }
 
@@ -129,7 +130,7 @@ pub struct Entry {
 impl Entry {
     fn new(category: usize, label: &str, folder: &str, make: Make, there: bool) -> Self {
         let what = match make {
-            Make::BattleArea | Make::DeploymentZone => BATTLE[category].name,
+            Make::BattleArea(_) | Make::DeploymentZone => BATTLE[category].name,
             _ => CAMPAIGN[category].name,
         };
         let search = format!("{label} {folder} {what}").to_lowercase();
@@ -162,7 +163,7 @@ impl Item for Entry {
             Make::Lighting(l) => format!("lighting|{l}"),
             Make::Tree(m) => format!("tree|{m}"),
             Make::Forest(name, _) => format!("forest|{name}"),
-            Make::BattleArea => "battle area".to_owned(),
+            Make::BattleArea(kind) => format!("battle area|{kind}"),
             Make::DeploymentZone => "deployment zone".to_owned(),
         }
     }
@@ -171,7 +172,7 @@ impl Item for Entry {
         match &self.make {
             Make::Forest(..) => icons::TREES,
             Make::DeploymentZone => icons::FLAG,
-            Make::BattleArea => icons::SWORDS,
+            Make::BattleArea(_) => icons::SWORDS,
             _ => CAMPAIGN[self.category].icon,
         }
     }
@@ -199,7 +200,7 @@ fn number(p: &TerryProject, x: &TerryEntity, component: &str, attr: &str) -> Opt
 }
 
 fn categories(entries: &[Entry]) -> &'static [Category] {
-    let battle = entries.first().is_some_and(|en| matches!(en.make, Make::BattleArea | Make::DeploymentZone));
+    let battle = entries.first().is_some_and(|en| matches!(en.make, Make::BattleArea(_) | Make::DeploymentZone));
     if battle { &BATTLE } else { &CAMPAIGN }
 }
 
@@ -308,10 +309,12 @@ impl Preview {
 fn entries_of(d: &MapDocument, outline: &crate::outline::Outline, models: &[String], effects: &[String], trees: Vec<String>) -> Vec<Entry> {
     use std::collections::{BTreeMap, HashSet};
     if d.project().is_some() && !d.terry_frame.y_from_lf {
-        return vec![
-            Entry::new(0, "Battle catchment area", "", Make::BattleArea, false),
-            Entry::new(0, "Deployment zone", "", Make::DeploymentZone, false),
-        ];
+        let mut types = d.area_types();
+        if types.is_empty() {
+            types.push("land_normal".to_owned());
+        }
+        let areas = types.into_iter().map(|t| Entry::new(0, &t.clone(), "Battle catchment areas", Make::BattleArea(t), false));
+        return std::iter::once(Entry::new(0, "Deployment zone", "", Make::DeploymentZone, false)).chain(areas).collect();
     }
     let mut out = vec![];
     if let Some(forest) = d.forest() {
@@ -357,7 +360,7 @@ impl TerrainTool {
         let Some(d) = e.docs.find_as::<MapDocument>(self.shown) else { return Arc::default() };
         let files = e.files();
         let mount = files.as_ref().map_or(0, |f| f.mount_id());
-        let stamp = (self.shown, mount, self.outline.values_version);
+        let stamp = (self.shown, mount, self.outline.values_version + d.area_types().len() as u64);
         if let Some((s, entries)) = &self.create.entries
             && *s == stamp
         {
@@ -467,7 +470,10 @@ impl TerrainTool {
                     self.terry.mode = Mode::NewEnvironmentVolume;
                 }
                 Make::Tree(_) | Make::Forest(..) => self.trees.start(en.trees().unwrap_or_default()),
-                Make::BattleArea => self.terry.mode = Mode::NewBca,
+                Make::BattleArea(kind) => {
+                    self.terry.area.clone_from(kind);
+                    self.terry.mode = Mode::NewBca;
+                }
                 Make::DeploymentZone => self.terry.mode = Mode::NewDeploymentZone,
             }
         }
@@ -728,7 +734,11 @@ impl TerrainTool {
         match self.terry.mode {
             _ if self.trees.brush() => "Drag over the map; Ctrl + drag takes trees away".to_owned(),
             Mode::NewDeploymentZone => format!("{} points: click the first one again to finish", self.terry.points.len()),
-            Mode::NewEnvironmentVolume | Mode::NewBca => "Click the map to place".to_owned(),
+            Mode::NewBca => match self.terry.area_tile() {
+                Some(tile) => format!("On {tile}"),
+                None => "Click the map to place".to_owned(),
+            },
+            Mode::NewEnvironmentVolume => "Click the map to place".to_owned(),
             _ if self.trees.claims() => "Click to place; Alt turns".to_owned(),
             _ => "Click to place; Alt turns, Ctrl + Alt sizes".to_owned(),
         }
@@ -759,6 +769,12 @@ impl TerrainTool {
                 rows::float("Whole within", "Where the lighting is all its own", &mut new.radii[0], 0.0, 400.0, "%.0f");
                 rows::float("Fades until", "Where it has gone (0: it is the whole map's)", &mut new.radii[1], 0.0, 400.0, "%.0f");
             }
+            Mode::NewBca => {
+                gui::text_wrapped(
+                    "Over a tile of its type it goes to the tile's centre. It is made with the deployment zones the generator gives it \
+                     there, and is protected from Generate.",
+                );
+            }
             Mode::NewDeploymentZone => {
                 gui::text_wrapped("It belongs to the battle catchment area selected, or to the one its first point is in.");
                 let can = self.terry.points.len() >= 3;
@@ -786,6 +802,9 @@ impl TerrainTool {
             return self.create.preview.show(e, 0, None);
         };
         self.terry.hover = at.map(|p| tf.from_frame(f64::from(p.x), f64::from(p.z)).into());
+        if let Some(d) = e.docs.find_as::<MapDocument>(self.shown) {
+            self.terry.follow_area(d);
+        }
         let k = (1.0 / tf.unit) as f32;
         // Its payload, turn (degrees) and size.
         let what = match self.terry.mode {
