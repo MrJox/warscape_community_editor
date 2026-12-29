@@ -332,7 +332,6 @@ impl TileTool {
             return d.lake_cliff_stroke(lake, &stroke.dabs, radius, stroke.erase);
         }
 
-        let reshaping = self.reshaped_area(e).is_some();
         let sel = primary(e);
         let id = document_id(e).ok_or("no tile is open")?;
         let d = document(e).ok_or("no tile is open")?;
@@ -368,10 +367,13 @@ impl TileTool {
             }
         };
 
-        // Painting a selected one: it stays selected (the largest piece); drawing: nothing is.
+        // The painted area is the selected one, at once: left to the next frame, the Inspector is drawn without it in between.
+        let items = d.take_selection_hint();
+        let items = items.unwrap_or_else(|| out.first().map(|&a| wce_tile_editor::tile_document::item_of(a)).into_iter().collect());
+        self.poly_point = None;
         e.selection.clear();
-        if reshaping && let Some(&first) = out.first() {
-            e.selection.set(wce_scene::render_scene::SourceRef { doc: id, item: wce_tile_editor::tile_document::item_of(first) });
+        for item in items {
+            e.selection.add(wce_scene::render_scene::SourceRef { doc: id, item });
         }
 
         Ok(match (stroke.erase, stroke.area, out.len()) {
