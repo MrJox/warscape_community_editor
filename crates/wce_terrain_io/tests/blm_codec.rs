@@ -181,7 +181,7 @@ fn attila_builder_propagates_codec_error_without_returning_partial_files() {
         let mut m = MapModel { kind: MapKind::Battle, project: Some(Item::new("test.terry", p, empty())), ..Default::default() };
         m.layers.push((LayerRole::TileMap, Item::new("tile_map.png", CellLayer::filled(16, 16, false, [0, 0, 0, 255]), empty())));
         let db = TileDatabase::default();
-        let inputs = BuildInputs { db: &db, environment_map: &[], tile_upgrades: &[] };
+        let inputs = BuildInputs { db: &db, environment_map: &[], tile_upgrades: &[], original_lf: None };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build(&m, &inputs)));
         assert!(matches!(result, Ok(Err(MapIoError::File { file, what })) if file == "locations.blm" && what.contains("locations.blm")));
     }

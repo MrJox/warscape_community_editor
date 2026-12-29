@@ -67,7 +67,7 @@ fn main() {
     let db = TileDatabase::load(&raw.join(format!("terrain/tiles/{base}/_tile_database"))).expect("tile database");
     let env = std::fs::read(raw.join("warscape_asset_variation_db/environment_map.xml")).unwrap_or_default();
     let upgrades = std::fs::read(raw.join("terrain/tiles/battle/tile_upgrades.xml")).unwrap_or_default();
-    let built = build(&m, &BuildInputs { db: &db, environment_map: &env, tile_upgrades: &upgrades }).expect("the build");
+    let built = build(&m, &BuildInputs { db: &db, environment_map: &env, tile_upgrades: &upgrades, original_lf: None }).expect("the build");
     println!("{map}: {} files built in {:.1} s ({} messages)", built.files.len(), t0.elapsed().as_secs_f64(), built.messages.len());
 
     let mut theirs = BTreeMap::new();

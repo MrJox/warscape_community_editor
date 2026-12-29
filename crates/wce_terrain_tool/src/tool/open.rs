@@ -15,6 +15,9 @@ pub(super) struct Loaded {
     pub(super) messages: Vec<String>,
     pub(super) fill: Option<wce_terrain_editor::document::KitFill>,
 
+    /// `MapDocument::game_placements`.
+    pub(super) game_placements: bool,
+
     /// A campaign's roads at its start (none for a battle map, or when its files can't be read).
     pub(super) roads: Option<Arc<wce_terrain_io::attila::roads::CampaignRoads>>,
     pub(super) movement: Option<Arc<wce_terrain_io::attila::movement::Movement>>,
@@ -37,6 +40,7 @@ impl Loaded {
         let mut d = MapDocument::new(self.name, self.source, self.model, self.placed, self.locations, self.db);
         d.fill_messages = self.messages;
         d.kit_fill = self.fill;
+        d.game_placements = self.game_placements;
         d.view_roads = self.roads;
         d.movement = self.movement;
         d.restored_from = self.restored_from;
@@ -185,6 +189,15 @@ pub(super) fn kit_campaign_maps(raw: &std::path::Path) -> Vec<String> {
     out
 }
 
+/// The packs' tile map of a kit battle map (`main_attila_map`; the settlement maps are in no pack).
+fn game_tile_map(i: &OpenInputs) -> Option<wce_tile::battle_map::tile_map::TileMap> {
+    let (MapKind::Battle, name) = map_kind(&i.name) else { return None };
+    let read = |file: &str| i.files.as_ref()?.read(&format!("terrain/battles/{name}/{file}")).ok();
+    wce_tile::battle_map::tile_map::TileMap::parse(&read("tile_map.index")?, &read("tile_map.tiles")?)
+        .map_err(|e| log::warn(format!("terrain open {name}: the packs' tile map: {e}")))
+        .ok()
+}
+
 /// What opening a map needs, taken from the editor on the UI thread.
 pub(super) struct OpenInputs {
     pub(super) name: String,
@@ -304,6 +317,7 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
     };
 
     let mut fill = None;
+    let mut game_placements = false;
     let (mut placed, locations, source, model, sea, messages) = match packs_folder {
         Some(folder) => {
             let (mut placed, locations) = load_map(&i.name, i.game_dir, &i.raw, &db, i.files.as_deref())?;
@@ -349,12 +363,20 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
             let model = wce_terrain_io::attila::read(map_kind(&i.name).1, map_kind(&i.name).0, &files).map_err(|e| e.to_string())?;
             log::info(format!("terrain open {}: model read, {}", i.name, wce_foundation::heap::note()));
             let inputs = crate::refill::FillInputs::of(&model).ok_or_else(|| format!("{}: no tile_map.png", dir.display()))?;
+            let inputs = inputs.with_game(&model, || game_tile_map(i));
+            game_placements = inputs.opens_with_the_games();
             let (placed, messages, cached, shown) = inputs.fill_cached(&db, &i.name);
             fill = shown;
             log::info(format!(
                 "terrain open {}: filled{}, {}",
                 i.name,
-                if cached { " (from the cache)" } else { "" },
+                if game_placements {
+                    " (the game's placements)"
+                } else if cached {
+                    " (from the cache)"
+                } else {
+                    ""
+                },
                 wce_foundation::heap::note()
             ));
             let sea = model.lf(LfRole::Sea).map(|f| lf_field(f.get()));
@@ -417,6 +439,7 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
         db,
         messages,
         fill,
+        game_placements,
         roads,
         movement,
         start,

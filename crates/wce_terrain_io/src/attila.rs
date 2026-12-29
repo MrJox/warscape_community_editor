@@ -217,11 +217,18 @@ pub fn kept_placements(m: &MapModel) -> Option<wce_tile::battle_map::tile_list::
     (list.version == 11 && list.battle_size == [tiles.width(), tiles.height()]).then_some(list)
 }
 
-/// Sets the placements a kit map's folder keeps: `list`, or none (BOB's fill).
-pub fn keep_placements(m: &mut MapModel, list: Option<&wce_tile::battle_map::tile_list::TileList>) {
+/// Whether a kit map's folder says which placements it has: its own ([`kept_placements`]) or, with an empty file, BOB's fill. Otherwise a
+/// battle map the game's packs have too opens with the game's.
+pub fn says_placements(m: &MapModel) -> bool {
+    m.carried.keys().any(|k| k.eq_ignore_ascii_case(PLACEMENTS))
+}
+
+/// Sets the placements a kit map's folder keeps: `list`, or none (BOB's fill; `said`: with an empty file, on a map that would open with
+/// the game's placements without one).
+pub fn keep_placements(m: &mut MapModel, list: Option<&wce_tile::battle_map::tile_list::TileList>, said: bool) {
     let key = m.carried.keys().find(|k| k.eq_ignore_ascii_case(PLACEMENTS)).cloned();
     let bytes = list.map(|l| l.write()).unwrap_or_default();
-    if list.is_some() || key.is_some() {
+    if list.is_some() || key.is_some() || said {
         m.carried.insert(key.unwrap_or_else(|| PLACEMENTS.to_owned()), bytes_blob(bytes));
     }
 }

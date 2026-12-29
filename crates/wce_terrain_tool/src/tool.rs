@@ -50,7 +50,7 @@ use campaign_start::{StartPlaces, StartRead, read_start};
 pub(crate) use campaign_start::{layouts_dir, make_start};
 use commands::with_terrain;
 use open::*;
-pub(crate) use open::{kit_roots, map_kind};
+pub(crate) use open::{kit_map_dir, kit_roots, map_kind};
 use output::{EXPORT_KEY, EXPORT_TIP};
 use pages::{Page, TilesBy};
 pub(crate) use paint::TURN_STEP;

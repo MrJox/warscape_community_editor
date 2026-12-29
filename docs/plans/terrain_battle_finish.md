@@ -44,14 +44,15 @@ As it was before Phase 1; what it is now is under that phase.
 
 ### Tiles and heights
 
-- **An export changes battlefields nobody touched** (D): the kit's `main_attila_map`, filled as BOB does, agrees with the game's own
-  placements in 72 % of origins. Campaign maps no longer have this problem, as their edits are spliced into the shipped placements.
+- **An export changes battlefields nobody touched** (D; fixed, Phase 3): the kit's `main_attila_map`, filled as BOB does, agrees with
+  the game's own placements in 72 % of origins. Campaign maps no longer have this problem, as their edits are spliced into the
+  shipped placements.
 - **Packs' battle maps are read-only** (C). TDD's ships as `tile_map.index` / `.tiles`, without a `terrain.tile_list` (M, v1.2.0
   packs), which the campaign maps' path (`built::painted`, version 11 lists) does not take. Its raw map isn't on this machine.
-- **Normals are lost by a reopen** (M): heights edited, saved and exported give their normal chunks; the same project opened again
-  exports none, nor did a further edit, saved and exported. Everything else exports the same. The original they are moved from is kept
-  only while the map is open (D); why the further edit gave none is not looked into yet. Campaign maps use the packs' own files as the
-  baseline.
+- **Normals are lost by a reopen** (M; fixed, Phase 3): heights edited, saved and exported give their normal chunks; the same project
+  opened again exports none, nor did a further edit, saved and exported. Everything else exports the same. The original they are
+  moved from is kept only while the map is open (C): after a reopen it was the project's saved file. Campaign maps use the packs' own
+  files as the baseline.
 - Unedited kit maps show fill errors that are CA's own: 4 on `main_attila_map`, 16 on `settlement_western_city_a_small` (M).
 
 ### Campaign and battle map together
@@ -118,8 +119,9 @@ Done, 2026-12-29 (`wce_terrain::bca::plan`, `wce_terrain_editor::areas`, the too
 - A BCA is the same when its type, cell, sizes and zones are (within 6 cm; heights aren't compared). A changed one is replaced and
   keeps its name. Generated a second time, nothing changes.
 - **The unedited map isn't unchanged:** 586 new, 765 changed (their zones), 593 removed, 23,524 the same, 25 protected, 4,234 left out
-  for their errors. Likely because our tile fill isn't the shipped one (72 % of origins agree): not looked into; Phase 3, step 1
-  should tell. Until then *Selected only* or *Near the camera* suit a small edit better than the whole map.
+  for their errors. Not because of our tile fill: over the game's own tiles (Phase 3, step 1) it is 582, 576 and 575. The kit's
+  `.terry` was made from other inputs; which, isn't looked into. *Selected only* or *Near the camera* suit a small edit better than
+  the whole map.
 
 
 1. **Speed:** entities removed in one splice, the generator on a worker. Target: under 5 s on `main_attila_map`, with no frozen window.
@@ -150,10 +152,21 @@ than planned: points are dragged themselves, not with the gizmo.
 
 1. **The game's own placements as the base** of a map the packs have (terrain_editor.md, decision 5): an edit changes the tiles at it
    alone, as on campaign maps. BOB's full fill stays as a command.
+
+   Done, 2026-12-29 (`TileMap::list_to_repair`, `FillInputs::with_game`). A map whose folder doesn't say its placements opens with the
+   packs' `tile_map.tiles`, repaired against its images (0.4 s): 8 cells of 5.8 million have another tile than the game's (one shared
+   geometry over a swamp), where BOB's fill has 2 million, and no cell is bare (BOB's: 4). 61,187 cells have another climate, as the
+   kit's `climate_map.png` paints whole areas otherwise than the game's map; the image is what is shown and edited, so it holds. After
+   *Choose every tile again* the project says so with an empty `wce_placements.tile_list`. A project saved before without tile edits
+   opens with the game's tiles from now on. Checks: `terrain_game_tiles_check.sh` (gate), the example `tile_game_base_check`.
 2. **Packs' battle maps edited** (TDD's): the cells made from `tile_map.index` / `.tiles`, painted, spliced back, and the BCAs from
    `locations.blm` and `deployment/`. Gate: unedited, every file comes back byte for byte.
 3. Normals (**first of this phase**: what an edit loses today): the packs' files as the baseline, so save and reopen between edits
    gives the same export. The gate then takes them in.
+
+   Done, 2026-12-29, with another baseline: the Assembly Kit's own `lf_heights.tif` (`BuildInputs::original_lf`). The packs' won't do:
+   `main_attila_map`'s differs from the kit's in 20 million samples (55,406 by more than a step), so an unedited map would export nearly
+   every chunk, and the settlement maps are in no pack. A map no kit has keeps the file it was opened from, and the export says so.
 4. Bedding: flattening to the beach, port and sea heights as brush presets (map pipeline item 4).
 
 ### 4. Checks

@@ -207,6 +207,36 @@ impl TileMap {
         TileList { version: 8, battle_size: [self.width, self.height], names: self.names.clone(), placements, ..Default::default() }
     }
 
+    /// A version 8 or 9 tile map's placements (Attila's `tile_map.tiles` in the packs) as a version 11 list, for the fill's repair
+    /// (`battle_map::repair_images`, `repair_list`): the origin cells row by row, the tile layer's then the geometry layer's, without
+    /// the tiles that sets place under others (`also_place_tile_set`) nor the list's header but its size: the repair makes both. None
+    /// for the other versions and for a name the map has not.
+    pub fn list_to_repair(&self) -> Option<super::tile_list::TileList> {
+        use super::tile_list::{TileList, TileListPlacement};
+        if !matches!(self.version, 8 | 9) {
+            return None;
+        }
+
+        let mut placements = vec![];
+        for (tile, geometry) in self.layers[0].iter().zip(&self.layers[1]) {
+            for c in [tile, geometry].into_iter().filter(|c| c.index > 0) {
+                let name = (c.index - 1) as usize;
+                self.names.get(name)?;
+                placements.push(TileListPlacement {
+                    name,
+                    x: c.origin[0] as i16,
+                    y: c.origin[1] as i16,
+                    flags: c.flags & 0x7f0 | if c.flipped == 0 { 0 } else { 4 },
+                    climate: c.climate,
+                    lf: c.lf,
+                    old: [0; 3],
+                });
+            }
+        }
+
+        Some(TileList { version: 11, battle_size: [self.width, self.height], names: self.names.clone(), placements, ..Default::default() })
+    }
+
     /// The tile map of a placement view (versions 6 and 7; Rome 2's): the tile layer's cells made from the placements as BOB's
     /// `place_tile` covers a tile (the first valid cell, turned, the origin: the name, the flags, the variation, and the number of the
     /// 64-cell chunk it is in; the others `-(origin + 1)`, turn 0x10, the same variation and flip, -1 in bytes 10, 11); empty cells as the
