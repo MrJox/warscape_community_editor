@@ -825,7 +825,7 @@ impl MinimapUi {
     ///
     /// # Errors
     ///
-    /// No tile, a hand-made radar in the way without `force`, or the file does not write.
+    /// No tile, one still in the Assembly Kit's folder and no path, a hand-made radar in the way without `force`, or the file does not write.
     pub fn save_radar(&mut self, e: &mut Editor, path: Option<&str>, force: bool) -> Result<String, String> {
         let id = document_id(e).ok_or("no tile")?;
         let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
@@ -835,6 +835,10 @@ impl MinimapUi {
             Some(v) => d.project().dir.join(wce_tile::variations::materialize::OWN_DIR).join(v),
             None => d.project().dir.clone(),
         };
+        if path.is_none() && !d.project().dir.join(wce_tile::project_files::WCE_FILE).is_file() {
+            return Err("the tile is not saved in the projects folder yet: save it first, or give a path".to_owned());
+        }
+
         let path = path.map_or_else(|| own.join(RADAR_FILE), std::path::PathBuf::from);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -995,16 +999,16 @@ impl ExportRadar {
         Self { kits: crate::tool::kit_raws(e), files: e.files() }
     }
 
-    /// Writes the radar of `tile` as the project folder `dir` has it (written for the export: its scene, its maps) into `dir`, which the
-    /// export carries (`compile::carried_into_export`): its rivers and lakes and its cliffs from stage B of the folder. A radar the
+    /// Writes the radar of `tile` as the project folder `dir` has it (written for the export: its scene, its maps) into `dir` when
+    /// it is the editor's `own` (the export carries it: `compile::carried_into_export`), else returns it for the export to add: its rivers and lakes and its cliffs from stage B of the folder. A radar the
     /// editor did not write (a hand-made one, CA's in a decompiled tile) stays. What goes wrong is logged: the export goes on without.
-    pub(crate) fn put(&self, tile: &mut wce_tile_editor::tile_document::Tile, dir: &std::path::Path) {
+    pub(crate) fn put(&self, tile: &mut wce_tile_editor::tile_document::Tile, dir: &std::path::Path, own: bool) -> Option<Vec<u8>> {
         let path = dir.join(RADAR_FILE);
         if let Ok(old) = std::fs::read(&path)
             && !radar_is_generated(&old)
         {
             log::info(format!("{}: a hand-made radar, exported as it is", path.display()));
-            return;
+            return None;
         }
 
         let started = std::time::Instant::now();
@@ -1023,10 +1027,17 @@ impl ExportRadar {
 
         let input = tile.radar_input_with(water.as_ref(), nogos.as_deref());
         let img = wce_tile_editor::radar::render(&input, &wce_tile_editor::radar::RadarStyle::default());
-        let written = radar_jpeg(img.size, &img.rgba).and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string()));
-        match written {
-            Ok(()) => log::info(format!("{}: radar drawn for the export in {:.2} s", path.display(), started.elapsed().as_secs_f64())),
-            Err(why) => log::warn(format!("{}: the radar was not written: {why}", path.display())),
+        let made = radar_jpeg(img.size, &img.rgba)
+            .and_then(|b| if own { std::fs::write(&path, b).map(|()| None).map_err(|e| e.to_string()) } else { Ok(Some(b)) });
+        match made {
+            Ok(bytes) => {
+                log::info(format!("{}: radar drawn for the export in {:.2} s", dir.display(), started.elapsed().as_secs_f64()));
+                bytes
+            }
+            Err(why) => {
+                log::warn(format!("{}: the radar was not written: {why}", path.display()));
+                None
+            }
         }
     }
 }
