@@ -31,13 +31,29 @@ pub struct Seeds {
     pub trees: u32,
     pub decals: u32,
     pub vfx: u32,
+
+    /// Its vegetation is stable ([`STABLE_ATTR`]).
+    pub stable: bool,
 }
+
+impl Seeds {
+    /// One of its seeds as a generator takes it.
+    pub fn of(self, value: u32) -> generate::Seed {
+        generate::Seed { value, stable: self.stable }
+    }
+}
+
+/// `wce_stable_vegetation="true"` on `<Vegetation>`: every point of the tile's generators draws from its own place ([`generate::Seed`]), not
+/// from the draws before it as in BOB, so an edit changes only what is by it. The editor's own (its exports have it; TEd's files and BOB's
+/// lists do not).
+pub const STABLE_ATTR: &str = "wce_stable_vegetation";
 
 pub fn seeds(scene: &TedScene) -> Option<Seeds> {
     let doc = scene.doc();
     let &elem = doc.elements_named("Vegetation").first()?;
     let get = |name: &str| doc.get(elem, name).and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
-    Some(Seeds { trees: get("generation_seed"), decals: get("decal_generation_seed"), vfx: get("vfx_generation_seed") })
+    let stable = doc.get(elem, STABLE_ATTR).as_deref() == Some("true");
+    Some(Seeds { trees: get("generation_seed"), decals: get("decal_generation_seed"), vfx: get("vfx_generation_seed"), stable })
 }
 
 /// `<Grass generation_seed>` of tile.ted.
@@ -367,7 +383,7 @@ pub fn tree_list(
     let density = params.densities.get(category).map_or(0.0, |d| d.trees);
     let name = params.categories.get(category).map(String::as_str).unwrap_or_default();
     let statics: Vec<Chosen> = statics.iter().map(|s| static_chosen(params, name, s, model_exists)).collect();
-    let chosen = generate::generate_with(params, inputs, category, params::TREE | params::PROP, seeds.trees, density, &statics);
+    let chosen = generate::generate_with(params, inputs, category, params::TREE | params::PROP, seeds.of(seeds.trees), density, &statics);
     generate::to_tree_list(inputs, &chosen, model_exists)
 }
 
@@ -392,7 +408,7 @@ impl GeneratedTrees {
     /// The tree generator's map of a category (as [`tree_list`] makes it).
     pub fn generate(mut inputs: TileInputs, params: &GenerationParams, category: usize, seeds: Seeds) -> Self {
         let density = params.densities.get(category).map_or(0.0, |d| d.trees);
-        let live = generate::generate_map(params, &inputs, category, params::TREE | params::PROP, seeds.trees, density);
+        let live = generate::generate_map(params, &inputs, category, params::TREE | params::PROP, seeds.of(seeds.trees), density);
         inputs.blend = vec![];
         inputs.candidate_cache = Default::default();
         let category = params.categories.get(category).cloned().unwrap_or_default();
@@ -429,7 +445,7 @@ pub fn trees_and_props(
     }
 
     let density = params.densities.get(category).map_or(0.0, |d| d.trees);
-    let live = generate::generate_map(params, inputs, category, params::TREE | params::PROP, seeds.trees, density);
+    let live = generate::generate_map(params, inputs, category, params::TREE | params::PROP, seeds.of(seeds.trees), density);
     let props = props.then(|| {
         let chosen: Vec<Chosen> = live.iter().map(|(_, c)| c.clone()).collect();
         generate::to_prop_list(inputs, &chosen)
@@ -471,7 +487,8 @@ pub fn with_decals(
     props: Vec<generate::ListProp>,
 ) -> Vec<generate::ListProp> {
     let d = params.densities.get(category).copied().unwrap_or_default();
-    let decals = generate::to_decal_list(inputs, &generate::generate(params, inputs, category, params::DECAL, seeds.decals, d.trees));
+    let decals =
+        generate::to_decal_list(inputs, &generate::generate(params, inputs, category, params::DECAL, seeds.of(seeds.decals), d.trees));
     by_key(props.into_iter().chain(decals), |p| p.key.clone())
 }
 
@@ -646,9 +663,12 @@ pub fn static_tree_list(inputs: &TileInputs, statics: &[StaticTree], model_exist
 /// (`max_trees_per_metre_squared`, not `max_decals`), as BOB does.
 pub fn generated_props(inputs: &TileInputs, params: &GenerationParams, category: usize, seeds: Seeds) -> Vec<generate::ListProp> {
     let d = params.densities.get(category).copied().unwrap_or_default();
-    let props =
-        generate::to_prop_list(inputs, &generate::generate(params, inputs, category, params::TREE | params::PROP, seeds.trees, d.trees));
-    let decals = generate::to_decal_list(inputs, &generate::generate(params, inputs, category, params::DECAL, seeds.decals, d.trees));
+    let props = generate::to_prop_list(
+        inputs,
+        &generate::generate(params, inputs, category, params::TREE | params::PROP, seeds.of(seeds.trees), d.trees),
+    );
+    let decals =
+        generate::to_decal_list(inputs, &generate::generate(params, inputs, category, params::DECAL, seeds.of(seeds.decals), d.trees));
     by_key(props.into_iter().chain(decals), |p| p.key.clone())
 }
 
@@ -672,7 +692,7 @@ fn by_key<T>(items: impl Iterator<Item = T>, key: impl Fn(&T) -> String) -> Vec<
 /// the category's `max_vfx_per_metre_squared`.
 pub fn generated_vfx(inputs: &TileInputs, params: &GenerationParams, category: usize, seeds: Seeds) -> Vec<generate::ListVfx> {
     let density = params.densities.get(category).map_or(0.0, |d| d.vfx);
-    let chosen = generate::generate(params, inputs, category, params::VFX, seeds.vfx, density);
+    let chosen = generate::generate(params, inputs, category, params::VFX, seeds.of(seeds.vfx), density);
     by_key(generate::to_vfx_list(inputs, &chosen).into_iter(), |v| v.key.clone())
 }
 

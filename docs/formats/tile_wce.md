@@ -54,6 +54,11 @@ combined project's variation (`sources::find_tile`) gets it written as a project
 (`variations::materialize`), with a `wce_variation.stamp` naming what it was written from (the scene's, the layers', the entry's and the
 files' names, sizes and times); a stale or missing stamp has it written again.
 
+## Stable vegetation
+
+`wce_stable_vegetation="true"` on the scene's `<Vegetation>`: its generators draw by place (docs/re/vegetation.md, *Stable tiles*). Absent or
+`false`: as BOB draws. New tiles have it; the editor's compile reads it, and TEd's files drop it (said in the save's report).
+
 ## Painted biome areas
 
 A biome area is a vegetation exclusion polygon with `wce_biome` and `wce_biome_seed`. Two more attributes, all of them dropped by the

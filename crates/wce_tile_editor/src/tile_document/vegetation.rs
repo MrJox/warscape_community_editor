@@ -435,17 +435,17 @@ impl Tile {
         let files = self.files.clone();
         let exists = move |p: &str| files.as_deref().is_none_or(|f| f.exists(&p.replace('\\', "/").to_lowercase()));
         let label = name.to_owned();
+        let seeds = vegetation::seeds(&scene).ok_or("tile.ted has no <Vegetation> seeds")?;
         if let Some((_, generated)) = self.trees.generated.as_ref().filter(|(n, _)| n == name) {
             let generated = generated.clone();
             let statics = vegetation::static_trees_for(&scene, generated.exclusions());
             return Ok(Job::start(name.to_owned(), move || {
                 let list = generated.tree_list(&params, &statics, &exists);
-                Ok((list_of_generated(&list), generated))
+                Ok((list_of_generated(&list, seeds.stable), generated))
             }));
         }
 
         wce_foundation::wce_prof!("trees.start_job");
-        let seeds = vegetation::seeds(&scene).ok_or("tile.ted has no <Vegetation> seeds")?;
         // The tile's parts copied here; made into the generator's inputs on the job's thread.
         let source = vegetation::tile_input_source(&self.project)?;
         let statics = {
@@ -458,7 +458,7 @@ impl Tile {
             let generated = Arc::new(GeneratedTrees::generate(inputs, &params, category, seeds));
             let list = generated.tree_list(&params, &statics, &exists);
             log::info(format!("{label}: {} trees generated in {:.2} s", list.len(), start.elapsed().as_secs_f32()));
-            Ok((list_of_generated(&list), generated))
+            Ok((list_of_generated(&list, seeds.stable), generated))
         }))
     }
 
@@ -544,11 +544,11 @@ impl Tile {
             let (cached_for, mut cached) = std::mem::take(&mut self.trees.in_polygon);
             let sc = self.tscene();
             let mut grass = std::hash::DefaultHasher::new();
-            (heights, blend, vegetation::grass_seed(sc)).hash(&mut grass);
+            (heights, blend, vegetation::grass_seed(sc), self.stable_vegetation()).hash(&mut grass);
 
             // The tree generator's inputs.
             let mut generator = std::hash::DefaultHasher::new();
-            (heights, blend, vegetation::seeds(sc).map(|s| (s.trees, s.decals, s.vfx))).hash(&mut generator);
+            (heights, blend, vegetation::seeds(sc).map(|s| (s.trees, s.decals, s.vfx, s.stable))).hash(&mut generator);
             let exclusions = vegetation::exclusions(sc);
             let mut outlines = std::hash::DefaultHasher::new();
             for outline in &exclusions {
@@ -906,8 +906,8 @@ impl TileDocument {
 }
 
 /// The generator's trees as the list draws them: grouped by path as the list stores them (paths differing only in case are separate lists),
-/// in the list's order, with the game's yaws (they restart per path).
-fn list_of_generated(generated: &[vegetation::ListTree]) -> Vec<ListTree> {
+/// in the list's order, with the game's yaws (they restart per path); `stable`: each by its place, as one tree more turns all after it.
+fn list_of_generated(generated: &[vegetation::ListTree], stable: bool) -> Vec<ListTree> {
     let mut models: Vec<(&str, Vec<&vegetation::ListTree>)> = vec![];
     for t in generated {
         match models.iter_mut().find(|(p, _)| *p == t.path) {
@@ -930,7 +930,7 @@ fn list_of_generated(generated: &[vegetation::ListTree]) -> Vec<ListTree> {
                 z: t.z,
                 scale,
                 freeform: false,
-                yaw: (rand >> 16) as f32 * YAW_STEP,
+                yaw: if stable { vegetation::generate::stable_yaw(t.x, t.z) } else { (rand >> 16) as f32 * YAW_STEP },
             });
         }
     }

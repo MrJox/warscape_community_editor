@@ -381,6 +381,20 @@ impl TileDocument {
         true
     }
 
+    /// Makes the tile's generated vegetation stable, or as BOB lays it (`vegetation::STABLE_ATTR`), one undo entry that leaves the selection
+    /// as it is. False without `<Vegetation>` seeds (nothing is generated).
+    pub fn set_stable_vegetation(&mut self, on: bool) -> bool {
+        let Some(&modules) = self.tile().tscene().doc().elements_named("Vegetation").first() else { return false };
+        if self.tile().stable_vegetation() == on {
+            return true;
+        }
+
+        let Ok(mark) = self.begin() else { return false };
+        self.tscene_mut().set_attr(modules, wce_tile::vegetation::STABLE_ATTR, if on { "true" } else { "false" });
+        self.push_splice_setting("Set Stable vegetation".to_owned(), mark, vec![modules]);
+        true
+    }
+
     pub fn rename(&mut self, elem: usize, name: &str) -> bool {
         self.set_attribute(elem, "name", name)
     }

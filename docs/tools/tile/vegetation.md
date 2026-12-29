@@ -57,6 +57,12 @@ that polygon with polygons around its static trees (`tile_document::convert_whol
 the project, before the document is made from it (so it draws from the start); the tile opens modified (no undo entry): save to keep
 it.
 
+**Stable vegetation** (the Tile panel's chip, `tile_stable_vegetation [on|off]`, one undo entry): the trees, props, decals and VFX generated
+change only by an edit, where BOB's way reshuffles the whole tile. The mark is the tile's own (`wce_stable_vegetation` on `<Vegetation>`): new
+tiles have it, others stay as BOB lays them until it is turned on, which lays the tile's again once. The editor's exports have the same
+trees as the viewport; TEd's files drop the mark, so BOB lays its own. In the game a tree may still turn in place after an edit
+(docs/re/vegetation.md, *Stable tiles*). The grass patches never moved with an edit; on a stable tile their turns don't either.
+
 ## Grass
 
 (*Grass* in the ground chip, `grass on|off|regenerate`): generated as BOB would from the tile as it is: its `<Grass generation_seed>`,

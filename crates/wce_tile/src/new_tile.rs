@@ -22,6 +22,7 @@ use wce_formats::tile_entry::TileEntry;
 
 use crate::height_field::HeightField;
 use crate::project_files::{WCE_FILE, WCE_VERSION, WCE_VERSION_ATTR};
+use crate::vegetation::STABLE_ATTR;
 
 /// The size limits of TEd's dialog, in cells of 128 m a side.
 pub const MIN_CELLS: u32 = 1;
@@ -251,7 +252,8 @@ pub fn entry_text(t: &NewTile, colour: [u8; 3]) -> String {
     .join("\r\n")
 }
 
-/// `tile.wce` of an empty tile: TEd's modules with their seeds (the three vegetation ones equal, as TEd's clock gives them), the scene's root
+/// `tile.wce` of an empty tile: TEd's modules with their seeds (the three vegetation ones equal, as TEd's clock gives them; its
+/// vegetation stable, `vegetation::STABLE_ATTR`), the scene's root
 /// with an empty `<children>` (as the editor writes a new layer, so that things can go in) and a camera over the tile from its south edge.
 pub fn scene_text(t: &NewTile) -> String {
     let grass = t.seed.rotate_left(13) / 2;
@@ -262,7 +264,7 @@ pub fn scene_text(t: &NewTile) -> String {
     format!(
         "<project version=\"17\" {WCE_VERSION_ATTR}=\"{WCE_VERSION}\">
     <modules>
-        <Vegetation decal_generation_seed=\"{s}\" generation_seed=\"{s}\" vfx_generation_seed=\"{s}\"/>
+        <Vegetation decal_generation_seed=\"{s}\" generation_seed=\"{s}\" vfx_generation_seed=\"{s}\" {STABLE_ATTR}=\"true\"/>
         <Grass generation_seed=\"{grass}\"/>
     </modules>
     <scene>

@@ -861,6 +861,24 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "tile_stable_vegetation",
+        "tile_stable_vegetation [on|off]",
+        "the Tile panel's Stable vegetation: the generated trees change only near an edit, or lie as BOB lays them (one undo entry); without an argument, which",
+        |e, a| {
+            let Some(id) = crate::tool::document_id(e) else { return no_tile() };
+            let Some(d) = e.docs.find_as_mut::<TileDocument>(id) else { return no_tile() };
+            match a.first().map(String::as_str) {
+                None => {}
+                Some(w @ ("on" | "off")) if d.set_stable_vegetation(w == "on") => {}
+                Some("on" | "off") => return fail("the tile has no <Vegetation> seeds"),
+                Some(_) => return fail("usage: tile_stable_vegetation [on|off]"),
+            }
+
+            ok(format!("stable vegetation: {}", if d.tile().stable_vegetation() { "on" } else { "off" }))
+        },
+    );
+
+    c.add(
         "tile_vfx_boxes",
         "tile_vfx_boxes on|off",
         "show or hide the VFX boxes (the VFXInstance markers; the effects still play; kept in the settings)",

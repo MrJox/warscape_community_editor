@@ -459,6 +459,11 @@ impl Fingerprints {
         let seeds = vegetation::seeds(&scene).unwrap_or_default();
         let mut procedural = base;
         procedural.u32(seeds.trees).u32(seeds.decals).u32(seeds.vfx);
+        // Only when it is: the fingerprints carried so far have nothing of it.
+        if seeds.stable {
+            procedural.u32(1);
+        }
+
         for poly in &inputs.exclusions {
             procedural.u32(poly.len() as u32);
             for &(x, z) in poly {

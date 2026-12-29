@@ -281,6 +281,22 @@ heights equal to the low end get +0.001 first. Weights add (height + blend), in 
 (signed chars); iteration is bucket by bucket. Parameter files: every `BattleTerrain\vegetation\*tree_parameters.xml`, `tree` / `prop` /
 `decal` / `vfx` / `group` children.
 
+### Stable tiles (the editor's own, 2026-12-29)
+
+In BOB every choice draws from one sequence, so one candidate more or less changes everything after it: a 10 m dab of paint or a 20 m
+exclusion polygon changed 59 to 73% of the trees beyond 40 m (4 kit tiles). With `wce_stable_vegetation="true"` on `<Vegetation>`
+(`vegetation::STABLE_ATTR`, `generate::Seed::stable`) the candidate points, weights, grouping and separation rules are the same, but:
+
+- each point's draws start from a state made of the seed, the point's place and what the draw is for (`drawn_at`);
+- a weighted pick is a race: each option has a number of its own at the point, and wins by that number over its weight (`pick_stable`), so a
+  changed weight moves few picks;
+- the separation pass goes in the order of a hash of the place, without BOB's skip after an erased object.
+
+The counts are within 1% of BOB's and the time is the same. An edit then changes nothing beyond the reach of grouping and separation (0% beyond
+40 m on the same tiles; an exported tile's 27,700 trees: none beyond 21 m of a 20 m dab). The tree and grass turns are not in the lists: the
+game draws them in the lists' order (above), so there a tree can still turn in place after an edit. The editor shows a stable tile's by
+place (`stable_yaw`).
+
 ## Static trees and the per-climate conversions (2026-10-18)
 
 Every tree list BOB writes holds the tile's static trees too (BOB_Vegetation `FUN_100477a0`):

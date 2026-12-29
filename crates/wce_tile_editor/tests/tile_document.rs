@@ -5329,6 +5329,26 @@ fn has_sea_is_the_tiles_own_and_undoes() {
     assert!(!d.tile().has_sea() && !d.tile().has_sea_set(), "cleared: the tile set says");
 }
 
+/// *Stable vegetation*: a mark on `<Vegetation>`, one undo entry; cleared, BOB's way.
+#[test]
+fn stable_vegetation_is_the_tiles_own_and_undoes() {
+    let (_dir, mut d) = open();
+    assert!(!d.set_stable_vegetation(true) && !d.tile().stable_vegetation(), "no seeds: nothing to mark");
+    let dir = tempfile::tempdir().unwrap();
+    let seeds = r#"<Vegetation generation_seed="1" decal_generation_seed="2" vfx_generation_seed="3"/>"#;
+    let at = TED.rfind("</").unwrap();
+    std::fs::write(dir.path().join("tile.ted"), format!("{}{seeds}{}", &TED[..at], &TED[at..])).unwrap();
+    std::fs::copy(_dir.path().join("height_map_0.png"), dir.path().join("height_map_0.png")).unwrap();
+    let mut d = checked(TileProject::open(dir.path()).unwrap(), None);
+    assert!(!d.tile().stable_vegetation(), "an existing tile stays as BOB lays it");
+    assert!(d.set_stable_vegetation(true) && d.tile().stable_vegetation());
+    d.history_mut().undo();
+    assert!(!d.tile().stable_vegetation(), "undone");
+    d.history_mut().redo();
+    assert!(d.tile().stable_vegetation(), "redone");
+    assert!(d.set_stable_vegetation(false) && !d.tile().stable_vegetation());
+}
+
 /// A siege map (a siege AI graph in it) without a major capture location is a problem of the AI hints; with none of the graph, nothing.
 #[test]
 fn a_siege_map_needs_a_major_capture_location() {

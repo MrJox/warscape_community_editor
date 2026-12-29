@@ -447,7 +447,7 @@ pub fn expand_prefabs(mut text: Vec<u8>, contents: &dyn Fn(&str) -> Option<Vec<u
 }
 
 /// The editor's attributes a polyfill turns into what TEd holds (reported as polyfilled, not as dropped).
-const POLYFILLED_ATTRS: [&str; 9] = [
+const POLYFILLED_ATTRS: [&str; 10] = [
     PREFAB_ATTR,
     SURFACE_ATTR,
     ROTATION_ATTR,
@@ -457,6 +457,7 @@ const POLYFILLED_ATTRS: [&str; 9] = [
     crate::biomes::SEED_ATTR,
     crate::biome_mask::MASK_ATTR,
     crate::biome_mask::OBJECTS_ATTR,
+    crate::vegetation::STABLE_ATTR,
 ];
 
 /// An item placed on another thing ("Entity: Above"): `wce_surface="entity"`, kept as freeform at the height it was put at.
@@ -542,8 +543,10 @@ pub fn to_ted(wce: Vec<u8>) -> Result<(Vec<u8>, TedReport), String> {
 }
 
 /// The `wce_` attributes the editor's own compile reads, which [`to_ted_for_compile`] keeps: a river of the editor's
-/// (`river_files::SHADER_RIVER_ATTRS`) carries its foam in its vertices for the editor's river shader (`wce_tile_io::attila::river`).
-pub const COMPILE_ATTRS: [&str; 2] = crate::river_files::SHADER_RIVER_ATTRS;
+/// (`river_files::SHADER_RIVER_ATTRS`) carries its foam in its vertices for the editor's river shader (`wce_tile_io::attila::river`);
+/// stable vegetation is generated so (`vegetation::STABLE_ATTR`).
+pub const COMPILE_ATTRS: [&str; 3] =
+    [crate::river_files::RIVER_HEIGHT_ATTR, crate::river_files::RIVER_SHADER_ATTR, crate::vegetation::STABLE_ATTR];
 
 /// [`to_ted`] for the editor's own compile (an export, a launch), not for TEd: the attributes of [`COMPILE_ATTRS`] stay, and so does a
 /// building's `scale` with `building_scale` (the game's non-vanilla features: the building lists carry it, the game applies it with
@@ -592,6 +595,11 @@ fn to_ted_keeping(wce: Vec<u8>, keep: &[&str], building_scale: bool) -> Result<(
     let areas = (0..scene.doc().elements().len()).filter(|&e| scene.doc().get(e, crate::biomes::BIOME_ATTR).is_some()).count();
     if areas != 0 {
         report.polyfilled.push(format!("{areas} biome area(s) written as vegetation exclusion polygons"));
+    }
+
+    // - stable vegetation has no counterpart: BOB lays the trees of the same seeds its own way.
+    if !keep.contains(&crate::vegetation::STABLE_ATTR) && count(crate::vegetation::STABLE_ATTR, "true") != 0 {
+        report.polyfilled.push("stable vegetation left to BOB, which lays the generated trees its own way".to_owned());
     }
 
     // Elements TEd lacks, the outermost of each (with what is inside), last first so that the indices stay valid.
@@ -723,6 +731,18 @@ mod tests {
         let (compile, report) = to_ted_for_compile(wce, true).unwrap();
         assert!(!String::from_utf8(compile).unwrap().contains("wce_has_sea"));
         assert!(report.dropped.is_empty(), "{:?}", report.dropped);
+    }
+
+    /// Stable vegetation: the compile keeps the mark (it generates by it), TEd's file loses it and says so.
+    #[test]
+    fn stable_vegetation_reaches_the_compile_only() {
+        let wce = b"<project version=\"16\">\n    <modules>\n        <Vegetation generation_seed=\"1\" wce_stable_vegetation=\"true\"/>\n    </modules>\n    <scene/>\n</project>\n".to_vec();
+        let (ted, report) = to_ted(wce.clone()).unwrap();
+        assert!(!String::from_utf8(ted).unwrap().contains("wce_"));
+        assert!(report.dropped.is_empty() && report.polyfilled.len() == 1, "{report:?}");
+        let (compile, report) = to_ted_for_compile(wce, true).unwrap();
+        let seeds = crate::vegetation::seeds(&TedScene::parse_any(compile).unwrap()).unwrap();
+        assert!(seeds.stable && seeds.trees == 1 && report == TedReport::default(), "{report:?}");
     }
 
     #[test]
