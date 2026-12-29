@@ -385,6 +385,78 @@ pub struct Chosen {
     pub freeform: bool,
 }
 
+/// A generator's seed, and how it draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seed {
+    pub value: u32,
+
+    /// Every point draws from a state of its own (its place and the seed), and each of its options has its own number; otherwise all draw
+    /// from one sequence, as BOB does, where one draw more or less anywhere changes everything after it.
+    pub stable: bool,
+}
+
+impl From<u32> for Seed {
+    /// As BOB draws.
+    fn from(value: u32) -> Self {
+        Self { value, stable: false }
+    }
+}
+
+/// What a stable generator's draws at a point are for: each has a state of its own.
+#[derive(Clone, Copy)]
+enum Drawn {
+    Object = 1,
+    Leads,
+    Leader,
+    Follower,
+    Order,
+}
+
+/// A mix of all the bits (splitmix64's).
+fn mix(z: u64) -> u64 {
+    let z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// A place's bits.
+fn place_bits(x: f32, y: f32) -> u64 {
+    u64::from(x.to_bits()) << 32 | u64::from(y.to_bits())
+}
+
+/// A stable generator's bits at a point.
+fn drawn_at(seed: u32, what: Drawn, x: f32, y: f32) -> u64 {
+    mix(mix(u64::from(seed) | (what as u64) << 32) ^ place_bits(x, y))
+}
+
+/// The turn (radians) a stable tile's tree or grass patch at a place of its list is shown with. The game's follows the list's order and its
+/// thread count (docs/re/vegetation.md), which no list can settle.
+#[must_use]
+pub fn stable_yaw(x: f32, z: f32) -> f32 {
+    (mix(place_bits(x, z)) >> 48) as f32 * (std::f32::consts::TAU / 65536.0)
+}
+
+/// A weighted pick (`cum`'s running totals) that hardly moves when the weights do: every option races with a number of its own, so another
+/// one is picked only when its own weight or the winner's changed enough.
+fn pick_stable(cum: &[(f32, usize)], rand: &mut Rand) -> Option<usize> {
+    let base = u64::from(rand.0) << 32;
+    rand.hi();
+    let mut before = 0.0;
+    let mut first: Option<(f64, usize)> = None;
+    for &(total, option) in cum {
+        let weight = f64::from(total - before);
+        before = total;
+        let unit = ((mix(base ^ option as u64) >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
+        let time = -unit.ln() / weight;
+        if weight > 0.0 && first.is_none_or(|(t, _)| time < t) {
+            first = Some((time, option));
+        }
+    }
+
+    first.map(|(_, option)| option)
+}
+
 /// The cumulative pick of BOB's `MAP<float, ...>`: the first entry whose running total is >= r.
 fn pick<T: Copy>(cum: &[(f32, T)], total: f32, rand: &mut Rand) -> Option<T> {
     let r = rand.unit() * total;
@@ -530,7 +602,7 @@ fn trace_window() -> Option<(f32, f32, f32)> {
     (v.len() == 3).then(|| (v[0], v[1], v[2]))
 }
 
-pub fn generate(params: &GenerationParams, inputs: &TileInputs, category: usize, mask: u32, seed: u32, density: f32) -> Vec<Chosen> {
+pub fn generate(params: &GenerationParams, inputs: &TileInputs, category: usize, mask: u32, seed: Seed, density: f32) -> Vec<Chosen> {
     generate_with(params, inputs, category, mask, seed, density, &[])
 }
 
@@ -541,7 +613,7 @@ pub fn generate_with(
     inputs: &TileInputs,
     category: usize,
     mask: u32,
-    seed: u32,
+    seed: Seed,
     density: f32,
     statics: &[Chosen],
 ) -> Vec<Chosen> {
@@ -563,7 +635,7 @@ pub(super) fn generate_map(
     inputs: &TileInputs,
     category: usize,
     mask: u32,
-    seed: u32,
+    seed: Seed,
     density: f32,
 ) -> CaMap<Vec2Key, Chosen> {
     let objects = &params.objects;
@@ -577,7 +649,10 @@ pub(super) fn generate_map(
         }
     }
 
+    let Seed { value: seed, stable } = seed;
     let mut rand = Rand(seed);
+    let pick_option =
+        |cum: &[(f32, usize)], total: f32, rand: &mut Rand| if stable { pick_stable(cum, rand) } else { pick(cum, total, rand) };
     let points = {
         wce_foundation::wce_prof!("veg.candidates");
         cached_candidates(inputs, density, &mut rand)
@@ -665,25 +740,31 @@ pub(super) fn generate_map(
             return (None, rand.0);
         }
 
-        let Some(gi) = pick(cum, total, &mut rand) else { return (None, rand.0) };
+        let Some(gi) = pick_option(cum, total, &mut rand) else { return (None, rand.0) };
         let blend = pixel.summed(&group_views[gi].probability_textures);
         let total = object_weights(&group_objects[gi], blend, h, objects_cum);
         if objects_cum.is_empty() {
             return (Some((gi, blend, None)), rand.0);
         }
 
-        let Some(o) = pick(objects_cum, total, &mut rand) else { return (Some((gi, blend, None)), rand.0) };
+        let Some(o) = pick_option(objects_cum, total, &mut rand) else { return (Some((gi, blend, None)), rand.0) };
         let size = objects[o].random_size(&mut rand, blend);
         (Some((gi, blend, Some((o, size)))), rand.0)
     };
 
-    probe::run(points, rand.0, inputs, &|p, s| {
-        let (r, next) = choose(p, s);
-        (r.and_then(|(_, _, o)| o).map(|(o, size)| (objects[o].model.clone(), size)), next)
-    });
+    if !stable {
+        probe::run(points, rand.0, inputs, &|p, s| {
+            let (r, next) = choose(p, s);
+            (r.and_then(|(_, _, o)| o).map(|(o, size)| (objects[o].model.clone(), size)), next)
+        });
+    }
 
     let choose_scope = wce_foundation::profile::Scope::new(wce_foundation::profile::slot("veg.choose"));
     for p in points {
+        if stable {
+            rand.0 = drawn_at(seed, Drawn::Object, p.x, p.y) as u32;
+        }
+
         let (result, next) = choose(p, rand.0);
         rand.0 = next;
         let Some((gi, blend, object)) = result else { continue };
@@ -735,6 +816,10 @@ pub(super) fn generate_map(
         let (gp, gr) = (lead.grouping_probability, lead.grouping_radius);
         // The leader's group among the category's (none: no object is valid for it), resolved once.
         let lgroup = group_list.iter().position(|(name, _)| **name == lead.group);
+        if stable {
+            rand.0 = drawn_at(seed, Drawn::Leads, lx, ly) as u32;
+        }
+
         if !(rand.unit() <= gp) {
             continue;
         }
@@ -787,7 +872,12 @@ pub(super) fn generate_map(
                     continue;
                 }
 
-                let Some(o) = pick(&cum, total, &mut rand) else { continue };
+                if stable {
+                    let (leader, follower) = (drawn_at(seed, Drawn::Leader, lx, ly), drawn_at(seed, Drawn::Follower, okey.0, okey.1));
+                    rand.0 = mix(leader ^ follower) as u32;
+                }
+
+                let Some(o) = pick_option(&cum, total, &mut rand) else { continue };
                 if !live.contains(&okey) || !tree.nodes[n].items.contains(&okey) {
                     continue;
                 }
@@ -818,7 +908,12 @@ pub(super) fn generate_map(
     drop(group_scope);
     wce_foundation::wce_prof!("veg.min_separation");
     // remove_objects_based_on_min_seperation over a copy of the generated map.
-    let snapshot: Vec<Vec2Key> = live.keys();
+    let mut snapshot: Vec<Vec2Key> = live.keys();
+    if stable {
+        // The map's order follows how many there are: an order of the places' own, so that who gives way to whom is settled nearby.
+        snapshot.sort_by_cached_key(|k| drawn_at(seed, Drawn::Order, k.0, k.1));
+    }
+
     for ekey in snapshot {
         let Some(e) = live.get(&ekey) else { continue };
         let (ms, ew) = (e.min_separation, e.width);
@@ -871,7 +966,9 @@ pub(super) fn generate_map(
                     live.remove(&okey);
                     tree.nodes[n].items.remove(&okey);
                     // BOB's loop advances twice after an erase: the entry after the removed one is never looked at.
-                    i += 1;
+                    if !stable {
+                        i += 1;
+                    }
                 }
             }
         }
@@ -1225,5 +1322,120 @@ pub mod probe {
 
             REPORT.with_borrow_mut(|r| *r = report);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two groups (one of two trees that crowd each other, one of a tree that brings others), on a tile of 2x2 subtiles.
+    fn params() -> GenerationParams {
+        let tree = |model: &str, sep: f32| {
+            format!(
+                "<tree><model>{model}</model><size_low>0.8</size_low><size_high>1.2</size_high><blendmap_range_low>0.1</blendmap_range_low>\
+                 <blendmap_range_high>1</blendmap_range_high><blendmap_range_falloff>0.1</blendmap_range_falloff><height_low>-50</height_low>\
+                 <height_high>500</height_high><height_falloff>1</height_falloff><probability>1</probability>\
+                 <minimum_seperation>{sep}</minimum_seperation><object_width>1</object_width><humidities><humidity>arid</humidity></humidities>\
+                 <categories><category>default</category></categories></tree>"
+            )
+        };
+        let group = |name: &str, channel: u32, grouping: f32, trees: String| {
+            format!(
+                "<group group_name=\"{name}\"><group_channel_range_low>0.1</group_channel_range_low>\
+                 <group_channel_range_high>1</group_channel_range_high><group_channel_range_falloff>0.1</group_channel_range_falloff>\
+                 <height_range_low>-50</height_range_low><height_range_high>500</height_range_high><height_range_falloff>1</height_range_falloff>\
+                 <probability>1</probability><grouping_probability>{grouping}</grouping_probability><grouping_radius>20</grouping_radius>\
+                 <channel_group>ground</channel_group><channel_number>{channel}</channel_number>{trees}</group>"
+            )
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: String| std::fs::write(dir.path().join(name), text).unwrap();
+        write("generation_categories.xml", "<categories><category>default</category></categories>".to_owned());
+        write("per_climate_densities.xml", "<climates/>".to_owned());
+        let a = group("a", 0, 0.0, tree("oak", 12.0) + &tree("elm", 6.0));
+        let b = group("b", 1, 0.5, tree("pine", 4.0) + &tree("fir", 9.0));
+        write("tree_parameters.xml", format!("<trees>{a}{b}</trees>"));
+        GenerationParams::load(dir.path()).unwrap()
+    }
+
+    fn inputs() -> TileInputs {
+        let (map_w, map_h) = (129, 129);
+        let blend = (0..map_w * map_h).flat_map(|_| (0..16).map(|c| [0.5, 0.5].get(c).copied().unwrap_or(0.0))).collect();
+        let mut out = TileInputs {
+            heights: vec![10.0; map_w * map_h],
+            blend,
+            map_w,
+            map_h,
+            cells_x: 2,
+            cells_y: 2,
+            tri_density: 32,
+            texture_groups: vec!["ground".to_owned()],
+            cells: HashSet::new(),
+            render_scale: 2.0,
+            exclusions: vec![],
+            exclusion_y: vec![],
+            height_alpha: super::super::height_alpha::HeightAlpha { width: 0, height: 0, values: vec![] },
+            candidate_cache: CandidateCache::default(),
+        };
+        for x in -1..=3 {
+            out.cells.extend((-1..=3).map(|y| (x, y)));
+        }
+
+        out
+    }
+
+    /// The share of the objects farther than `far` from (`x`, `y`) that are not in both.
+    fn changed(a: &[Chosen], b: &[Chosen], (x, y): (f32, f32), far: f32) -> f32 {
+        let keys = |list: &[Chosen]| {
+            list.iter()
+                .filter(|c| (c.x - x).hypot(c.y - y) > far)
+                .map(|c| (c.model.clone(), c.x.to_bits(), c.y.to_bits(), c.size.to_bits()))
+                .collect::<HashSet<_>>()
+        };
+        let (a, b) = (keys(a), keys(b));
+        a.symmetric_difference(&b).count() as f32 / (a.len() + b.len()) as f32
+    }
+
+    /// An exclusion or a dab of paint changes a stable tile's objects by it only; as BOB draws, those all over the tile.
+    #[test]
+    fn a_stable_tile_changes_only_by_the_edit() {
+        let params = params();
+        let run =
+            |inputs: &TileInputs, stable: bool| generate(&params, inputs, 0, super::super::params::TREE, Seed { value: 7, stable }, 0.004);
+        let at = (120.0f32, 140.0f32);
+        let mut excluded = inputs();
+        excluded.exclusions = vec![vec![(100.0, 120.0), (140.0, 120.0), (140.0, 160.0), (100.0, 160.0)]];
+        excluded.exclusion_y = vec![(120.0, 160.0)];
+        let mut painted = inputs();
+        for row in 0..painted.map_h {
+            for col in 0..painted.map_w {
+                let cell = painted.cell();
+                let (x, y) = ((col as f32 - 32.0) * cell, (row as f32 - 32.0) * cell);
+                if (x - at.0).hypot(y - at.1) < 20.0 {
+                    let i = (row * painted.map_w + col) * 16;
+                    painted.blend[i..i + 2].fill(0.0);
+                }
+            }
+        }
+
+        for edited in [&excluded, &painted] {
+            let (before, after) = (run(&inputs(), true), run(edited, true));
+            assert!(before.len() > 200, "{} objects", before.len());
+            assert_ne!(before, after, "the edit does something");
+            assert_eq!(changed(&before, &after, at, 120.0), 0.0, "nothing far from it");
+            let bob = changed(&run(&inputs(), false), &run(edited, false), at, 120.0);
+            assert!(bob > 0.2, "as BOB draws, much of the tile: {bob}");
+        }
+    }
+
+    /// Stable or not, about as many objects, and each time the same ones.
+    #[test]
+    fn a_stable_tile_has_as_many_objects() {
+        let params = params();
+        let run = |stable: bool| generate(&params, &inputs(), 0, super::super::params::TREE, Seed { value: 7, stable }, 0.004);
+        let (bob, stable) = (run(false).len() as f32, run(true));
+        assert_eq!(stable, run(true));
+        assert!((stable.len() as f32 / bob - 1.0).abs() < 0.1, "{} against {bob}", stable.len());
     }
 }

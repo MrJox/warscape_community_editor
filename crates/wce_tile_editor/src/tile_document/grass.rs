@@ -362,13 +362,16 @@ impl Tile {
                 .collect::<Vec<_>>();
             drop(ground_scope);
             // The yaws in order over the patches kept (each the next of the sequence), the matrices on the pool.
+            let stable = self.stable_vegetation();
             let mut rand = SEED;
             let mut kept = Vec::with_capacity(ground.len());
             for g in ground {
                 match g {
                     PatchGround::On(x, z, sx, sz, h) => {
                         rand = rand.wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-                        kept.push((x, z, sx, sz, h, (rand >> 16) as f32 * YAW_STEP));
+                        // Stable: by its place, as one patch more turns all after it.
+                        let yaw = if stable { vegetation::generate::stable_yaw(x, z) } else { (rand >> 16) as f32 * YAW_STEP };
+                        kept.push((x, z, sx, sz, h, yaw));
                     }
                     PatchGround::Wet => wet += 1,
                     PatchGround::Off => {}

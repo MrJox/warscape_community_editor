@@ -23,6 +23,9 @@ const FLAGS: [(&str, &str, &str); 4] = [
     ("requires_infield_lodding", "Infield lodding", "The entry's requires_infield_lodding flag; TEd turns it on for a new tile."),
 ];
 
+const STABLE_TIP: &str = "The trees, props, decals and effects generated from the ground change only near an edit: painting, an exclusion area or a biome no longer \
+    moves them all over the tile. The editor's exports have them as shown. Off: laid exactly as BOB lays them, which is also what a tile saved \
+    for the Assembly Kit gets. Turning it on or off lays the whole tile's again.";
 const HAS_SEA_TIP: &str = "The tile has the sea at 0 m round it: the minimap, the radar, the coast and the water level draw it. Unticked: \
                            on when the tile set is coastal (sea*, river_mouth*, *_ports).";
 
@@ -53,6 +56,7 @@ impl TileTool {
         let mut normal = num(entry.variation_attr(v, "normal_strength"), 1.0);
         let flags = FLAGS.map(|(a, ..)| entry.tile_attr(a).is_some_and(|x| x == "true"));
         let (mut has_sea, sea_by_set) = (d.tile().has_sea_set(), d.tile().has_sea() && !d.tile().has_sea_set());
+        let stable = wce_tile::vegetation::seeds(d.tile().tscene()).map(|s| s.stable);
         let mask = entry.tile_attr("mask").unwrap_or_default();
 
         // Under the variations' table: it is this variation's.
@@ -144,6 +148,10 @@ impl TileTool {
             has_sea = !has_sea;
         }
 
+        // The scene's own too (`<Vegetation>`): only a tile with seeds generates any.
+        let stable_clicked =
+            stable.is_some_and(|on| styled::toggle_chip("wce_stable_vegetation", "Stable vegetation", on, chip_w, STABLE_TIP));
+
         gui::end_group();
         let (_, hi) = gui::item_rect();
         gui::set_cursor_screen_pos(gui::v2(origin.x, hi.y.max(origin.y + if beside { grid_h } else { 0.0 }) + 4.0));
@@ -166,6 +174,10 @@ impl TileTool {
         let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
         if sea_clicked {
             d.set_has_sea(has_sea);
+        }
+
+        if stable_clicked {
+            d.set_stable_vegetation(stable == Some(false));
         }
 
         for (variation, attr, value, g) in edits {

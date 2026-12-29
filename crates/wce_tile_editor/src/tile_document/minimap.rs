@@ -97,6 +97,12 @@ impl Tile {
         sc.doc().roots().first().is_some_and(|&r| sc.get(r, wce_tile::project_files::HAS_SEA_ATTR).as_deref() == Some("true"))
     }
 
+    /// Whether the generated trees, props, decals and VFX are stable (`vegetation::STABLE_ATTR` on `<Vegetation>`): an edit changes those by it
+    /// only.
+    pub fn stable_vegetation(&self) -> bool {
+        wce_tile::vegetation::seeds(self.tscene()).is_some_and(|s| s.stable)
+    }
+
     /// Changes whenever the terrain is published again (a height stroke, a new look).
     pub fn terrain_version(&self) -> u64 {
         self.terrain_version

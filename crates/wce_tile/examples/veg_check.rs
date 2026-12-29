@@ -163,7 +163,7 @@ fn main() {
                         &inputs,
                         category,
                         vegetation::params::TREE | vegetation::params::PROP,
-                        seeds.trees,
+                        seeds.of(seeds.trees),
                         density,
                     );
                     let h_m = inputs.cells_y as f32 * 128.0 * inputs.render_scale;
