@@ -10,6 +10,8 @@
 //!
 //! - `normals/normal_N.dds`, the LF normal chunks an LF edit reaches ([`super::normals`]; the others stay the game's).
 
+use std::borrow::Cow;
+
 use wce_terrain::locations::{Image, MaskInputs};
 use wce_terrain::paged::PagedU16;
 use wce_terrain::terry::TerryProject;
@@ -27,6 +29,9 @@ pub struct BuildInputs<'a> {
     pub db: &'a TileDatabase,
     pub environment_map: &'a [u8],
     pub tile_upgrades: &'a [u8],
+    /// The battle map's land LF before any edit, what its normal chunks are moved from: the Assembly Kit's own, not the project's saved
+    /// one. None (or another size): the file the map was opened from.
+    pub original_lf: Option<&'a [u16]>,
 }
 
 /// The built files: (path under the map's folder, bytes), and BOB's messages.
@@ -159,8 +164,13 @@ pub fn build(m: &MapModel, inputs: &BuildInputs) -> crate::Result<Built> {
 
     // The LF normal chunks an LF edit reaches (none for an LF as the map's file has it: the game's stay). A campaign map has one
     // `lf_normal.dds` instead (`campaign_heights`, made against the packs' files).
-    if let Some(item) = m.lf(LfRole::Land).filter(|i| i.edited() && m.kind != wce_terrain::MapKind::Campaign) {
-        let original = item.origin.bytes().ok().and_then(|b| super::normals::tiff_samples(&b)).unwrap_or_default();
+    let own = |i: &wce_terrain::map::Item<_>| i.edited() || inputs.original_lf.is_some();
+    if let Some(item) = m.lf(LfRole::Land).filter(|i| own(i) && m.kind != wce_terrain::MapKind::Campaign) {
+        let samples = item.get().width() as usize * item.get().height() as usize;
+        let original = match inputs.original_lf.filter(|o| o.len() == samples) {
+            Some(o) => Cow::Borrowed(o),
+            None => Cow::Owned(item.origin.bytes().ok().and_then(|b| super::normals::tiff_samples(&b)).unwrap_or_default()),
+        };
         let base = m
             .carried
             .iter()

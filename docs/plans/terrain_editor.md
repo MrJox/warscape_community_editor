@@ -136,6 +136,8 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
 - **A map's own placements** are kept in its folder as `wce_placements.tile_list` (`attila::PLACEMENTS`), written by Save once an edit
   made them other than BOB's, empty when the map went back to BOB's; opening and Export repair them against the images, so a tile map
   changed outside the editor only costs the tiles at the change. BOB run on the project ignores the file and fills the whole map.
+- **The game's own placements** are what a kit battle map the packs have too opens with (`TileMap::list_to_repair` of the packs'
+  `tile_map.tiles`, repaired against the kit's images) until its folder says otherwise: with a list, or an empty file for BOB's fill.
 - **A pack map's cells** (Attila's lists, version 11; `battle_map::placed_cells`): the packs have the placements, not the colours they
   were placed for, so a map opens with a tile set layer and a climate layer made from them (each cell the set and climate of the
   placement on it; a mod's sets and climates come from the packs' tile database, `kit_settings::with_missing`, those without a colour
@@ -182,10 +184,11 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
   (`attila::heights`), `locations.blm` and its masks (`wce_terrain::locations`), the deployment files (`wce_terrain::deployment`), the
   whole build (`attila::build`, also `tile_map.png`), the campaign build (markers, environment collection, LF, fill with shared geometry,
   campaign blm and masks, snow masks).
-- The LF normal chunks after an LF edit (`attila::normals`): the chunks the edit reaches, each moved over the edited samples by the change
-  of the LF's normal (Attila's from the kit's `normal.dds`, the built form's from its own shipped chunk, Rome 2 has no `normal.dds`); an
-  unedited LF exports none. The large maps' 256-sample grid of 576-pixel chunks and one chunk of a 512-sample LF are handled; the other
-  layouts keep the game's. A campaign map's: `attila::campaign_heights`.
+- The LF normal chunks after an LF edit (`attila::normals`): the chunks the edit reaches (against the Assembly Kit's own LF, so edits
+  saved before count), each moved over the edited samples by the change of the LF's normal (Attila's from the kit's `normal.dds`, the
+  built form's from its own shipped chunk, Rome 2 has no `normal.dds`); an unedited LF exports none. The large maps' 256-sample grid
+  of 576-pixel chunks and one chunk of a 512-sample LF are handled; the other layouts keep the game's. A campaign map's:
+  `attila::campaign_heights`.
 - Export (`export`, "Export built files..." in the Terrain panel, File > Export > Built files..., `terrain_export [--wait]`): on a worker, loose under the
   output folder (`terrain/{battles,campaigns}/<map>/`) and as `terrain_<map>.pack`. Launch in game (`launch`, `terrain_launch [<id>]
   [--dry-run]`): the export in the launch pack, a battle at the selected BCA (else the first), one unit a side, summer, day, dry; a
@@ -253,14 +256,14 @@ right database. Unknown or malformed metadata stays opaque for unchanged output 
 
 - **Campaign normals**: done for Attila ([terrain_finish.md](terrain_finish.md), Phase 1; `attila::campaign_heights`). Rome 2's campaign
   maps' editing and export in the built form are not exercised.
-- **Native normal baseline across reopen**: the export moves the shipped normals by the LF's change since the original; that original is
-  kept only while the document is open (`MapDocument`'s `normal_source_bytes`). Repeated edits with Save between them and a reopen have
-  no established continuity for a battle map (a campaign map's baseline is the packs' own pair, so it has it). A candidate exists (Contributed work, below), rejected in review.
+- **Native normal baseline across reopen** (built maps, Rome 2's): the export moves the shipped normals by the LF's change since the
+  original, which is kept only while the document is open (`MapDocument`'s `normal_source_bytes`). A kit battle map's is the Assembly
+  Kit's own LF (`BuildInputs::original_lf`), a campaign map's the packs' pair: both have it. A candidate for the rest exists (Contributed
+  work, below), rejected in review.
 - **Rome 2 / built form**: `tile_map.png` after an edit (the packs' stays); a launch; Rome 2's campaign maps' sprawl pieces (the db names
   models no pack has), the sky under the season lighting (black), the other campaigns' folders (`main_emperor`, `main_greek`,
   `main_punic`, `main_invasion`, `prologue_map_01`); the map list's selection after `terrain_open` (shows the first entry).
-- **Fill**: the remaining 18 s on the campaign battle map; a stable fill (decision 3) later, measured against this baseline. terrain.pack's
-  `tile_map.tiles` as a base (decision 5).
+- **Fill**: the remaining 18 s of BOB's on the campaign battle map; a stable fill (decision 3) later, measured against this baseline.
 - **Checks**: settlement sizes against `tile_upgrades.xml`; BCAs with restricted tiles; the deployment masks unchecked against Terry
   (Thrones' kit has none); Attila's BCA generation has no oracle (97 % of its shipped zones agree).
 - **Not built**: the other creation modes (circle, spline, river; rivers are the Tile tool's, docs/plans/rivers.md); the Tile tool's map
@@ -337,7 +340,7 @@ not reproduce (`tile_map.tiles` embeds heap pointers) are compared structurally.
    Faster or stable ways come later, measured against this baseline.
 4. **Building**: our own versions of BOB_Terrain's outputs; BOB is the oracle only.
 5. **The campaign battle map's base**: the kit's raw images, filled by the port. terrain.pack's `tile_map.tiles` as a base comes after
-   (a later item of Phase 9 or its own step).
+   (built 2026-12-29, terrain_battle_finish.md, Phase 3).
 6. **Thrones references**: the user sends screenshots and runs when a phase needs them; ask then, with the list of what is needed.
 7. **BCA generation**: in the first version (Phase 6 is part of the battle map release, not optional).
 8. **After Phase 8** (2026-11-04): a campaign launch stays a nice-to-have (not now); the LF paged from disk comes last, once the rest of

@@ -3,8 +3,7 @@
 # a battle catchment area and its two deployment zones; saved and exported; then opened again from the project and exported without an edit.
 # The kit's own map must be as it was, and both exports must have the same files. A dry launch must name a weather file: the game crashes
 # without one, and its playable area must be within the ground the game loads (docs/re/battle_xml.md).
-# KNOWN (docs/plans/terrain_battle_finish.md, Phase 3): the normal chunks of the edit are not exported after a reopen. Told of, not a
-# failure, until that is fixed.
+# The same two edits of the heights, in one session and with a save and a reopen between them, must also export the same normal chunks.
 #   scripts/terrain_battle_check.sh [out dir]        Environment: WCE_BIN (default target/release, or $CARGO_TARGET_DIR/release), WCE_GAME
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -45,6 +44,8 @@ terrain_terry zone -500 -500 -500 500 -100 500
 terrain_terry zone 500 -500 500 500 100 500
 save
 terrain_export "$(mixpath "$dir/first")" --wait
+terrain_paint raise 60 60 40 5
+terrain_export "$(mixpath "$dir/both")" --wait
 quit
 S
 step reopen <<S
@@ -52,6 +53,9 @@ terrain_start $MAP
 terrain_wait 60
 terrain_export "$(mixpath "$dir/second")" --wait
 terrain_launch --dry-run
+terrain_paint raise 60 60 40 5
+save
+terrain_export "$(mixpath "$dir/apart")" --wait
 quit
 S
 
@@ -65,14 +69,19 @@ a="$dir/first/terrain/battles/$MAP"; b="$dir/second/terrain/battles/$MAP"
 if [ -d "$a" ] && [ -d "$b" ]; then
     digest "$a" > "$OUT/first.txt"; digest "$b" > "$OUT/second.txt"
     [ -f "$a/deployment/deployment_0000.xml" ] || fail "no deployment file of the area's zones"
-    if diff <(grep -v '/normals/' "$OUT/first.txt") <(grep -v '/normals/' "$OUT/second.txt") > "$OUT/diff.txt"; then
-        echo "exported the same after a reopen: $(grep -vc '/normals/' "$OUT/first.txt") files"
+    grep -q '/normals/' "$OUT/first.txt" || fail "no normal chunks of the edited heights"
+    if diff "$OUT/first.txt" "$OUT/second.txt" > "$OUT/diff.txt"; then
+        echo "exported the same after a reopen: $(wc -l < "$OUT/first.txt") files, $(grep -c '/normals/' "$OUT/first.txt") of them normals"
     else
         fail "the export after a reopen differs"; head -20 "$OUT/diff.txt"
     fi
-    cmp -s <(grep '/normals/' "$OUT/first.txt") <(grep '/normals/' "$OUT/second.txt") \
-        || echo "known: normal chunks $(grep -c '/normals/' "$OUT/first.txt") before the reopen, $(grep -c '/normals/' "$OUT/second.txt") after"
 else
     fail "an export is missing"
+fi
+digest "$dir/both/terrain/battles/$MAP" > "$OUT/both.txt"; digest "$dir/apart/terrain/battles/$MAP" > "$OUT/apart.txt"
+if [ -s "$OUT/both.txt" ] && diff "$OUT/both.txt" "$OUT/apart.txt" > "$OUT/diff2.txt"; then
+    echo "two edits export the same with a save and a reopen between them"
+else
+    fail "two edits export otherwise with a save and a reopen between them"; head -20 "$OUT/diff2.txt"
 fi
 exit $bad

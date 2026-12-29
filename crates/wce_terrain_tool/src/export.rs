@@ -172,6 +172,7 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
         kit_file(kit_roots, "terrain/tiles/battle/tile_upgrades.xml", e.files().as_deref(), "terrain/tiles/battle/tile_upgrades.xml");
     let profile = e.game();
     let packs = e.files();
+    let kits = e.settings_ref().assembly_kit_raw_dirs();
     // A campaign map that was edited moves its towns in the startpos too.
     let land = d.game_map().cloned().zip(d.own_hexes().cloned());
     let start = d.own_start().or(d.start_tables().filter(|_| land.is_some())).cloned();
@@ -200,7 +201,11 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
             let built = if model.built { Some(built_changes(&model, &db, &name, packs.as_deref())) } else { None };
             built
                 .unwrap_or_else(|| {
-                    build(&model, &BuildInputs { db: &db, environment_map: &env, tile_upgrades: &upgrades }).map_err(|err| err.to_string())
+                    let (original, lost) = original_lf(&model, &kits, &name);
+                    let inputs = BuildInputs { db: &db, environment_map: &env, tile_upgrades: &upgrades, original_lf: original.as_deref() };
+                    let mut b = build(&model, &inputs).map_err(|err| err.to_string())?;
+                    b.messages.extend(lost);
+                    Ok(b)
                 })
                 .and_then(|mut b| {
                     let mut elsewhere =
@@ -235,6 +240,32 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
     });
 
     Ok(ExportJob { map, started: Instant::now(), worker })
+}
+
+/// A battle map's land LF before any edit, saved ones too: the first Assembly Kit's that has the map (`kits`: their `raw_data` folders, not
+/// the projects'). None when the map was opened from that file itself, or no kit has it; then the second is a message where the normals of
+/// edits saved earlier are not known.
+fn original_lf(model: &wce_terrain::MapModel, kits: &[PathBuf], name: &str) -> (Option<Vec<u16>>, Option<String>) {
+    let Some(item) = model.lf(wce_terrain::LfRole::Land).filter(|_| model.kind != wce_terrain::MapKind::Campaign) else {
+        return (None, None);
+    };
+    let key = |p: &Path| wce_foundation::save_path::key(p).ok();
+    let opened = match &item.origin {
+        wce_tile_model::Blob::File(p) => key(p),
+        _ => None,
+    };
+    let Some(file) = kits.iter().find_map(|raw| wce_tile::sources::file_any_case(&crate::tool::kit_map_dir(raw, name), &item.path)) else {
+        let text = "no Assembly Kit has this map: the normals follow the heights edited since the last save only";
+        return (None, Some(text.to_owned()));
+    };
+    if key(&file) == opened {
+        return (None, None);
+    }
+
+    let samples = std::fs::read(&file).ok().and_then(|b| wce_terrain_io::attila::normals::tiff_samples(&b));
+    let lost =
+        samples.is_none().then(|| format!("{}: not read, the normals follow the heights edited since the last save only", file.display()));
+    (samples, lost)
 }
 
 /// A built map's files that differ from the packs' (or the packs lack), as a build's.

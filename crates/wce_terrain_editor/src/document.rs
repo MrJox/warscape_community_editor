@@ -46,7 +46,7 @@ pub struct KitFill {
     /// What those, the climates and the explicit tiles hash to: an undo comes back to the fill of the same images.
     pub key: u64,
 
-    /// Edited a place at a time: no longer what BOB's fill of the images gives, so Save and Export keep the list itself.
+    /// The game's own placements, or edited a place at a time: not what BOB's fill of the images gives, so Save and Export keep the list itself.
     pub local: bool,
 }
 
@@ -83,6 +83,9 @@ pub struct MapDocument {
 
     /// The placements the view shows (none for a map edited by the placement, Rome 2's).
     pub kit_fill: Option<KitFill>,
+
+    /// A kit battle map the packs have too, which opened with the game's own placements: BOB's fill has to be said when it is saved.
+    pub game_placements: bool,
 
     /// The `.terry` scene: its revision (moves with every edit), the view's metres a scene unit, and the gizmo's gesture (its id, the
     /// items' positions when it started, the move so far: metres).
@@ -311,6 +314,7 @@ impl MapDocument {
             cells: Arc::default(),
             fill_messages: vec![],
             kit_fill: None,
+            game_placements: false,
             terry_revision: Arc::default(),
             terry_frame: TerryFrame::BATTLE,
             gesture: None,
@@ -1317,7 +1321,7 @@ impl MapDocument {
     fn keep_fill(&self, model: &mut MapModel) -> Result<(), String> {
         match &self.kit_fill {
             Some(f) if model.built => wce_terrain_io::built::keep_placements(model, &f.list).map_err(|e| e.to_string())?,
-            Some(f) => wce_terrain_io::attila::keep_placements(model, f.local.then_some(&*f.list)),
+            Some(f) => wce_terrain_io::attila::keep_placements(model, f.local.then_some(&*f.list), self.game_placements),
             None => {}
         }
 

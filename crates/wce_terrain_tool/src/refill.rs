@@ -21,6 +21,7 @@ use wce_tile::battle_map::fill::{MapImages, no_tile};
 use wce_tile::battle_map::placed_cells::{ListChange, change_between};
 use wce_tile::battle_map::tile_db::TileDatabase;
 use wce_tile::battle_map::tile_list::TileList;
+use wce_tile::battle_map::tile_map::TileMap;
 use wce_tile::battle_map::{bare_cells, fill_list, repair_at, repair_list, repair_shipped};
 use wce_tile_editor::tile_document::context::{CHUNK, ChunkKey, Frame, cache};
 
@@ -57,6 +58,9 @@ pub struct FillInputs {
 
     /// A kit map's own placements, when its folder keeps some (`attila::PLACEMENTS`).
     kept: Option<TileList>,
+
+    /// The game's own placements of a battle map the packs have too, what it opens with when its folder keeps none.
+    game: Option<TileList>,
 }
 
 /// A model's layers as they are at a moment: the inputs of a fill are read from them away from the UI (three million cells' colours).
@@ -115,6 +119,7 @@ impl FillInputs {
                 list: Some(l.clone()),
                 shipped: false,
                 kept: None,
+                game: None,
             })));
         }
 
@@ -131,6 +136,7 @@ impl FillInputs {
             list: None,
             shipped: m.built,
             kept: wce_terrain_io::attila::kept_placements(m),
+            game: None,
         };
         let explicit = m.explicit.as_ref().map(|x| x.get().clone());
         Some(Asked::Unread(Box::new(Snapshot { tiles: tiles.clone(), climate, explicit, inputs })))
@@ -167,7 +173,22 @@ impl FillInputs {
         self.fill(Arc::new(list.clone()), self.images_key(), true, None)
     }
 
-    /// The map's fill as it opens: its own placements when its folder keeps some, else BOB's, from the cache when the same inputs were
+    /// The game's own placements for a map to open with (`packs`: the packs' tile map of it; none: BOB's fill), unless its folder says
+    /// which it has.
+    pub fn with_game(mut self, m: &wce_terrain::MapModel, packs: impl FnOnce() -> Option<TileMap>) -> Self {
+        if !wce_terrain_io::attila::says_placements(m) {
+            self.game = packs().and_then(|t| t.list_to_repair()).filter(|l| l.battle_size == [self.w, self.h]);
+        }
+
+        self
+    }
+
+    /// Whether [`Self::fill_cached`] gives the game's own placements.
+    pub fn opens_with_the_games(&self) -> bool {
+        self.kept.is_none() && self.game.is_some()
+    }
+
+    /// The map's fill as it opens: its own placements when its folder keeps some, else the game's, else BOB's, from the cache when the same inputs were
     /// filled before (a kit campaign map's fill is half a minute on one thread) or filled and kept there. The placements, the messages,
     /// whether they came from the cache, and the fill (none for a built map).
     pub fn fill_cached(&self, db: &TileDatabase, name: &str) -> (PlacedMap, Vec<String>, bool, Option<KitFill>) {
@@ -175,7 +196,7 @@ impl FillInputs {
             return (PlacedMap::from_tile_list(name, list, db, self.lf.clone()), vec![], false, None);
         }
 
-        if let Some(list) = &self.kept {
+        if let Some(list) = self.kept.as_ref().or(self.game.as_ref()) {
             let (list, messages) = repair_list(db, &self.images(), self.lf.as_ref(), list, &[]);
             let (map, fill) = self.shown(db, name, list, true);
             return (map, messages, false, Some(fill));
