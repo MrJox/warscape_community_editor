@@ -44,6 +44,9 @@ pub struct ExplicitPanel {
     picker: Picker,
     selected: Option<usize>,
 
+    /// The cells of the row double-clicked, for the camera.
+    pub look_at: Option<[i64; 4]>,
+
     /// The tile under the cursor while placing: its cells and whether it fits.
     pub preview: Option<([i64; 4], bool)>,
 
@@ -143,6 +146,13 @@ impl ExplicitPanel {
             return;
         }
 
+        // Its corner as the readout's `game` has it (a campaign map's `.terry` is in another frame).
+        let (frame, (w, h), db) = (d.terry_frame, (d.placed.width, d.placed.height), d.db.clone());
+        let game = |t: &ExplicitTile| {
+            let (x, z) = frame.of_cell(f64::from(t.x), f64::from(t.y), w, h);
+            if frame.y_from_lf { String::new() } else { format!("\ngame {x:.0}, {z:.0} (metres from the map's middle)") }
+        };
+
         let width = gui::content_region_avail().x;
         let tiles: Vec<ExplicitTile> = m.explicit.as_ref().map(|x| x.get().tiles().cloned().collect()).unwrap_or_default();
         let key = Arc::as_ptr(&d.db) as usize;
@@ -198,11 +208,21 @@ impl ExplicitPanel {
             }
             gui::same_line();
             let name = t.path.rsplit(['\\', '/']).take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\\");
-            if gui::selectable(&format!("{}, {}  {name}", t.x, t.y), self.selected == Some(i), 0) {
+            if gui::selectable(&format!("{}, {}  {name}", t.x, t.y), self.selected == Some(i), gui::SELECTABLE_ALLOW_DOUBLE_CLICK) {
                 self.selected = Some(i);
+                if gui::is_mouse_double_clicked(0) {
+                    self.look_at = Some(rect(t, tile_size(&db, &t.path).unwrap_or((1, 1))));
+                }
             }
             if gui::is_item_hovered() {
-                gui::set_tooltip(&format!("{}\nat cell {}, {}, turned {}\u{b0}", t.path, t.x, t.y, t.rotation));
+                gui::set_tooltip(&format!(
+                    "{}\nturned {}\u{b0}, its north-west corner at:\ncell {}, {} (columns east, rows south){}\nDouble click: the camera there",
+                    t.path,
+                    t.rotation,
+                    t.x,
+                    t.y,
+                    game(t)
+                ));
             }
             gui::pop_id();
         }

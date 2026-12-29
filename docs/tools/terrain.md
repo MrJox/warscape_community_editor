@@ -27,6 +27,9 @@ has a chip for the sculpt brushes and one for the tiles. Esc stops what is being
   on the ground too, and goes back to what it showed afterwards (`MapPanel::follow_paint`). The cell under the cursor is described at
   the cursor. A brush or rectangle over a part of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and
   says how many of its cells would stay empty: painting any of it takes all of it away.
+- **Places:** the viewport's coordinates have the map's cell (columns from the west, rows from the **north**) beside the editor's units
+  and the game's metres (from the map's middle, z north). A tile placed by hand (*Tiles* > *Place*) is listed by its north-west cell;
+  its tooltip has the game's metres on a battle map, and a double click brings the camera there.
 - **Export** (a battle map's first page): *Check the map*, *Export built files...* (also File > Export > Built files...,
   `terrain_export`) and *Launch in game...* (`tool/launching.rs`, `terrain_launch_dialog`; also *Launch in game here...* in a battle
   area's menu): the Tile tool's battle setup dialog (`wce_tool_ui::launch_dialog`) at the selected area, else the first, with the
