@@ -507,6 +507,8 @@ impl TedAttrCommand {
             t.note_remade(&[self.elem]);
             t.idx.valid = false;
             t.structure_version += 1;
+        } else if self.steps.iter().any(|s| s.0 == "position" || s.0 == wce_tile::project_files::GROUND_OFFSET_ATTR) {
+            t.index_edited(self.elem);
         } else {
             t.index_attr_edited(self.elem);
         }

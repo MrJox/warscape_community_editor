@@ -232,11 +232,15 @@ pub struct PlaceRandom {
     /// Each one scaled at random, between these.
     pub scale: bool,
     pub scale_range: (f32, f32),
+
+    /// Each one sunk at random, between these shares of its height.
+    pub height: bool,
+    pub height_range: (f32, f32),
 }
 
 impl Default for PlaceRandom {
     fn default() -> Self {
-        Self { rotation: false, scale: false, scale_range: (0.8, 1.25) }
+        Self { rotation: false, scale: false, scale_range: (0.8, 1.25), height: false, height_range: (0.0, 0.6) }
     }
 }
 

@@ -354,6 +354,45 @@ pub(crate) struct AltTurn {
     pub scale: Option<[f32; 3]>,
 }
 
+/// A building being placed raised or sunk with Shift held (`TileTool::shift_raise_placing`): where it stays, as [`AltTurn`]'s.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Raising {
+    pub point: Float3,
+    pub on_terrain: bool,
+    pub normal: wce_foundation::math::Double3,
+
+    /// The mouse's y and the height it had there (none: taken again at the next frame), and metres a pixel.
+    from: Option<(f32, f32)>,
+    rate: f32,
+
+    /// The camera and the turn when Shift went down: Shift was held for them if they changed.
+    eye: Float3,
+    yaw: f32,
+
+    /// Shift did something: letting it go is not the press that puts the height back to 0.
+    used: bool,
+}
+
+impl Raising {
+    /// The mouse goes on from the height `now` (another copy's), or from where it is after it did something else.
+    pub(crate) fn start_again(&mut self, now: f32) {
+        self.from = self.from.map(|_| (f32::NAN, now));
+        self.used = true;
+    }
+
+    /// The height with the mouse at `y`, once it moved.
+    fn height(&mut self, y: f32, now: f32) -> Option<f32> {
+        let (y0, base) = *self.from.get_or_insert((y, now));
+        if y0.is_nan() {
+            self.from = Some((y, base));
+            return None;
+        }
+
+        self.used |= (y - y0).abs() >= 3.0;
+        self.used.then(|| ((base + (y0 - y) * self.rate) * 100.0).round() / 100.0)
+    }
+}
+
 /// Ctrl + Alt + a left drag in Select mode (`TileTool::alt_scale_begin`): the items that have a scale, the press's x and the drag's undo
 /// gesture.
 #[derive(Clone, Debug)]
@@ -837,7 +876,10 @@ impl TileTool {
             }
             Make::Draw { .. } => format!("{}: click the terrain for its points; {}; Esc cancels", en.label, self.finish_hint(e)),
             Make::Biome { .. } => format!("{}: click the terrain for the area's points; {}; Esc cancels", en.label, self.finish_hint(e)),
-            _ => format!("{}: click the terrain to place (R / Shift+R turn it, Esc stops)", en.label),
+            _ => format!(
+                "{}: click the terrain to place (R / Shift+R turn it, Shift + mouse raises or sinks a building, Esc stops)",
+                en.label
+            ),
         };
     }
 
@@ -1063,6 +1105,91 @@ impl TileTool {
         self.status = alt_status(change, steps.0, steps.1);
     }
 
+    /// How far over (under: negative) where it goes what is placed stands, metres: a building's.
+    pub(crate) fn placing_rise(&self) -> f32 {
+        self.draft.as_ref().filter(|_| self.placing_building()).map_or(0.0, |d| d.rise)
+    }
+
+    pub(crate) fn set_placing_rise(&mut self, rise: f32) {
+        if self.placing_building()
+            && let Some(d) = &mut self.draft
+        {
+            d.rise = rise;
+            self.keep_draft();
+        }
+    }
+
+    /// Per frame while a building is placed: Shift held keeps it where it was when Shift went down, and the mouse raises (up) or sinks
+    /// (down) it, about as far as the mouse goes; a click places it there. Shift pressed and let go alone puts it back at 0.
+    pub(crate) fn shift_raise_placing(&mut self, e: &Editor) {
+        let io = gui::io();
+        let was_held = std::mem::replace(&mut self.shift_held, io.KeyShift);
+        let pressed = io.KeyShift && !was_held;
+        if !self.placing_building() || io.KeyAlt || io.KeyCtrl {
+            self.raising = None;
+            return;
+        }
+
+        let (eye, yaw, now) = (e.viewport.camera().eye, self.preview_yaw(), self.placing_rise());
+        if !io.KeyShift {
+            if self.raising.take().is_some_and(|r| !r.used && r.eye == eye && r.yaw == yaw) {
+                self.set_placing_rise(0.0);
+                self.status = "height over the ground: 0 m".to_owned();
+            }
+
+            return;
+        }
+
+        let Some(mut r) = self.raising else {
+            if pressed && self.terrain_hit && e.viewport.hovered && !io.WantTextInput {
+                let (point, on_terrain) = self.place_point();
+                let d = crate::tool::document_id(e).and_then(|id| e.docs.find_as::<wce_tile_editor::tile_document::TileDocument>(id));
+                let normal = d.map_or(wce_foundation::math::Double3::new(0.0, 1.0, 0.0), |d| self.surface_normal(d));
+                // About a pixel of the view at that distance.
+                let far = wce_foundation::math::length(point - eye);
+                let rate = (far * 0.001).max(0.002);
+                self.raising = Some(Raising { point, on_terrain, normal, from: Some((io.MousePos.y, now)), rate, eye, yaw, used: false });
+            }
+
+            return;
+        };
+
+        // The camera's drags and keys (Shift: faster) and R are not about the height.
+        if gui::is_mouse_down(1) || gui::is_mouse_down(2) || r.eye != eye || r.yaw != yaw {
+            r.start_again(now);
+            (r.eye, r.yaw) = (eye, yaw);
+        }
+
+        if let Some(rise) = r.height(io.MousePos.y, now) {
+            self.set_placing_rise(rise);
+            self.status = format!("height over the ground: {rise:+.2} m (Shift + mouse; Shift alone: 0)");
+        }
+
+        self.raising = Some(r);
+    }
+
+    /// What is placed at `at` put at its height over it: a landscape item keeps its height over the ground, any other gets it as its place.
+    fn raised(
+        &self,
+        d: &wce_tile_editor::tile_document::TileDocument,
+        text: Vec<u8>,
+        (at, on_terrain): (Float3, bool),
+        rise: f32,
+    ) -> (Vec<u8>, Float3, bool) {
+        if rise == 0.0 {
+            return (text, at, on_terrain);
+        }
+
+        if self.modes.unwrap_or_default().0 == crate::settings::SurfaceMode::Landscape && self.bridge_over.is_none() {
+            let value = wce_tile::properties::format_float(rise);
+            let attr = wce_tile::project_files::GROUND_OFFSET_ATTR;
+            return (wce_tile_editor::tile_document::with_root_attr(&text, attr, &value), at, on_terrain);
+        }
+
+        let y = if on_terrain { d.tile().terrain_height(at.x, at.z) } else { at.y };
+        (text, Float3::new(at.x, y + rise, at.z), false)
+    }
+
     /// What the preview turns its text by: the turn being placed (`placing_preview`).
     pub(crate) fn preview_yaw(&self) -> f32 {
         self.placing_yaw().unwrap_or(0.0)
@@ -1144,6 +1271,9 @@ impl TileTool {
         } else {
             text
         };
+        let rise = self.placing_rise();
+        let d = document(e).ok_or("no tile open")?;
+        let (text, at, on_terrain) = self.raised(d, text, (at, on_terrain), rise);
         let placed = d.place_text(&format!("Add {what}"), &text, into, at, name.as_deref(), on_terrain).map(|_| format!("added {what}"));
 
         // Still placing (TEd's way: as many as there are clicks, Esc stops): the new one is not selected, and the selection there was
@@ -1160,8 +1290,12 @@ impl TileTool {
             draft.key.clone_from(&en.key);
         }
 
-        // The next one's turn and scale, when they are random.
+        // The next one's turn, scale and height, when they are random.
         if placed.is_ok() {
+            if let Some(r) = &mut self.raising {
+                r.start_again(rise);
+            }
+
             self.pick_placing(e);
         }
 
@@ -1192,7 +1326,7 @@ impl TileTool {
         let at = d.tile().pick_terrain(from, towards).ok_or("there is no ground where it was dropped")?;
         let at = self.snap_point(d, at, None);
         let into = self.new_items_layer(d).ok_or("this tile has no scene graph")?;
-        let text = self.random_building_text(e, key).ok_or("nothing to place")?;
+        let (text, rise) = self.random_building_text(e, key).ok_or("nothing to place")?;
         let d = document(e).ok_or("no tile is open")?;
 
         // As a click places it, but the slope under a drop is only the terrain's.
@@ -1201,7 +1335,8 @@ impl TileTool {
         let text = if slope { d.tile().slope_tilted_text(&text, at) } else { text };
 
         // Its selection hint stays: it is selected in the next frame.
-        d.place_text(&format!("Add {key}"), &text, into, at, None, true)?;
+        let (text, at, on_terrain) = self.raised(d, text, (at, true), rise);
+        d.place_text(&format!("Add {key}"), &text, into, at, None, on_terrain)?;
         Ok(format!("Added {key}"))
     }
 
@@ -1373,6 +1508,7 @@ impl TileTool {
             dr.attrs.clear();
             dr.attrs.extend(role.map(|r| ("name".to_owned(), r)));
             dr.yaw = 0.0;
+            dr.rise = 0.0;
             self.keep_draft();
             reset = true;
         }

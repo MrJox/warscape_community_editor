@@ -227,7 +227,18 @@ impl Tile {
 
     /// The shapes of a biome's rocks (`wce_tile::rock_plants`), of their models' triangles; those that can't be read left out.
     pub(super) fn rock_bases(&self, rocks: &wce_tile::vegetation_sets::VegetationSet) -> wce_tile::rock_plants::Bases {
-        let Some(files) = self.files.as_deref() else { return wce_tile::rock_plants::Bases::default() };
+        rocks.entries.iter().filter_map(|e| Some((e.key.clone(), self.building_shape(&e.key)?))).collect()
+    }
+
+    /// How high a building rises over its foot at scale 1, metres (none: its model is not there, or nothing of it is at its foot).
+    #[must_use]
+    pub fn building_height(&self, key: &str) -> Option<f32> {
+        self.building_shape(key).map(|s| s.height)
+    }
+
+    /// A building's shape at the ground, read from its model once.
+    fn building_shape(&self, key: &str) -> Option<wce_tile::rock_plants::RockShape> {
+        let files = self.files.as_deref()?;
         let unit = self.unit() as f32;
         let read = |key: &str| {
             let mut triangles = vec![];
@@ -245,12 +256,7 @@ impl Tile {
 
             wce_tile::rock_plants::RockShape::of(&triangles)
         };
-        let mut cache = self.building_splines.rock_bases.borrow_mut();
-        rocks
-            .entries
-            .iter()
-            .filter_map(|e| Some((e.key.clone(), cache.entry(e.key.clone()).or_insert_with(|| read(&e.key)).clone()?)))
-            .collect()
+        self.building_splines.rock_bases.borrow_mut().entry(key.to_owned()).or_insert_with(|| read(key)).clone()
     }
 
     /// The real buildings the building splines lay, from above: the corners of their footprints (world metres).

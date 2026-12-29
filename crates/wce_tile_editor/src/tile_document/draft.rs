@@ -20,7 +20,13 @@ pub struct Draft {
     pub key: String,
     pub attrs: BTreeMap<String, String>,
     pub yaw: f32,
+
+    /// A building's height over (under: negative) what it is placed on, metres.
+    pub rise: f32,
 }
+
+pub(crate) const RISE_TIP: &str = "How far over the ground it stands, in metres; under 0 it is sunk into it (a rock). It follows the ground at \
+     that height when the ground is sculpted or it is moved.";
 
 impl Draft {
     pub fn new(kind: &str, key: &str) -> Self {
@@ -234,9 +240,15 @@ impl TileDocument {
             d.yaw = yaw;
         }
 
+        let rise = d.rise;
+        if turnable && d.kind == "BUILDING_INSTANCE" {
+            ins.hint(RISE_TIP);
+            ins.edit_float("rise", "height (m; Shift+mouse)", &mut d.rise, 0.02, -100.0, 100.0);
+        }
+
         let category = if d.kind == "BUILDING_INSTANCE" { self.tile().building_category(&d.key) } else { None };
         ins.section("Properties");
-        let mut changed = d.yaw != before;
+        let mut changed = d.yaw != before || d.rise != rise;
         for prop in props {
             if matches!(prop.attr, "key" | "vfx" | "name")
                 || matches!(prop.kind, Kind::Flags | Kind::Position | Kind::Orientation | Kind::DestructionLevel)
@@ -351,7 +363,7 @@ impl TileDocument {
             }
 
             let t = self.tile();
-            let y = if on_terrain { t.terrain_height(at.x, at.z) } else { at.y };
+            let y = if on_terrain { t.landscape_y(g, at.x, at.z) } else { at.y };
             let p = scene_point(wce_foundation::math::Float3::new(at.x, y, at.z), t.unit());
             let before = self.tile().tscene().position(g);
             set_world_position(self.tscene_mut(), g, p);

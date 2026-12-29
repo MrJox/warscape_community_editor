@@ -23,7 +23,10 @@ pub(crate) struct Preview {
     lines: Vec<(Float3, Float3)>,
     entities: Vec<EntityId>,
     overlay: EntityId,
-    at: Option<(Float3, Float4x4, bool)>,
+    at: Option<(Float3, Float4x4, bool, f32)>,
+
+    /// How far over (under: negative) where it goes it is shown, metres.
+    rise: f32,
 
     /// A brush stroke's: trees come one after the other, where they stay (`Tile::extend_preview`).
     painted: bool,
@@ -150,11 +153,11 @@ impl Tile {
         let turn = tilt4 * rotation_y(yaw.to_radians());
         // Out of the way of the plant a click just put there, while it grows.
         let hidden = !painted && self.pop_in.growing_at(at);
-        if self.preview.at == Some((at, turn, hidden)) {
+        if self.preview.at == Some((at, turn, hidden, self.preview.rise)) {
             return;
         }
 
-        self.preview.at = Some((at, turn, hidden));
+        self.preview.at = Some((at, turn, hidden, self.preview.rise));
         for (item, &e) in self.preview.items.iter().zip(&self.preview.entities) {
             let mut m = self.preview_matrix(item, at, &turn);
             if hidden {
@@ -178,7 +181,7 @@ impl Tile {
         let on_ground = |p: Float3| {
             let p = turn.transform_point(p);
             let (x, z) = (p.x + at.x, p.z + at.z);
-            Float3::new(x, self.terrain_height(x, z) + p.y + 0.2, z)
+            Float3::new(x, self.terrain_height(x, z) + p.y + 0.2 + self.preview.rise, z)
         };
 
         for &(a, b) in &self.preview.lines {
@@ -186,6 +189,11 @@ impl Tile {
         }
 
         scene.update_payload(self.preview.overlay, Payload::Overlay(o));
+    }
+
+    /// How far over (under: negative) where it goes the preview is shown, metres, from the next [`Self::set_preview`] on.
+    pub fn set_preview_rise(&mut self, rise: f32) {
+        self.preview.rise = rise;
     }
 
     /// A brush stroke's preview with other trees planted: those that stay keep their entities (and go on growing), the new ones pop in.
@@ -239,7 +247,7 @@ impl Tile {
         m.m[0][3] = x;
         m.m[2][3] = z;
         // A landscape item stands on the terrain wherever it is, its height in the text aside, as placing puts it (`place_text`).
-        m.m[1][3] = if item.landscape { self.terrain_height(x, z) } else { m.m[1][3] + at.y };
+        m.m[1][3] = self.preview.rise + if item.landscape { self.terrain_height(x, z) } else { m.m[1][3] + at.y };
         m
     }
 
@@ -271,7 +279,7 @@ impl Tile {
         }
 
         scene.remove_ids(&self.preview.entities);
-        self.preview = super::preview::Preview::default();
+        self.preview = super::preview::Preview { rise: self.preview.rise, ..Default::default() };
     }
 
     /// The preview's parts from the text: every instance of it, relative to its root element.

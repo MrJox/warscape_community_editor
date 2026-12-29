@@ -210,5 +210,9 @@ fn picked(d: &TileDocument, el: usize) -> Picked {
         }
     }
 
+    if d.tile().placement(el) == wce_tile_editor::tile_document::Placement::Landscape {
+        draft.rise = d.tile().ground_offset(el);
+    }
+
     Picked::Item(draft)
 }

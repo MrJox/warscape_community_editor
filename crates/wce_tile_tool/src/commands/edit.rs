@@ -849,7 +849,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "place_random",
-        "place_random [rotation on|off | scale on|off|<from> <to>]",
+        "place_random [rotation on|off | scale on|off|<from> <to> | height on|off|<from> <to>]",
         "the Inspector's Random placement of the buildings placed; answers with the settings and what is placed next",
         |e, a| {
             with_tile(e, |t, e| {
@@ -862,7 +862,14 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                         (Some(lo), Some(hi)) if lo > 0.0 && hi > 0.0 => (r.scale, r.scale_range) = (true, (lo, hi)),
                         _ => return fail("usage: place_random scale <from> <to>"),
                     },
-                    _ => return fail("usage: place_random [rotation on|off | scale on|off|<from> <to>]"),
+                    (Some("height"), Some(v @ ("on" | "off"))) => r.height = v == "on",
+                    (Some("height"), Some(_)) => match (number(&a[1]), a.get(2).and_then(|v| number(v))) {
+                        (Some(lo), Some(hi)) if lo >= 0.0 && hi >= 0.0 => (r.height, r.height_range) = (true, (lo, hi)),
+                        _ => return fail("usage: place_random height <from> <to>"),
+                    },
+                    _ => {
+                        return fail("usage: place_random [rotation on|off | scale on|off|<from> <to> | height on|off|<from> <to>]");
+                    }
                 }
 
                 if !a.is_empty() {
@@ -870,11 +877,62 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 }
 
                 let next = t.draft.as_ref().filter(|_| t.placing.is_some()).map_or_else(String::new, |d| {
-                    format!("; next: turn {:.1}, scale {}", d.yaw, d.attrs.get("scale").map_or("default", String::as_str))
+                    format!(
+                        "; next: turn {:.1}, scale {}, height {}",
+                        d.yaw,
+                        d.attrs.get("scale").map_or("default", String::as_str),
+                        d.rise
+                    )
                 });
                 let on = |v: bool| if v { "on" } else { "off" };
-                ok(format!("rotation {}, scale {} ({} to {}){next}", on(r.rotation), on(r.scale), r.scale_range.0, r.scale_range.1))
+                let ((s0, s1), (h0, h1)) = (r.scale_range, r.height_range);
+                ok(format!(
+                    "rotation {}, scale {} ({s0} to {s1}), height {} ({h0} to {h1}){next}",
+                    on(r.rotation),
+                    on(r.scale),
+                    on(r.height)
+                ))
             })
+        },
+    );
+
+    c.add(
+        "place_height",
+        "place_height [<m>]",
+        "how far over (under: negative) the ground the building being placed stands, as Shift + the mouse sets it; answers with it",
+        |e, a| {
+            with_tile(e, |t, _| {
+                if let Some(v) = a.first() {
+                    let Some(m) = number(v).filter(|_| t.placing_building()) else {
+                        return fail("usage: place_height [<m>], while a building is placed");
+                    };
+                    t.set_placing_rise(m);
+                }
+
+                ok(format!("{} m", t.placing_rise()))
+            })
+        },
+    );
+
+    c.add(
+        "tile_ground_offset",
+        "tile_ground_offset [<m>]",
+        "how far over (under: negative) the ground the selected landscape buildings stand (the Inspector's height over ground)",
+        |e, a| {
+            let sel = crate::tool::selected(e);
+            let Some(d) = document(e).filter(|_| !sel.is_empty()) else { return fail("nothing is selected") };
+            if let Some(v) = a.first() {
+                let Some(m) = number(v) else { return fail("usage: tile_ground_offset [<m>]") };
+                let n = d.set_ground_offset(&sel, m, 0);
+                return ok(format!("{n} building(s)"));
+            }
+
+            let t = d.tile();
+            let at = |&s: &usize| {
+                let p = t.world_position(s);
+                format!("{} m (y {:.3}, ground {:.3})", t.ground_offset(s), p.y, t.terrain_height(p.x, p.z))
+            };
+            ok(sel.iter().take(20).map(at).collect::<Vec<_>>().join("; "))
         },
     );
 

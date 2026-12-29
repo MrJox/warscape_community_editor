@@ -591,6 +591,10 @@ pub struct TileTool {
     /// While placing with Alt held: what is placed stays where it was when Alt went down and turns with the mouse (`AltTurn`).
     pub(crate) alt_turn: Option<crate::create_panel::AltTurn>,
 
+    /// A building being placed raised or sunk with Shift held, and whether Shift was held the last frame.
+    pub(crate) raising: Option<crate::create_panel::Raising>,
+    pub(crate) shift_held: bool,
+
     /// What the left button (or G) is doing in the viewport: a grab, a stroke, a handle's drag, a turn (`gesture::Gesture`); one at a
     /// time, ended in one place (`end_gesture_in`).
     pub(crate) gesture: Option<crate::gesture::Gesture>,
@@ -1211,6 +1215,8 @@ impl Default for TileTool {
             grab_normal_offset: 0.0,
             angle_step: 15.0,
             alt_turn: None,
+            raising: None,
+            shift_held: false,
             gesture: None,
             working_layer: None,
             prefabs: None,
@@ -3762,6 +3768,7 @@ impl TileTool {
         }
 
         self.alt_turn_placing(e);
+        self.shift_raise_placing(e);
         self.alt_adjust_brush(e);
 
         if e.viewport.hovered && !gui::is_mouse_down(1) && pressed("tile.quick_add", false) {
@@ -5584,7 +5591,7 @@ impl TileTool {
         }
 
         if let Some(placing) = self.placing.clone() {
-            if self.terrain_hit {
+            if self.terrain_hit || self.raising.is_some() {
                 let _ = placing;
                 self.status = self.place_at(e, self.cursor).unwrap_or_else(|err| err);
             }
@@ -6494,7 +6501,7 @@ impl Tool for TileTool {
         let (preview, at, yaw, normal) = if painted {
             // The stroke's trees are where they are, turned as they are.
             (self.stroke_preview(e), Float3::default(), 0.0, None)
-        } else if self.terrain_hit && (e.viewport.hovered || self.preview_forced) {
+        } else if (self.terrain_hit || self.raising.is_some()) && (e.viewport.hovered || self.preview_forced) {
             let text = self.placing_preview(e);
             let (at, yaw) = (self.place_point().0, self.preview_yaw());
             let tilt = e.docs.find_as::<TileDocument>(id).zip(text.as_deref()).and_then(|(d, t)| self.preview_tilt(d, t, at, yaw));
@@ -6517,6 +6524,7 @@ impl Tool for TileTool {
         d.update_sight(&mut e.scene);
         d.want_changes(std::mem::take(&mut self.changes_open) || self.changes_pinned);
         d.update_changes(&mut e.scene);
+        d.tile_mut().set_preview_rise(if painted { 0.0 } else { self.placing_rise() });
         d.tile_mut().set_preview(&mut e.scene, preview.as_deref(), at, yaw, normal, painted);
         let hot = if matches!(self.gesture, Some(Gesture::LightRadius { .. })) {
             Some(wce_tile_editor::tile_document::LIGHT_RADIUS_HANDLE)
