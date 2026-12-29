@@ -8,7 +8,7 @@ use wce_editor::editor::Editor;
 use wce_editor::{gui, icons};
 use wce_foundation::math::Float3;
 use wce_scene::render_scene::{Overlay, OverlayVertex, overlay_colour};
-use wce_tile::biome_mask::{Brush, StrengthMask};
+use wce_tile::biome_mask::{Brush, Pass};
 use wce_tile_editor::tile_document::TileDocument;
 use wce_tile_editor::tile_document::area_brush::{NewArea, paintable_kind, stroke_cell};
 
@@ -22,6 +22,9 @@ pub const DEFAULT_RADIUS: f32 = 12.0;
 /// How much of a biome's brush is falloff, at first.
 const DEFAULT_SOFTNESS: f32 = 0.5;
 
+/// The share of a biome's density a pass of its brush adds, at first: one leaves gaps, a second fills them.
+const DEFAULT_STRENGTH: f32 = 0.5;
+
 /// The area brush's state, shared by every closed type.
 pub struct AreaBrushUi {
     /// Closed shapes being drawn are painted (else their points are clicked).
@@ -33,7 +36,7 @@ pub struct AreaBrushUi {
     /// The radius (0: the default).
     pub radius: f32,
 
-    /// A biome's brush: how much of its radius is falloff (0..1), and the most it paints (0..1).
+    /// A biome's brush: how much of its radius is falloff (0..1), and the share of the biome's density a pass adds (0..1).
     pub softness: f32,
     pub strength: f32,
 
@@ -46,13 +49,21 @@ pub struct AreaBrushUi {
 
 impl Default for AreaBrushUi {
     fn default() -> Self {
-        Self { paint: false, reshape: false, radius: 0.0, softness: DEFAULT_SOFTNESS, strength: 1.0, cliffs: false, stroke: None }
+        Self {
+            paint: false,
+            reshape: false,
+            radius: 0.0,
+            softness: DEFAULT_SOFTNESS,
+            strength: DEFAULT_STRENGTH,
+            cliffs: false,
+            stroke: None,
+        }
     }
 }
 
-/// A biome's stroke: the area's strength with it so far, and (a new area) the biome and the seed.
+/// A biome's stroke: its pass over the area's strength so far, and (a new area) the biome and the seed.
 struct SoftStroke {
-    mask: StrengthMask,
+    pass: Pass,
     biome: String,
     seed: u64,
 }
@@ -205,15 +216,15 @@ impl TileTool {
 
         let (area, points) = target.map_or((None, vec![]), |(a, p)| (Some(a), p));
         let soft = painting_biome.then(|| {
-            let mut mask = area.and_then(|a| d.tile().biome_strength(a)).unwrap_or_default();
-            mask.paint(at, at, &brush);
+            let mut pass = Pass::new(&area.and_then(|a| d.tile().biome_strength(a)).unwrap_or_default());
+            pass.paint(at, at, &brush);
             let attr = |k: &str| self.draft.as_ref().and_then(|dr| dr.attrs.get(k)).cloned().unwrap_or_default();
             let soft = SoftStroke {
-                mask,
+                pass,
                 biome: attr(wce_tile::biomes::BIOME_ATTR),
                 seed: attr(wce_tile::biomes::SEED_ATTR).parse().unwrap_or(1),
             };
-            d.show_biome_live(area, &soft.biome, soft.seed, &soft.mask);
+            d.show_biome_live(area, &soft.biome, soft.seed, soft.pass.mask());
             soft
         });
         let stroke = AreaStroke { erase, cliff: false, area, points, dabs: vec![at], soft, fill: vec![], outline: vec![] };
@@ -233,9 +244,9 @@ impl TileTool {
             if (last.0 - at.0).hypot(last.1 - at.1) >= (r * 0.1).max(0.5)
                 && let (Some(brush), Some(d)) = (brush, document(e))
             {
-                soft.mask.paint(last, at, &brush);
+                soft.pass.paint(last, at, &brush);
                 dabs.push(at);
-                d.show_biome_live(*area, &soft.biome, soft.seed, &soft.mask);
+                d.show_biome_live(*area, &soft.biome, soft.seed, soft.pass.mask());
             }
 
             return;
@@ -297,7 +308,7 @@ impl TileTool {
         let d = document(e).ok_or("no tile is open")?;
         let out = match stroke.area {
             Some(area) if let Some(soft) = &stroke.soft => {
-                let out = d.paint_biome(Some(area), 0, &Default::default(), &soft.mask);
+                let out = d.paint_biome(Some(area), 0, &Default::default(), soft.pass.mask());
                 d.end_biome_live();
                 out?
             }
@@ -308,7 +319,7 @@ impl TileTool {
                     let draft = self.draft.clone().ok_or("nothing is being drawn")?;
                     let into = self.drawing_into(d, sel)?;
                     if let Some(soft) = &stroke.soft {
-                        return d.paint_biome(None, into, &draft.attrs, &soft.mask);
+                        return d.paint_biome(None, into, &draft.attrs, soft.pass.mask());
                     }
 
                     let new = NewArea { kind: &draft.kind, into, key: &draft.key, attrs: &draft.attrs };
@@ -442,16 +453,13 @@ impl TileTool {
 
     /// A biome brush's softness and strength; `row_of`: the rows of the panel they are in.
     pub(crate) fn biome_brush_rows(&mut self, row_of: fn(&str, &str) -> styled::Row) {
-        let row = row_of(
-            "Softness",
-            "How much of the brush fades out towards its rim: the biome thins out there, its trees first, its bushes last",
-        );
+        let row = row_of("Softness", "How much of the brush fades out towards its rim: the biome thins out there");
         gui::set_next_item_width(row.width);
         gui::slider_float("##biome_softness", &mut self.area_brush.softness, 0.0, 1.0, "%.2f");
         let row = row_of(
             "Strength",
-            "The most the brush paints: low, the biome is as thin and small as at its edge, however often it is gone over (Ctrl + drag: how \
-             much it takes away)",
+            "The share of the biome's density each stroke adds: 1 paints it whole, less leaves gaps that further strokes fill, up to three \
+             times its density. Ctrl + drag thins it by as much; at 1 it takes all away",
         );
         gui::set_next_item_width(row.width);
         gui::slider_float("##biome_strength", &mut self.area_brush.strength, 0.05, 1.0, "%.2f");

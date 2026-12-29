@@ -1544,7 +1544,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         "biome_brush <add|erase> <biome|-> <radius m> <x m> <z m> [<x m> <z m>]... | soft <softness 0-1> [strength 0-1] | \
          held <add|erase> <radius m> <x m> <z m>... | move <x m> <z m>... | release | cancel",
         "one stroke of the biome brush through ground points: add grows the area under the first point (else makes one of the biome), \
-         erase takes from it; soft: how much of the brush is falloff, and the most it paints; held: the Biomes window's stroke, left open, \
+         erase takes from it; soft: how much of the brush is falloff, and the share of the biome's density a stroke adds; held: the Biomes window's stroke, left open, \
          move going on with it, release ending it, cancel giving it up",
         |e, a| {
             let usage = "usage: biome_brush <add|erase> <biome|-> <radius m> <x m> <z m> ... | biome_brush held <add|erase> <radius m> <x m> <z m> ...";

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use wce_editor_core::command::Command;
 use wce_foundation::math::{Double3, Float4x4};
 use wce_scene::render_scene::{EntityId, MeshInstance, Payload, RenderScene, SourceRef};
-use wce_tile::biome_mask::{MASK_ATTR, OBJECTS_ATTR, StrengthMask};
+use wce_tile::biome_mask::{CELL, MASK_ATTR, OBJECTS_ATTR, StrengthMask};
 use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, Biome, SEED_ATTR};
 use wce_tile::ted_scene::TedScene;
 use wce_tile::vegetation_sets::VegetationSet;
@@ -194,6 +194,21 @@ impl Tile {
         kept.entry(h.finish()).or_insert_with(|| StrengthMask::decode(text, points).map(Strength::new)).clone()
     }
 
+    /// The cover the textures of a biome with an `edge` band go by in an area of `strength`, with its hash; kept once made.
+    pub(super) fn strength_cover(&self, strength: &Strength, edge: f32) -> Strength {
+        if !strength.mask.is_density() {
+            return strength.clone();
+        }
+
+        let mut kept = self.biome_covers.borrow_mut();
+        // A stroke makes one a dab.
+        if kept.len() > 32 {
+            kept.clear();
+        }
+
+        kept.entry((strength.hash, edge.to_bits())).or_insert_with(|| Strength::new(strength.mask.to_cover(edge))).clone()
+    }
+
     /// The biome areas as they show: the one a stroke is painting as it has it so far.
     pub(super) fn biome_areas_now(&self) -> Vec<BiomeArea> {
         let mut areas = self.biome_areas();
@@ -314,7 +329,9 @@ impl Tile {
                     let mut h = h;
                     fnv(&mut h, &block[0].to_le_bytes());
                     fnv(&mut h, &block[1].to_le_bytes());
-                    s.mask.eat(r, &mut |bytes| fnv(&mut h, bytes));
+                    // A density's edge band goes by the border as far off as it is wide, a cell or two past that.
+                    let e = biome.as_ref().filter(|_| s.mask.is_density()).map_or(0.0, |b| b.edge.max(0.0) + 4.0 * CELL);
+                    s.mask.eat([r[0] - e, r[1] - e, r[2] + e, r[3] + e], &mut |bytes| fnv(&mut h, bytes));
                     out.push((a.clone(), Some(block), h, r.map(f64::from)));
                 }
 

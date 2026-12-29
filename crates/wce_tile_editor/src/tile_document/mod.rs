@@ -806,6 +806,9 @@ pub struct Tile {
     pub(crate) biome_live: Option<biomes::BiomeArea>,
     pub(crate) biome_live_changes: u64,
     pub(crate) biome_masks: RefCell<HashMap<u64, Option<biomes::Strength>>>,
+
+    /// The painted areas' covers for their textures, by strength and edge (`Tile::strength_cover`).
+    pub(crate) biome_covers: RefCell<HashMap<(u64, u32), biomes::Strength>>,
     pub(crate) grass_waits: bool,
     pub(crate) biome_ground: RefCell<Option<Arc<biomes::BiomeGround>>>,
 
@@ -1251,6 +1254,7 @@ impl TileDocument {
             biome_live: None,
             biome_live_changes: 0,
             biome_masks: RefCell::default(),
+            biome_covers: RefCell::default(),
             grass_waits: false,
             biome_ground: RefCell::default(),
             shore_parts: generated::Parts::new("shores"),

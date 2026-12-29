@@ -130,7 +130,12 @@ impl Tile {
                 points: a.points.iter().map(|&(x, z)| (x + border, z + border)).collect(),
                 edge: b.edge,
                 water: None,
-                painted: a.strength.map(|s| texture_rules::PaintedMask { mask: s.mask, border, seed: a.seed as u32, hash: s.hash }),
+                painted: a.strength.map(|s| self.strength_cover(&s, b.edge)).map(|s| texture_rules::PaintedMask {
+                    mask: s.mask,
+                    border,
+                    seed: a.seed as u32,
+                    hash: s.hash,
+                }),
             });
             rules.extend(b.rules.into_iter().map(|r| texture_rules::Rule { area: Some(i), seed: r.seed ^ (a.seed as u32), ..r }));
         }

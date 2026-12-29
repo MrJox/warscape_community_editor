@@ -68,13 +68,17 @@ conversion to `tile.ted`:
 - `wce_biome_mask`: the strength it was painted with (`wce_tile::biome_mask`), as base 64 without padding of, little endian:
 
 ```
-u8       1 (the version)
+u8       the version: 1 a cover, 2 a density
 i32 x 4  the grid's first cell (x, z; cells of 2 m from the world's origin) and its size (nx, nz; at most 2048)
 i32      the outline's points
 f32 x 2  each point (x, z; world metres), as they were when it was painted
 ...      the cells row by row, in runs: a byte with the strength (0 to 31) in its low five bits and the run's length in its high three;
          a length of 0: the length follows, seven bits a byte, the lowest first, the top bit set on all but the last
+         a density's: a byte with the level (0 to 255), then always the length, as above
 ```
+
+A cover's 31 is all of the biome; a density's 85 is the biome's own density, 255 three times that
+([biomes_and_area_brush.md](../tools/tile/biomes_and_area_brush.md), *Painting a biome*).
 
 The outline says where the polygon was: when it has been moved, turned, scaled or mirrored since, the strength goes with it; when its
 points no longer fit (edited by hand), the mask is ignored and the area is its polygon.

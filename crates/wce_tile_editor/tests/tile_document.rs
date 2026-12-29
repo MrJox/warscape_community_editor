@@ -3293,7 +3293,7 @@ fn a_biome_stroke_swaps_only_the_plants_that_differ() {
 #[test]
 fn a_biome_stroke_shows_as_it_is_painted_and_ends_as_what_it_showed() {
     use wce_scene::render_scene::{EntityId, RenderScene};
-    use wce_tile::biome_mask::{MASK_ATTR, StrengthMask};
+    use wce_tile::biome_mask::{MASK_ATTR, Pass, StrengthMask};
     use wce_tile::biomes::{BIOME_ATTR, SEED_ATTR};
 
     let (dir, _) = open();
@@ -3316,12 +3316,13 @@ fn a_biome_stroke_shows_as_it_is_painted_and_ends_as_what_it_showed() {
     };
     let none = look(&mut d, &mut scene).len();
 
-    let mut mask = StrengthMask::default();
-    mask.paint((20.0, 20.0), (60.0, 20.0), &soft(10.0, false));
-    d.show_biome_live(None, "Pine forest", 7, &mask);
+    let mut pass = Pass::new(&StrengthMask::default());
+    pass.paint((20.0, 20.0), (60.0, 20.0), &soft(10.0, false));
+    d.show_biome_live(None, "Pine forest", 7, pass.mask());
     let first = look(&mut d, &mut scene);
     assert!(first.len() > none + 10, "{} shown", first.len());
-    mask.paint((60.0, 20.0), (150.0, 60.0), &soft(10.0, false));
+    pass.paint((60.0, 20.0), (150.0, 60.0), &soft(10.0, false));
+    let mask = pass.mask().clone();
     d.show_biome_live(None, "Pine forest", 7, &mask);
     let painted = look(&mut d, &mut scene);
     assert!(painted.len() > first.len() + 10 && first.intersection(&painted).count() * 3 > first.len() * 2);
