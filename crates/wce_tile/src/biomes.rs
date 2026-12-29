@@ -688,6 +688,66 @@ pub fn generate_over(
     out
 }
 
+/// What a painted density holds in `rect`: the biome's layers over it, as many times as dense as it is painted, without the biome's edge
+/// band. Something comes as its place gets dense enough and never goes or changes while it does not get thinner: its spacing, the rocks
+/// it keeps out of and the base it gathers at are settled among all that can come ([`crate::layers::lay_painted`]).
+fn generate_density(
+    biome: &Biome,
+    sets: &Resolved,
+    mask: &crate::biome_mask::StrengthMask,
+    rect: [f32; 4],
+    height: &dyn Fn(f32, f32) -> f32,
+    keep_off: &dyn Fn(f32, f32) -> bool,
+    seed: u64,
+) -> Items {
+    use crate::rock_plants::{Fate, Gathering};
+
+    let mut layers = biome.standard_layers();
+    for l in &mut layers {
+        if let Place::Grid(g) = &mut l.place {
+            g.band = None;
+        }
+    }
+
+    let keys = [sets.trees.clone(), sets.undergrowth.clone(), sets.rocks.clone()].map(Keys::of_set);
+    let l = Lay { layers: &layers, keys: &keys, seed, height, blocked: keep_off, amounts: &|_| FULL, reach: 0.0, step: 4.0 };
+    let m = biome.block_margin(sets);
+    let around = [rect[0] - m, rect[1] - m, rect[2] + m, rect[3] + m];
+    let (mut trees, mut undergrowth, mut rocks, mut there) = (vec![], vec![], vec![], vec![]);
+    for (item, stands) in crate::layers::lay_painted(around, &|x, z| mask.at(x, z), crate::biome_mask::MOST_DENSITY, &l) {
+        match item.bucket.as_str() {
+            "trees" => trees.push((item.placed, stands)),
+            "undergrowth" => undergrowth.push((item.placed, stands)),
+            _ => {
+                rocks.push(item.placed);
+                there.push(stands);
+            }
+        }
+    }
+
+    let free = |x: f32, z: f32| !keep_off(x, z);
+    let mut gathering = Gathering::new(&rocks, biome.rock_plants, &sets.bases, &free, seed);
+    trees.retain(|(t, stands)| *stands && gathering.as_ref().is_none_or(|g| g.tree(t.x, t.z)));
+    undergrowth.retain_mut(|(p, stands)| match gathering.as_mut().map_or(Fate::Stays, |g| g.plant(p.x, p.z)) {
+        Fate::Stays => *stands,
+        Fate::Goes => false,
+        Fate::Moves { to, rock } => {
+            // One that gathers at a rock comes with it.
+            if !*stands || !there[rock] || mask.at(to.0, to.1) <= 0.0 {
+                return false;
+            }
+
+            (p.x, p.z) = to;
+            p.y = height(to.0, to.1);
+            true
+        }
+    });
+    let plain = |l: Vec<(Placed, bool)>| l.into_iter().map(|p| p.0).collect::<Vec<_>>();
+    let mut there = there.into_iter();
+    rocks.retain(|_| there.next() == Some(true));
+    Items { trees: plain(trees), undergrowth: plain(undergrowth), rocks }
+}
+
 /// What a painted area holds: `block` of it ([`StrengthMask::blocks`]) or all of it. A block's contents are those the whole has there, but
 /// for a tree now and then at its rim.
 ///
@@ -703,8 +763,13 @@ pub fn generate_painted(
 ) -> Items {
     let rect = block.map(crate::biome_mask::StrengthMask::block_rect);
     let m = biome.block_margin(sets);
-    let within = rect.map(|r| [r[0] - m, r[1] - m, r[2] + m, r[3] + m]);
-    let mut out = generate_over(biome, sets, &crate::biome_mask::Painted::new(mask, biome.edge, within), height, keep_off, seed);
+    let mut out = if mask.is_density() {
+        let Some(all) = mask.bounds() else { return Items::default() };
+        generate_density(biome, sets, mask, rect.unwrap_or(all), height, keep_off, seed)
+    } else {
+        let within = rect.map(|r| [r[0] - m, r[1] - m, r[2] + m, r[3] + m]);
+        generate_over(biome, sets, &crate::biome_mask::Painted { mask, edge: biome.edge, within }, height, keep_off, seed)
+    };
     if let Some(r) = rect {
         for list in [&mut out.trees, &mut out.undergrowth, &mut out.rocks] {
             list.retain(|p| p.x >= r[0] && p.z >= r[1] && p.x < r[2] && p.z < r[3]);
