@@ -106,6 +106,22 @@ const RANGES: Ranges = Ranges {
     drag: 0.5,
 };
 
+/// A height the game's battle maps keep under some tiles, for Flatten: the coast's and the ports' tiles are made for it.
+pub(super) struct Bedding {
+    /// Its name in the commands, and on its button.
+    pub(super) name: &'static str,
+    label: &'static str,
+    tip: &'static str,
+    pub(super) metres: f32,
+}
+
+/// Most of the land LF's samples under those tiles of the kit's `main_attila_map` (raw 478, 440 and 0; docs/plans/terrain_battle_finish.md).
+pub(super) const BEDDING: [Bedding; 3] = [
+    Bedding { name: "beach", label: "Beach", tip: "1.88 m: under the coast and landing tiles, and the river mouths", metres: 1.88144 },
+    Bedding { name: "port", label: "Port", tip: "0.14 m: under the port settlements' tiles", metres: 0.141909 },
+    Bedding { name: "deep", label: "Sea", tip: "-20 m, the lowest: under the sea tiles (the water stands at 0 m)", metres: -20.0 },
+];
+
 /// Shift's steps of the turns made with the mouse, and R's (degrees).
 pub(crate) const TURN_STEP: f32 = 15.0;
 
@@ -123,6 +139,11 @@ pub(super) struct Painting {
 
 /// What the big tiles under the brush were looked for with: the placements, the brush's cell, box, shape and colour.
 pub(super) type BigTilesKey = (usize, (i64, i64), [i64; 4], bool, wce_terrain::cells::Rgba);
+
+/// Whether a map has [`BEDDING`]'s heights: a battle map (a campaign map's metres are others).
+pub(super) fn has_bedding(d: &MapDocument) -> bool {
+    map_kind(&d.name).0 == MapKind::Battle
+}
 
 impl TerrainTool {
     /// The field the brush paints.
@@ -180,7 +201,7 @@ impl TerrainTool {
     }
 
     /// The raw value of 0 m in the brush's field.
-    fn raw_zero(&self) -> f64 {
+    pub(super) fn raw_zero(&self) -> f64 {
         self.target_lf().map_or(0.0, |lf| f64::from(lf.offset) / f64::from(lf.scale.max(1e-6)) * 65535.0)
     }
 
@@ -886,6 +907,14 @@ impl TerrainTool {
 
         self.brushes.radius_row(&RANGES);
         self.brushes.sculpt_rows(b, &RANGES);
+        if b == SculptBrush::Flatten && !self.paint.sea && e.docs.find_as::<MapDocument>(self.shown).is_some_and(has_bedding) {
+            let row =
+                styled::row("Flatten for", "The heights the game's battle maps keep under some tiles. For a swamp or a lake use Level");
+            let now = BEDDING.iter().position(|h| (h.metres - self.brushes.brush.flatten_height).abs() < 0.005);
+            if let Some(i) = styled::segmented_tips("bedding", &BEDDING.map(|h| h.label), &BEDDING.map(|h| h.tip), now, row.width) {
+                self.brushes.brush.flatten_height = BEDDING[i].metres;
+            }
+        }
         self.brushes.shape_rows::<TerrainSettings>(e);
         let slider = |label: &str, tip: &str, v: &mut f32, lo: f32, hi: f32, format: &str| {
             let row = styled::row(label, tip);
