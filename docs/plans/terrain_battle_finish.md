@@ -8,8 +8,8 @@ Phase 7's in-game round on `main_attila_map` is done (the user, no problem repor
 coastal landing and a protected area, launched from the new dialog (`~/wce_re/scratch/terrain_battle/p7/`: `round/start.sh` opens the
 editor on it, `edit.txt` makes its edits again). Fixed on the way: the sculpt brushes' radius on battle maps, shown as a quarter of
 what it covered (the default is now 1200 m, the same size), and the Scene panel's filters, under which matches and headings didn't open
-or close (checked with clicks in the panel, `p7/ui.sh`). `bca_check` not run (Thrones' kit isn't on this machine; the generator's own code
-is unchanged). Next: the rest of Phase 7 (docs, README, `terrain` in `release`). Harness: `scripts/terrain_battle_check.sh`,
+or close (checked with clicks in the panel, `p7/ui.sh`). `bca_check` not run (Thrones' kit isn't on this machine; the generator's own
+code is unchanged). Next: the rest of Phase 7 (docs, README, `terrain` in `release`). Harness: `scripts/terrain_battle_check.sh`,
 `terrain_areas_check.sh`, `terrain_game_tiles_check.sh`, `terrain_checks_check.sh`, `terrain_towns_check.sh` and
 `terrain_launch_check.sh` (gates), the examples `bca_regenerate_bench`, `tile_game_base_check`, `tile_map_compare` and
 `settlement_battles_check` (a game's or a mod's battle map from the packs), and `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the

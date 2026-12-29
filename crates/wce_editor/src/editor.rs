@@ -1461,6 +1461,8 @@ impl Editor {
                     self.with_tool_at(was, |t, e| t.deactivated(e));
                 }
 
+                // The coordinates' frames were that tool's.
+                (self.viewport.map_frame, self.viewport.battle_frame) = (None, None);
                 self.active_tool = i;
                 self.layout_loaded = false;
                 if self.remember_tool && self.settings.last_tool != self.tool_info[i].id {

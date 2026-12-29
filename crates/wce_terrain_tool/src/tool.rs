@@ -573,11 +573,22 @@ impl TerrainTool {
 impl TerrainTool {
     /// The camera over a map cell.
     fn look_at_cell(&self, e: &mut Editor, at: (i32, i32)) {
+        let (x, y) = (i64::from(at.0), i64::from(at.1));
+        self.look_at_cells(e, [x, y, x + 1, y + 1]);
+    }
+
+    /// The camera over a rectangle of map cells (x0, y0, x1, y1; end exclusive), as far off as shows it whole.
+    fn look_at_cells(&self, e: &mut Editor, r: [i64; 4]) {
         let Some(f) = self.view.frame() else { return };
-        let (fx, fz) = f.from_map.apply(f64::from(at.0) + 0.5, f64::from(at.1) + 0.5);
+        let (fx, fz) = f.from_map.apply((r[0] + r[2]) as f64 * 0.5, (r[1] + r[3]) as f64 * 0.5);
+        let away = ((r[2] - r[0]).max(r[3] - r[1]) as f32 / 3.0).max(1.0);
         let cam = e.viewport.camera();
         let target = Float3::new(fx as f32, f.lift(fx, fz), fz as f32);
-        e.viewport.controller().set_camera(&wce_scene::camera::Camera { eye: target + Float3::new(0.0, 400.0, -300.0), target, ..cam });
+        e.viewport.controller().set_camera(&wce_scene::camera::Camera {
+            eye: target + Float3::new(0.0, 400.0, -300.0) * away,
+            target,
+            ..cam
+        });
     }
 
     /// The left button selects: no page's brush has it.
@@ -1223,6 +1234,7 @@ impl Tool for TerrainTool {
 
     fn update(&mut self, e: &mut Editor) {
         self.poll(e);
+        e.viewport.map_frame = self.view.map_frame();
         self.follow_page(e);
         self.follow_sculpt(e);
         self.follow_selection(e);

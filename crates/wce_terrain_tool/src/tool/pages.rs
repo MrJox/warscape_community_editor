@@ -336,7 +336,12 @@ impl TerrainTool {
                     gui::set_tooltip(&told);
                 }
             }
-            TilesBy::Place => self.explicit.draw_section(e, self.shown),
+            TilesBy::Place => {
+                self.explicit.draw_section(e, self.shown);
+                if let Some(cells) = self.explicit.look_at.take() {
+                    self.look_at_cells(e, cells);
+                }
+            }
             TilesBy::Built => self.placements.draw_section(e, self.shown),
         }
     }
