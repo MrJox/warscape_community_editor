@@ -150,6 +150,9 @@ pub struct Outline {
 
     /// Rows open, headings and entities (the map is open unless closed).
     open: HashSet<u64>,
+
+    /// Rows closed by hand since the filter's words changed: the filter opens what holds a match, but for these.
+    shut: HashSet<u64>,
     pub filter: String,
     filtered: String,
 
@@ -468,7 +471,9 @@ impl Outline {
     }
 
     pub fn open(&mut self, key: u64, on: bool) {
-        self.stale |= if on { self.open.insert(key) } else { self.open.remove(&key) };
+        let (open, shut) =
+            if on { (self.open.insert(key), self.shut.remove(&key)) } else { (self.open.remove(&key), self.shut.insert(key)) };
+        self.stale |= open || shut;
     }
 
     /// Opens what is over an item.
@@ -491,6 +496,11 @@ impl Outline {
 
     /// Whether an entity, or one that hangs from it, has the filter's words in its name or its type's.
     fn matches(&self, p: &TerryProject, id: u64) -> bool {
+        self.named(p, id) || p.entity(id).is_some_and(|x| x.children.iter().any(|&c| self.matches(p, c)))
+    }
+
+    /// Whether an entity has the filter's words itself: what hangs from it is then all listed.
+    fn named(&self, p: &TerryProject, id: u64) -> bool {
         let Some(x) = p.entity(id) else { return false };
         let kind = self.kind(id).map_or("", |k| KINDS[k].one);
         // "protected" finds the battle catchment areas that are.
@@ -498,7 +508,6 @@ impl Outline {
         x.name.to_lowercase().contains(&self.filtered)
             || (area && self.filtered == "protected" && !wce_terrain::bca::is_generated(p, x))
             || kind.to_lowercase().contains(&self.filtered)
-            || x.children.iter().any(|&c| self.matches(p, c))
     }
 
     /// Makes the runs again when what they are of changed.
@@ -507,6 +516,7 @@ impl Outline {
         if filter != self.filtered {
             self.filtered = filter;
             self.found.clear();
+            self.shut.clear();
             self.stale = true;
         }
         if !std::mem::take(&mut self.stale) || self.heads.is_empty() {
@@ -554,7 +564,7 @@ impl Outline {
         let p = d.project().filter(|p| !p.entities.is_empty());
         let opened: Vec<(usize, u64)> = match p {
             Some(p) if !self.tree_heads.contains(&head) => {
-                let opens = |id: u64| (!whole || self.open.contains(&id)) && p.entity(id).is_some_and(|x| !x.children.is_empty());
+                let opens = |id: u64| p.entity(id).is_some_and(|x| !x.children.is_empty()) && self.opens(p, id, whole);
                 listed.iter().copied().enumerate().filter(|&(_, id)| opens(id)).collect()
             }
             _ => vec![],
@@ -563,7 +573,7 @@ impl Outline {
         for (i, id) in opened {
             self.run(depth + 1, What::Items(head, from), i + 1 - from);
             if let Some(p) = p {
-                self.lay_children(p, id, depth + 2, whole);
+                self.lay_children(p, id, depth + 2, whole || self.named(p, id));
             }
             from = i + 1;
         }
@@ -573,20 +583,30 @@ impl Outline {
         if !any && head != 0 {
             self.runs.truncate(runs);
             self.rows = rows;
+        } else if !whole && self.shut.contains(&heading_key(head)) {
+            // Its own row stays.
+            self.runs.truncate(runs + 1);
+            self.rows = rows + 1;
         }
         any
     }
 
+    /// What hangs from an entity, the types not shown too (greyed): its row says how many it holds.
     fn lay_children(&mut self, p: &TerryProject, id: u64, depth: usize, whole: bool) {
         for &c in p.entity(id).iter().flat_map(|x| &x.children) {
-            if self.kind(c).is_none_or(|k| self.types_off[k]) || !(whole || self.matches(p, c)) {
+            if self.kind(c).is_none() || !(whole || self.matches(p, c)) {
                 continue;
             }
             self.run(depth, What::Item(c), 1);
-            if !whole || self.open.contains(&c) {
-                self.lay_children(p, c, depth + 1, whole);
+            if self.opens(p, c, whole) {
+                self.lay_children(p, c, depth + 1, whole || self.named(p, c));
             }
         }
+    }
+
+    /// Whether an entity's row shows what hangs from it: opened by hand, or by the filter for a match under it when it isn't one itself.
+    fn opens(&self, p: &TerryProject, id: u64, whole: bool) -> bool {
+        if whole || self.named(p, id) { self.open.contains(&id) } else { !self.shut.contains(&id) }
     }
 
     fn listed(&self, head: usize) -> &[u64] {
@@ -630,6 +650,16 @@ impl Outline {
                 next && self.holds(d, at) > 0
             }
             None => false,
+        }
+    }
+
+    /// Whether a row has anything to open to: the map has not, with nothing found or no type of it shown.
+    pub fn can_open(&self, d: &MapDocument, at: At) -> bool {
+        let shut = if self.filtered.is_empty() { !self.open.contains(&heading_key(0)) } else { self.shut.contains(&heading_key(0)) };
+        let listed = |h: &usize| self.heads[*h].total > 0 && !self.heads[*h].kind.is_some_and(|k| self.types_off[k]);
+        match at {
+            At::Head(0) => self.rows > 1 || shut && self.heads[0].kids.iter().any(listed),
+            _ => self.holds(d, at) > 0,
         }
     }
 

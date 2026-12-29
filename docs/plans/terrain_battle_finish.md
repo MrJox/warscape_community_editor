@@ -3,9 +3,13 @@
 ## Status
 
 2026-12-29, branch `feature/terrain-battle-finish`. Phases 0 to 2, 4 and 6 done, Phase 3 but its step 2, which waits for TDD's raw
-battle map (decision 1), and Phase 5 but its step 3, which comes after the in-game round (decision 4). The three launches of Phase 0
-play right in game (the user); nothing since has been played, nor a launch from the new dialog. `bca_check` not run (Thrones' kit isn't
-on this machine; the generator's own code is unchanged). Next: Phase 7, the in-game round. Harness: `scripts/terrain_battle_check.sh`,
+battle map (decision 1), and Phase 5 but its step 3, which comes after the in-game round (decision 4) and can start.
+Phase 7's in-game round on `main_attila_map` is done (the user, no problem reported): a hill, a siege, a river crossing, an ambush, a
+coastal landing and a protected area, launched from the new dialog (`~/wce_re/scratch/terrain_battle/p7/`: `round/start.sh` opens the
+editor on it, `edit.txt` makes its edits again). Fixed on the way: the sculpt brushes' radius on battle maps, shown as a quarter of
+what it covered (the default is now 1200 m, the same size), and the Scene panel's filters, under which matches and headings didn't open
+or close (checked with clicks in the panel, `p7/ui.sh`). `bca_check` not run (Thrones' kit isn't on this machine; the generator's own code
+is unchanged). Next: the rest of Phase 7 (docs, README, `terrain` in `release`). Harness: `scripts/terrain_battle_check.sh`,
 `terrain_areas_check.sh`, `terrain_game_tiles_check.sh`, `terrain_checks_check.sh`, `terrain_towns_check.sh` and
 `terrain_launch_check.sh` (gates), the examples `bca_regenerate_bench`, `tile_game_base_check`, `tile_map_compare` and
 `settlement_battles_check` (a game's or a mod's battle map from the packs), and `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the

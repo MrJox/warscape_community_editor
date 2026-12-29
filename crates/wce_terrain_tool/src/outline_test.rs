@@ -127,6 +127,62 @@ fn the_rows_are_by_type_and_folder() {
 }
 
 #[test]
+fn a_filtered_container_opens_to_all_it_holds() {
+    let (d, mut o) = (document(), Outline::default());
+    o.follow(1, &d);
+    let mut filtered = |filter: &str, open: bool| {
+        o.filter = filter.to_owned();
+        o.open(30, open);
+        o.arrange(&d);
+        rows(&o, &d)[1..].to_vec()
+    };
+    let closed = ["  Battle areas 1", "    land_normal 1", "      e30 1"];
+    let opened = [&closed[..], &["        e31 0"]].concat();
+    assert_eq!(filtered("e30", false), closed);
+    assert_eq!(filtered("e30", true), opened);
+
+    // What is under it matches: the filter opens it, until it is closed by hand.
+    assert_eq!(filtered("e31", true), opened);
+    assert_eq!(filtered("e31", false), closed);
+}
+
+#[test]
+fn the_headings_a_filter_opened_close_and_open() {
+    let (d, mut o) = (document(), Outline::default());
+    o.follow(1, &d);
+    o.filter = "e1".to_owned();
+    o.arrange(&d);
+    let all = rows(&o, &d);
+    for i in 0..all.len() {
+        let At::Head(h) = o.at(i).unwrap().0 else { continue };
+        assert!(o.is_open(&d, i) && o.can_open(&d, At::Head(h)), "{}", all[i]);
+        o.open(heading_key(h), false);
+        o.arrange(&d);
+        assert!(o.len() < all.len() && !o.is_open(&d, i) && o.can_open(&d, At::Head(h)), "{} closes", all[i]);
+        assert_eq!(rows(&o, &d)[..=i], all[..=i]);
+        o.open(heading_key(h), true);
+        o.arrange(&d);
+        assert_eq!(rows(&o, &d), all, "{} opens again", all[i]);
+    }
+
+    // Nothing found: nothing to open.
+    o.filter = "nothing has this".to_owned();
+    o.arrange(&d);
+    assert!(!o.can_open(&d, At::Head(0)));
+}
+
+#[test]
+fn an_area_opens_with_its_types_alone_shown() {
+    let (d, mut o) = (document(), Outline::default());
+    o.follow(1, &d);
+    open_all(&mut o);
+    (0..KINDS.len()).filter(|&k| k != BATTLE_AREAS).for_each(|k| o.show_type(k, false));
+    o.arrange(&d);
+    assert_eq!(rows(&o, &d)[1..], ["  Battle areas 1", "    land_normal 1", "      e30 1", "        e31 0"]);
+    assert!(!o.shows(31) && o.shows(30));
+}
+
+#[test]
 fn the_rows_follow_every_edit() {
     let (mut d, mut o) = (document(), Outline::default());
     follows(&mut o, &d, "as read");
