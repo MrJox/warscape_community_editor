@@ -205,6 +205,29 @@ Thrones' `vik_attila_map`.
 - The engine reads them back as `get_available_enviroment_mask` (the climate's flags, 0x200, mask1 << 16), `get_culture_id`, the snow
   attrition queries and `point_contains_mask` (`AM_BARBARIAN_*`).
 
+## The heights under the tiles (2026-12-30)
+
+Creative Assembly's guide to Terry ("Low Frequency Map", the Total War wiki) says what ground each tile needs: settlements, bridges,
+fords, swamps and lakes level, ports at 0.141909 m, coasts and river mouths at 1.88144 m, rivers falling to the sea. How far each
+reaches it does not say: measured in the heights of `main_attila_map` (CA) and of TDD's `rom_third_age_map` (TDD), both of the packs.
+The heights have 4 samples a cell, 32 m apart.
+
+- **Coasts** (`sea_coast`, `sea_coast_landing`, `river_mouth`): the share of samples at the height, by samples from the nearest sea
+  cell: 0: 64 %, 1: 85 %, 2: 92 %, 3: 78 %, 4: 42 %, 5: 16 %, 6: 3 %. TDD's Long Lake is painted with the sea's tiles at about 625 m:
+  its shores are at its own height.
+- **Ports**: within 1 m of the height from 2 cells off the sea to nearly 7 and from 1 cell in from each side (CA 95 % and more, TDD
+  85 to 95 %); looser at the water's edge, on the flanks and in the last cell inland.
+- **Settlements**: level within 1 m to the tile's edge for 71 of CA's 119 and one cell in for 104; for TDD's 135, 2 and 45, two cells
+  in 118. At their edge TDD's are 3.7 m off (median), a tenth of them over 21 m.
+- **Fords**: level (0.3 m) for 2 samples from the middle, 0.9 m off at 3, 2 m at 4, 5.7 m at 6 (the third quartile).
+- **Swamps**: 203 of CA's 217 (cells that touch taken as one) are level within 1 m; 6 of TDD's 122, some going up 36 m.
+- **Rivers**: from tile to tile down the way that climbs least, one step in five climbs by more than 1 m on both maps (1,486 of 7,583;
+  1,918 of 9,633) and one in twelve by more than 5 m (620; 776). The longest climbs are 224 m (CA) and 240 m (TDD).
+- Neither map has a bridge tile (`river_crossing`). A lake's water is where its own tile's ground is under its `water_plane`.
+
+The editor: `wce_terrain_io::attila::bedding` finds what is off by more than 1 m (rivers: 5 m) and puts it right; the example
+`bedding_check` does both to a packs' map in memory and looks again.
+
 ## Per-tile LF patches (Ghidra, 2026-11-03)
 
 Project `kit` in `I:\wce_scratch\ghidra_kit` (Attila's `TWeak_TerrainMetadataEditor.AssemblyKit.dll` and `ToolDataBuilderDll.AssemblyKit.dll`,

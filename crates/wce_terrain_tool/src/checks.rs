@@ -17,7 +17,7 @@ use wce_tile::battle_map::context::PlacedMap;
 
 use super::open::{OpenInputs, kit_map_dir, map_kind, open_map};
 use super::{TerrainTool, kit_roots};
-use crate::validate::{Finding, Severity, Sources, Subject, check, mark_own};
+use crate::validate::{Finding, Severity, Sources, Subject, check, fold_beds, mark_own};
 
 /// The keys of the findings about a settlement (`battle_checks`).
 const SETTLEMENTS: [&str; 4] = ["no tile ", "no area ", "gone ", "away "];
@@ -178,7 +178,7 @@ impl TerrainTool {
                 mark_own(&mut found, keys);
             }
 
-            (found, kept)
+            (fold_beds(found), kept)
         });
         self.checks.job = Some(Job { of: moment, worker });
         Ok("checking the map...".to_owned())
@@ -233,8 +233,8 @@ impl TerrainTool {
 
     pub(crate) fn draw_checks(&mut self, e: &mut Editor) {
         gui::separator_text("Check");
-        let tip = "Colours in no database, cells no tile fits, explicit tiles, tiles in no kit; a battle map's settlements, battle areas and \
-                   custom battles; a campaign's land, sea, roads, armies and navies";
+        let tip = "Colours in no database, cells no tile fits, explicit tiles, tiles in no kit; a battle map's ground under its tiles, settlements, \
+                   battle areas and custom battles; a campaign's land, sea, roads, armies and navies";
         let ready = !self.checks.busy() && !self.refill.busy() && !self.refill_wanted;
         if styled::wide_button("Check the map", gui::content_region_avail().x, ready, tip) {
             let said = self.start_checks(e);

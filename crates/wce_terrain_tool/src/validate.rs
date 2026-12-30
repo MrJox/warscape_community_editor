@@ -10,9 +10,10 @@ use std::sync::Arc;
 use wce_terrain::bca::one::Rules;
 use wce_terrain::bca::plan::centre;
 use wce_terrain::terry::EntityKind;
-use wce_terrain::{LayerRole, MapModel};
+use wce_terrain::{LayerRole, LfRole, MapModel};
 use wce_terrain_editor::MapDocument;
 use wce_terrain_io::attila::battle_checks::{Area, Battles, Field, Found};
+use wce_terrain_io::attila::bedding::{Beds, Kind};
 use wce_terrain_io::attila::movement::Movement;
 use wce_tile::battle_map::context::PlacedMap;
 use wce_tile::battle_map::tile_db::TileDatabase;
@@ -38,12 +39,15 @@ pub struct Finding {
 
     /// The Assembly Kit's own map has it too.
     pub own: bool,
+
+    /// Of the ground under a tile: its kind, and by how much it is off (metres).
+    pub bed: Option<(Kind, f64)>,
 }
 
 impl Finding {
     /// One whose text says nothing that an edit elsewhere changes.
     pub fn new(severity: Severity, text: String, cell: Option<(i32, i32)>) -> Self {
-        Self { severity, key: text.clone(), text, cell, own: false }
+        Self { severity, key: text.clone(), text, cell, own: false, bed: None }
     }
 
     fn about(mut self, key: String) -> Self {
@@ -55,7 +59,7 @@ impl Finding {
 impl From<Found> for Finding {
     fn from(f: Found) -> Self {
         let severity = if f.error { Severity::Error } else { Severity::Warning };
-        Self { severity, text: f.text, cell: f.cell, key: f.key, own: false }
+        Self { severity, text: f.text, cell: f.cell, key: f.key, own: false, bed: None }
     }
 }
 
@@ -113,6 +117,24 @@ pub(crate) fn mark_own(findings: &mut [Finding], before: &HashSet<String>) {
     for f in findings {
         f.own = before.contains(&f.key);
     }
+}
+
+/// The findings of the ground under the tiles, one for each: together by their kind, the kit's own apart, with the worst's place.
+pub(crate) fn fold_beds(findings: Vec<Finding>) -> Vec<Finding> {
+    let (beds, mut out): (Vec<Finding>, Vec<Finding>) = findings.into_iter().partition(|f| f.bed.is_some());
+    for (kind, own) in Kind::ALL.into_iter().flat_map(|k| [(k, false), (k, true)]) {
+        let of = || beds.iter().filter(|f| f.own == own && f.bed.is_some_and(|b| b.0 == kind));
+        let off = |f: &Finding| f.bed.map_or(0.0, |b| b.1);
+        let Some(worst) = of().max_by(|a, b| off(a).total_cmp(&off(b))) else { continue };
+        let (n, at) = (of().count(), worst.cell.unwrap_or_default());
+        let first = if n == 1 { "" } else { "the worst " };
+        let what = crate::tool::beds::words(kind).1[usize::from(n > 1)];
+        let then = if kind == Kind::River { "lists them" } else { "puts it right" };
+        let text = format!("{n} {what} ({first}by {:.1} m at {}, {}): Bed the tiles... {then}", off(worst), at.0, at.1);
+        out.push(Finding { text, key: format!("ground {kind:?}"), ..worst.clone() });
+    }
+
+    out
 }
 
 fn eq(k: [f32; 3], c: [u8; 4]) -> bool {
@@ -251,6 +273,15 @@ pub(crate) fn check(d: &Subject, from: &Sources) -> Vec<Finding> {
         }
     }
 
+    // The ground under the tiles.
+    if let Some(field) = m.lf(LfRole::Land).filter(|_| d.battle && !m.built) {
+        for b in Beds::find(db, &d.placed, field.get(), roots).list {
+            let mut f = Finding::new(Severity::Warning, format!("ground {:?} {:?}", b.kind, b.cells), Some(b.centre()));
+            f.bed = Some((b.kind, b.off));
+            out.push(f);
+        }
+    }
+
     // The battles fought here.
     if let Some(files) = from.files.as_deref().filter(|_| d.battle) {
         let none = Battles::default();
@@ -292,3 +323,7 @@ pub(crate) fn check(d: &Subject, from: &Sources) -> Vec<Finding> {
     out.sort_by_key(|f| f.severity);
     out
 }
+
+#[cfg(test)]
+#[path = "validate_test.rs"]
+mod tests;

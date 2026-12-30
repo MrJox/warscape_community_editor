@@ -54,7 +54,8 @@ has a chip for the sculpt brushes and one for the tiles. Esc stops what is being
   area's menu): the Tile tool's battle setup dialog (`wce_tool_ui::launch_dialog`) at the selected area, else the first, with the
   area's own type and its last setup, then the question about stray movie-type packs, and an export when the map changed. The launch
   pack also has the minimaps of turned settlements, turned. A script's `terrain_launch` has a fixed setup. For a battle map, *Generate
-  battle catchment areas...* ("A battle map's catchment areas"), and the campaign's settlements ("A battle map's settlements").
+  battle catchment areas...* ("A battle map's catchment areas"), the campaign's settlements ("A battle map's settlements")
+  and *Bed the tiles...* ("The ground under a battle map's tiles").
 
 `terrain_page` shows a page from a script.
 
@@ -63,6 +64,24 @@ variation of the kits' databases whose files are in no pack and no kit (a tile d
 many). One that is only in a kit is used, and *Check the map* warns about it: export the tile to a mod pack and choose that pack.
 
 The mouse is the Tile tool's on every page: the left button selects and works, the right one turns the camera, the middle one moves it.
+
+## The ground under a battle map's tiles
+
+*Bed the tiles...* (the Export page; `beds.rs`, the rules in `wce_terrain_io::attila::bedding`) looks for ground that doesn't suit the
+tile on it, for the whole map, *Selected only...* (the tiles under the selected battle areas) or *Near the camera...*, and lists it by
+kind, the worst first, before anything changes. A row takes the camera there; *Apply* puts right the kinds with a tick, as one undo
+step. The list is made again when the heights or the tiles change.
+
+- **Settlements** are made level to the tile's edge at the middle height of their ground, and the land goes back to what it was in two
+  cells. **Bridges** are level under the tile, **fords** about their middle, **lakes** under their tile's own water.
+- **Ports** go to 0.14 m; **beaches** and **river mouths** to 1.88 m beside the sea. A lake painted with the sea's tiles, over 20 m
+  up, is left alone.
+- **Swamps** are made level, the cells that touch as one, but for one that varies by more than 10 m: listed in grey, to be sculpted.
+- **Climbing rivers** (by more than 5 m on the way down) are only told of.
+
+*Check the map* counts the same by kind, with the worst's place; the game's own `main_attila_map` has some of each. From a script:
+`terrain_beds [all|selected|near]` lists, then `terrain_beds apply [<kind>...]`. What the game's maps keep to is in
+[../re/terry.md](../re/terry.md), "The heights under the tiles".
 
 ## A battle map's catchment areas
 
@@ -110,7 +129,8 @@ A tile goes within 8 cells of the settlement: a dry one where no river touches i
 river runs straight through its middle, a port's on a straight coast facing the sea. It covers no other settlement's and none of the
 map's large pieces, and stays 32 cells from the edges. If there is no such place, the panel says why, and where the nearest is. The
 ground under it is made level (a port's at the ports' height, a river town's at the river's bed) and goes back to what it was in two
-cells; under a tile taken away it stays level. The rest of a cut swamp or forest tile is painted as the ground beside it.
+cells; under a tile taken away it stays level (where a port was, *Bed the tiles...* brings the shore up to the beaches' height). The
+rest of a cut swamp or forest tile is painted as the ground beside it.
 
 Each is one undo step, and the battle areas about it are generated after, as another; if any there was edited by hand, the list of
 what would change is left to be looked at instead. From a script: `terrain_battle_towns`, `terrain_battle_town_put <region> [<tile>

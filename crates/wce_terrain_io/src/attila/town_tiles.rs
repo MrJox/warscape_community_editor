@@ -164,7 +164,7 @@ pub enum Facing {
 }
 
 impl Facing {
-    const ALL: [Self; 4] = [Self::North, Self::East, Self::South, Self::West];
+    pub(super) const ALL: [Self; 4] = [Self::North, Self::East, Self::South, Self::West];
 
     /// The map cell at `along` the shore and `inland` from the sea of a tile whose corner is `at` (each 0 to 7 on the tile).
     fn cell(self, at: Cell, along: i32, inland: i32) -> Cell {
