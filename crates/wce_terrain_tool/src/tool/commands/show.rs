@@ -64,18 +64,50 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "terrain_page",
-        "terrain_page campaign|tiles|export",
-        "the Terrain tool: shows a page of its panel; the left button is the page's",
+        "terrain_page campaign|export",
+        "the Terrain tool: shows a page of its panel; the left button selects",
         |e, a| {
             let page = match a.first().map(String::as_str) {
                 Some("campaign") => Page::Campaign,
-                Some("tiles") => Page::Tiles,
                 Some("export") => Page::Export,
-                _ => return CommandResult::fail("usage: terrain_page campaign|tiles|export"),
+                _ => return CommandResult::fail("usage: terrain_page campaign|export"),
             };
             with_terrain(e, |t, e| {
                 t.set_page(page);
                 e.pending_focus = Some("Terrain".to_owned());
+                CommandResult::success("")
+            })
+        },
+    );
+
+    c.add(
+        "terrain_tiles",
+        "terrain_tiles <tile_map|climate|culture|nogo|layout|trees|snow[_au]|season_autumn...|place|built|off>",
+        "the Terrain tool: what a chip of the mode strip gives the left button to (a layer to paint, tiles to place); its settings in the Inspector",
+        |e, a| {
+            let Some(name) = a.first().cloned() else { return CommandResult::fail("usage: terrain_tiles <layer|place|built|off>") };
+            with_terrain(e, |t, e| {
+                let model = e.docs.find_as::<MapDocument>(t.shown).and_then(|d| d.model());
+                let layers: Vec<_> = model.map(|m| m.layers.iter().map(|l| l.0.clone()).collect()).unwrap_or_default();
+                let by = match name.as_str() {
+                    "off" => None,
+                    "place" => Some(TilesBy::Place),
+                    "built" => Some(TilesBy::Built),
+                    _ => match layers.iter().find(|r| key(r) == name) {
+                        Some(role) => Some(TilesBy::Layer(role.clone())),
+                        None if name == "nogo" => Some(TilesBy::NewNoGo),
+                        None => {
+                            let of: Vec<String> = layers.iter().map(key).collect();
+                            return CommandResult::fail(format!("no such layer on the shown map: {}", of.join(", ")));
+                        }
+                    },
+                };
+                // (A map shown just now goes to its first page before.)
+                t.follow_page(e);
+                if !t.set_tiles(e, by) {
+                    return CommandResult::fail("the shown map has none of these to edit");
+                }
+                e.pending_focus = Some("Inspector".to_owned());
                 CommandResult::success("")
             })
         },

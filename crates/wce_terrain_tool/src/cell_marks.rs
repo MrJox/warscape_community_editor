@@ -1,4 +1,4 @@
-//! What the Tiles page's button would take, outlined on the ground before it is pressed: the cells of the brush, the rectangle or the
+//! What the tiles' chips' button would take, outlined on the ground before it is pressed: the cells of the brush, the rectangle or the
 //! fill, the tile about to be placed and those placed already; and the big tiles a stroke would break (`big_tiles`).
 
 use std::collections::HashSet;

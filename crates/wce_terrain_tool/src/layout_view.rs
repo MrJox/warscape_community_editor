@@ -191,7 +191,7 @@ impl LayoutView {
     }
 
     pub fn draw_controls(&mut self) {
-        let tip = "layout_map.png's legend colours (layout_map_legend.xml) outlined on the ground; the layer is painted on the Tiles page";
+        let tip = "layout_map.png's legend colours (layout_map_legend.xml) outlined on the ground; the layer is painted with the Layout chip, on the left";
         rows::switch("Layout guide", tip, &mut self.on);
         if self.on {
             let mut r = self.radius_cells as f32;

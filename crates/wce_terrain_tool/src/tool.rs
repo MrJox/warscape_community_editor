@@ -47,6 +47,7 @@ mod open_prompt;
 mod output;
 mod pages;
 mod paint;
+mod tiles;
 mod view_chips;
 
 use campaign::{CampaignCamera, campaign_camera_limits, campaign_roads, campaign_sea, campaign_snow};
@@ -58,9 +59,10 @@ use map_list::{MapOrigin, map_shown, origin_of};
 use open::*;
 pub(crate) use open::{kit_map_dir, kit_roots, map_kind};
 use output::{EXPORT_KEY, EXPORT_TIP};
-use pages::{Page, TilesBy};
+use pages::Page;
 pub(crate) use paint::TURN_STEP;
 use paint::{LfPaint, LfPick, Painting};
+use tiles::{TilesBy, key};
 pub(crate) use town_upgrades::{custom_colours, own_file as own_upgrades_file};
 
 #[path = "lf_region.rs"]
@@ -238,10 +240,12 @@ pub struct TerrainTool {
     pick: Option<LfPick>,
     cursor: Option<(Float3, f32)>,
 
-    /// The Terrain panel's page, how its Tiles page edits, and the document it was last opened for.
+    /// The Terrain panel's page, and the document it was last opened for.
     page: Page,
-    tiles_by: TilesBy,
     page_of: DocumentId,
+
+    /// What of the tiles' has the left button (a chip of the mode strip).
+    tiles: Option<TilesBy>,
 
     /// The document whose campaign's start was asked for (`read_game_start`), and whether it is to be the project's once read.
     start_read: DocumentId,
@@ -345,7 +349,7 @@ impl Default for TerrainTool {
             pick: None,
             cursor: None,
             page: Page::default(),
-            tiles_by: TilesBy::default(),
+            tiles: None,
             page_of: 0,
             start_read: 0,
             start_kept: false,
@@ -619,14 +623,19 @@ impl TerrainTool {
         });
     }
 
-    /// The left button selects: no page's brush has it.
+    /// The left button selects: no brush has it.
     fn selects(&self) -> bool {
-        self.page != Page::Tiles && !self.paint.on
+        self.tiles.is_none() && !self.paint.on
     }
 
     /// One thing of the scene or one of the start's is selected, never both: the one picked last.
     fn follow_selection(&mut self, e: &mut Editor) {
         let now = (e.selection.items().first().copied(), self.start_picked());
+        // (Picked in a list while a layer is painted: the Inspector is the picked one's.)
+        let new = now.0.is_some() && now.0 != self.was_picked.0 || now.1.is_some() && now.1 != self.was_picked.1;
+        if new && self.tiles.is_some() {
+            self.set_page(self.page);
+        }
         if now.1.is_some() && now.1 != self.was_picked.1 {
             e.selection.clear();
         } else if now.0.is_some() && now.0 != self.was_picked.0 {
@@ -878,6 +887,7 @@ impl Tool for TerrainTool {
         self.follow_tree_kinds(e);
         self.handle_keys(e);
         self.draw_map_panel(e);
+        self.draw_cells_told(e);
         self.dock_left();
         self.draw_scene_panel(e);
         self.draw_create_panel(e);
@@ -1159,9 +1169,9 @@ impl Tool for TerrainTool {
     }
 
     /// The gizmo's buttons: back to what they work on.
-    fn leave_mode(&mut self, e: &mut Editor) {
+    fn leave_mode(&mut self, _: &mut Editor) {
         if self.in_mode() {
-            self.leave_brush(e);
+            self.leave_brush();
         }
     }
 
@@ -1218,7 +1228,7 @@ impl Tool for TerrainTool {
     }
 
     fn inspect(&mut self, e: &mut Editor, _: &mut dyn wce_editor_core::inspector::Inspector) -> bool {
-        if self.inspect_making(e) || self.inspect_sculpt(e) || self.inspect_tree_kind(e) {
+        if self.inspect_making(e) || self.inspect_sculpt(e) || self.inspect_tiles(e) {
             return true;
         }
         let places = self.figures.places();
@@ -1276,6 +1286,7 @@ impl Tool for TerrainTool {
         self.poll(e);
         e.viewport.map_frame = self.view.map_frame();
         self.follow_page(e);
+        self.follow_tiles(e);
         self.follow_sculpt(e);
         self.follow_selection(e);
         // The start's figures are placed instead.

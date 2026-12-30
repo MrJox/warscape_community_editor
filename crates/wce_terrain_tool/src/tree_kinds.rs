@@ -1,4 +1,4 @@
-//! The kinds of a campaign map's trees (its `tree_database.xml`): the one the Tiles page paints with, on the Trees layer, is edited in the
+//! The kinds of a campaign map's trees (its `tree_database.xml`): the one the Trees layer is painted with is edited in the
 //! Inspector. An edit takes the kind's trees and its colour in the image along (`MapDocument::edit_tree_kind`).
 
 use std::collections::BTreeMap;
@@ -121,7 +121,6 @@ impl TerrainTool {
         };
         let k = d.add_tree_kind(&folder, removable)?;
         self.cells.colour = rgba(d.tree_colours().ok_or("no kinds")?[k].colour);
-        self.cells.kind_shown = true;
         e.pending_focus = Some("Inspector".to_owned());
         Ok(format!("a new kind of tree: choose its models and its colour in the Inspector ({})", folder_name(&folder)))
     }
@@ -167,20 +166,15 @@ impl TerrainTool {
         }
     }
 
-    /// The Inspector of the kind painted with. Whether there is one.
-    pub(super) fn inspect_tree_kind(&mut self, e: &mut Editor) -> bool {
-        if !self.cells.kind_shown {
-            return false;
-        }
-        let Some(kinds) = self.kinds_document(e).and_then(|d| d.tree_colours()).cloned() else { return false };
+    /// The kind painted with, under the Trees layer's settings.
+    pub(super) fn draw_tree_kind(&mut self, e: &mut Editor) {
+        let Some(kinds) = self.kinds_document(e).and_then(|d| d.tree_colours()).cloned() else { return };
         let colour = [self.cells.colour[0], self.cells.colour[1], self.cells.colour[2]];
-        let Some(k) = kinds.iter().position(|k| k.colour == colour) else { return false };
+        let Some(k) = kinds.iter().position(|k| k.colour == colour) else { return };
         let kind = &kinds[k];
         let (hexes, trees) = self.kind_used(e, k);
         let title = format!("{}  {}", icons::TREE_PINE, kind.name());
-        if styled::inspector_header(&title, "A kind of tree, of the map's tree_database.xml") {
-            self.cells.kind_shown = false;
-        }
+        gui::separator_text(&title);
         gui::text_disabled(&format!("{} painted, {}", counted(hexes, "hex", "hexes"), counted(trees, "tree", "trees")));
 
         let mut new: Option<TreeColour> = None;
@@ -243,7 +237,6 @@ impl TerrainTool {
             let said = self.edit_tree_kind(e, k, KindEdit::To(new));
             crate::armies::Armies::say(e, said);
         }
-        true
     }
 
     /// What becomes of a deleted kind's trees.

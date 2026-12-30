@@ -267,12 +267,7 @@ impl TerrainTool {
 
         if !self.paint.on {
             self.stop_making(e);
-            // The Tiles page has a brush of its own.
-            if self.page == Page::Tiles {
-                self.go_home(e);
-            } else {
-                self.set_page(self.page);
-            }
+            self.set_page(self.page);
         }
         self.armies.on = false;
         self.paint.on = true;
@@ -283,15 +278,9 @@ impl TerrainTool {
     /// Per frame: the brush's settings, and Shift's Smooth.
     pub(super) fn follow_sculpt(&mut self, e: &mut Editor) {
         // Something else took the button.
-        let taken = self.armies.placing
-            || self.settlements.borders.on
-            || self.settlements.making.placing
-            || self.explicit.placing
-            || self.terry.claims_left_button()
-            || self.trees.claims();
-        if self.paint.on && taken {
+        if self.paint.on && self.others_take_the_button() {
             self.end_stroke(e);
-            (self.paint.on, self.armies.on) = (false, matches!(self.page, Page::Campaign | Page::Export));
+            (self.paint.on, self.armies.on) = (false, true);
         }
 
         if self.painting.is_none()
@@ -819,12 +808,12 @@ impl TerrainTool {
         self.map_panel.input.map(|i| i.cell).or_else(|| self.cursor_cell().filter(|_| e.viewport.hovered || self.cells.painting()))
     }
 
-    /// The Tiles page's outlines on the ground: what the button takes, the tiles placed one by one, the big tiles that would break.
+    /// The outlines on the ground of what a chip of the tiles' has the button for: what the button takes, the tiles placed one by one, the big tiles that would break.
     pub(super) fn follow_cell_marks(&mut self, e: &mut Editor) {
         use crate::cell_marks::Shape;
         let mut marks = vec![];
         self.fill_told.clear();
-        if self.page == Page::Tiles && self.shown != 0 {
+        if self.tiles.is_some() && self.shown != 0 {
             let at = self.pointed_cell(e);
             if self.cells.on {
                 self.ready_cells();
@@ -835,7 +824,7 @@ impl TerrainTool {
                     marks.push((t.cells, if self.cells.mode == 3 { crate::armies::SELECTED } else { crate::armies::FITS }));
                     self.fill_told = t.told;
                 }
-                let placed = if self.tiles_by == pages::TilesBy::Place { self.explicit.marks(d) } else { vec![] };
+                let placed = if self.tiles == Some(tiles::TilesBy::Place) { self.explicit.marks(d) } else { vec![] };
                 marks.extend(placed.into_iter().map(|(rect, c)| (Shape::Rect(rect), u32::from_le_bytes(c))));
             }
             marks.extend(self.big_tiles.iter().map(|b| (Shape::Cells(b.cells.clone()), crate::big_tiles::COLOUR)));

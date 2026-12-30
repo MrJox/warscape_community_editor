@@ -585,7 +585,7 @@ fn draw_painted(s: &Shown, colour: [u8; 3]) {
     match s.cultures.as_ref().map(|c| c.get(&colour).copied().unwrap_or(0)) {
         None => warn("This battle map has no culture map (culture_map.png): the game never asks for it there."),
         Some(0) => warn(
-            "This colour is nowhere on the map's culture map. Paint it there: Tiles, Paint, the Cultures layer. It is in its list \
+            "This colour is nowhere on the map's culture map. Paint it there: the Cultures chip, on the viewport's left. It is in its list \
              once the file is saved.",
         ),
         Some(n) => gui::text_wrapped(&format!("On {} of the culture map.", plural(n, "cell", "cells"))),
