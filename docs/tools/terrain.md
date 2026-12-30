@@ -174,6 +174,22 @@ Each is one undo step, and the battle areas about it are generated after, as ano
 what would change is left to be looked at instead. From a script: `terrain_battle_towns`, `terrain_battle_town_put <region> [<tile>
 [size]]`, and `terrain_refill_wait` waits for the areas too.
 
+### Their tiles by owner and level
+
+*Battle tiles by owner and level...*, in the same section, shows what the game makes of the painted tiles (`town_upgrades.rs`; the
+rules in [../re/tile_upgrades.md](../re/tile_upgrades.md)), from the projects' own `tile_upgrades.xml`, else the packs', else a kit's.
+Nothing is written.
+
+- **Settlements**: a row each, a column for each level of the main building, for the people chosen on the left (*All peoples*: those
+  with no settlement at the start too). A tile that needs a look is in the warning colour, one the same as the level before is dim. A
+  click shows its picture and the line that says so; *Go there* takes the camera to the settlement.
+- **Tiles**: the tiles they are all fought on, with who is fought on each.
+- **Problems**: targets and sources that are no tile, sources spelled another way than the database, targets of another size, groups
+  the game never looks in or asks for; then the settlements a missing target or no line is about, whose layout changes or whose size
+  shrinks as the building grows, or with several targets.
+
+From a script: `terrain_upgrades`.
+
 ## How the map is shown: the viewport's chips
 
 What only changes the view is in chips over it (`tool/view_chips.rs`), made with the Tile tool's (`wce_tool_ui::pills`). Nothing here

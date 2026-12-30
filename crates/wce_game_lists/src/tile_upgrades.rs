@@ -39,26 +39,62 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
     }
 }
 
-/// The groups of a `tile_upgrades.xml` (comments left out).
-pub fn parse(xml: &str) -> Vec<UpgradeGroup> {
+/// An upgrade as it is written: its paths as they are, and its line in the file (from 1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Upgrade {
+    pub src: String,
+    pub dst: String,
+    pub line: usize,
+}
+
+/// A group as it is written, with the line it starts on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub name: String,
+    pub line: usize,
+
+    /// Its `id`: a custom battle's, by the colour of `culture_map.png`.
+    pub id: Option<i32>,
+    pub upgrades: Vec<Upgrade>,
+}
+
+/// The groups of a `tile_upgrades.xml` as they are written (comments left out).
+pub fn read(xml: &str) -> Vec<Group> {
     let mut text = String::with_capacity(xml.len());
     let mut rest = xml;
     while let Some(at) = rest.find("<!--") {
         text.push_str(&rest[..at]);
-        rest = rest[at..].find("-->").map_or("", |end| &rest[at + end + 3..]);
+        let end = rest[at + 4..].find("-->").map_or(rest.len(), |end| at + 4 + end + 3);
+        // (The lines keep their numbers.)
+        text.extend(rest[at..end].chars().filter(|c| *c == '\n'));
+        rest = &rest[end..];
     }
 
     text.push_str(rest);
-    let mut groups: Vec<UpgradeGroup> = vec![];
-    for tag in text.split('<').skip(1).map(|t| t.split('>').next().unwrap_or_default()) {
-        if let Some(t) = tag.strip_prefix("UPGRADE_GROUP") {
-            groups.push(UpgradeGroup { name: attribute(t, "name").unwrap_or_default(), upgrades: vec![] });
+    let mut groups: Vec<Group> = vec![];
+    let mut line = 1;
+    for (i, piece) in text.split('<').enumerate() {
+        let tag = piece.split('>').next().unwrap_or_default();
+        if i == 0 {
+            // (What is before the first tag.)
+        } else if let Some(t) = tag.strip_prefix("UPGRADE_GROUP") {
+            let id = attribute(t, "id").and_then(|v| v.trim().parse().ok());
+            groups.push(Group { name: attribute(t, "name").unwrap_or_default(), line, id, upgrades: vec![] });
         } else if let (Some(t), Some(g)) = (tag.strip_prefix("UPGRADE").filter(|t| t.starts_with(char::is_whitespace)), groups.last_mut()) {
-            g.upgrades.push((folder(&attribute(t, "src").unwrap_or_default()), folder(&attribute(t, "dst").unwrap_or_default())));
+            let path = |name| attribute(t, name).unwrap_or_default();
+            g.upgrades.push(Upgrade { src: path("src"), dst: path("dst"), line });
         }
+
+        line += piece.matches('\n').count();
     }
 
     groups
+}
+
+/// The groups of a `tile_upgrades.xml` (comments left out).
+pub fn parse(xml: &str) -> Vec<UpgradeGroup> {
+    let folders = |g: Group| g.upgrades.iter().map(|u| (folder(&u.src), folder(&u.dst))).collect();
+    read(xml).into_iter().map(|g| UpgradeGroup { name: g.name.clone(), upgrades: folders(g) }).collect()
 }
 
 /// The groups that change a tile at `location` (`terrain/tiles/battle/<set>/<tile>`, any variation of it): an upgrade's source is one
@@ -130,6 +166,14 @@ mod tests {
         assert_eq!(groups_of(&g, r"terrain\tiles\battle\settlement_western_cities\western_city_a"), ["level1"]);
         assert_eq!(groups_of(&g, "terrain/tiles/battle/settlement_western_cities/western_city_b/"), ["level2"]);
         assert!(groups_of(&g, "terrain/tiles/battle/settlement_western_cities/western_city_c").is_empty());
+    }
+
+    #[test]
+    fn lines_are_the_files() {
+        let g = read(XML);
+        assert_eq!(g.iter().map(|g| (g.line, g.upgrades[0].line)).collect::<Vec<_>>(), [(5, 6), (12, 13), (15, 16)]);
+        assert_eq!(g[1].upgrades[0].src, r"terrain\tiles\battle\settlement_western_cities\western_city_a\minor");
+        assert_eq!(read("<UPGRADE_GROUP name='custom' red='1' id='2'></UPGRADE_GROUP>")[0].id, Some(2));
     }
 
     #[test]

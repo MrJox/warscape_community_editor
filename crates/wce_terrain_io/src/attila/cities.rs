@@ -74,6 +74,9 @@ pub struct Cities {
     /// The map's hex grid and its world.
     pub grid: HexGrid,
 
+    /// The regions that are their province's capital, by the startpos ([`province_capitals`]); empty when it has no provinces.
+    pub capitals: std::collections::HashSet<String>,
+
     /// World units a settlement model unit (the models' footprint decal against the map's hexes: 0.405 on `main_attila_map`).
     pub model_scale: f64,
 
@@ -773,7 +776,7 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
     // regular in world units (6 * sx = 1.5 sides, 8 * sy = sqrt(3) sides: `main_attila_map` 0.4457 a side), so a model unit is
     // 0.4457 / 1.1 = 0.405 world units.
     let model_scale = CELL_RAW_WIDTH * sx / 1.5 / 1.1;
-    let mut cities = Cities { grid, model_scale, ..Default::default() };
+    let mut cities = Cities { capitals: capitals.clone(), grid, model_scale, ..Default::default() };
     let (mut no_cell, mut no_model, mut no_building) = (0, 0, 0);
     let (mut from_startpos, mut agree, mut differ) = (0, 0, 0);
     let mut unmatched: HashMap<String, usize> = HashMap::new();

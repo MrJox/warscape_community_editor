@@ -2,7 +2,7 @@
 # The checks of the kit's main battle map in the Terrain tool of wce, scripted, in throw-away settings and projects folders (under a
 # minute): unedited it has nothing but the game's own findings; a settlement's battle area deleted (a custom battle stands on it too),
 # an ambush area moved off its tile and a settlement's tile painted away are found, each alone, and are found again, the game's own
-# still apart, when the saved map is opened.
+# still apart, when the saved map is opened. The settlements' tiles by owner and level (tile_upgrades.xml) are the game's.
 #   scripts/terrain_checks_check.sh [out dir]        Environment: WCE_BIN (default target/release, or $CARGO_TARGET_DIR/release), WCE_GAME
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -45,9 +45,12 @@ step reopen <<S
 terrain_start $MAP
 terrain_wait 90
 terrain_validate
+terrain_upgrades
 quit
 S
 
+grep -q "terrain_upgrades -> .*: 185 settlements, 9 peoples, 6660 cases on 68 tiles; 0 errors, 12 warnings; \[\]" "$dir/reopen.log" \
+    || fail "the settlements' tiles by owner and level: $(grep -o "terrain_upgrades -> .*" "$dir/reopen.log")"
 own="$(counts edit | head -1 | sed 's/.*(\([0-9]*\) more/\1/')"
 [ "$(counts edit | sed -n 1p)" = "0 errors, 0 warnings (${own:-none} more" ] || fail "the unedited map: $(counts edit | sed -n 1p)"
 [ "$(counts edit | sed -n 2p)" = "2 errors, 0 warnings ($own more" ] || fail "a battle area deleted: $(counts edit | sed -n 2p)"
