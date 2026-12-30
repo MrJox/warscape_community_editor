@@ -16,6 +16,9 @@ in [editor_todo.md](editor_todo.md).
 - **Perimeter found automatically:** walls, no-go and buildings as a barrier, the outside flood-filled from the map's edge; the settlement
   holds the main capture and every capture within 1000 units; outline about 12 su out. Inner walls stay inside; an open ring is closed
   (morphological closing) only to tell what is outside.
+- **Without capture points** (2026-12-31; a decompiled tile may have none): the settlement is the enclosed ground every gate opens on and
+  that runs along half or more of its densest quarter's blocks (no-go regions, houses, fort pieces), a warning asking for the captures.
+  With or without them, ground under 2000 su² is no settlement, and a layout without nodes is refused: the tile's own stays.
 - **Deployment zones** as CA's (defender ~7 su in, attacker ~190 su out, guerrilla exclusions 150 / 70), 8 tangential approach lines on
   the attacker zone's inner edge. **Ports** (perimeter within 40 su of sea: ground under -0.5 m joined to the map's edge): the defender
   takes the sea within 400 su, the attacker land and sea polygons, deployment lines, beach landings, quay entries.
@@ -80,6 +83,15 @@ in [editor_todo.md](editor_todo.md).
   into the obstacles. **Edges:** streets along the skeleton, ends ~10 su inside the boxes, sides on the corridor's faces with 4 su ticks;
   area connections between touching Boundaries.
 - **Document side:** `wce_tile_editor` `tile_document/siege.rs`.
+
+## Status (2026-12-31, branch `feature/fixes-and-tweaks`)
+
+A user's Rome 2 barbarian_port_b/medium (decompiled, no capture points) got a perimeter around one block of houses and no nodes: the
+settlement was looked for at the middle of the walls, and any closed pocket there was taken. Now found by its gates and blocks
+(`TownMarks`). Measured with `$SIEGE_NO_CAPTURES` on the kit's 71 settlements, their captures taken away, as the ground the perimeter
+shares with the normal one: 23 tiles under 0.3 before, none now (lowest 0.53, Olbia's prologue; 58 the same). With captures only TDD's
+cair_andros/minor changes (it had a perimeter around a yard). Rome 2's packs were not at hand: the port was checked with Attila's
+buildings (91 of its 98 fort pieces are in them). **Next:** the user's test in Rome 2.
 
 ## Status (2026-12-07, branch `siege-ai-refactor`, not committed)
 

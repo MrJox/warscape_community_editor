@@ -1230,7 +1230,8 @@ impl TileDocument {
         self.tile_mut().ensure_kit_layouts();
         let input = self.tile().siege_input();
         let layout = wce_siege::generate::generate(&input);
-        if layout.perimeter.len() < 3 {
+        // Without a street graph it is no layout: written, it would only take the tile's own out of the export.
+        if layout.perimeter.len() < 3 || layout.nodes.is_empty() {
             return Err(layout.warnings.join("; "));
         }
 

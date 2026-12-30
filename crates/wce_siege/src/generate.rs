@@ -130,6 +130,25 @@ pub const OVERHANG: f64 = 100.0;
 /// Capture points further than this from the main one don't decide where the settlement is.
 const MAX_CAPTURE_REACH: f64 = 1000.0;
 
+/// Without capture points (`TownMarks`): the blocks within this of one are its quarter, those at least this big.
+const QUARTER: f64 = 300.0;
+const MIN_HOUSE_AREA: f64 = 100.0;
+
+/// The town's ground comes within this of its gates and blocks.
+const MARK_REACH: f64 = 40.0;
+
+/// The share of its blocks' outlines a settlement's ground runs along (CA's towns without their capture points: 0.5 or more).
+const ENOUGH_BLOCKS: f64 = 0.5;
+
+/// How much more of the marks a barrier closed over wider gaps must reach to be taken over a tighter one, where none reaches enough.
+const WIDER_GAIN: f64 = 0.2;
+
+/// The share of the blocks' outlines under 0 m from which on the town stands on low ground, not at the sea (CA's ports have under 0.3).
+const MAX_WET: f64 = 0.3;
+
+/// No pocket smaller than this is a settlement's ground.
+const MIN_TOWN_POCKET: f64 = 2000.0;
+
 /// Enclosed pockets at most this far apart (a wall's thickness, a rock) are parts of one settlement.
 const POCKET_GAP: f64 = 30.0;
 
@@ -153,6 +172,14 @@ const ENCLOSURES: [(bool, f64); 11] = [
     (true, 130.0),
     (true, 180.0),
 ];
+
+/// Only the settlement's perimeter (step 1 of [`generate`]), empty when none is found: to check where it is looked for.
+pub fn perimeter(input: &Input) -> Vec<P> {
+    let mut out = Layout::default();
+    let ground = Ground::new(input, &mut out);
+    Settlement::find(input, &ground, &mut out);
+    out.perimeter
+}
 
 /// The layout of a settlement, in seven steps: the ground's rasters, (1) the settlement and its perimeter, (2) the free space inside,
 /// (3) the node seeds, (4) the regions and the streets between them, (5) the nodes' shapes and the edges, (6) the wall edges and the
@@ -392,7 +419,15 @@ impl Ground {
             None => g.mask(),
         };
         let wet = |p: P| g.at(p).is_some_and(|k| sea[k]);
-        if wet(settlement_seed(input)) || input.captures.iter().any(|c| wet(c.at)) {
+        // (Without capture points: a gate, or more of the town's blocks than a port has in its harbour.)
+        let in_it = if input.captures.is_empty() {
+            let marks = TownMarks::new(input);
+            let wet = marks.reached(&sea, &g);
+            (!marks.gates.is_empty() && wet.gates > 0.0) || (!marks.blocks.is_empty() && wet.blocks > MAX_WET)
+        } else {
+            wet(settlement_seed(input)) || input.captures.iter().any(|c| wet(c.at))
+        };
+        if in_it {
             out.warnings.push("the settlement stands on ground under 0 m joined to the map's edge: taken as land, not sea".to_owned());
             sea = g.mask();
         }
@@ -425,11 +460,30 @@ impl Settlement {
         let capture_cells: Vec<usize> =
             input.captures.iter().filter(|c| dist(c.at, seed_point) <= MAX_CAPTURE_REACH).filter_map(|c| g.at(c.at)).collect();
         let (mut found, mut fallback) = (None, None);
+        // Without capture points: what marks the town, and how much of them the fallback reaches.
+        let marks = input.captures.is_empty().then(|| TownMarks::new(input)).filter(|m| !m.is_empty());
+        let mut held = 0.0;
         for (with_buildings, r) in ENCLOSURES {
             let raw: Mask = (0..g.len()).map(|k| barrier0[k] || (with_buildings && buildings[k])).collect();
             let barrier = g.close(&raw, r);
             let pass: Mask = barrier.iter().map(|&b| !b).collect();
             let outside = g.flood(&pass, (0..g.len()).filter(|&k| g.on_border(k)));
+            if let Some(marks) = &marks {
+                let Some((seed, reached)) = marked_ground(g, &raw, &outside, marks) else { continue };
+                let candidate = (with_buildings, r, raw, barrier, outside, seed);
+                if reached.enough() {
+                    found = Some(candidate);
+                    break;
+                }
+
+                if reached.score() > held + if fallback.is_some() { WIDER_GAIN } else { 0.0 } {
+                    held = reached.score();
+                    fallback = Some(candidate);
+                }
+
+                continue;
+            }
+
             let Some(seed) = nearest(g, seed_point, |k| !raw[k] && !outside[k], 200.0) else { continue };
 
             // Every capture point next to the inside (one in a block, a building or a tower on the wall: by the open ground next to it).
@@ -439,7 +493,9 @@ impl Settlement {
                 nearest(g, p, |k| inside[k], 40.0).is_some() || nearest(g, p, |k| !raw[k], 40.0).is_none()
             });
             let candidate = (with_buildings, r, raw, barrier, outside, seed);
-            if all {
+            // Not a yard the captures stand around.
+            let large = inside.iter().filter(|&&c| c).count() as f64 * g.cell * g.cell >= MIN_TOWN_POCKET;
+            if all && large {
                 found = Some(candidate);
                 break;
             }
@@ -447,12 +503,23 @@ impl Settlement {
             fallback = fallback.or(Some(candidate));
         }
 
+        if marks.is_some() {
+            out.warnings.push(
+                "the tile has no capture points: the settlement was looked for around its gates and buildings; place them and generate again"
+                    .to_owned(),
+            );
+        }
+
         if found.is_none() && fallback.is_some() {
-            out.warnings.push("some capture points stay outside the settlement's outline".to_owned());
+            let what = if marks.is_some() { "gates or buildings" } else { "capture points" };
+            out.warnings.push(format!("some {what} stay outside the settlement's outline"));
         }
 
         let Some((with_buildings, closed_r, raw, _, outside, seed)) = found.or(fallback) else {
-            out.warnings.push("no settlement found: the walls, no-go regions and buildings around the main capture point never close, even over gaps of 360 units".to_owned());
+            out.warnings.push(format!(
+                "no settlement found: the walls, no-go regions and buildings around {} never close, even over gaps of 360 units",
+                if marks.is_some() { "the gates and buildings" } else { "the main capture point" }
+            ));
             return None;
         };
 
@@ -663,7 +730,7 @@ fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &mut Spa
 
     // Gates: on the city side.
     for w in &gates {
-        let mid = [(w.ends[0][0] + w.ends[1][0]) / 2.0, (w.ends[0][1] + w.ends[1][1]) / 2.0];
+        let mid = gate_middle(w);
         let Some(s) = city_side(g, town, w) else {
             out.warnings.push(format!("a gate at ({:.0}, {:.0}) has no city side inside the perimeter", mid[0], mid[1]));
             continue;
@@ -1339,6 +1406,122 @@ fn pockets(g: &Grid, raw: &Mask, outside: &Mask, seed: usize, with: &[usize]) ->
             return pocket.iter().map(|&p| p != usize::MAX && taken[p]).collect();
         }
     }
+}
+
+/// What tells where a settlement without capture points is (a decompiled tile has none): its gates, and the blocks of its densest
+/// quarter (no-go regions, where the houses stand in CA's towns; houses; fort pieces: a town without gates may have a walled court).
+struct TownMarks {
+    gates: Vec<P>,
+
+    /// Each block's outline (points along it) and its weight, its area; not what is larger than `MAX_BLOCK_AREA`, a hillside.
+    blocks: Vec<(Vec<P>, f64)>,
+}
+
+/// How much of the marks a ground reaches: the share of the gates and of the blocks' outlines by their weight (1 where there are none).
+#[derive(Clone, Copy)]
+struct Reached {
+    gates: f64,
+    blocks: f64,
+}
+
+impl Reached {
+    fn score(self) -> f64 {
+        self.gates + self.blocks
+    }
+
+    /// The settlement's: every gate opens on it, and most of the quarter's blocks stand along it (some stand apart).
+    fn enough(self) -> bool {
+        self.gates >= 1.0 && self.blocks >= ENOUGH_BLOCKS
+    }
+}
+
+impl TownMarks {
+    fn new(input: &Input) -> Self {
+        let gates = input.walls.iter().filter(|w| w.gate).map(gate_middle).collect();
+        let blocks: Vec<(&Vec<P>, P, f64)> = input
+            .nogo
+            .iter()
+            .chain(&input.obstacles)
+            .chain(input.walls.iter().flat_map(|w| &w.footprint))
+            .filter(|r| r.len() >= 3)
+            .map(|r| (r, mean(r), area2(r).abs() / 2.0))
+            .filter(|b| (MIN_HOUSE_AREA..=MAX_BLOCK_AREA).contains(&b.2))
+            .collect();
+        let around = |c: P| blocks.iter().filter(move |b| dist(b.1, c) <= QUARTER);
+        let weight = |c: P| around(c).map(|b| b.2).sum::<f64>();
+        let densest = blocks.iter().map(|b| (b.1, weight(b.1))).max_by(|a, b| a.1.total_cmp(&b.1));
+        let blocks = densest.map(|(c, _)| around(c).map(|b| (resample(b.0, MARK_REACH / 2.0), b.2)).collect()).unwrap_or_default();
+        Self { gates, blocks }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.gates.is_empty() && self.blocks.is_empty()
+    }
+
+    /// The middle of them all.
+    fn middle(&self) -> P {
+        let all: Vec<P> = self.gates.iter().copied().chain(self.blocks.iter().map(|b| mean(&b.0))).collect();
+        mean(&all)
+    }
+
+    fn reached(&self, near: &Mask, g: &Grid) -> Reached {
+        let at = |p: P| g.at(p).is_some_and(|k| near[k]);
+        let share = |n: f64, of: f64| if of > 0.0 { n / of } else { 1.0 };
+        Reached {
+            gates: share(self.gates.iter().filter(|&&p| at(p)).count() as f64, self.gates.len() as f64),
+            blocks: share(
+                self.blocks.iter().map(|b| b.1 * b.0.iter().filter(|&&p| at(p)).count() as f64 / b.0.len() as f64).sum(),
+                self.blocks.iter().map(|b| b.1).sum(),
+            ),
+        }
+    }
+}
+
+/// The middle of some points.
+fn mean(pts: &[P]) -> P {
+    let n = pts.len().max(1) as f64;
+    [pts.iter().map(|p| p[0]).sum::<f64>() / n, pts.iter().map(|p| p[1]).sum::<f64>() / n]
+}
+
+/// The middle of a gate's line.
+fn gate_middle(w: &WallPiece) -> P {
+    [(w.ends[0][0] + w.ends[1][0]) / 2.0, (w.ends[0][1] + w.ends[1][1]) / 2.0]
+}
+
+/// The enclosed ground (`pockets`) that reaches the most of the marks: its cell nearest their middle, and how much. `None` when none
+/// reaches any.
+fn marked_ground(g: &Grid, raw: &Mask, outside: &Mask, marks: &TownMarks) -> Option<(usize, Reached)> {
+    let open: Mask = (0..g.len()).map(|k| !raw[k] && !outside[k]).collect();
+    let (label, sizes) = g.components(&open);
+    let mut best: Option<(usize, Reached)> = None;
+    let mut seen = g.mask();
+    // The larger pockets first: those next to one are its ground too, and not tried again.
+    let mut first: Vec<Option<usize>> = vec![None; sizes.len()];
+    for k in (0..g.len()).filter(|&k| open[k]) {
+        first[label[k]].get_or_insert(k);
+    }
+
+    let mut order: Vec<usize> = (0..sizes.len()).filter(|&i| sizes[i] as f64 * g.cell * g.cell >= MIN_TOWN_POCKET).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(sizes[i]));
+    for start in order.into_iter().filter_map(|i| first[i]) {
+        if seen[start] {
+            continue;
+        }
+
+        let ground = pockets(g, raw, outside, start, &[]);
+        for (s, &c) in seen.iter_mut().zip(&ground) {
+            *s |= c;
+        }
+
+        let reached = marks.reached(&g.dilate(&ground, MARK_REACH), g);
+        if reached.score() > best.map_or(0.0, |(_, b)| b.score())
+            && let Some(seed) = nearest(g, marks.middle(), |k| ground[k], MAX_CAPTURE_REACH)
+        {
+            best = Some((seed, reached));
+        }
+    }
+
+    best
 }
 
 /// Where the settlement is: the main capture point, else any, else the middle of the walls, else the map's.
@@ -3450,6 +3633,45 @@ mod tests {
             }
         }
         assert!(l.approaches.len() >= MIN_APPROACHES);
+    }
+
+    /// The town without its capture point (a decompiled tile) and a small closed yard at the middle of its walls, where it was looked for.
+    #[test]
+    fn a_town_without_captures_is_found_by_its_gates() {
+        let with = perimeter(&town());
+        let mut t = town();
+        t.captures.clear();
+        let bar = |x0: f64, z0: f64, x1: f64, z1: f64| vec![[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+        t.nogo = vec![
+            bar(486.0, 486.0, 514.0, 489.0),
+            bar(486.0, 511.0, 514.0, 514.0),
+            bar(486.0, 486.0, 489.0, 514.0),
+            bar(511.0, 486.0, 514.0, 514.0),
+        ];
+        let l = generate(&t);
+        let (a, b) = (area2(&with).abs(), area2(&l.perimeter).abs());
+        assert!((a - b).abs() < a * 0.02, "the perimeter's area {b}, with the capture {a}");
+        assert!(l.nodes.iter().any(|n| n.kind == NodeKind::Area));
+        assert!(l.warnings.iter().any(|w| w.contains("no capture points")), "{:?}", l.warnings);
+        let r = crate::check::check(&l);
+        assert!(r.problems.is_empty(), "{:?}", r.problems);
+    }
+
+    /// Without walls either: the blocks standing together, not the farms around them or the map's middle.
+    #[test]
+    fn a_village_without_captures_is_found_by_its_blocks() {
+        let block = |x: f64, z: f64, s: f64| vec![[x, z], [x + s, z], [x + s, z + s], [x, z + s]];
+        let mut t = Input { bounds: ([0.0, 0.0], [2000.0, 2000.0]), ..Input::default() };
+        for i in 0..4 {
+            for j in 0..4 {
+                t.nogo.push(block(300.0 + 100.0 * f64::from(i), 300.0 + 100.0 * f64::from(j), 70.0));
+            }
+        }
+        t.obstacles = vec![block(1000.0, 1000.0, 15.0), block(1500.0, 700.0, 15.0), block(900.0, 1700.0, 15.0)];
+        let p = perimeter(&t);
+        assert!(p.len() >= 4);
+        assert!(p.iter().all(|q| (240.0..=730.0).contains(&q[0]) && (240.0..=730.0).contains(&q[1])), "{p:?}");
+        assert!(inside([500.0, 485.0], &p));
     }
 
     /// A ring of cliffs (an outline and the one it holds as a hole) is the ring only.
