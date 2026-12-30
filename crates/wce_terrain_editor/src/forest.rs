@@ -15,13 +15,13 @@ use wce_foundation::math::Float4x4;
 use wce_scene::render_scene::SourceRef;
 use wce_terrain::forest::{Forest, TURNS, Tree, TreeId};
 use wce_terrain::paged::PagedU16;
-use wce_terrain::trees_image::{CellChange, HexCells, usual_bounds};
+use wce_terrain::trees_image::{HexCells, usual_bounds};
 use wce_terrain::{LfRole, MapModel};
 use wce_terrain_io::attila::campaign_heights::{LandLevel, TreeLift, tree_list};
 
 use crate::MapDocument;
 use crate::cells::CellWatch;
-use crate::trees_image::{ImageRead, ImageState};
+use crate::trees_image::{ImageChange, ImageRead, ImageState};
 
 /// The top 16 bits of a scene item's id that say it is a tree; under them its model's place in the list, then its own among the model's.
 const TREE: u64 = 0xf0e5;
@@ -126,8 +126,8 @@ struct ForestCommand {
     key: u64,
     revision: Arc<AtomicU64>,
 
-    /// What it changes in the trees' image: the layer and its cells, in order.
-    cells: Option<(usize, Vec<CellChange>)>,
+    /// What it changes in the trees' image.
+    image: Option<ImageChange>,
     watch: Arc<CellWatch>,
 }
 
@@ -136,9 +136,12 @@ impl ForestCommand {
         let Some(m) = model.as_mut() else { return };
         m.forest = Some(forest.clone());
         self.revision.fetch_add(1, Ordering::Relaxed);
-        let Some((k, cells)) = &self.cells else { return };
-        let Some((_, item)) = m.layers.get_mut(*k) else { return };
-        let layer = item.edit();
+        let Some(change) = &self.image else { return };
+        if let Some((before, after)) = &change.kinds {
+            m.tree_kinds = if undo { before.clone() } else { after.clone() };
+        }
+        let Some((_, item)) = m.layers.get_mut(change.layer).filter(|_| !change.cells.is_empty()) else { return };
+        let (layer, cells) = (item.edit(), &change.cells);
         if undo {
             cells.iter().rev().for_each(|((x, y), was, _)| _ = layer.paint(*x, *y, *was));
         } else {
@@ -146,7 +149,7 @@ impl ForestCommand {
         }
         let rect =
             cells.iter().fold([u32::MAX, u32::MAX, 0, 0], |r, ((x, y), ..)| [r[0].min(*x), r[1].min(*y), r[2].max(x + 1), r[3].max(y + 1)]);
-        self.watch.note(*k, rect);
+        self.watch.note(change.layer, rect);
     }
 }
 
@@ -170,10 +173,12 @@ impl Command<Option<MapModel>> for ForestCommand {
     fn merge_from(&mut self, next: &dyn Command<Option<MapModel>>) -> bool {
         let Some(n) = next.as_any().downcast_ref::<Self>() else { return false };
         self.after = n.after.clone();
-        match (&mut self.cells, &n.cells) {
-            (Some((_, cells)), Some((_, more))) => cells.extend_from_slice(more),
-            (none @ None, more) => none.clone_from(more),
-            _ => {}
+        if let Some(more) = &n.image {
+            let own = self.image.get_or_insert_with(|| ImageChange { layer: more.layer, cells: vec![], kinds: None });
+            own.cells.extend_from_slice(&more.cells);
+            if let Some((before, after)) = &more.kinds {
+                own.kinds.get_or_insert_with(|| (before.clone(), after.clone())).1 = after.clone();
+            }
         }
         true
     }
@@ -251,9 +256,9 @@ impl MapDocument {
             && after.kinds.iter().zip(&before.kinds).all(|(a, b)| Arc::ptr_eq(&a.trees, &b.trees) || a.trees == b.trees);
         if !same {
             let revision = self.forest.revision.clone();
-            let cells = self.image_follows(&before, &after);
+            let image = self.image_follows(&before, &after);
             let (after, watch) = (Arc::new(after), self.cells.clone());
-            self.push_forest(Box::new(ForestCommand { name: name.to_owned(), before, after, key, revision, cells, watch }));
+            self.push_forest(Box::new(ForestCommand { name: name.to_owned(), before, after, key, revision, image, watch }));
         }
         Ok(out)
     }
@@ -263,9 +268,16 @@ impl MapDocument {
         let before = self.forest()?.clone();
         let revision = self.forest.revision.clone();
         // (The stroke that comes with it is on the image already.)
-        let (cells, watch) = (None, self.cells.clone());
+        let (image, watch) = (None, self.cells.clone());
         (*before != after)
-            .then(|| Box::new(ForestCommand { name: name.to_owned(), before, after: Arc::new(after), key: 0, revision, cells, watch }) as _)
+            .then(|| Box::new(ForestCommand { name: name.to_owned(), before, after: Arc::new(after), key: 0, revision, image, watch }) as _)
+    }
+
+    /// An edit of the trees' image and kinds onto the history, with the trees after it.
+    pub(crate) fn push_image(&mut self, name: &str, after: Arc<Forest>, change: ImageChange) {
+        let Some(before) = self.forest().cloned() else { return };
+        let (revision, watch) = (self.forest.revision.clone(), self.cells.clone());
+        self.push_forest(Box::new(ForestCommand { name: name.to_owned(), before, after, key: 0, revision, image: Some(change), watch }));
     }
 
     /// The steps of the gesture before are one step of the history from now on.

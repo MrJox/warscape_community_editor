@@ -1,6 +1,7 @@
 //! A campaign map's trees.
 
 use wce_terrain::forest::TreeId;
+use wce_terrain::trees_image::{KindEdit, TreeColour};
 use wce_terrain_editor::forest::{item_tree, tree_item};
 
 use super::*;
@@ -15,6 +16,74 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         "the Terrain tool: the trees of the shown campaign map (places in map cells, x right and y down; ids as `near` prints them; refused: fails unless the edit is refused)",
         |e, a| with_terrain(e, |t, e| run(t, e, a).map_or_else(|err| CommandResult::fail(&err), CommandResult::success)),
     );
+    c.add(
+        "terrain_tree_kinds",
+        KINDS_USAGE.trim_start_matches("usage: "),
+        "the Terrain tool: the kinds of tree of the shown campaign map (its tree_database.xml), edited with their trees and trees.png",
+        |e, a| with_terrain(e, |t, e| run_kinds(t, e, a).map_or_else(|err| CommandResult::fail(&err), CommandResult::success)),
+    );
+}
+
+const KINDS_USAGE: &str = "usage: terrain_tree_kinds [refused] [list | add [folder] | paint <kind> | set <kind> <colour <rrggbb> | folder <folder> | snow <folder> | removable <0|1>> | delete <kind> [into <kind>]] (a kind: its colour, rrggbb; paint: the Tiles page's brush paints with it)";
+
+fn colour_of(v: &str) -> Result<[u8; 3], String> {
+    let n = u32::from_str_radix(v, 16).ok().filter(|_| v.len() == 6).ok_or_else(|| KINDS_USAGE.to_owned())?;
+    Ok([(n >> 16) as u8, (n >> 8) as u8, n as u8])
+}
+
+/// The kinds of tree of the map's image (its `tree_database.xml`).
+fn run_kinds(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, String> {
+    let args: Vec<&str> = a.iter().map(String::as_str).collect();
+    let d = e.docs.find_as::<MapDocument>(t.shown).ok_or("no map shown")?;
+    let kinds = d.tree_colours().ok_or("this map has no image of its trees")?.clone();
+    let find = |v: &str| -> Result<usize, String> {
+        let c = colour_of(v)?;
+        kinds.iter().position(|k| k.colour == c).ok_or_else(|| format!("no kind is {v}"))
+    };
+    match args[..] {
+        ["refused", ..] => match run_kinds(t, e, &a[1..]) {
+            Ok(said) => Err(format!("it was not refused: {said}")),
+            Err(why) => Ok(format!("refused: {why}")),
+        },
+        [] | ["list"] => {
+            let line = |(i, k): (usize, &TreeColour)| {
+                let ([r, g, b], (hexes, trees)) = (k.colour, d.tree_kind_use(i));
+                let folders: Vec<&str> = k.folders.iter().map(|f| f.0.as_str()).collect();
+                format!(
+                    "{r:02x}{g:02x}{b:02x} {} snow {} removable {}: {hexes} hexes, {trees} trees",
+                    folders.join(" + "),
+                    k.snow,
+                    k.removable
+                )
+            };
+            Ok(kinds.iter().enumerate().map(line).collect::<Vec<_>>().join("\n"))
+        }
+        ["add"] => t.add_tree_kind(e, None),
+        ["add", folder] => t.add_tree_kind(e, Some(folder)),
+        ["paint", kind] => {
+            let [r, g, b] = kinds[find(kind)?].colour;
+            let layer = d.model().and_then(|m| m.layers.iter().position(|(role, _)| *role == wce_terrain::LayerRole::Trees));
+            t.set_page(super::super::pages::Page::Tiles);
+            t.set_tiles_by(super::super::pages::TilesBy::Paint);
+            (t.cells.layer, t.cells.colour, t.cells.kind_shown) = (layer.ok_or("no trees' layer")?, [r, g, b, 255], true);
+            Ok(format!("painting {kind}"))
+        }
+        ["set", kind, what, value] => {
+            let k = find(kind)?;
+            let mut new = kinds[k].clone();
+            match what {
+                "colour" => new.colour = colour_of(value)?,
+                "folder" => new.folders = vec![(value.to_owned(), new.folders[0].1)],
+                "snow" => new.snow = value.to_owned(),
+                "removable" => new.removable = value != "0",
+                _ => return Err(KINDS_USAGE.to_owned()),
+            }
+            t.edit_tree_kind(e, k, KindEdit::To(new))
+        }
+        ["delete", kind] => t.edit_tree_kind(e, find(kind)?, KindEdit::Remove),
+        ["delete", kind, "into", other] => t.edit_tree_kind(e, find(kind)?, KindEdit::Into(find(other)?)),
+        _ => Err(KINDS_USAGE.to_owned()),
+    }
 }
 
 fn id_of(v: &str) -> Result<TreeId, String> {

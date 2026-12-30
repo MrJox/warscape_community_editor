@@ -65,6 +65,9 @@ use paint::{LfPaint, LfPick, Painting};
 #[path = "lf_region.rs"]
 mod lf_region;
 
+#[path = "tree_kinds.rs"]
+mod tree_kinds;
+
 #[path = "areas.rs"]
 mod areas;
 
@@ -171,6 +174,10 @@ pub struct TerrainTool {
     /// The dock of the Map panel, where the Scene and Create panels go the first time.
     left_dock: gui::ImGuiID,
     trees: crate::trees::Trees,
+    tree_kinds: tree_kinds::TreeKinds,
+
+    /// Whether a list, menu or question was open as of the last frame.
+    popup_open: bool,
     box_select: wce_editor::box_select::BoxSelect,
     layout: crate::layout_view::LayoutView,
     placements: crate::placements::PlacementsPanel,
@@ -289,6 +296,8 @@ impl Default for TerrainTool {
             was_picked: (None, None),
             left_dock: 0,
             trees: Default::default(),
+            tree_kinds: Default::default(),
+            popup_open: false,
             box_select: Default::default(),
             layout: Default::default(),
             placements: Default::default(),
@@ -846,6 +855,7 @@ impl Tool for TerrainTool {
     }
 
     fn draw_panels(&mut self, e: &mut Editor) {
+        self.follow_tree_kinds(e);
         self.handle_keys(e);
         self.draw_map_panel(e);
         self.dock_left();
@@ -854,6 +864,7 @@ impl Tool for TerrainTool {
         self.draw_quick_add(e);
         self.draw_launch_dialog(e);
         self.draw_open_prompt(e);
+        self.draw_kind_question(e);
         self.brushes.draw_falloff_window::<create_panel::TerrainSettings>(e);
         self.draw_lf_region_window(e);
         self.map_panel.paint = self.cells.on || self.explicit.placing || self.terry.claims_left_button() || self.placements.claims();
@@ -1185,7 +1196,7 @@ impl Tool for TerrainTool {
     }
 
     fn inspect(&mut self, e: &mut Editor, _: &mut dyn wce_editor_core::inspector::Inspector) -> bool {
-        if self.inspect_making(e) || self.inspect_sculpt(e) {
+        if self.inspect_making(e) || self.inspect_sculpt(e) || self.inspect_tree_kind(e) {
             return true;
         }
         let places = self.figures.places();

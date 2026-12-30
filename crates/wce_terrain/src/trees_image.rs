@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use wce_formats::xml_doc::XmlDoc;
 
 use crate::cells::{CellLayer, Rgba};
-use crate::forest::{EVERY_SEASON, Forest};
+use crate::forest::{EVERY_SEASON, Forest, Tree};
 
 /// How far from its hex's centre a tree stands at most, east or north, in the campaign world's units.
 pub const JITTER: f64 = 0.2;
@@ -24,8 +24,14 @@ pub struct TreeColour {
     /// The folders of its models (lower case, `/`) and the seasons their trees stand in: one for the year on Attila's maps.
     pub folders: Vec<(String, u8)>,
 
+    /// The folder for snow, which the tree list has nothing of; empty: none said.
+    pub snow: String,
+
     /// Farmland clears its trees.
     pub removable: bool,
+
+    /// Which `TREE_TYPE` of the database it was read from; none: a new one.
+    pub source: Option<usize>,
 }
 
 impl TreeColour {
@@ -62,37 +68,238 @@ pub const BARE: Rgba = [89, 105, 89, 255];
 
 /// The kinds of Attila's own maps, for a map with no `tree_database.xml`.
 pub fn known_kinds() -> Vec<TreeColour> {
-    let kind = |(folder, _, colour, removable): &(&str, &str, [u8; 3], bool)| {
+    let kind = |(folder, snow, colour, removable): &(&str, &str, [u8; 3], bool)| {
+        let snow = format!("{}{snow}", VEGETATION.to_lowercase());
         let folders = vec![(format!("{}{folder}", VEGETATION.to_lowercase()), EVERY_SEASON)];
-        TreeColour { colour: *colour, folders, removable: *removable }
+        TreeColour { colour: *colour, folders, snow, removable: *removable, source: None }
     };
     KINDS.iter().map(kind).collect()
 }
 
-/// A `tree_database.xml` with the `kinds` that `was` (the file there is) has not: they are added at its end, the rest stays as it is.
-pub fn database_with(was: Option<&[u8]>, kinds: &[TreeColour]) -> Vec<u8> {
-    let has = was.and_then(|b| read_database(b).ok()).unwrap_or_default();
-    let new: Vec<&TreeColour> = kinds.iter().filter(|k| !has.iter().any(|h| h.colour == k.colour)).collect();
+/// The path of a folder of models as the game's files write it.
+fn written(folder: &str) -> String {
+    let name = folder.strip_prefix(&VEGETATION.to_lowercase());
+    name.map_or_else(|| folder.to_owned(), |n| format!("{VEGETATION}{n}"))
+}
+
+/// The folder a kind of this folder has for snow in Attila's own databases; its own when they don't have it.
+pub fn usual_snow(folder: &str) -> String {
+    let name = folder.strip_prefix(&VEGETATION.to_lowercase());
+    KINDS.iter().find(|k| Some(k.0) == name).map_or_else(|| folder.to_owned(), |k| format!("{}{}", VEGETATION.to_lowercase(), k.1))
+}
+
+/// A `tree_database.xml` that says `kinds`, made from the one there was: those read from it ([`TreeColour::source`]) are changed where they
+/// stand, attribute by attribute, those no longer in `kinds` are taken out, the new ones are added at its end; the rest stays as it is.
+///
+/// # Errors
+///
+/// `was` doesn't read.
+pub fn database_with(was: Option<&[u8]>, kinds: &[TreeColour]) -> Result<Vec<u8>, String> {
     let was = was.unwrap_or(b"<TREE_DATABASE>\r\n</TREE_DATABASE>\r\n");
-    if new.is_empty() {
-        return was.to_vec();
+    let had = read_database(was)?;
+    let mut doc = XmlDoc::parse(was.to_vec()).map_err(|e| e.to_string())?;
+    let elements = doc.elements_named("TREE_TYPE").to_vec();
+    let mut gone = vec![];
+    for (n, &e) in elements.iter().enumerate() {
+        let Some(old) = had.iter().find(|h| h.source == Some(n)) else {
+            // One whose colour an entry before it has counts for nothing: it must not when that one is gone, either.
+            let colour = read_colour(&doc, e)?;
+            if !kinds.iter().any(|k| k.colour == colour && k.source.is_some_and(|s| s < n)) {
+                gone.push(e);
+            }
+            continue;
+        };
+        let Some(new) = kinds.iter().find(|k| k.source == Some(n)) else {
+            gone.push(e);
+            continue;
+        };
+        for (name, (a, b)) in ["red", "green", "blue"].iter().zip(old.colour.iter().zip(new.colour)) {
+            if *a != b {
+                doc.set(e, name, &b.to_string());
+            }
+        }
+        if let ([(folder, _)], true) = (&new.folders[..], new.folders != old.folders) {
+            for season in ["spring", "summer", "autumn", "winter"] {
+                doc.set(e, &format!("{season}_folder"), &written(folder));
+            }
+        }
+        if new.snow != old.snow {
+            doc.set(e, "snow_folder", &written(&new.snow));
+        }
+        if new.removable != old.removable {
+            doc.set(e, "can_be_removed", if new.removable { "true" } else { "false" });
+        }
     }
+    if !gone.is_empty() {
+        doc.remove_elements_inplace(&gone).map_err(|e| e.to_string())?;
+    }
+
+    let was = if doc.modified() { doc.save() } else { was.to_vec() };
     let mut text = String::new();
-    for k in new {
-        let folder = k.folders.first().map_or("", |f| f.0.as_str());
-        let name = folder.strip_prefix(&VEGETATION.to_lowercase());
-        let written = name.map_or_else(|| folder.to_owned(), |n| format!("{VEGETATION}{n}"));
-        let snow = KINDS.iter().find(|own| Some(own.0) == name).map_or_else(|| written.clone(), |own| format!("{VEGETATION}{}", own.1));
+    for k in kinds.iter().filter(|k| k.source.is_none()) {
+        let folder = written(k.folders.first().map_or("", |f| f.0.as_str()));
         text += "  <TREE_TYPE\r\n";
         for season in ["spring", "summer", "autumn", "winter"] {
-            text += &format!("    {season}_folder='{written}'\r\n");
+            text += &format!("    {season}_folder='{folder}'\r\n");
         }
         let [r, g, b] = k.colour;
         let removable = if k.removable { " can_be_removed='true'" } else { "" };
-        text += &format!("    snow_folder='{snow}'\r\n    red='{r}' green='{g}' blue='{b}'{removable} />\r\n");
+        text += &format!("    snow_folder='{}'\r\n    red='{r}' green='{g}' blue='{b}'{removable} />\r\n", written(&k.snow));
     }
-    let end = was.windows(16).rposition(|w| w == b"</TREE_DATABASE>").unwrap_or(was.len());
-    [&was[..end], text.as_bytes(), &was[end..]].concat()
+    if text.is_empty() {
+        return Ok(was);
+    }
+    let end = was.windows(16).rposition(|w| w == b"</TREE_DATABASE>").ok_or("no end of the TREE_DATABASE in it")?;
+    Ok([&was[..end], text.as_bytes(), &was[end..]].concat())
+}
+
+/// What becomes of a kind.
+pub enum KindEdit {
+    /// It is another: its colour, its folder, whether farmland clears it.
+    To(TreeColour),
+
+    /// It goes, and its trees are of another kind (its place in the list) from now on.
+    Into(usize),
+
+    /// It goes, and its trees with it.
+    Remove,
+}
+
+/// The kinds, the trees and the image's cells after an edit of a kind.
+pub struct KindEdited {
+    pub kinds: Vec<TreeColour>,
+    pub forest: Forest,
+    pub cells: Vec<CellChange>,
+
+    /// How many trees it changed.
+    pub trees: usize,
+}
+
+/// The kind at a hex, then the trees that are of kind `k`: on its hexes those of its folder, elsewhere those like it that are not of the
+/// hex's own.
+fn trees_of<'a>(
+    image: &'a CellLayer,
+    forest: &'a Forest,
+    kinds: &'a [TreeColour],
+    k: usize,
+) -> impl Iterator<Item = crate::forest::TreeId> + 'a {
+    let hexes = HexCells::new(image.width(), image.height());
+    let places: HashMap<[u8; 3], usize> = kinds.iter().enumerate().map(|(i, k)| (k.colour, i)).collect();
+    forest.kinds.iter().enumerate().flat_map(move |(m, trees)| {
+        let model = trees.model();
+        let folder = model.rsplit_once('/').map_or("", |m| m.0);
+        let of: Vec<bool> = kinds.iter().map(|k| k.folders.iter().any(|f| f.0 == folder)).collect();
+        let places = places.clone();
+        let all = if of.get(k) == Some(&true) { trees.trees.as_slice() } else { &[] };
+        all.iter().enumerate().filter(|(_, t)| !t.gone).filter_map(move |(i, t)| {
+            let hex = hexes.and_then(|h| h.colour_at(image, forest.bounds, t));
+            let own = match hex.and_then(|c| places.get(&c)) {
+                Some(&at) if of[at] => at == k,
+                _ => kinds.iter().enumerate().position(|(i, kind)| of[i] && kind.removable == (t.removable != 0)) == Some(k),
+            };
+            own.then_some(crate::forest::TreeId { kind: m as u32, tree: i as u32 })
+        })
+    })
+}
+
+/// How many hexes have a kind's colour, and how many trees are of it.
+pub fn kind_use(image: &CellLayer, forest: &Forest, kinds: &[TreeColour], k: usize) -> (usize, usize) {
+    let Some((kind, hexes)) = kinds.get(k).zip(HexCells::new(image.width(), image.height())) else { return (0, 0) };
+    let painted = (0..hexes.columns).flat_map(|c| (0..hexes.rows).map(move |r| (c, r))).filter(|&h| hexes.colour(image, h) == kind.colour);
+    (painted.count(), trees_of(image, forest, kinds, k).count())
+}
+
+/// Why a colour can't be given to a kind (`k`: which; none: a new one): another has it, or cells of the image that plant nothing do.
+///
+/// # Errors
+///
+/// That.
+pub fn colour_free(image: &CellLayer, kinds: &[TreeColour], k: Option<usize>, colour: [u8; 3]) -> Result<(), String> {
+    if let Some((_, other)) = kinds.iter().enumerate().find(|(i, o)| Some(*i) != k && o.colour == colour) {
+        return Err(format!("{} has that colour already", other.name()));
+    }
+    let own = k.is_some_and(|k| kinds[k].colour == colour);
+    let used = !own && image.histogram().iter().any(|(i, n)| *n > 0 && image.palette()[usize::from(*i)][..3] == colour);
+    if used { Err("places without trees have that colour in trees.png: choose another".to_owned()) } else { Ok(()) }
+}
+
+/// A new kind of tree, of a folder: its colour is free.
+pub fn new_kind(image: &CellLayer, kinds: &[TreeColour], folder: &str, removable: bool) -> TreeColour {
+    let folders = vec![(folder.to_owned(), EVERY_SEASON)];
+    TreeColour { colour: new_colour(image, kinds), folders, snow: usual_snow(folder), removable, source: None }
+}
+
+/// Edits a kind, with the cells and the trees that are of it: they stay where they are, and get models of the new folder (`pick`: one by
+/// chance).
+///
+/// # Errors
+///
+/// A colour that is not free, a folder without models, or no such kind.
+pub fn edit_kind(
+    image: &CellLayer,
+    forest: &Forest,
+    kinds: &[TreeColour],
+    k: usize,
+    edit: KindEdit,
+    pick: &mut dyn FnMut(&str) -> Option<String>,
+) -> Result<KindEdited, String> {
+    let old = kinds.get(k).ok_or("no such kind")?;
+    let mut out = KindEdited { kinds: kinds.to_vec(), forest: forest.clone(), cells: vec![], trees: 0 };
+    let to = match &edit {
+        KindEdit::To(new) => {
+            if new.colour != old.colour {
+                colour_free(image, kinds, Some(k), new.colour)?;
+            }
+            out.kinds[k] = new.clone();
+            Some(new)
+        }
+        KindEdit::Into(other) => Some(kinds.get(*other).filter(|_| *other != k).ok_or("no such kind to turn them into")?),
+        KindEdit::Remove => None,
+    };
+    if !matches!(edit, KindEdit::To(_)) {
+        out.kinds.remove(k);
+    }
+
+    for id in trees_of(image, forest, kinds, k) {
+        let Some(new) = to else {
+            out.forest.delete(id);
+            out.trees += 1;
+            continue;
+        };
+        // One that differs from its kind (farmland clears it or not) does so still, unless that is what is edited.
+        let removable = new.removable != old.removable || matches!(edit, KindEdit::Into(_));
+        if new.folders == old.folders && !removable {
+            break;
+        }
+        let mut id = id;
+        if new.folders != old.folders {
+            let folder = new.folders.first().map_or("", |f| f.0.as_str());
+            let model = pick(folder).ok_or_else(|| format!("the game has no models in {folder}"))?;
+            id = out.forest.set_model(id, &model)?;
+        }
+        if removable {
+            out.forest.edit(id, |t| t.removable = u8::from(new.removable));
+        }
+        out.trees += 1;
+    }
+
+    let colour = to.map_or_else(|| bare_colour(image, kinds), |t| [t.colour[0], t.colour[1], t.colour[2], 255]);
+    if colour[..3] != old.colour {
+        let of: Vec<bool> = image.palette().iter().map(|c| c[..3] == old.colour).collect();
+        let w = image.width();
+        let cells = image.cells().iter().enumerate().filter(|(_, c)| of[usize::from(**c)]);
+        out.cells = cells.map(|(i, c)| ((i as u32 % w, i as u32 / w), image.palette()[usize::from(*c)], colour)).collect();
+    }
+    if to.is_none() && !out.cells.is_empty() {
+        // Trees of other kinds that stood on its hexes show again.
+        let mut bare = image.clone();
+        out.cells.iter().for_each(|((x, y), _, to)| _ = bare.paint(*x, *y, *to));
+        let hexes = HexCells::new(image.width(), image.height()).ok_or("no image of hexes")?;
+        let on = out.cells.iter().filter_map(|((x, y), ..)| hexes.hex_of(i64::from(*x), i64::from(*y))).collect();
+        let shown = follow_trees(&bare, &out.forest, &mut out.kinds, Some(&on));
+        out.cells.extend(shown);
+    }
+    Ok(out)
 }
 
 /// A colour that no kind and no cell of the image has, far from the kinds'.
@@ -145,8 +352,7 @@ pub fn follow_trees(image: &CellLayer, forest: &Forest, kinds: &mut Vec<TreeColo
             Some(trees) => {
                 let most = trees.iter().max_by_key(|t| trees.iter().filter(|o| o == t).count()).expect("a hex with trees");
                 let kind = kinds.iter().find(|k| is(k, most)).cloned().unwrap_or_else(|| {
-                    let folders = vec![(folders[most.0].clone(), EVERY_SEASON)];
-                    let kind = TreeColour { colour: new_colour(image, kinds), folders, removable: most.1 };
+                    let kind = new_kind(image, kinds, &folders[most.0], most.1);
                     kinds.push(kind.clone());
                     kind
                 });
@@ -197,19 +403,19 @@ pub fn usual_bounds(hexes: &HexCells) -> [f32; 4] {
 ///
 /// # Errors
 ///
-/// It doesn't read, or an entry has no colour or no folder.
+/// It is no `TREE_DATABASE`, or an entry has no colour or no folder.
 pub fn read_database(bytes: &[u8]) -> Result<Vec<TreeColour>, String> {
     let doc = XmlDoc::parse(bytes.to_vec()).map_err(|e| e.to_string())?;
+    if doc.elements_named("TREE_DATABASE").is_empty() {
+        return Err("no TREE_DATABASE in it".to_owned());
+    }
+    let path = |folder: &str| folder.trim().trim_end_matches(['/', '\\']).to_lowercase().replace('\\', "/");
     let mut out: Vec<TreeColour> = vec![];
-    for &e in doc.elements_named("TREE_TYPE") {
-        let channel = |name: &str| -> Result<u8, String> {
-            let v = doc.get(e, name).unwrap_or_default();
-            v.trim().parse().map_err(|_| format!("a TREE_TYPE with {name}='{v}'"))
-        };
+    for (n, &e) in doc.elements_named("TREE_TYPE").iter().enumerate() {
         let mut folders: Vec<(String, u8)> = vec![];
         for (bit, season) in ["spring", "summer", "autumn", "winter"].iter().enumerate() {
             let Some(folder) = doc.get(e, &format!("{season}_folder")) else { continue };
-            let folder = folder.trim().trim_end_matches(['/', '\\']).to_lowercase().replace('\\', "/");
+            let folder = path(&folder);
             match folders.iter_mut().find(|f| f.0 == folder) {
                 _ if folder.is_empty() => {}
                 Some(f) => f.1 |= 1 << bit,
@@ -220,13 +426,22 @@ pub fn read_database(bytes: &[u8]) -> Result<Vec<TreeColour>, String> {
             return Err("a TREE_TYPE with no folder of models".to_owned());
         }
         let removable = doc.get(e, "can_be_removed").is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
-        let colour = [channel("red")?, channel("green")?, channel("blue")?];
+        let snow = doc.get(e, "snow_folder").map(|f| path(&f)).unwrap_or_default();
+        let colour = read_colour(&doc, e)?;
         // Of two entries of one colour the first counts.
         if !out.iter().any(|c| c.colour == colour) {
-            out.push(TreeColour { colour, folders, removable });
+            out.push(TreeColour { colour, folders, snow, removable, source: Some(n) });
         }
     }
-    if out.is_empty() { Err("no TREE_TYPE in it".to_owned()) } else { Ok(out) }
+    Ok(out)
+}
+
+fn read_colour(doc: &XmlDoc, e: usize) -> Result<[u8; 3], String> {
+    let channel = |name: &str| -> Result<u8, String> {
+        let v = doc.get(e, name).unwrap_or_default();
+        v.trim().parse().map_err(|_| format!("a TREE_TYPE with {name}='{v}'"))
+    };
+    Ok([channel("red")?, channel("green")?, channel("blue")?])
 }
 
 /// The hexes of an image: column from the west, row from the south.
@@ -292,6 +507,11 @@ impl HexCells {
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, hex)| hex)
+    }
+
+    /// The colour of the hex a tree stands on.
+    fn colour_at(&self, image: &CellLayer, bounds: [f32; 4], t: &Tree) -> Option<[u8; 3]> {
+        self.hex_at(bounds, t.at[0], t.at[2]).map(|h| self.colour(image, h))
     }
 
     /// The colour a hex has in the image.
@@ -368,7 +588,9 @@ mod tests {
         assert!(db[0].removable && !db[1].removable && db[0].colour == [100, 223, 127]);
         assert_eq!((db[1].name(), db[1].folders[0].1), ("pine wood".to_owned(), EVERY_SEASON));
         assert!(
-            read_database(b"<TREE_DATABASE/>").is_err() && read_database(b"<TREE_DATABASE><TREE_TYPE red='1'/></TREE_DATABASE>").is_err()
+            read_database(b"<TREE_DATABASE/>").unwrap().is_empty()
+                && read_database(b"<A/>").is_err()
+                && read_database(b"<TREE_DATABASE><TREE_TYPE red='1'/></TREE_DATABASE>").is_err()
         );
     }
 
@@ -404,10 +626,94 @@ mod tests {
         assert_eq!([(1, 1), (2, 3), (4, 0)].map(|x| h.colour(&image, x)), [bare, bare, kinds[KINDS.len()].colour]);
 
         // Its database, new and added to.
-        assert_eq!(read_database(&database_with(None, &kinds)).unwrap(), kinds);
-        let own = database_with(None, &kinds[..3]);
-        assert_eq!(database_with(Some(&own), &kinds[..3]), own);
-        let more = database_with(Some(&own), &kinds);
-        assert!(read_database(&more).unwrap() == kinds && more.starts_with(&own[..own.len() - 18]));
+        let bare = |k: &[TreeColour]| k.iter().map(|k| TreeColour { source: None, ..k.clone() }).collect::<Vec<_>>();
+        let whole = database_with(None, &kinds).unwrap();
+        assert_eq!(bare(&read_database(&whole).unwrap()), kinds);
+        let own = database_with(None, &kinds[..3]).unwrap();
+        let mut had = read_database(&own).unwrap();
+        assert_eq!(database_with(Some(&own), &had).unwrap(), own);
+        had.extend_from_slice(&kinds[3..]);
+        assert_eq!(database_with(Some(&own), &had).unwrap(), whole);
+    }
+
+    #[test]
+    fn an_edited_database_keeps_the_rest() {
+        let entry = |f: &str, c: &str| {
+            format!(
+                "<!-- {f} -->\n  <TREE_TYPE spring_folder='a/{f}' summer_folder='a/{f}'\n    autumn_folder='a/{f}' winter_folder='a/{f}' snow_folder='a/snow'  {c} />\n"
+            )
+        };
+        let file = |e: &[String]| format!("<TREE_DATABASE>\n{}</TREE_DATABASE>", e.concat()).into_bytes();
+        let (one, two, three) = (
+            entry("one", "red='1' green='0' blue='0'"),
+            entry("two", "red='2' green='0' blue='0' can_be_removed = 'true' other='x'"),
+            entry("three", "red='3' green='0' blue='0'"),
+        );
+        let was = file(&[one.clone(), two.clone(), three.clone()]);
+        let mut kinds = read_database(&was).unwrap();
+        assert_eq!(database_with(Some(&was), &kinds).unwrap(), was);
+        kinds[1].colour = [9, 0, 7];
+        kinds[1].removable = false;
+        kinds[2].folders[0].0 = "a/four".to_owned();
+        let edited = [
+            one.clone(),
+            two.replace("'2'", "'9'").replace("blue='0'", "blue='7'").replace("'true'", "'false'"),
+            three.replace("a/three", "a/four"),
+        ];
+        assert_eq!(String::from_utf8(database_with(Some(&was), &kinds).unwrap()), String::from_utf8(file(&edited)));
+        kinds.remove(1);
+        let left = read_database(&database_with(Some(&was), &kinds).unwrap()).unwrap();
+        assert_eq!(left.iter().map(|k| k.colour[0]).collect::<Vec<_>>(), [1, 3]);
+        kinds.clear();
+        assert!(read_database(&database_with(Some(&was), &kinds).unwrap()).unwrap().is_empty());
+        // An entry shadowed by one of its colour doesn't come to count.
+        let twice = file(&[one.clone(), one.replace("a/one", "a/uno")]);
+        assert_eq!(database_with(Some(&twice), &read_database(&twice).unwrap()).unwrap(), twice);
+        assert!(read_database(&database_with(Some(&twice), &[]).unwrap()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_edited_kind_takes_its_trees_along() {
+        let bounds = [0.0, 0.0, 6.0, 5.5];
+        let h = HexCells::new(14, 11).unwrap();
+        let mut f = Forest { bounds, kinds: vec![] };
+        let mut plant = |hex: Hex, folder: &str| {
+            let (x, z) = h.centre(bounds, hex);
+            let t = Tree { at: [x as f32, 1.0, z as f32], removable: 0, turn: 2, seasons: 15, gone: false };
+            f.add(&format!("{folder}/1.m"), t).unwrap();
+        };
+        [((1, 1), "a/x"), ((2, 3), "a/x"), ((2, 3), "a/x"), ((2, 3), "a/y"), ((4, 0), "a/y")]
+            .into_iter()
+            .for_each(|(hex, m)| plant(hex, m));
+        let mut image = CellLayer::filled(14, 11, true, BARE);
+        let mut kinds = vec![];
+        follow_trees(&image, &f, &mut kinds, None).iter().for_each(|((x, y), _, to)| _ = image.paint(*x, *y, *to));
+        assert_eq!((kinds.len(), kind_use(&image, &f, &kinds, 0), kind_use(&image, &f, &kinds, 1)), (2, (2, 3), (1, 2)));
+
+        let mut pick = |folder: &str| (folder != "a/none").then(|| format!("{folder}/7.m"));
+        let mut edit = |e: KindEdit| {
+            edit_kind(&image, &f, &kinds, 0, e, &mut pick).map(|out| {
+                let mut i = image.clone();
+                out.cells.iter().for_each(|((x, y), was, to)| assert!(i.colour(*x, *y) == *was && i.paint(*x, *y, *to)));
+                assert!(follow_trees(&i, &out.forest, &mut out.kinds.clone(), None).is_empty(), "the image says what the trees are");
+                (out, i)
+            })
+        };
+        let of = |f: &Forest, folder: &str| f.kinds.iter().filter(|k| k.model().starts_with(folder)).map(|k| k.standing()).sum::<usize>();
+
+        let new = TreeColour { colour: [5, 6, 7], folders: vec![("a/z".to_owned(), 15)], removable: true, ..kinds[0].clone() };
+        let (out, i) = edit(KindEdit::To(new.clone())).unwrap();
+        assert_eq!((out.trees, h.colour(&i, (1, 1)), of(&out.forest, "a/z"), of(&out.forest, "a/y")), (3, [5, 6, 7], 3, 2));
+        let z = out.forest.kinds.iter().find(|k| k.model() == "a/z/7.m").unwrap();
+        assert!(z.trees.iter().all(|t| t.removable == 1 && t.turn == 2 && t.at[1] == 1.0));
+        assert!(edit(KindEdit::To(TreeColour { colour: kinds[1].colour, ..new.clone() })).is_err(), "another kind's colour");
+        assert!(edit(KindEdit::To(TreeColour { colour: [BARE[0], BARE[1], BARE[2]], ..new.clone() })).is_err(), "the bare land's");
+        assert!(edit(KindEdit::To(TreeColour { folders: vec![("a/none".to_owned(), 15)], ..new })).is_err(), "no models");
+
+        let (out, i) = edit(KindEdit::Into(1)).unwrap();
+        assert_eq!((out.kinds.len(), of(&out.forest, "a/y"), h.colour(&i, (1, 1))), (1, 5, kinds[1].colour));
+        let (out, i) = edit(KindEdit::Remove).unwrap();
+        assert_eq!((out.trees, of(&out.forest, "a/x"), of(&out.forest, "a/y")), (3, 0, 2));
+        assert_eq!(([h.colour(&i, (1, 1)), h.colour(&i, (2, 3))]), [[BARE[0], BARE[1], BARE[2]], kinds[1].colour]);
     }
 }

@@ -75,7 +75,7 @@ impl TerrainTool {
         }
     }
 
-    fn set_tiles_by(&mut self, by: TilesBy) {
+    pub(super) fn set_tiles_by(&mut self, by: TilesBy) {
         self.tiles_by = by;
         let on = self.page == Page::Tiles;
         self.cells.on = on && by == TilesBy::Paint;
@@ -127,10 +127,12 @@ impl TerrainTool {
 
     pub(super) fn handle_keys(&mut self, e: &mut Editor) {
         use wce_editor::shortcuts::pressed;
+        // (An Escape closes the list or question that was open, before this: it is no cancel too.)
+        let popup = std::mem::replace(&mut self.popup_open, gui::is_any_popup_open());
         if self.shown == 0 || gui::io().WantTextInput {
             return;
         }
-        if pressed("terrain.cancel", false) {
+        if !popup && pressed("terrain.cancel", false) {
             if std::mem::take(&mut self.box_select).armed {
                 return;
             }

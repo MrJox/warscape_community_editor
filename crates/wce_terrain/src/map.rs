@@ -122,6 +122,9 @@ pub struct MapModel {
     /// A campaign map's trees: a file of the game's `campaign_maps/<map>`, not of the map's folder.
     pub forest: Option<Arc<crate::forest::Forest>>,
 
+    /// The kinds of tree the colours of its image ([`LayerRole::Trees`]) are.
+    pub tree_kinds: Arc<Vec<crate::trees_image::TreeColour>>,
+
     /// The XML settings read losslessly (`config.xml`, `masks.xml`, `map_info.xml`, ...).
     pub xml: Vec<Item<XmlDoc>>,
 

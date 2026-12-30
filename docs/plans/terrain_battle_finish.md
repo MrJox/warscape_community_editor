@@ -18,8 +18,9 @@ unchanged). Next: the rest of Phase 7 (docs, README, `terrain` in `release`). Ha
 
 Since 2026-12-30 the other developers' feedback is worked on, a branch each. `feature/campaign-tree-paint` (on top of this one): *Thin
 out* takes a share of the trees, and every campaign map has its trees' image (`trees.png`) as a layer that plants them and follows
-their edits, made from the tree list when there is none ([../tools/terrain.md](../tools/terrain.md), *The trees' image*). Not tried: a
-map with no tree list at all (it starts with an empty one).
+their edits, made from the tree list when there is none ([../tools/terrain.md](../tools/terrain.md), *The trees' image*), and the
+kinds of its `tree_database.xml` are edited in the Inspector (`terrain_tree_kinds` in scripts). Not tried: a map with no tree list at
+all (it starts with an empty one), a database with split seasons in the panel, and the results in the game.
 
 Goal: what [terrain_finish.md](terrain_finish.md) did for campaign maps, for battle maps (`terrain/battles/<map>`): edit one, save it,
 generate its battle catchment areas (BCAs) without losing the ones made by hand, export it, and play it. Attila first:

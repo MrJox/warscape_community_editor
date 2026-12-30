@@ -365,6 +365,43 @@ fn a_map_without_an_image_gets_one_that_follows_its_trees() {
     assert!(d.save_image(false).unwrap() && d.save_forest(false).unwrap());
     let mut again = document(image_model());
     read_into(&mut again, &working);
-    assert!(image(&again) == edited && again.tree_colours() == d.tree_colours());
+    let kinds = |d: &MapDocument| d.tree_colours().unwrap().iter().map(|k| (k.name(), k.colour)).collect::<Vec<_>>();
+    assert!(image(&again) == edited && kinds(&again) == kinds(&d));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_kind_is_edited_with_its_trees_and_saved() {
+    use wce_terrain::trees_image::KindEdit;
+    let dir = scratch("kinds");
+    let (file, _) = put_image(&dir.join("raw_data"));
+    let database = file.with_file_name("tree_database.xml");
+    let was = std::fs::read(&database).unwrap();
+    let working = dir.join("working_data");
+    let mut d = document(image_model());
+    read_into(&mut d, &working);
+    paint_image(&mut d, [0, 0, 8, 5], 100);
+    assert_eq!(d.tree_kind_use(0), (8, 8));
+
+    let mut pick = |f: &str| Some(format!("{f}/new.m"));
+    let mut kind = d.tree_colours().unwrap()[0].clone();
+    (kind.colour, kind.folders[0].0, kind.removable) = ([1, 200, 1], "a/elms".to_owned(), false);
+    assert_eq!(d.edit_tree_kind(0, KindEdit::To(kind), &mut pick).unwrap(), 8);
+    assert_eq!((d.tree_kind_use(0), d.cell_layer(1).unwrap().colour(0, 4)), ((8, 8), [1, 200, 1, 255]));
+    let new = d.add_tree_kind("a/ashes", false).unwrap();
+    assert_eq!((new, d.tree_kind_use(new)), (2, (0, 0)));
+    assert!(d.save_image(false).unwrap() && d.save_forest(false).unwrap());
+    let mut again = document(image_model());
+    read_into(&mut again, &working);
+    assert!(again.tree_colours().unwrap().len() == 3 && again.tree_kind_use(0) == (8, 8) && !again.save_image(false).unwrap());
+
+    // Undone after the save, the files are what they were.
+    d.history_mut().undo();
+    d.history_mut().undo();
+    assert_eq!(d.tree_kind_use(0), (8, 8));
+    assert!(d.save_image(false).unwrap());
+    assert_eq!(std::fs::read(&database).unwrap(), was);
+    d.edit_tree_kind(0, KindEdit::Remove, &mut pick).unwrap();
+    assert_eq!((d.forest().unwrap().standing(), d.tree_colours().unwrap().len()), (0, 1));
     std::fs::remove_dir_all(dir).unwrap();
 }
