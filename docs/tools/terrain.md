@@ -9,6 +9,25 @@ the map and has the editing, in pages. Save writes into the projects folder: a k
 kit layout (`assembly_kit/raw_data/terrain/battles`, `.../campaigns`), a built map its working files. Commands start with `terrain_`
 (`help` lists them).
 
+## Opening a map
+
+The panel's top has two lists (`tool/map_list.rs`): where from (the projects, each Assembly Kit, the game's packs with the chosen
+mods', each with its number of maps), then which map. The projects come first when they have any map. Choosing another place keeps the
+map chosen if that place has it.
+
+- **A battle map of the packs** (`tile_map.index` of version 8 or 9: Attila's, TDD's) is made into a project when it is opened, as the
+  Tile tool does with tiles (`tool/extract.rs`, `attila::from_packs`): its kit files go to `raw_data/terrain/battles/<map>` of the
+  projects, and it is edited, saved and exported like any kit map. Exported unedited, TDD's `rom_third_age_map` is the packs' files
+  byte for byte. `wce_source.xml` beside them says which pack it came from, a digest of its files, and the colours made for tile sets
+  and climates no kit has. Its tiles are the packs'. A map without normal chunks (TDD's) gets none in an export either, which says so.
+- **The packs' campaign maps, and Rome 2's maps**, are edited in their built form: only saving writes into the projects.
+- **Questions** (`tool/open_prompt.rs`), when the projects have the map already and another place's is opened: open the project's, or
+  go on. For a battle map of the packs, going on overwrites the project at once; for the others, saving would. Opening the packs'
+  version of a map that only a kit has asks too, as the kit's own files say more (the areas' names).
+- **Saving over the project's version** of a map removes the sources only that version had; files that are no source stay.
+- **From a script:** `terrain_open` / `terrain_start <map> [project|kit|game] [fresh]`. Nothing is asked: the project's version is
+  opened when there is one, unless `fresh`. Gate: `terrain_extract_check.sh`.
+
 ## The Terrain panel's pages
 
 The page is also what the left button does over the map (`tool/pages.rs`), unless a sculpt brush is on ("The heights"). The mode strip

@@ -73,6 +73,8 @@ fn lf_region_production_loader_save_reopen_retains_f1_metadata_and_project_overr
             files: None,
             packs: None,
             built: None,
+            as_shipped: false,
+            extract: None,
             game: &wce_foundation::game::GameProfile::ATTILA,
             install: None,
             start: Default::default(),

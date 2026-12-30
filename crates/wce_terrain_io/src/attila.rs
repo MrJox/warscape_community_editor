@@ -84,6 +84,16 @@ fn lf_role(name: &str) -> Option<LfRole> {
     }
 }
 
+/// Whether a file of a map's folder is one of the map's sources that [`read`] or the build takes: another version of the map saved over this one
+/// replaces them all, those it has not too.
+pub fn is_source(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    layer_role(&lower).is_some()
+        || lf_role(&lower).is_some()
+        || (!lower.contains('/') && lower.ends_with(".terry"))
+        || ["explicit_tiles.txt", "nogo.dds", "normal.dds", PLACEMENTS, from_packs::SOURCE].contains(&lower.as_str())
+}
+
 fn read_layer(bytes: &[u8]) -> std::result::Result<CellLayer, String> {
     let p = PngFile::parse(bytes).map_err(|e| e.0)?;
     let channels = match (p.color_type, p.bit_depth) {

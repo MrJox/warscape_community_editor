@@ -43,6 +43,8 @@ fn inputs(raw: PathBuf, roots: &[PathBuf]) -> OpenInputs {
         files: None,
         packs: None,
         built: None,
+        as_shipped: false,
+        extract: None,
         game: &wce_foundation::game::GameProfile::ATTILA,
         install: None,
         start: Default::default(),

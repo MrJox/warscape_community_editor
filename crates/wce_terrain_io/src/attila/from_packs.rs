@@ -7,6 +7,8 @@
 //! - `culture_map.png`, `snow_map*.png`, `nogo.dds`: what the masks of `locations.blm` tell of them (a colour that set nothing is lost);
 //! - the `.terry`: the battle areas with their catchments and deployment zones ([`scene_in_order`]), their names and ids made up.
 //!
+//! [`Source`] (`wce_source.xml`, ours) says so of a map's folder, with the colours its tile map is painted in: a mod's tile sets have none.
+//!
 //! Lost: which tiles were explicit, which areas were made by hand, and all else BOB doesn't write.
 
 use std::collections::{BTreeMap, HashMap};
@@ -28,6 +30,117 @@ use crate::{MapFiles, Result, file_error};
 pub struct Sources {
     pub files: MapFiles,
     pub notes: Vec<String>,
+}
+
+/// The file that tells a map's sources were made from the packs'.
+pub const SOURCE: &str = "wce_source.xml";
+
+/// Where a map's sources were made from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Source {
+    /// The packs' folder of the map, the pack it was read from, and a digest of its files there.
+    pub folder: String,
+    pub pack: String,
+    pub digest: String,
+
+    /// The colours the tile sets and climates have in the map's images.
+    pub sets: Vec<(String, [u8; 3])>,
+    pub climates: Vec<(String, [u8; 3])>,
+}
+
+/// Whether a map's folder has [`SOURCE`].
+pub fn is_from_packs(m: &wce_terrain::MapModel) -> bool {
+    m.xml.iter().any(|x| x.path.eq_ignore_ascii_case(SOURCE)) || m.carried.keys().any(|k| k.eq_ignore_ascii_case(SOURCE))
+}
+
+/// A digest of a map's files in the packs (their names and bytes, FNV-1a by 8 bytes): another when a mod's update changes the map.
+///
+/// # Errors
+///
+/// A file does not read.
+pub fn digest(packs: &MapFiles) -> Result<String> {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mut take = |b: &[u8]| {
+        for c in b.chunks(8) {
+            let mut v = [0; 8];
+            v[..c.len()].copy_from_slice(c);
+            h = (h ^ u64::from_le_bytes(v)).wrapping_mul(0x0100_0000_01b3).rotate_left(23);
+        }
+        h = (h ^ b.len() as u64).wrapping_mul(0x0100_0000_01b3);
+    };
+    for (path, blob) in &packs.folder {
+        take(path.to_ascii_lowercase().as_bytes());
+        take(&blob.bytes()?);
+    }
+
+    Ok(format!("{h:016x}"))
+}
+
+impl Source {
+    /// The colours of `db` (`with_own_colours`).
+    #[must_use]
+    pub fn with_colours_of(mut self, db: &TileDatabase) -> Self {
+        let rgb = |c: [f32; 3]| c.map(|v| v as u8);
+        self.sets = db.sets.iter().filter(|s| s.colour != [0.0; 3]).map(|s| (s.name.clone(), rgb(s.colour))).collect();
+        self.climates = db.climates.iter().map(|c| (c.name.clone(), rgb(c.colour))).collect();
+        self
+    }
+
+    /// `db` with the colours the map is painted in, and one of its own for every set and climate that has none there.
+    #[must_use]
+    pub fn colour(&self, db: &TileDatabase) -> TileDatabase {
+        let mut db = db.clone();
+        let find = |list: &[(String, [u8; 3])], name: &str| list.iter().find(|c| c.0 == name).map(|c| c.1.map(f32::from));
+        for s in &mut db.sets {
+            if let Some(c) = find(&self.sets, &s.name) {
+                s.colour = c;
+            }
+        }
+
+        for c in &mut db.climates {
+            if let Some(own) = find(&self.climates, &c.name) {
+                c.colour = own;
+            }
+        }
+
+        db.with_own_colours()
+    }
+
+    pub fn write(&self) -> Vec<u8> {
+        let text = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
+        let mut x =
+            format!("<WCE_MAP_SOURCE folder=\"{}\" pack=\"{}\" digest=\"{}\">\n", text(&self.folder), text(&self.pack), text(&self.digest));
+        for (tag, list) in [("TILE_SET", &self.sets), ("CLIMATE", &self.climates)] {
+            for (name, [r, g, b]) in list {
+                x += &format!("    <{tag} name=\"{}\" red=\"{r}\" green=\"{g}\" blue=\"{b}\"/>\n", text(name));
+            }
+        }
+
+        x += "</WCE_MAP_SOURCE>\n";
+        x.into_bytes()
+    }
+
+    /// None: not such a file.
+    pub fn read(bytes: &[u8]) -> Option<Self> {
+        let doc = wce_formats::xml_doc::XmlDoc::parse(bytes.to_vec()).ok()?;
+        let named =
+            |tag: &str| -> Vec<usize> { doc.elements().iter().enumerate().filter(|(_, e)| e.name == tag).map(|(i, _)| i).collect() };
+        let root = *named("WCE_MAP_SOURCE").first()?;
+        let get = |e: usize, a: &str| doc.get(e, a).unwrap_or_default().to_string();
+        let colours = |tag: &str| {
+            let one = |e: usize| {
+                Some((get(e, "name"), [get(e, "red").parse().ok()?, get(e, "green").parse().ok()?, get(e, "blue").parse().ok()?]))
+            };
+            named(tag).into_iter().filter_map(one).collect()
+        };
+        Some(Self {
+            folder: get(root, "folder"),
+            pack: get(root, "pack"),
+            digest: get(root, "digest"),
+            sets: colours("TILE_SET"),
+            climates: colours("CLIMATE"),
+        })
+    }
 }
 
 /// The mask bits of the cultures, in `tile_upgrades.xml`'s order (`wce_terrain::locations::masks`).
@@ -56,7 +169,7 @@ fn lf_tiff(w: u32, h: u32, samples: &[u16]) -> Vec<u8> {
 }
 
 /// The samples of a shipped LF as the sources': each the lowest that BOB's conversion makes the shipped one of. And how many have none.
-fn lf_source(dds: &[u8]) -> Option<(u32, u32, Vec<u16>, usize)> {
+pub fn lf_source(dds: &[u8]) -> Option<(u32, u32, Vec<u16>, usize)> {
     let (w, h, rows) = wce_formats::dds_decode::l16_rows(dds)?;
     let mut lost = 0;
     let samples = rows
@@ -264,4 +377,39 @@ pub fn sources(name: &str, packs: &MapFiles, db: &TileDatabase, cultures: &[[u8;
 
     let folder = out.into_iter().map(|(k, v)| (k, bytes_blob(v))).collect();
     Ok(Sources { files: MapFiles { folder, ..Default::default() }, notes })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_source_file_reads_back() {
+        let s = Source {
+            folder: "terrain/battles/a & b".into(),
+            pack: "x \"y\".pack".into(),
+            digest: "0123".into(),
+            sets: vec![("plains".into(), [1, 2, 3]), ("sea".into(), [0, 0, 255])],
+            climates: vec![("wasteland".into(), [9, 8, 7])],
+        };
+        assert_eq!(Source::read(&s.write()).as_ref(), Some(&s));
+        assert_eq!(Source::read(b"<config/>"), None);
+    }
+
+    #[test]
+    fn heights_come_back() {
+        let (w, h) = (300u32, 219u32);
+        let shipped: Vec<u16> = (0..w * h).map(|i| heights::convert(i as u16)).collect();
+        let tiff = lf_tiff(w, h, &shipped);
+        assert_eq!(super::super::normals::tiff_samples(&tiff), Some(shipped.clone()));
+        let dds = heights::lf_height_dds(&wce_terrain::paged::PagedU16::from_le_rows(
+            w,
+            h,
+            &shipped.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>(),
+        ));
+        let (fw, fh, samples, lost) = lf_source(&dds).expect("an LF");
+        assert_eq!((fw, fh, lost), (w, h, 0));
+        let made = wce_terrain::paged::PagedU16::from_le_rows(w, h, &samples.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>());
+        assert_eq!(heights::lf_height_dds(&made), dds);
+    }
 }

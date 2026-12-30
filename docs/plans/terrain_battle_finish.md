@@ -2,18 +2,19 @@
 
 ## Status
 
-2026-12-30, branch `feature/terrain-battle-finish`. Phases 0 to 2, 4 and 6 done, Phase 3 but its step 2 (under way: the sources of a
-packs' battle map can be made, the editor doesn't open them yet), and Phase 5 (its step 3, *Put its battle tile here*, 2026-12-30: not seen in game yet).
-Phase 7's in-game round on `main_attila_map` is done (the user, no problem reported): a hill, a siege, a river crossing, an ambush, a
-coastal landing and a protected area, launched from the new dialog (`~/wce_re/scratch/terrain_battle/p7/`: `round/start.sh` opens the
-editor on it, `edit.txt` makes its edits again). Fixed on the way: the sculpt brushes' radius on battle maps, shown as a quarter of
-what it covered (the default is now 1200 m, the same size), and the Scene panel's filters, under which matches and headings didn't open
-or close (checked with clicks in the panel, `p7/ui.sh`). `bca_check` not run (Thrones' kit isn't on this machine; the generator's own
-code is unchanged). Next: the rest of Phase 7 (docs, README, `terrain` in `release`). Harness: `scripts/terrain_battle_check.sh`,
-`terrain_areas_check.sh`, `terrain_game_tiles_check.sh`, `terrain_checks_check.sh`, `terrain_towns_check.sh` and
-`terrain_launch_check.sh` (gates), the examples `bca_regenerate_bench`, `tile_game_base_check`, `tile_map_compare` and
-`settlement_battles_check` (a game's or a mod's battle map from the packs), and `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the
-BCAs of a `.terry`; `l.txt`: the three launches, dry; `ship/`: the packs' `main_attila_map`).
+2026-12-30, branch `feature/terrain-battle-finish`. Phases 0 to 4 and 6 done (Phase 3's step 2: a packs' battle map opens as a project;
+not played in game yet), and Phase 5 (its step 3, *Put its battle tile here*, 2026-12-30: not seen in game yet). Phase 7's in-game
+round on `main_attila_map` is done (the user, no problem reported): a hill, a siege, a river crossing, an ambush, a coastal landing and
+a protected area, launched from the new dialog (`~/wce_re/scratch/terrain_battle/p7/`: `round/start.sh` opens the editor on it,
+`edit.txt` makes its edits again). Fixed on the way: the sculpt brushes' radius on battle maps, shown as a quarter of what it covered
+(the default is now 1200 m, the same size), and the Scene panel's filters, under which matches and headings didn't open or close
+(checked with clicks in the panel, `p7/ui.sh`). `bca_check` not run (Thrones' kit isn't on this machine; the generator's own code is
+unchanged). Next: the rest of Phase 7 (docs, README, `terrain` in `release`). Harness: `scripts/terrain_battle_check.sh`,
+`terrain_areas_check.sh`, `terrain_game_tiles_check.sh`, `terrain_checks_check.sh`, `terrain_towns_check.sh`,
+`terrain_extract_check.sh` and `terrain_launch_check.sh` (gates), the examples `bca_regenerate_bench`, `tile_game_base_check`,
+`tile_map_compare` and `settlement_battles_check` (a game's or a mod's battle map from the packs), and
+`~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the BCAs of a `.terry`; `l.txt`: the three launches, dry; `ship/`: the packs'
+`main_attila_map`).
 
 Goal: what [terrain_finish.md](terrain_finish.md) did for campaign maps, for battle maps (`terrain/battles/<map>`): edit one, save it,
 generate its battle catchment areas (BCAs) without losing the ones made by hand, export it, and play it. Attila first:
@@ -180,8 +181,12 @@ than planned: points are dragged themselves, not with the gizmo.
    - The small custom maps (`lossarnach`, `soissons`) convert, but their `terrain.tile_list` doesn't come back: `lossarnach`'s has a
      placement of a tile the packs' database doesn't have, which is lost; `soissons`' not looked into.
 
-   To do: opening such a map as a project (its tile database: the packs' tiles and the colours made for a mod's sets have to go with
-   it); which areas count as made by hand; the pack it came from, to tell when that changes; TDD's map has no normal chunks.
+   Done too: opening such a map makes the project, with the panel's source list and the questions before anything is overwritten
+   ([../tools/terrain.md](../tools/terrain.md), "Opening a map"; gate `terrain_extract_check.sh`). Rome 2's maps not checked (no game
+   here).
+
+   To do: which areas count as made by hand (until then, *Generate* for the whole map replaces TDD's); telling when the pack a project
+   came from has changed (its digest is kept); normals after height edits on a map that ships none (look at it in game).
 3. Normals (**first of this phase**: what an edit loses today): the packs' files as the baseline, so save and reopen between edits
    gives the same export. The gate then takes them in.
 

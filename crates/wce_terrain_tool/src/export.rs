@@ -64,16 +64,12 @@ impl ExportJob {
     }
 }
 
-/// The first of the kits' files (`raw_data` relative), in the data source order, else the packs' (`pack_path`); empty, with a warning in
-/// the log, when none has it.
-fn kit_file(roots: &[PathBuf], rel: &str, packs: Option<&dyn wce_vfs::files::Files>, pack_path: &str) -> Vec<u8> {
-    wce_tile::sources::first_file(roots, rel)
-        .and_then(|p| std::fs::read(p).ok())
-        .or_else(|| packs.and_then(|f| f.read(pack_path).ok()))
-        .unwrap_or_else(|| {
-            log::warn(format!("terrain export: no kit or pack has {rel}: the export goes on without it"));
-            vec![]
-        })
+/// The first of the kits' files (`raw_data` relative), in the data source order; empty, with a warning in the log, when none has it.
+fn kit_file(roots: &[PathBuf], rel: &str) -> Vec<u8> {
+    wce_tile::sources::first_file(roots, rel).and_then(|p| std::fs::read(p).ok()).unwrap_or_else(|| {
+        log::warn(format!("terrain export: no kit has {rel}: the export goes on without it"));
+        vec![]
+    })
 }
 
 /// A map's folder in the packs (`terrain/battles/<map>`, a campaign map's `terrain/campaigns/<map>`) and its bare name.
@@ -167,9 +163,9 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
     let normals = d.normal_inputs();
     let map = d.name.clone();
     let revision = wce_editor_core::document::Document::history(d).version();
-    let env = kit_file(kit_roots, "warscape_asset_variation_db/environment_map.xml", None, "");
-    let upgrades =
-        kit_file(kit_roots, "terrain/tiles/battle/tile_upgrades.xml", e.files().as_deref(), "terrain/tiles/battle/tile_upgrades.xml");
+    let env = kit_file(kit_roots, "warscape_asset_variation_db/environment_map.xml");
+    let of_packs = wce_terrain_io::attila::from_packs::is_from_packs(&model);
+    let upgrades = crate::tool::battle_upgrades(kit_roots, e.files().as_deref(), of_packs);
     let profile = e.game();
     let packs = e.files();
     let kits = e.settings_ref().assembly_kit_raw_dirs();
@@ -201,10 +197,17 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
             let built = if model.built { Some(built_changes(&model, &db, &name, packs.as_deref())) } else { None };
             built
                 .unwrap_or_else(|| {
-                    let (original, lost) = original_lf(&model, &kits, &name);
+                    let shipped = packs.as_deref().filter(|_| of_packs).map(|p| (p, folder.as_str()));
+                    let (original, lost) = match shipped.and_then(|(p, f)| shipped_lf(p, f)) {
+                        Some(samples) => (Some(samples), None),
+                        None => original_lf(&model, &kits, &name),
+                    };
                     let inputs = BuildInputs { db: &db, environment_map: &env, tile_upgrades: &upgrades, original_lf: original.as_deref() };
                     let mut b = build(&model, &inputs).map_err(|err| err.to_string())?;
                     b.messages.extend(lost);
+                    if let Some(((p, f), original)) = shipped.zip(original.as_deref()) {
+                        shipped_normals(&mut b, &model, original, p, f);
+                    }
                     Ok(b)
                 })
                 .and_then(|mut b| {
@@ -266,6 +269,38 @@ fn original_lf(model: &wce_terrain::MapModel, kits: &[PathBuf], name: &str) -> (
     let lost =
         samples.is_none().then(|| format!("{}: not read, the normals follow the heights edited since the last save only", file.display()));
     (samples, lost)
+}
+
+/// The land LF of a map made from the packs before any edit: the packs', as its sources have it.
+fn shipped_lf(packs: &dyn wce_vfs::files::Files, folder: &str) -> Option<Vec<u16>> {
+    let dds = packs.read(&format!("{folder}/lf_height_map.dds")).ok()?;
+    wce_terrain_io::attila::from_packs::lf_source(&dds).map(|s| s.2)
+}
+
+/// The normal chunks of a map made from the packs: the shipped ones changed where the heights are (there is no `normal.dds` to make them
+/// from), and none on a map that ships without any (TDD's): what the game does with only some of a map's chunks is not known.
+fn shipped_normals(
+    b: &mut wce_terrain_io::attila::build::Built,
+    model: &wce_terrain::MapModel,
+    original: &[u16],
+    packs: &dyn wce_vfs::files::Files,
+    folder: &str,
+) {
+    let made = b.files.iter().filter(|(k, _)| k.starts_with("normals/")).count();
+    let (Some(land), Some(cells)) = (model.lf(wce_terrain::LfRole::Land), model.cells()) else { return };
+    if made == 0 {
+        return;
+    }
+
+    b.files.retain(|(k, _)| !k.starts_with("normals/"));
+    let count = packs.list(&format!("{folder}/normals/"), ".dds").len();
+    if count == 0 {
+        b.messages.push("the map ships without normal maps of its heights: none are made for the edited ones".to_owned());
+        return;
+    }
+
+    let shipped = |n: i64| packs.read(&format!("{folder}/normals/normal_{n}.dds")).ok();
+    b.files.extend(wce_terrain_io::attila::normals::edited_shipped_chunks(land.get(), original, cells, count, &shipped));
 }
 
 /// A built map's files that differ from the packs' (or the packs lack), as a build's.

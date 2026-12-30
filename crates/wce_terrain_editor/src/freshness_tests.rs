@@ -297,3 +297,34 @@ fn file_backed_undo_and_independent_save_recover_without_false_staleness() {
     assert_eq!(disk(&source), edited);
     assert!(!d.modified());
 }
+
+#[test]
+fn another_version_saved_over_a_projects_leaves_none_of_its_sources() {
+    let root = Scratch::new();
+    let png = PngFile { width: 2, height: 2, bit_depth: 8, color_type: 2, pixels: vec![90; 12], ..Default::default() }.encode().unwrap();
+    let kit = MapFiles::from_bytes([("tile_map.png".into(), png)]);
+    kit.write_to(&root.0).unwrap();
+    // What the project's version has alone: sources (made from the packs' files, a snow map) and files that are none.
+    let (left, kept) = (["wce_placements.tile_list", "wce_source.xml", "snow_map.png"], ["notes.txt", "deployment/old.xml"]);
+    let put = || {
+        for name in left.iter().chain(&kept) {
+            let path = root.0.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"the project's").unwrap();
+        }
+    };
+    put();
+    let mut d = doc(wce_terrain_io::attila::read("test", wce_terrain::MapKind::Battle, &kit).unwrap());
+    d.save_dir = Some(root.0.clone());
+    d.observe_save_destination().unwrap();
+    let on_disk = disk(&root.0);
+    assert!(d.save(&SaveTarget::default()).is_err(), "the project's version is replaced only when that is chosen");
+    assert_eq!(disk(&root.0), on_disk);
+    d.save_overwrite(&SaveTarget::default()).unwrap();
+    assert!(left.iter().all(|n| !root.0.join(n).exists()) && kept.iter().all(|n| root.0.join(n).exists()));
+    assert!(d.from_project && d.save_changes(&SaveTarget::default()).unwrap().is_none());
+    // The project's own version from then on: nothing in its folder is of a replaced map.
+    put();
+    d.save_overwrite(&SaveTarget::default()).unwrap();
+    assert!(left.iter().all(|n| root.0.join(n).exists()));
+}

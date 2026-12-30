@@ -221,17 +221,24 @@ impl TerrainTool {
             return;
         }
 
-        self.refresh_maps(e);
-        self.follow_opened_map(e);
-        let names: Vec<&str> = self.map_labels.iter().map(String::as_str).collect();
+        self.maps.refresh(e, false);
+        self.maps.follow(self.shown, e.docs.find_as::<MapDocument>(self.shown));
         let button = gui::calc_text_size("Open").x + 24.0;
-        gui::set_next_item_width((gui::content_region_avail().x - button - 8.0).max(80.0));
-        gui::combo("##map", &mut self.map, &names);
+        self.maps.draw((gui::content_region_avail().x - button - 8.0).max(80.0));
         gui::same_line();
-        let can = self.worker.is_none() && !names.is_empty();
-        if styled::wide_button("Open", button, can, "Opens the map chosen: a kit's or a project's, or one of the game's files") {
-            let name = self.maps[self.map as usize].clone();
-            self.start_open(e, &name);
+        let chosen = self.maps.chosen().filter(|_| self.worker.is_none());
+        const OPEN_TIP: &str =
+            "Opens the map chosen. A battle map of the game's packs is made into a project first; asked about when there is one already.";
+        if styled::wide_button("Open", button, chosen.is_some(), OPEN_TIP)
+            && let Some((name, origin)) = chosen
+        {
+            self.open_or_ask(e, &name, &origin);
+        }
+
+        if let Some(note) = self.maps.empty_note() {
+            gui::push_text_wrap_pos(0.0);
+            gui::text_disabled(note);
+            gui::pop_text_wrap_pos();
         }
 
         // What the workers are doing, and for how long (opening the kit's campaign map takes over a minute).

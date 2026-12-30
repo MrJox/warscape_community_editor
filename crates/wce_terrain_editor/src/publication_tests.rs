@@ -10,6 +10,7 @@ use wce_editor_core::{
     document_manager::DocumentManager,
 };
 use wce_formats::chmf::{ChmfFile, ChmfRegion, encode_region};
+use wce_formats::png_file::PngFile;
 use wce_terrain::{LfRole, MapModel, paged::PagedU16};
 use wce_terrain_io::{MapFiles, built};
 use wce_tile::battle_map::{context::PlacedMap, tile_db::TileDatabase, tile_list::TileList};
