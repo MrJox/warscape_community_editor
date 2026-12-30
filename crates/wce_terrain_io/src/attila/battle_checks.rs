@@ -73,6 +73,10 @@ pub struct Settlement {
 
     /// Its region is its province's capital.
     pub capital: bool,
+
+    /// The level of its main building at the start, and the highest its chain has.
+    pub level: u32,
+    pub top: u32,
 }
 
 impl Settlement {
@@ -117,6 +121,51 @@ pub struct Battles {
     /// Those a project deleted.
     pub gone: Vec<Settlement>,
     pub presets: Vec<Preset>,
+
+    /// The subcultures, sorted by key.
+    pub peoples: Vec<People>,
+}
+
+/// A subculture: whose people build a settlement chooses its tile (`town_upgrades`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct People {
+    pub key: String,
+    pub culture: String,
+
+    /// As the player reads it, else its key.
+    pub name: String,
+}
+
+/// The levels a settlement's main building goes to, when its chain is not known: the game's own chains'.
+const TOP: u32 = 4;
+
+/// Each building's level, and the highest of its chain.
+fn building_levels(source: &CampaignSource) -> HashMap<String, (u32, u32)> {
+    let rows = source.rows("building_levels_tables");
+    let of = |r: &wce_vfs::db::Row| Some((r.get("level_name")?.clone(), r.get("chain")?.clone(), r.get("level")?.parse::<u32>().ok()?));
+    let rows: Vec<(String, String, u32)> = rows.iter().filter_map(of).collect();
+    let mut tops: HashMap<&str, u32> = HashMap::new();
+    for (_, chain, level) in &rows {
+        let top = tops.entry(chain).or_default();
+        *top = (*top).max(*level);
+    }
+    rows.iter().map(|(name, chain, level)| (name.clone(), (*level, tops[chain.as_str()]))).collect()
+}
+
+/// The subcultures of the db, named.
+fn peoples(source: &CampaignSource, tables: &DisplayTables) -> Vec<People> {
+    const NAME: &str = "cultures_subcultures_name_";
+    let names = wce_vfs::db::loc_texts(source.files.as_ref(), &[NAME]).remove(NAME).unwrap_or_default();
+    let mut out: Vec<People> = tables
+        .culture
+        .iter()
+        .map(|(key, culture)| {
+            let name = names.get(key).filter(|n| !n.trim().is_empty()).unwrap_or(key);
+            People { key: key.clone(), culture: culture.clone(), name: name.clone() }
+        })
+        .collect();
+    out.sort_by(|a, b| a.key.cmp(&b.key));
+    out
 }
 
 impl Battles {
@@ -160,15 +209,22 @@ impl Battles {
 
         let main: HashMap<&str, &str> =
             found.slots.iter().filter(|s| s.index == 0).filter_map(|s| Some((s.region.as_str(), s.building.as_deref()?))).collect();
-        let settlements = settlements.into_iter().map(|(r, places)| Settlement {
-            region: r.to_owned(),
-            places,
-            people: found.owners.get(r).and_then(|f| tables.subculture.get(f)).cloned().unwrap_or_default(),
-            capital: tables.is_capital(r, main.get(r).copied()),
-            ..Default::default()
+        let levels = building_levels(source);
+        let settlements = settlements.into_iter().map(|(r, places)| {
+            let (level, top) = main.get(r).and_then(|b| levels.get(*b)).copied().filter(|l| l.1 > 0).unwrap_or((0, TOP));
+            Settlement {
+                region: r.to_owned(),
+                places,
+                people: found.owners.get(r).and_then(|f| tables.subculture.get(f)).cloned().unwrap_or_default(),
+                capital: if found.capitals.is_empty() { tables.is_capital(r, main.get(r).copied()) } else { found.capitals.contains(r) },
+                level,
+                top,
+                ..Default::default()
+            }
         });
         let settlements = settlements.collect();
-        Ok(Self { campaign_map: name.clone(), settlements, presets, ..Default::default() })
+        let peoples = peoples(source, &tables);
+        Ok(Self { campaign_map: name.clone(), settlements, presets, peoples, ..Default::default() })
     }
 
     /// These, a project's, with what it changed of the game's (`game`).

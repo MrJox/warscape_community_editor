@@ -376,6 +376,7 @@ impl TerrainTool {
         }
 
         self.draw_town_tile(e);
+        self.draw_upgrades_button(e);
 
         if gui::collapsing_header("All of them###battle_towns", 0) {
             gui::set_next_item_width(-1.0);

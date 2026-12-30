@@ -81,6 +81,9 @@ mod battle_towns;
 #[path = "town_place.rs"]
 mod town_place;
 
+#[path = "town_upgrades.rs"]
+mod town_upgrades;
+
 #[path = "checks.rs"]
 mod checks;
 
@@ -213,6 +216,9 @@ pub struct TerrainTool {
     /// The window of the generator's rules.
     rules: area_rules::RulesWindow,
 
+    /// The window of the settlements' battle tiles.
+    upgrades: town_upgrades::UpgradesWindow,
+
     /// The ground that doesn't suit its tiles.
     beds: beds::BedsPanel,
     refill_wanted: bool,
@@ -326,6 +332,7 @@ impl Default for TerrainTool {
             refill: Default::default(),
             areas: Default::default(),
             rules: Default::default(),
+            upgrades: Default::default(),
             beds: Default::default(),
             refill_wanted: false,
             painting: None,
@@ -878,6 +885,7 @@ impl Tool for TerrainTool {
         self.draw_open_prompt(e);
         self.draw_kind_question(e);
         self.draw_rules_window(e);
+        self.draw_upgrades_window(e);
         self.brushes.draw_falloff_window::<create_panel::TerrainSettings>(e);
         self.draw_lf_region_window(e);
         self.map_panel.paint = self.cells.on || self.explicit.placing || self.terry.claims_left_button() || self.placements.claims();

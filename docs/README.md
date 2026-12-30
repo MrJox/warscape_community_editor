@@ -191,6 +191,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [ted_export.md](re/ted_export.md) (6 KB): TEd's export of the logic (stage A)
 - [terrain.md](re/terrain.md) (49 KB): Battle terrain: how the game draws it
 - [terry.md](re/terry.md) (56 KB): Terry: the kit's terrain tool
+- [tile_upgrades.md](re/tile_upgrades.md) (4 KB): Which tile a battle is fought on: `tile_upgrades.xml`
 - [thrones_renderer.md](re/thrones_renderer.md) (5 KB): Thrones of Britannia's battle renderer: what differs from Attila's
 - [tile_links.md](re/tile_links.md) (7 KB): Tile links
 - [units.md](re/units.md) (13 KB): Units: skinning, meshes, shaders, animations and assembly (Attila, Rome 2; 2026-11-06 / 07)
@@ -269,6 +270,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [siege_ai.md](plans/siege_ai.md) (6 KB): Generate SiegeAI (one click)
 - [startpos_editing.md](plans/startpos_editing.md) (9 KB): Startpos editing: armies, agents and settlements on the campaign map
 - [terrain_battle_finish.md](plans/terrain_battle_finish.md) (11 KB): Terrain tool: finishing it for battle maps
+- [tile_upgrades.md](plans/tile_upgrades.md) (2 KB): The battle `tile_upgrades.xml`: checked, edited, filled
 - [terrain_editor.md](plans/terrain_editor.md) (31 KB): Terrain tool: Terry's replacement
 - [terrain_finish.md](plans/terrain_finish.md) (14 KB): Terrain tool: finishing it for Attila (heights, tiles, start, provinces)
 - [terrain_save_export.md](plans/terrain_save_export.md) (12 KB): Reliable Terrain Save and Export
