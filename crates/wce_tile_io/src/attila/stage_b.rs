@@ -356,7 +356,7 @@ fn three_kingdoms_rivers(raw: &Tile, carried: &[(&str, &wce_tile_model::Blob)]) 
     // in the project's number format before falling back to part number (a moved river) or distance (a different count).
     let source = get("river_mesh.wsmodel").and_then(|b| WsModel::parse(b.to_vec()).ok());
     let material = |part| source.as_ref()?.materials.iter().find(|m| m.lod == 0 && m.part == part);
-    let (_, fitted) = super::decompile::river_nodes_of(&before, None, f64::from(UNIT_SCALE), tk::FIT_TOLERANCE);
+    let (instances, fitted) = super::decompile::river_nodes_of(&before, None, f64::from(UNIT_SCALE), tk::FIT_TOLERANCE);
     let original = super::river::river_splines(&Tile { rivers: fitted, ..Default::default() }, None);
     if original.len() != before.len() || original.iter().any(Vec::is_empty) {
         return Err("the carried river parts could not all be fitted".into());
@@ -366,25 +366,40 @@ fn three_kingdoms_rivers(raw: &Tile, carried: &[(&str, &wce_tile_model::Blob)]) 
         (xz(s[0].points[0]), xz(s[s.len() - 1].points[3]))
     };
     let mut keep = Vec::with_capacity(rivers.len());
+    let mut adjusted = None;
+    let mut shared_heights = vec![];
     for (i, (river, segments)) in rivers.iter_mut().zip(&splines).enumerate() {
         let (start, end) = (segments[0].points[0], segments[segments.len() - 1].points[3]);
         let apart = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).hypot(a[2] - b[2]);
         let off = |rows: &[super::river::RiverRow]| apart(start, rows[0].centre) + apart(end, rows[rows.len() - 1].centre);
         let mut matching = (0..original.len()).filter(|&n| ends(&original[n]) == ends(segments));
-        let part = match (matching.next(), matching.next()) {
+        let matches = (matching.next(), matching.next());
+        let part = match matches {
             (Some(n), None) => Some(n),
             _ if before.len() == splines.len() => Some(i),
             _ => (0..before.len()).min_by(|&a, &b| off(&before[a]).total_cmp(&off(&before[b]))),
         };
-        // Endpoints can identify a material. Only equality of the whole fitted spline permits reusing a mesh.
-        keep.push(part.filter(|&n| &original[n] == segments));
+        // Endpoints alone can only identify a material. Preserve a complete match, or a verified height-only
+        // edit at a repeated centre where sampling the fitted spline again would fold the river.
+        let mut saved = part.filter(|&n| &original[n] == segments);
+        if saved.is_none()
+            && before.len() == splines.len()
+            && matches == (Some(i), None)
+            && let Some(changed) = tk::move_snapped_height(adjusted.as_deref().unwrap_or(&model), i, &instances[i], &original[i], segments)
+        {
+            adjusted = Some(changed);
+            shared_heights.push(i);
+            saved = Some(i);
+        }
+        keep.push(saved);
         river.material = part.and_then(material).map_or(tk::DEFAULT_MATERIAL, |m| &m.path).to_owned();
     }
 
     let mut out = tk::battle_river_files(&rivers, cells, "", &folder);
     if keep.iter().any(Option::is_some) {
         let made = out.iter().find(|(name, _)| name == MODEL).map(|(_, b)| b).ok_or("no rebuilt river model")?;
-        let joined = tk::keep_river_parts(&model, made, &keep).ok_or("could not preserve the unedited river geometry")?;
+        let joined = tk::keep_river_parts(adjusted.as_deref().unwrap_or(&model), made, &keep)
+            .ok_or("could not preserve the unedited river geometry")?;
         for (name, bytes) in &mut out {
             if name.ends_with(".rigid_model_v2") {
                 bytes.clone_from(&joined);
@@ -414,6 +429,11 @@ fn three_kingdoms_rivers(raw: &Tile, carried: &[(&str, &wce_tile_model::Blob)]) 
     // Keep the authored spline and warn only for parts that were actually rebuilt.
     let note = |water: &str| {
         let mut text = water.to_owned();
+        for i in &shared_heights {
+            text.push_str(&format!(
+                ". river_spline{i}.xml: moved coincident vertices together at the edited height and kept the original triangles"
+            ));
+        }
         for (i, (segments, saved)) in splines.iter().zip(&keep).enumerate() {
             if saved.is_some() {
                 continue;

@@ -12,6 +12,9 @@
 
 use crate::attila::river::{DEFAULT_FOAM, RiverRow, RiverSegment, f16};
 
+mod snapped;
+pub(crate) use snapped::move_snapped_height;
+
 /// Bytes a vertex of a river model.
 const VERTEX: usize = 48;
 
@@ -601,6 +604,7 @@ pub fn battle_river_files(
 /// A river (a part) of a river model as the file holds it.
 struct ModelPart<'a> {
     vertices: &'a [u8],
+    vertex_start: usize,
     /// Bytes a vertex: [`VERTEX`], 32 in an older model.
     stride: usize,
     indices: Vec<u32>,
@@ -647,7 +651,13 @@ fn model_parts(model: &[u8]) -> Option<Vec<ModelPart<'_>>> {
 
         // the pivot, in the material behind the 0x50 bytes of the part's header
         let [x, y, z] = [0x274, 0x278, 0x27C].map(|at| f32_at(part, at));
-        parts.push(ModelPart { vertices, stride: stride.max(1), indices, pivot: [x?, y?, z?] });
+        parts.push(ModelPart {
+            vertices,
+            vertex_start: model.len() - rest.len() + from?,
+            stride: stride.max(1),
+            indices,
+            pivot: [x?, y?, z?],
+        });
         rest = next;
     }
 

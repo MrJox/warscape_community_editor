@@ -133,6 +133,14 @@ An export with the rivers as decompiled writes the packs' files. An edited, adde
   of the packs' 53 battle tiles with both, `resource_han_farm_rice_a`, `resource_han_tools_a` and `large_waterfall_aa`.
 
 Consecutive rows can share a centre at either end, even where the width changes. Sampling skips zero-length intervals. All
+Where the original mesh snaps multiple centre samples to the same position, the fit can have repeated points. Resampling
+a height edit there can make the strip double back. If just one point of a collapsed segment changes height, the exporter
+checks the entire fitted course, the handles and the attributes against the project. With an unambiguous match and repeated
+centre vertices it moves the coincident vertices in that part together. It keeps the original triangles, texture coordinates
+and flow direction and updates the local normals and binormals. The shared bounds and pivot include the changed height.
+Other edits use the regular spline builder. A vertical segment that goes through that builder can still miss its height.
+Check the export summary to see which path applied.
+
 56 supported river models read back after rebuilding. If a spline collapses to a point or a river cannot be read back, the
 export keeps the original river files and reports that the edits were omitted.
 

@@ -67,8 +67,9 @@ impl TileDocument {
                         out.push(RiverProblem {
                             elem: Some(e),
                             message: format!(
-                                "'{name}' has a vertical river segment between points {i} and {}. The exported mesh may miss the \
-                                 intended height. Move one point horizontally or give both points the same height.",
+                                "'{name}' has a vertical river segment between points {i} and {}. A single height edit at a shared \
+                                 centre can move all its copies together. Check the export summary. If the strip is rebuilt, move \
+                                 one point horizontally or give both points the same height to avoid a fold.",
                                 i + 1
                             ),
                             fix: None,
