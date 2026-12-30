@@ -27,6 +27,7 @@ use crate::wind::WindSim;
 mod decals;
 mod draws;
 mod editor;
+use self::editor::Outlined;
 pub mod game;
 mod grass;
 mod ground_cuts_3k;
@@ -804,6 +805,11 @@ pub struct RenderSettings {
     pub selection_colour: [f32; 4],
     pub selection_outline_px: f32,
 
+    /// The entities that belong with the selection (the tile tool's buildings of a capture location), outlined as it is in a colour of
+    /// their own, under its outline.
+    pub linked: Vec<EntityId>,
+    pub linked_colour: [f32; 4],
+
     /// Changes when an open vfx/ or weather/ XML is edited: the particles reload.
     pub vfx_revision: u64,
 
@@ -880,6 +886,8 @@ impl Default for RenderSettings {
             tint_colour: [0.0; 4],
             selection_colour: [1.0, 0.82, 0.24, 1.0],
             selection_outline_px: 2.0,
+            linked: vec![],
+            linked_colour: [0.0; 4],
             vfx_revision: 0,
             particle_time_scale: 1.0,
             vfx_changed: vec![],
@@ -2667,7 +2675,8 @@ impl Renderer {
             {
                 wce_prof!("render.selection_outline");
                 self.gpu_timer.mark("editor selection outline");
-                self.pass_selection_outline(scene, display);
+                self.pass_outline(scene, display, Outlined::Linked);
+                self.pass_outline(scene, display, Outlined::Selection);
             }
 
             wce_prof!("render.overlay");

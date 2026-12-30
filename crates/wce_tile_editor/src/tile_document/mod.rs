@@ -20,6 +20,7 @@ mod biome_paint;
 pub mod biomes;
 pub mod brush;
 pub mod building_splines;
+mod capture_links;
 pub mod capture_types;
 pub mod checks;
 pub mod coast;
@@ -698,6 +699,9 @@ pub struct Tile {
     pub(crate) siege_lines: Option<((Vec<usize>, u64, u32), Vec<wce_scene::render_scene::OverlayVertex>)>,
     pub(crate) edits_seen: u64,
 
+    /// The lines from the selection's capture locations to their buildings (`capture_lines`).
+    pub(crate) capture_link_lines: Option<capture_links::CaptureLines>,
+
     // Edit state.
     pub(crate) gesture: u64,
     pub(crate) structure_version: u64,
@@ -1210,6 +1214,7 @@ impl TileDocument {
             meshed: HashSet::new(),
             siege_lines: None,
             edits_seen: 0,
+            capture_link_lines: None,
             gesture: 0x100,
             structure_version: 1,
             check_index: false,
@@ -1739,6 +1744,11 @@ impl Document for TileDocument {
         let t = self.tile();
         let items = t.instances.iter().copied().filter(|&e| t.placement(e) == Placement::Freeform).map(item_of).collect();
         (items, FREEFORM_TINT)
+    }
+
+    /// A capture location's buildings, a building's capture location and the others of it (`capture_links.rs`).
+    fn linked_items(&self, selected: &[SourceRef]) -> (Vec<SourceRef>, [f32; 4]) {
+        (self.capture_linked(selected), capture_links::LINKED_COLOUR)
     }
 
     fn save_message(&self) -> Option<String> {

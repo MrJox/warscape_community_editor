@@ -53,6 +53,7 @@ impl Preview {
         if let Some(mut s) = main_settings {
             s.selection.clear();
             s.tinted.clear();
+            s.linked.clear();
             r.settings = s;
         }
 

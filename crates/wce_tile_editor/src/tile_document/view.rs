@@ -2419,14 +2419,15 @@ impl Tile {
         Some(Float3::new(x, y, z))
     }
 
+    /// Changes with the structure, an element or the terrain: what the selection's overlays are worked out again for.
+    pub(crate) fn highlight_key(&self) -> u64 {
+        self.structure_version ^ self.edits_seen.rotate_left(20) ^ self.terrain_version.rotate_left(40)
+    }
+
     /// The siege overlay of the selection (`set_highlight`): a selected edge's nodes, a selected node's edges. Worked out again only when
     /// the selection, the structure, an element or the terrain changed.
     fn siege_highlight(&mut self, selected: &[usize], handle_size: f32) -> Vec<OverlayVertex> {
-        let key = (
-            selected.to_vec(),
-            self.structure_version ^ self.edits_seen.rotate_left(20) ^ self.terrain_version.rotate_left(40),
-            handle_size.to_bits(),
-        );
+        let key = (selected.to_vec(), self.highlight_key(), handle_size.to_bits());
         if let Some((k, lines)) = &self.siege_lines
             && *k == key
         {
@@ -2630,6 +2631,8 @@ impl Tile {
 
         let siege = self.siege_highlight(selected, handle_size);
         h.lines.extend(siege);
+        let links = self.capture_lines(selected);
+        h.lines.extend(links);
         h.lines.extend_from_slice(&tool_overlay.lines);
         h.triangles.extend_from_slice(&tool_overlay.triangles);
 

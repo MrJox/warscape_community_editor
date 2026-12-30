@@ -197,6 +197,13 @@ pub trait Document: Any {
         vec![item]
     }
 
+    /// The items that belong with the selected ones (the tile tool's buildings of a capture location) and the colour (RGBA, 0..1) the
+    /// viewport outlines them in. Asked again when the selection, the history's version or the scene's structure changes.
+    fn linked_items(&self, selected: &[SourceRef]) -> (Vec<SourceRef>, [f32; 4]) {
+        let _ = selected;
+        (vec![], [0.0; 4])
+    }
+
     /// Identifies the file a document came from (a normalized in-pack path); an open request for the same key shows the open document instead.
     fn source_key(&self) -> String {
         String::new()

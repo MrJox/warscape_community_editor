@@ -109,6 +109,15 @@ struct ToolInfo {
     folder: &'static str,
 }
 
+/// [`Editor::linked_entities`]'s last answer.
+struct LinkedCache {
+    /// The document, its history's version and the scene's structure revision.
+    key: (DocumentId, u64, u64),
+    items: Vec<wce_scene::render_scene::SourceRef>,
+    entities: Vec<wce_scene::render_scene::EntityId>,
+    colour: [f32; 4],
+}
+
 pub struct Editor {
     pub(crate) dev: ID3D11Device,
     pub(crate) ctx: ID3D11DeviceContext,
@@ -127,6 +136,9 @@ pub struct Editor {
 
     /// The active document's tint (`Document::tint`) as entities: its document, key and the scene's structure revision it was found for.
     tint_cache: Option<(DocumentId, u64, u64, Vec<wce_scene::render_scene::EntityId>, [f32; 4])>,
+
+    /// `linked_entities` as of a selection, the active document with its history's version, and the scene's structure.
+    linked_cache: Option<LinkedCache>,
     pub(crate) commands: CommandRegistry<Editor>,
     pub(crate) script: ScriptRunner,
     pub(crate) script_lines: Vec<String>,
@@ -335,6 +347,7 @@ impl Editor {
             prompt_work: vec![],
             outline_cache: None,
             tint_cache: None,
+            linked_cache: None,
             prompt_close: vec![],
             prompt_error: String::new(),
             prompt_game: None,
@@ -465,6 +478,33 @@ impl Editor {
             .collect::<Vec<_>>();
         self.tint_cache = Some((doc, key, rev, ents.clone(), colour));
         (ents, colour)
+    }
+
+    /// The entities the active document has with the selection (`Document::linked_items`) and their outline's colour.
+    pub fn linked_entities(&mut self) -> (Vec<wce_scene::render_scene::EntityId>, [f32; 4]) {
+        let Some(d) = self.docs.active() else { return (vec![], [0.0; 4]) };
+        let items = self.selection.items();
+        if items.is_empty() {
+            return (vec![], [0.0; 4]);
+        }
+
+        let key = (d.id(), d.history().version(), self.scene.structure_revision());
+        if let Some(c) = &self.linked_cache
+            && c.key == key
+            && c.items == items
+        {
+            return (c.entities.clone(), c.colour);
+        }
+
+        let (linked, colour) = d.linked_items(items);
+        let wanted = linked.into_iter().collect::<std::collections::HashSet<_>>();
+        let entities = if wanted.is_empty() {
+            vec![]
+        } else {
+            self.scene.entities().iter().filter(|e| wanted.contains(&e.source)).map(|e| e.id).collect::<Vec<_>>()
+        };
+        self.linked_cache = Some(LinkedCache { key, items: items.to_vec(), entities: entities.clone(), colour });
+        (entities, colour)
     }
 
     pub fn selection_outline_style(&self) -> ([f32; 4], f32) {
