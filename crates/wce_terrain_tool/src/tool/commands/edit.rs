@@ -314,6 +314,19 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "terrain_rules",
+        "terrain_rules [show [<type>] | window | add|remove <type> <list> <name>... | set <type> <attribute> <value> | global <attribute> \
+         <value> | zones <type> <category|none> | type <type> | complete | kit | own | undo | save | close]",
+        "the Terrain tool: the battle area generator's rules, edited as in their window (save writes the projects' own file; complete adds \
+         the map's settlement sets they don't name)",
+        |e, a| {
+            with_terrain(e, |t, e| match t.rules_command(e, a) {
+                Ok(m) => CommandResult::success(m),
+                Err(err) => CommandResult::fail(err),
+            })
+        },
+    );
+    c.add(
         "terrain_beds",
         "terrain_beds [all|selected|near] | apply [<kind>...]",
         "the Terrain tool: the ground of a battle map that doesn't suit its tiles, listed; or put right for the kinds named (settlement, \

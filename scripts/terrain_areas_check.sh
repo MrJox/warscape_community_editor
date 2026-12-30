@@ -103,6 +103,35 @@ mapfile -t at < <(said hand get | sed -n 's/.* world \[\(-\?[0-9.]*\),.*/\1/p')
 [ "${#at[@]}" = 2 ] && [ "$(awk -v a="${at[0]}" -v b="${at[1]}" 'BEGIN { print b - a }')" = 1024 ] || fail "the zones did not move with their area: ${at[*]}"
 cmp -s "$dir/before.terry" "$SAVED" || fail "undone, the map's file is not as it was"
 
+# The rules: edited and saved, they are the kit's file but for the line taken out, in the projects; the next session uses them.
+RULES="editor_working_data/Terry/bca_generation_spec.xml"
+rules_before="$(sha256sum < "$GAME/assembly_kit/$RULES")"
+step rules <<S
+terrain_start $MAP
+terrain_wait 90
+terrain_rules
+terrain_rules remove coastal_battle infield sea_coast_landing
+terrain_rules add coastal_battle infield sea_coast
+terrain_rules undo
+terrain_rules save
+terrain_terry plan
+quit
+S
+step rules2 <<S
+terrain_start $MAP
+terrain_wait 90
+terrain_rules
+terrain_terry plan
+quit
+S
+grep -q "terrain_rules -> the kit's: coastal_battle 1," "$dir/rules.log" || fail "not the kit's rules at first"
+grep -q "terrain_rules -> the project's: land_ambush" "$dir/rules2.log" || fail "the saved rules are not used"
+gone="$(diff <(tr -d '\r' < "$GAME/assembly_kit/$RULES") <(tr -d '\r' < "$dir/projects/assembly_kit/$RULES") | grep '^[<>]' | tr -s ' ')"
+[ "$gone" = "< sea_coast_landing" ] || fail "the saved rules differ in more than the edit: $gone"
+[[ "$(said rules2 plan)" =~ ^0\ new,\ 0\ changed,\ [1-9][0-9]*\ removed ]] || fail "the coasts' areas are still made: $(said rules2 plan)"
+[ "$(said rules plan)" = "$(said rules2 plan)" ] || fail "saved, the rules make others than when opened again"
+[ "$rules_before" = "$(sha256sum < "$GAME/assembly_kit/$RULES")" ] || fail "the kit's rules changed"
+
 [ "$kit_before" = "$(sha256sum < "$KIT")" ] || fail "the kit's map changed"
 [ $bad = 0 ] && { echo "battle areas: ${plans[0]}; again: ${plans[1]}"; rm -rf "$dir"; }
 exit $bad

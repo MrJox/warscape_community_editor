@@ -68,6 +68,8 @@ mod lf_region;
 #[path = "tree_kinds.rs"]
 mod tree_kinds;
 
+#[path = "area_rules.rs"]
+mod area_rules;
 #[path = "areas.rs"]
 mod areas;
 #[path = "beds.rs"]
@@ -208,6 +210,9 @@ pub struct TerrainTool {
     /// The battle catchment areas' generator and its preview.
     areas: areas::Areas,
 
+    /// The window of the generator's rules.
+    rules: area_rules::RulesWindow,
+
     /// The ground that doesn't suit its tiles.
     beds: beds::BedsPanel,
     refill_wanted: bool,
@@ -320,6 +325,7 @@ impl Default for TerrainTool {
             battle_towns: battle_towns::BattleTowns::default(),
             refill: Default::default(),
             areas: Default::default(),
+            rules: Default::default(),
             beds: Default::default(),
             refill_wanted: false,
             painting: None,
@@ -871,6 +877,7 @@ impl Tool for TerrainTool {
         self.draw_launch_dialog(e);
         self.draw_open_prompt(e);
         self.draw_kind_question(e);
+        self.draw_rules_window(e);
         self.brushes.draw_falloff_window::<create_panel::TerrainSettings>(e);
         self.draw_lf_region_window(e);
         self.map_panel.paint = self.cells.on || self.explicit.placing || self.terry.claims_left_button() || self.placements.claims();

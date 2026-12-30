@@ -18,6 +18,7 @@ pub mod one;
 pub mod plan;
 #[cfg(test)]
 mod plan_test;
+pub mod rules;
 pub mod zones;
 
 use std::collections::{HashMap, HashSet};

@@ -91,13 +91,30 @@ removed, left out (with their errors), protected, unchanged. A row takes the cam
 differs is written: the rest keeps its bytes and ids. The list follows edits made while it is open. A map too small for the generator's
 border (32 cells along each edge, so every `settlement_*` map) says so.
 
+**The rules** (which tiles make which type of area, and what each is kept away from) are Terry's `bca_generation_spec.xml`: the
+projects' own (`<projects>/assembly_kit/editor_working_data/Terry/`), else the Assembly Kit's, else the editor's own
+(`wce_terrain::bca::rules`), worked out from the map's tile database. The Export page says whose they are, and warns when the map has
+settlement sets they make no areas of (a mod's, with the kit's rules), as *Check the map* does. *Rules...* (`area_rules.rs`) opens
+their window:
+
+- A type's lists, each entry with how many of the map's tiles it is of; the search finds what to add, too. Its region's margin and its
+  deployment zones. *Whole map* has the free border and what else is for all of them.
+- **Add them** gives the map's unnamed settlement sets their entries: the settlement and port types, and the others kept away.
+- *Use the kit's* and *Use the editor's own* start again from those.
+- **Save** writes the projects' file, used for every battle map edited there; the kit's is never written. What wasn't edited keeps its
+  text. To go back to the kit's rules for good, delete the projects' file.
+
+The editor's own rules make the settlement, port, coast and river areas the game's map has; more ambushes, as they take every 4 by 4
+and 8 by 8 tile with ambush zones (not swamps), also those of the steppe and the desert plains, which the kit's leave out. They make
+no `land_normal`.
+
 **Protected areas** are left as they are, with their region and zones, and no area of the same type is made on the tile one stands on.
 Areas made by hand and copies start protected; *protected* in the Inspector or *Protect from Generate* in the Scene panel's menu does
 it for the others (*Give to Generate* takes it off). They have a shield in the Scene panel (its filter knows "protected") and a white
 line inside their outline. If generating would undo areas edited by hand since the map was opened, the list says so and offers *Protect
 them*. In the `.terry` a protected area is one without an active `ECProcedural`, which Terry respects too.
 
-**By hand.** The Create panel has an area of each type the kit's `bca_generation_spec.xml` names. Over a tile that makes the type (a
+**By hand.** The Create panel has an area of each type the rules name. Over a tile that makes the type (a
 settlement, a bridge, a coast) it goes to the tile's centre, where the generator would put it; elsewhere to the nearest corner of
 cells, as the outline under the mouse shows. It is made with the deployment zones the generator gives the type there
 (`wce_terrain::bca::one`); if the ground gives none, it has none and the status line says why. A second one of a type at a place is
@@ -109,7 +126,8 @@ second's magenta. *Edit its points* on a region: drag a point where it goes, Shi
 remove it. The Scene panel lists the areas by type.
 
 From a script: `terrain_terry generate` (the whole map at once), `terrain_terry plan [selected|near]` (the list alone), `terrain_terry
-protect|unprotect <id>...`, `bca <x> <z> [type]`, `zones <id>...` (made again), `edit <id>` (its points).
+protect|unprotect <id>...`, `bca <x> <z> [type]`, `zones <id>...` (made again), `edit <id>` (its points). `terrain_rules` edits the
+rules.
 
 ## A battle map's settlements
 

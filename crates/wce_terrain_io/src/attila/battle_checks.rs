@@ -13,6 +13,7 @@ use std::sync::Arc;
 use wce_game_lists::tile_upgrades::{self, UpgradeGroup};
 use wce_terrain::bca::in_list;
 use wce_terrain::bca::one::{Rules, placement};
+use wce_terrain::bca::rules::unnamed;
 use wce_tile::battle_map::context::{MapPlacement, PlacedMap};
 use wce_tile::battle_map::tile_db::TileDatabase;
 use wce_vfs::files::Files;
@@ -545,6 +546,15 @@ impl Field<'_> {
             for &k in made.iter() {
                 centres.entry((k, centre(p))).or_insert(p);
             }
+        }
+
+        for set in self.rules.map(|r| unnamed(&r.spec, self.db, self.placed)).unwrap_or_default() {
+            out.push(Found {
+                error: false,
+                key: format!("unnamed {set}"),
+                text: format!("{set}: the battle area rules make no areas of its settlements (Export page, Rules... adds them)"),
+                cell: None,
+            });
         }
 
         // A mod's settlement tiles may be in no list of the kit's rules.

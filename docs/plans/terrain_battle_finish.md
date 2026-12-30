@@ -24,9 +24,10 @@ all (it starts with an empty one), a database with split seasons in the panel, a
 
 `feature/battle-bedding` (on top of that one): *Bed the tiles...* finds the ground that doesn't suit its tiles and puts it right, by
 kind, and *Check the map* tells of it ([../tools/terrain.md](../tools/terrain.md), *The ground under a battle map's tiles*). Not tried:
-the results in the game. Next, agreed with the user: battle catchment area rules of our own when there is no
-`bca_generation_spec.xml`, with an editor of the file in the panel (saved in the project; which file is used shown; a warning for
-settlement sets it doesn't name), then `nogo.dds` as a painted layer. Left out until asked for: new empty tilemaps.
+the results in the game. Then the battle area rules (same page, *A battle map's catchment areas*): whose they are is shown, a window
+edits them into the projects' own `bca_generation_spec.xml`, and there are rules of our own when there is no file. Not tried: TDD's
+own rules file (the user asks its developers for it), the results in the game. Next, agreed with the user: `nogo.dds` as a painted
+layer. Left out until asked for: new empty tilemaps.
 
 Goal: what [terrain_finish.md](terrain_finish.md) did for campaign maps, for battle maps (`terrain/battles/<map>`): edit one, save it,
 generate its battle catchment areas (BCAs) without losing the ones made by hand, export it, and play it. Attila first:

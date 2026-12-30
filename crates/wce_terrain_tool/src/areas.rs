@@ -1,6 +1,6 @@
 //! The Terrain panel's battle areas: the battle catchment areas (BCAs) the generator would make of a battle map's tiles
-//! (`wce_terrain::bca`, on a worker), shown against those the map has before anything is done (`wce_terrain::bca::plan`). The spec and
-//! the tiles' deployment masks are looked for in the projects' kit layout, then the Assembly Kits.
+//! (`wce_terrain::bca`, on a worker), shown against those the map has before anything is done (`wce_terrain::bca::plan`). The rules
+//! and the tiles' deployment masks are the projects', else the Assembly Kits'; with no rules file, they are our own (`bca::rules`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -10,12 +10,13 @@ use wce_editor::editor::Editor;
 use wce_editor::{gui, icons, styled, theme};
 use wce_foundation::worker::{Poll, Worker};
 use wce_scene::render_scene::DocumentId;
-use wce_terrain::bca::Spec;
 use wce_terrain::bca::one::{Rules, placement};
 use wce_terrain::bca::plan::{Fate, Made, Plan, Row, Scope};
+use wce_terrain::bca::rules::{RulesFile, built_in, unnamed};
 use wce_terrain_editor::MapDocument;
 use wce_tile::battle_map::context::PlacedMap;
 use wce_tile::battle_map::tile_db::TileDatabase;
+use wce_vfs::files::Files;
 
 use super::{TerrainTool, kit_roots};
 
@@ -51,12 +52,15 @@ struct Preview {
 
 #[derive(Default)]
 pub struct Areas {
-    job: Option<Of<(Scope, Worker<Result<Made, String>>)>>,
+    job: Option<Of<(Scope, Worker<Made>)>>,
     made: Option<Of<Arc<Made>>>,
     preview: Option<Preview>,
 
-    /// The generator's rules, of the kits they were read from (none: no kit has them).
-    rules: Option<(Vec<PathBuf>, Option<Arc<Rules>>)>,
+    /// The generator's rules.
+    rules: Option<Loaded>,
+
+    /// The settlement sets the shown map has that its rules make no area of, and for which map and rules that is.
+    unnamed: Option<(Arc<PlacedMap>, Arc<Rules>, Vec<String>)>,
 }
 
 const FATES: [(Fate, &str, &str); 6] = [
@@ -68,17 +72,54 @@ const FATES: [(Fate, &str, &str); 6] = [
     (Fate::Same, "Unchanged", "As the generator makes them: left as they are"),
 ];
 
-fn spec_path(roots: &[PathBuf]) -> Result<PathBuf, String> {
-    roots
-        .iter()
-        .filter_map(|r| r.parent())
-        .map(|k| k.join("editor_working_data/Terry/bca_generation_spec.xml"))
-        .find(|p| p.is_file())
-        .ok_or_else(|| "no editor_working_data/Terry/bca_generation_spec.xml in the projects' kit layout or an Assembly Kit".to_owned())
+/// Where a kit, or the projects' layout, has the generator's rules.
+const RULES_FILE: &str = "editor_working_data/Terry/bca_generation_spec.xml";
+
+/// Whose the generator's rules are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    Project(PathBuf),
+    Kit(PathBuf),
+
+    /// Worked out from the tile database: nobody has a file.
+    Own,
 }
 
-fn read_spec(path: &Path) -> Result<Spec, String> {
-    Ok(Spec::parse(&std::fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?))
+/// The projects' own rules file, there or not.
+pub(crate) fn project_file(e: &Editor) -> PathBuf {
+    e.settings_ref().kit_projects_dir().join(RULES_FILE)
+}
+
+/// The first Assembly Kit's rules file.
+pub(crate) fn kit_file(e: &Editor) -> Option<PathBuf> {
+    let kits = e.settings_ref().assembly_kit_raw_dirs();
+    kits.iter().filter_map(|r| r.parent()).map(|k| k.join(RULES_FILE)).find(|p| p.is_file())
+}
+
+pub(crate) fn read_rules(path: &Path) -> Result<RulesFile, String> {
+    let bytes = std::fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    RulesFile::parse(bytes).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+/// Whether a tile's variation (`<set>/<tile>/<variation>`) has ambush deployment zones in the packs.
+pub(crate) fn has_ambush(files: Option<&dyn Files>, variation: &str) -> bool {
+    let file = files.and_then(|f| f.read(&format!("terrain/tiles/battle/{variation}/deployment_areas.xml")).ok());
+    file.is_some_and(|b| b.windows(10).any(|w| w == b"DAC_AMBUSH"))
+}
+
+/// The rules of our own for a map's tiles.
+pub(crate) fn own_rules(e: &Editor, db: &TileDatabase) -> RulesFile {
+    let files = e.files();
+    built_in(db, &|v| has_ambush(files.as_deref(), v))
+}
+
+/// The rules read, and what they were read for: `db` when they are our own, of that database.
+struct Loaded {
+    roots: Vec<PathBuf>,
+    db: Option<Arc<TileDatabase>>,
+    source: Source,
+    file: RulesFile,
+    rules: Option<Arc<Rules>>,
 }
 
 /// The battle field of a placed map as the generator takes it: its placements as tile database indices (in the map's order: the battle
@@ -105,13 +146,13 @@ fn battle_field(
         .collect()
 }
 
-fn make(roots: &[PathBuf], db: &TileDatabase, placed: &PlacedMap) -> Result<Made, String> {
-    let spec = read_spec(&spec_path(roots)?)?;
+fn make(rules: &Rules, db: &TileDatabase, placed: &PlacedMap) -> Made {
+    let spec = rules.spec.clone();
     let (w, h) = (placed.width, placed.height);
     let instances = battle_field(db, placed);
-    let masks = wce_terrain::bca::load_masks(db, &instances, roots);
+    let masks = wce_terrain::bca::load_masks(db, &instances, &rules.roots);
     let bcas = wce_terrain::bca::generate(&spec, db, w, h, &instances, &masks);
-    Ok(Made { cells: wce_terrain::bca::cell_instances(db, w, h, &instances), spec, w, h, bcas })
+    Made { cells: wce_terrain::bca::cell_instances(db, w, h, &instances), spec, w, h, bcas }
 }
 
 /// Protects BCAs from the generator, or gives them to it.
@@ -145,21 +186,55 @@ impl Areas {
         self.preview = Some(Preview { doc, scope, plan, revision: d.terry_revision.now(), by_hand, listed });
     }
 
-    fn rules(&mut self, e: &Editor) -> Option<Arc<Rules>> {
+    /// The rules for a map, read once: the projects', the first kit's, or our own.
+    fn load_rules(&mut self, e: &Editor, d: &MapDocument) -> &Loaded {
         let roots = kit_roots(e);
-        if self.rules.as_ref().is_none_or(|r| r.0 != roots) {
-            let read = spec_path(&roots).and_then(|p| read_spec(&p));
-            let rules = read.map(|spec| Arc::new(Rules { spec, roots: roots.clone() }));
-            let rules = rules.map_err(|err| wce_foundation::log::warn(format!("battle catchment areas: {err}"))).ok();
-            self.rules = Some((roots, rules));
+        let stale = |l: &Loaded| l.roots != roots || l.db.as_ref().is_some_and(|db| !Arc::ptr_eq(db, &d.db));
+        if self.rules.as_ref().is_none_or(stale) {
+            let project = project_file(e);
+            let source = if project.is_file() { Source::Project(project) } else { kit_file(e).map_or(Source::Own, Source::Kit) };
+            let read = match &source {
+                Source::Project(p) | Source::Kit(p) => read_rules(p),
+                Source::Own => Ok(own_rules(e, &d.db)),
+            };
+            let read = read.map_err(|err| wce_foundation::log::warn(format!("battle catchment areas: {err}"))).ok();
+            let rules = read.as_ref().map(|f| Arc::new(Rules { spec: f.spec(), roots: roots.clone() }));
+            let db = (source == Source::Own).then(|| d.db.clone());
+            self.rules = Some(Loaded { roots: roots.clone(), db, source: source.clone(), file: read.unwrap_or_default(), rules });
         }
 
-        self.rules.as_ref().and_then(|r| r.1.clone())
+        self.rules.get_or_insert_with(|| Loaded { roots, db: None, source: Source::Own, file: RulesFile::default(), rules: None })
     }
 
-    /// The empty border the spec leaves, in cells.
-    pub(crate) fn border(&mut self, e: &Editor) -> Option<i32> {
-        self.rules(e).map(|r| r.spec.map_border_for_outfield).filter(|&b| b >= 0)
+    fn rules(&mut self, e: &Editor, d: &MapDocument) -> Option<Arc<Rules>> {
+        self.load_rules(e, d).rules.clone()
+    }
+
+    /// The rules' file and whose it is; none: it can't be read.
+    pub(crate) fn rules_file(&mut self, e: &Editor, d: &MapDocument) -> (Source, Option<RulesFile>) {
+        let l = self.load_rules(e, d);
+        (l.source.clone(), l.rules.is_some().then(|| l.file.clone()))
+    }
+
+    /// The rules are read again, and what was made by them is forgotten.
+    pub(crate) fn forget_rules(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The settlement sets a map has that its rules make no area of.
+    pub(crate) fn unnamed(&mut self, e: &Editor, d: &MapDocument) -> Vec<String> {
+        let Some(rules) = self.rules(e, d) else { return vec![] };
+        if !self.unnamed.as_ref().is_some_and(|(p, r, _)| Arc::ptr_eq(p, &d.placed) && Arc::ptr_eq(r, &rules)) {
+            let sets = unnamed(&rules.spec, &d.db, &d.placed);
+            self.unnamed = Some((d.placed.clone(), rules, sets));
+        }
+
+        self.unnamed.as_ref().map(|u| u.2.clone()).unwrap_or_default()
+    }
+
+    /// The empty border the rules leave, in cells.
+    pub(crate) fn border(&mut self, e: &Editor, d: &MapDocument) -> Option<i32> {
+        self.rules(e, d).map(|r| r.spec.map_border_for_outfield).filter(|&b| b >= 0)
     }
 }
 
@@ -207,22 +282,24 @@ impl TerrainTool {
             return Ok(self.areas.preview.as_ref().map(|p| summary(&p.plan)).unwrap_or_default());
         }
 
-        let (roots, db, placed) = (kit_roots(e), d.db.clone(), d.placed.clone());
+        let rules = self.areas.rules(e, d).ok_or("the battle area rules can't be read (see the log)")?;
+        let (db, placed) = (d.db.clone(), d.placed.clone());
         self.areas.preview = None;
         self.areas.job =
-            Some(Of { doc, placed: placed.clone(), it: (scope, Worker::spawn("battle areas", move || make(&roots, &db, &placed))) });
+            Some(Of { doc, placed: placed.clone(), it: (scope, Worker::spawn("battle areas", move || make(&rules, &db, &placed))) });
         Ok("making the battle catchment areas of the map's tiles...".to_owned())
     }
 
     /// Gives the shown battle map the generator's rules, for the areas made by hand.
     pub(crate) fn give_rules(&mut self, e: &mut Editor) {
-        let wants = |d: &MapDocument| d.area_rules.is_none() && d.project().is_some() && !d.terry_frame.y_from_lf;
-        if !e.docs.find_as::<MapDocument>(self.shown).is_some_and(wants) {
-            return;
-        }
-
-        let rules = self.areas.rules(e);
-        if let Some(d) = e.docs.find_as_mut::<MapDocument>(self.shown) {
+        let battle = |d: &&MapDocument| d.project().is_some() && !d.terry_frame.y_from_lf;
+        let Some(d) = e.docs.find_as::<MapDocument>(self.shown).filter(battle) else { return };
+        let rules = self.areas.rules(e, d);
+        let same = match (&rules, &d.area_rules) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if !same && let Some(d) = e.docs.find_as_mut::<MapDocument>(self.shown) {
             d.area_rules = rules;
         }
     }
@@ -252,11 +329,10 @@ impl TerrainTool {
         }
     }
 
-    fn areas_done(&mut self, e: &mut Editor, done: Poll<Result<Made, String>>) {
+    fn areas_done(&mut self, e: &mut Editor, done: Poll<Made>) {
         let Some(job) = self.areas.job.take() else { return };
         let made = match done {
-            Poll::Done(Ok(made)) => Arc::new(made),
-            Poll::Done(Err(err)) => return e.status(&format!("battle catchment areas: {err}"), true),
+            Poll::Done(made) => Arc::new(made),
             Poll::Failed | Poll::Running => return e.status("battle catchment areas: the generator stopped (see the log)", true),
         };
         self.areas.made = Some(Of { doc: job.doc, placed: job.placed, it: made.clone() });
@@ -274,11 +350,6 @@ impl TerrainTool {
         self.plan_areas(e, ask)?;
         if let Some(job) = &self.areas.job {
             let done = job.it.1.wait();
-            if let Poll::Done(Err(err)) = &done {
-                let err = err.clone();
-                self.areas.job = None;
-                return Err(err);
-            }
             self.areas_done(e, done);
         }
 
@@ -332,7 +403,8 @@ impl TerrainTool {
         let size = d.placed.width.min(d.placed.height) as i32;
         let fresh = self.areas.made_of(self.shown, d).is_some();
         gui::separator_text("Battle areas");
-        let small = self.areas.border(e).filter(|&b| size <= 2 * b);
+        let small = self.areas.border(e, d).filter(|&b| size <= 2 * b);
+        self.draw_rules_row(e);
         let busy = self.areas.job.is_some();
         let width = gui::content_region_avail().x;
         let mut ask = None;
