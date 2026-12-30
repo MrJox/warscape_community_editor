@@ -721,8 +721,7 @@ impl MapIndex {
             }
             // As in new(), give each cell to a tile that owns it before filling holes in masks.
             let placements = over.iter().map(|&i| &map.placements[i]);
-            for (p, whole) in placements.clone().map(|p| (p, false))
-                .chain(placements.filter(|p| p.mask.is_some()).map(|p| (p, true))) {
+            for (p, whole) in placements.clone().map(|p| (p, false)).chain(placements.filter(|p| p.mask.is_some()).map(|p| (p, true))) {
                 let (r, k) = (p.rect(), chunk_of(p));
                 let known = map.climate_of(p).is_some();
                 for y in r[1].max(own[1])..r[3].min(own[3]) {
@@ -744,7 +743,6 @@ impl MapIndex {
 
         Self { owner, climate, by_chunk, reach, extent }
     }
-
 }
 
 /// A value for each cell of a map, from the first placement that gives it one.
@@ -2478,8 +2476,8 @@ mod tests {
     #[test]
     fn cells_a_mask_leaves_out_are_the_tiles_that_lie_there() {
         let at = |x, y, w, h, climate, mask: &[bool]| MapPlacement {
-            location: "set".to_owned(),
-            variation: "aa".to_owned(),
+            location: "set".into(),
+            variation: "aa".into(),
             x,
             y,
             w,
@@ -2516,6 +2514,17 @@ mod tests {
 
         let alone = PlacedMap { placements: vec![masked], ..map.clone() };
         assert_eq!(shown(&alone, &none), (vec![0], [2, 2, 2]), "no other tile there");
+
+        // Painting over a masked corner and undoing it must agree with reopening the map.
+        let added = [1, 2, 3];
+        let painted = MapIndex::new(&alone, &none).changed(&alone, &map, &[], &added);
+        let opened = MapIndex::new(&map, &none);
+        assert_eq!(painted.owner, opened.owner);
+        assert_eq!(painted.climate, opened.climate);
+        let undone = painted.changed(&map, &alone, &added, &[]);
+        let original = MapIndex::new(&alone, &none);
+        assert_eq!(undone.owner, original.owner);
+        assert_eq!(undone.climate, original.climate);
     }
 
     /// No files, but the game they would be of.
@@ -2542,8 +2551,8 @@ mod tests {
     #[test]
     fn sea_tiles_stand_on_the_lf_their_game_puts_them_on() {
         let at = |kind: &str, set: &str, x| MapPlacement {
-            location: format!("terrain\\tiles\\{kind}\\{set}\\"),
-            variation: "aa".to_owned(),
+            location: format!("terrain\\tiles\\{kind}\\{set}\\").into(),
+            variation: "aa".into(),
             x,
             y: 0,
             w: 1,

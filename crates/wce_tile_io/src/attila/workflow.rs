@@ -3,7 +3,7 @@
 //! the editor opens like a kit tile; a project is compiled (stages A, B and C) into an exported tile folder, with the tile database in
 //! effect plus the project's entry. docs/formats/tile_workflow.md.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};

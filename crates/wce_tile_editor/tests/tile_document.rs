@@ -942,7 +942,7 @@ fn on_a_map_contexts_lf_the_marks_the_mouse_and_the_gizmo_meet_what_is_drawn() {
     // A preview stands where its item would be drawn.
     let text = b"<BUILDING_INSTANCE key=\"house\" name=\"h\" position=\"vector(0,0,0)\" orientation=\"euler(0,0,0)\" surface_mode=\"MSM_FREEFORM\"/>".to_vec();
     let previewed = |d: &mut TileDocument, scene: &mut RenderScene| {
-        d.tile_mut().set_preview(scene, Some(&text), ground, 0.0, None);
+        d.tile_mut().set_preview(scene, Some(&text), ground, 0.0, None, false);
         scene.entities().iter().filter(|e| e.transient).map(|e| e.world.m[1][3]).collect::<Vec<_>>()
     };
     let up = previewed(&mut d, &mut scene);
@@ -952,7 +952,7 @@ fn on_a_map_contexts_lf_the_marks_the_mouse_and_the_gizmo_meet_what_is_drawn() {
     for (a, b) in up.iter().zip(&down) {
         assert!((a - b - lf.height_at(ground.x, ground.z)).abs() < 1e-3, "{a} over {b}");
     }
-    d.tile_mut().set_preview(&mut scene, None, ground, 0.0, None);
+    d.tile_mut().set_preview(&mut scene, None, ground, 0.0, None, false);
     assert_eq!(marks(&mut d, &mut scene), flat, "without the context as they were");
 }
 

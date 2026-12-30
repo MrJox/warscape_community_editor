@@ -561,8 +561,13 @@ pub const BMD_REF_ATTR: &str = "wce_bmd_ref";
 /// (`river_files::SHADER_RIVER_ATTRS`) carries its foam in its vertices for the editor's river shader (`wce_tile_io::attila::river`);
 /// stable vegetation is generated so (`vegetation::STABLE_ATTR`).
 /// a 3K object its BMD node ([`BMD_REF_ATTR`]).
-pub const COMPILE_ATTRS: [&str; 5] =
-    [crate::river_files::SHADER_RIVER_ATTRS[0], crate::river_files::SHADER_RIVER_ATTRS[1], BMD_REF_ATTR, DISTRICT_REF_ATTR, crate::vegetation::STABLE_ATTR];
+pub const COMPILE_ATTRS: [&str; 5] = [
+    crate::river_files::SHADER_RIVER_ATTRS[0],
+    crate::river_files::SHADER_RIVER_ATTRS[1],
+    BMD_REF_ATTR,
+    DISTRICT_REF_ATTR,
+    crate::vegetation::STABLE_ATTR,
+];
 
 /// An object of another object file of a Three Kingdoms tile, a settlement district's or a layer's: `<file>#<reference>` (the reference as
 /// [`BMD_REF_ATTR`]'s, of that file).
