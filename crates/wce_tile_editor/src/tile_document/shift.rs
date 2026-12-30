@@ -311,7 +311,7 @@ impl Tile {
         }
 
         map.keys(self.siege_buildings.get_mut());
-        self.covers_shifted(map);
+        map.sorted(&mut self.polygons_touched);
         self.columns_shifted(map);
         self.tech_shifted(map);
         self.walls_shifted(map);
@@ -508,7 +508,6 @@ impl Tile {
 
             if Some(t) == building {
                 buildings = true;
-                self.building_moved(e);
                 self.columns_element_changed(e);
                 self.tech_element_changed(e);
                 if hide_buildings {

@@ -2886,12 +2886,11 @@ impl TileTool {
             // The edges in the colour the shape will have, on the ground, a little thinner than its finished edges; the way back to the
             // first point (a closed shape) and on to the mouse fainter.
             let ([cr, cg, cb], closed) = self.drawing_look(e, d);
-            // As the finished edges are drawn (`edge_strip`: soft, nothing drawn twice), half as wide; a closed shape's points as discs.
+            // As the finished edges are drawn (`edge_strip`: painted, soft, nothing drawn twice), half as wide; a closed shape's points as discs.
             use wce_tile_editor::tile_document::{EdgeColours, edge_strip};
-            let height = |x: f32, z: f32| t.terrain_height(x, z) + 0.4;
-            let solid = EdgeColours::new(overlay_colour(cr, cg, cb, 0.85), overlay_colour(cr, cg, cb, 1.0), [cr, cg, cb]);
-            let faint = EdgeColours::new(overlay_colour(cr, cg, cb, 0.4), overlay_colour(cr, cg, cb, 0.5), [cr, cg, cb]);
-            edge_strip(&self.draw_pts, false, closed, DRAWING_HALF, 2.0, &height, solid, &mut o);
+            let solid = EdgeColours { middle: overlay_colour(cr, cg, cb, 0.85), line: overlay_colour(cr, cg, cb, 1.0) };
+            let faint = EdgeColours { middle: overlay_colour(cr, cg, cb, 0.4), line: overlay_colour(cr, cg, cb, 0.5) };
+            edge_strip(&self.draw_pts, false, closed, DRAWING_HALF, solid, &mut o);
 
             // On the first point (a click there closes the shape): the line goes to it, and it is ringed.
             let first = self.draw_pts.first().copied().filter(|_| self.close_hover);
@@ -2915,14 +2914,14 @@ impl TileTool {
             }
 
             if let (Some(last), Some(m)) = (self.draw_pts.last(), mouse) {
-                edge_strip(&[*last, m], false, false, DRAWING_HALF, 2.0, &height, faint, &mut o);
+                edge_strip(&[*last, m], false, false, DRAWING_HALF, faint, &mut o);
             }
 
             if closed
                 && self.draw_pts.len() >= 2
                 && let (Some(first), Some(end)) = (self.draw_pts.first(), mouse.or(self.draw_pts.last().copied()))
             {
-                edge_strip(&[end, *first], false, false, DRAWING_HALF, 2.0, &height, faint, &mut o);
+                edge_strip(&[end, *first], false, false, DRAWING_HALF, faint, &mut o);
             }
         }
 
@@ -6469,7 +6468,7 @@ impl Tool for TileTool {
                 }
             });
 
-            // The building tops the polygons' covers go over.
+            // The building tops the sight views stop at.
             d.tile_mut().poll_tops(&|path: &str| match models.peek(path) {
                 (Some(m), _) => Some(m.top.clone()),
                 (None, ModelState::Failed) => Some(None),

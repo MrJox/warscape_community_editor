@@ -4,15 +4,15 @@
 //! A sight point without a unit shows what it sees (green: a man there is seen whole, amber: his head only, red: not at all; nothing past
 //! its range). With a unit (`sight_unit`, one that shoots) it shows what the unit can shoot from there, within its projectile's range:
 //! green where a shot lands and the man is seen, amber where only an arc lands there (he is not seen), red where nothing gets there. The
-//! visible points' views are one, drawn as the polygon areas are (`cover.rs`): each colour's cells (single cells of another colour
-//! folded in first) blurred a little and cut at a half by marching squares over the cover's lattice, the pieces filled and the edges
-//! drawn as ribbons on the cover over the ground (over the roofs too while the polygons go over the buildings).
+//! visible points' views are one, painted on the surfaces as the polygon areas are (`areas.rs`): each colour's cells (single cells of
+//! another colour folded in first) blurred a little and cut at a half by marching squares over a lattice, the pieces filled and the edges
+//! drawn as ribbons.
 //!
 //! The firing check (`TileDisplay::firing_unit`): every firing position of the shown buildings and walls (their formation lines that shoot,
 //! `tech::FIRING_ACTIONS`), sampled every [`FIRING_STEP`] metres, with how much of the ground in front of it (within the range and
 //! `wce_tile::sight::FIRING_ARC` of its facing) the unit reaches from there; drawn over the lines, green to red.
 //!
-//! What hides is taken from the tile as it is drawn: its heights, the building pieces' tops (`ModelTop`, as the polygons' covers use them)
+//! What hides is taken from the tile as it is drawn: its heights, the building pieces' tops (`ModelTop`)
 //! and the trees drawn (the generated list and the static instances: a column over each one's footprint, from its model's bounds). The work
 //! is done on a thread of its own: the grid of what hides is made again once the tile has been still for a moment after a change of it, the
 //! views at once when only the sight points changed (a dragged point follows the mouse).
@@ -25,13 +25,14 @@ use rayon::prelude::*;
 use wce_foundation::math::{Float3, Float4x4};
 use wce_foundation::wce_prof;
 use wce_scene::model_top::ModelTop;
-use wce_scene::render_scene::{EntityId, LayerId, Overlay, Payload, RenderScene, SourceRef, overlay_colour, overlay_slot};
+use wce_scene::render_scene::{EntityId, LayerId, Overlay, Payload, RenderScene, SourceRef, SurfaceShape, overlay_colour, overlay_slot};
 use wce_tile::new_instances::{SIGHT_EYE, SIGHT_POINT, SIGHT_RANGE, SIGHT_TARGET, SIGHT_UNIT, sight_value};
 use wce_tile::sight::{
     Counts, Grid, Observer, Post, Projectile, Seen, Zone, ZoneStats, combine, coverage, exposed, reach, reach_union, sight_union, viewshed,
     zone_stats,
 };
 
+use super::areas::{EDGE_HALF, EdgeColours, edge_strip};
 use super::tech::FiringLine;
 use super::{Job, JobPoll, TERRAIN, Tile};
 
@@ -68,6 +69,12 @@ pub const FIRING_ROOF_M: f32 = 1.0;
 /// A firing position reaching at least this share of the ground in front of it is good, under the second poor (between: so-so).
 pub const FIRING_GOOD: f32 = 0.75;
 pub const FIRING_POOR: f32 = 0.4;
+
+/// A model piece that stops the sight lines, in the world.
+struct Solid {
+    top: Arc<ModelTop>,
+    world: Float4x4,
+}
 
 /// What the defenders' shading shows (`TileDisplay::defence_view`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -306,7 +313,7 @@ impl Drawn {
         }
 
         self.of = key;
-        let Some(o) = of.map(make).filter(|o| !o.lines.is_empty() || !o.triangles.is_empty()) else { return };
+        let Some(o) = of.map(make).filter(|o| !o.is_empty()) else { return };
         self.entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(o), source);
     }
 }
@@ -463,6 +470,53 @@ impl Tile {
         out
     }
 
+    /// The building pieces drawn (the buildings', the procedural walls' previews) with their tops, which the sight
+    /// lines stop at (the paths of the tops not known yet are asked for at the next [`Tile::poll_tops`]).
+    fn building_solids(&mut self, scene: &RenderScene) -> Vec<Solid> {
+        let mut out = vec![];
+        let mut pieces = vec![];
+        for &e in &self.instances {
+            if self.first_entity.get(e).is_none_or(|&f| f == 0) || self.tscene().type_of(e) != "BUILDING_INSTANCE" {
+                continue;
+            }
+
+            for k in 0..u32::from(self.entity_count[e]) {
+                pieces.push(self.first_entity[e] + k);
+            }
+        }
+
+        for ids in self.wall_preview.entities_by_wall().values() {
+            pieces.extend(ids);
+        }
+
+        for id in pieces {
+            let Some(en) = scene.find(id).filter(|en| scene.drawable(en)) else { continue };
+            let Payload::MeshInstance(mi) = &en.payload else { continue };
+            match self.tops.get(&mi.model) {
+                Some(Some(top)) => out.push(Solid { top: top.clone(), world: en.world }),
+                Some(None) => {}
+                None => {
+                    self.tops_wanted.insert(mi.model.clone());
+                }
+            }
+        }
+
+        out
+    }
+
+    /// Per frame: the model tops asked for by the sight views (`peek` says `None` while a model loads, `Some(None)` for one without a top).
+    /// The views are worked out again once they stop coming (`SETTLE`).
+    pub fn poll_tops(&mut self, peek: &dyn Fn(&str) -> Option<Option<Arc<ModelTop>>>) {
+        let tops = &mut self.tops;
+        self.tops_wanted.retain(|path| match peek(path) {
+            Some(top) => {
+                tops.insert(path.clone(), top);
+                false
+            }
+            None => true,
+        });
+    }
+
     /// Per frame (the tool's update): the views and the firing check worked out again when the sight points, the check's unit or what
     /// hides changed, the views' picture laid over the ground and the check drawn over the firing lines; taken off when nothing is to show.
     pub fn update_sight(&mut self, scene: &mut RenderScene) {
@@ -476,7 +530,7 @@ impl Tile {
         (self.history_version, heights, scene.structure_revision(), self.tops.len(), self.sight.bounds.len()).hash(&mut g);
         let d = &self.display;
         (d.show_sight, &d.firing_unit, d.sight_high_arc, self.stroke_open, Arc::as_ptr(&self.sight.missiles) as usize).hash(&mut g);
-        (d.polygon_over_buildings, d.defence_view, &d.attack_unit, d.fairness).hash(&mut g);
+        (d.defence_view, &d.attack_unit, d.fairness).hash(&mut g);
         let gate = g.finish();
         if self.sight.gate == Some(gate) && self.sight.job.is_none() && self.sight.pending.is_none() {
             self.show_sight_results(scene);
@@ -542,13 +596,10 @@ impl Tile {
         }
 
         let battle_key = firing_key ^ h.finish().rotate_left(17);
-        // The building pieces drawn stop the sight lines whether or not the polygons go over them.
-        let building = self.building_solids(scene);
-        let over = if self.display.polygon_over_buildings { building.clone() } else { vec![] };
-        let solids: Vec<(Arc<ModelTop>, Float4x4)> = building.into_iter().map(|s| (s.top, s.world)).collect();
+        let solids: Vec<(Arc<ModelTop>, Float4x4)> = self.building_solids(scene).into_iter().map(|s| (s.top, s.world)).collect();
         let crowns = self.sight_crowns(scene);
         let mut h = std::hash::DefaultHasher::new();
-        (heights, self.display.polygon_over_buildings).hash(&mut h);
+        heights.hash(&mut h);
         (self.extent_x().to_bits(), self.extent_z().to_bits()).hash(&mut h);
         for (top, world) in &solids {
             (Arc::as_ptr(top) as usize).hash(&mut h);
@@ -610,7 +661,7 @@ impl Tile {
                 seen = shaded;
                 Arc::new(DefenceShading { view, unit: firing_unit.clone(), high_arc: p.is_some_and(|p| p.high_arc), counts })
             });
-            let areas = Arc::new(draw_areas(&grid, &seen, extent, &over));
+            let areas = Arc::new(draw_areas(&grid, &seen, extent));
             let firing = firing_p.map(|p| {
                 Arc::new(FiringCheck { unit: firing_unit.clone(), high_arc: p.high_arc, samples: firing_samples(&grid, &lines, &p) })
             });
@@ -1021,19 +1072,55 @@ fn field_at(g: &Grid, f: &[f32], x: f32, z: f32) -> f32 {
 }
 
 /// What marching squares gives of a field over a lattice of nodes (`nx` x `nz`, `step` metres apart from the origin): the pieces of each
-/// lattice cell inside the field's half (where it is over 0.5), and its edge as polylines (closed loops, or open where they leave the
-/// lattice).
+/// lattice cell its edge goes through that are inside the field's half (where it is over 0.5), the cells wholly inside, and the edge as
+/// polylines (closed loops, or open where they leave the lattice).
 #[derive(Clone, Debug, Default)]
 struct Iso {
+    /// The cells wholly inside, row by row (`cells_x` a row).
+    whole: Vec<bool>,
+    cells_x: usize,
+    step: f32,
     pieces: Vec<Vec<[f32; 2]>>,
     lines: Vec<(Vec<[f32; 2]>, bool)>,
+}
+
+impl Iso {
+    /// The cells wholly inside as rectangles, each cell in one: runs along x, each taken as far along z as it stays whole.
+    fn whole_blocks(&self) -> Vec<[[f32; 2]; 4]> {
+        let nx = self.cells_x.max(1);
+        let nz = self.whole.len() / nx;
+        let mut left = self.whole.clone();
+        let mut out = vec![];
+        for j in 0..nz {
+            let mut i = 0;
+            while i < nx {
+                let run = left[j * nx + i..(j + 1) * nx].iter().take_while(|&&w| w).count();
+                if run == 0 {
+                    i += 1;
+                    continue;
+                }
+
+                let rows = (j..nz).take_while(|&k| left[k * nx + i..k * nx + i + run].iter().all(|&w| w)).count();
+                for k in j..j + rows {
+                    left[k * nx + i..k * nx + i + run].fill(false);
+                }
+
+                let at = |i: usize, j: usize| [i as f32 * self.step, j as f32 * self.step];
+                out.push([at(i, j), at(i + run, j), at(i + run, j + rows), at(i, j + rows)]);
+                i += run;
+            }
+        }
+
+        out
+    }
 }
 
 /// The lattice's edges: (0, i, j) from node (i, j) to (i + 1, j), (1, i, j) to (i, j + 1).
 type EdgeKey = (u8, usize, usize);
 
 fn iso(values: &[f32], nx: usize, nz: usize, step: f32) -> Iso {
-    let mut out = Iso::default();
+    let cells_x = nx.saturating_sub(1);
+    let mut out = Iso { whole: vec![false; cells_x * nz.saturating_sub(1)], cells_x, step, ..Default::default() };
     let v = |i: usize, j: usize| values[j * nx + i];
     let p = |i: usize, j: usize| [i as f32 * step, j as f32 * step];
     let cross = |a: [f32; 2], b: [f32; 2], va: f32, vb: f32| {
@@ -1049,6 +1136,11 @@ fn iso(values: &[f32], nx: usize, nz: usize, step: f32) -> Iso {
             let edges: [EdgeKey; 4] = [(0, i, j), (1, i + 1, j), (0, i, j + 1), (1, i, j)];
             let inside = corners.map(|(a, b)| v(a, b) > 0.5);
             if inside.iter().all(|&s| !s) {
+                continue;
+            }
+
+            if inside.iter().all(|&s| s) {
+                out.whole[j * cells_x + i] = true;
                 continue;
             }
 
@@ -1145,21 +1237,20 @@ fn iso(values: &[f32], nx: usize, nz: usize, step: f32) -> Iso {
     out
 }
 
-/// The views' areas drawn as the polygon areas are, on a cover over the tile's ground (`extent`, metres) and `over` (the buildings the
-/// polygons go over, when they do): each colour's blurred share of the cells cut against the strongest other colour's by marching squares
-/// over the cover's lattice, the pieces filled at the cover's height and the edges as its ribbons.
-fn draw_areas(g: &Grid, seen: &[u8], extent: [f32; 2], over: &[super::cover::Solid]) -> Overlay {
+/// The most nodes of the lattice the views' areas are cut on (no finer than a metre: 2 m on a 4 x 4 tile).
+const LATTICE_NODES: f32 = 65536.0;
+
+/// The views' areas drawn as the polygon areas are, over the tile's ground (`extent`, metres): each colour's blurred share of the cells cut
+/// against the strongest other colour's by marching squares over a lattice, the pieces filled and the edges as ribbons.
+fn draw_areas(g: &Grid, seen: &[u8], extent: [f32; 2]) -> Overlay {
     let mut o = Overlay { pickable: false, ..Default::default() };
     if !seen.iter().any(|&v| v != Seen::Out as u8) {
         return o;
     }
 
-    let ground = |x: f32, z: f32| g.ground_at(x, z);
-    let cover = super::cover::Cover::build([0.0, 0.0], extent, &ground, over);
-    let step = cover.cell();
+    let step = (extent[0] * extent[1] / LATTICE_NODES).sqrt().max(1.0);
     let (nx, nz) = ((extent[0] / step).ceil() as usize + 1, (extent[1] / step).ceil() as usize + 1);
     let cells = majority(g, seen);
-    let on = |q: [f32; 2]| Float3::new(q[0], cover.fill_height(q[0], q[1]), q[1]);
 
     // Each colour's blurred share at the lattice's nodes (nothing seen too), and each one cut against the strongest of the others: where
     // two meet, at a half; where three meet, no gap is left between them.
@@ -1185,17 +1276,21 @@ fn draw_areas(g: &Grid, seen: &[u8], extent: [f32; 2], over: &[super::cover::Sol
         let shape = iso(&values, nx, nz, step);
         // The colours by their entries in the overlay colour table: the Areas chip's fills and outlines change them, not the areas.
         let (fill, outline, line) = super::index::sight_slots(seen_as);
-        let fill = overlay_slot(fill);
+        let rgba = overlay_slot(fill);
+        for corners in shape.whole_blocks() {
+            o.surface.push(SurfaceShape::Fill { corners, rgba });
+        }
+
         for piece in &shape.pieces {
             for k in 1..piece.len().saturating_sub(1) {
-                o.triangle(on(piece[0]), on(piece[k]), on(piece[k + 1]), fill);
+                o.surface.push(SurfaceShape::Fill { corners: [piece[0], piece[k], piece[k + 1], piece[k + 1]], rgba });
             }
         }
 
-        let edge = super::cover::EdgeColours::new(overlay_slot(outline), overlay_slot(line), seen_colour(seen_as));
+        let edge = EdgeColours { middle: overlay_slot(outline), line: overlay_slot(line) };
         for (line, closed) in &shape.lines {
             let pts: Vec<Float3> = line.iter().map(|q| Float3::new(q[0], 0.0, q[1])).collect();
-            cover.edges(&pts, *closed, false, edge, &mut o);
+            edge_strip(&pts, *closed, false, EDGE_HALF, edge, &mut o);
         }
     }
 
@@ -1232,7 +1327,11 @@ mod tests {
         let values: Vec<f32> =
             (0..41).flat_map(|j| (0..41).map(move |i| (i, j))).map(|(i, j)| field_at(&g, &f, i as f32, j as f32)).collect();
         let shape = iso(&values, 41, 41, 1.0);
-        let total: f32 = shape.pieces.iter().map(|p| area(p)).sum();
+        let blocks = shape.whole_blocks();
+        let whole: f32 = blocks.iter().map(|p| area(p)).sum();
+        assert_eq!(whole, shape.whole.iter().filter(|&&w| w).count() as f32, "each whole cell in one rectangle");
+        assert!(blocks.len() < 10, "in few of them: {}", blocks.len());
+        let total: f32 = whole + shape.pieces.iter().map(|p| area(p)).sum::<f32>();
         assert!((total - 400.0).abs() < 30.0, "about the square: {total}");
         assert_eq!(shape.lines.len(), 1, "one edge");
         let (line, closed) = &shape.lines[0];

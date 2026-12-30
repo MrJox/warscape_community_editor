@@ -59,10 +59,10 @@ it by default (`wce_render::gpu_adapter`: the high performance adapter unless `W
   back, from the oldest of a ring of 4 copies in live runs (fixed-step runs the previous frame's, waiting for it). The CPU scan of the
   G-buffer's depth it replaced read uncached staging memory under DXVK on the iGPU: 28 ms a frame, 11 ms with its rows copied out
   first; the renderer's CPU time on `wildmen_city_a/medium` went from 16 to 4.5 ms a frame.
-* A polygon's fill on its cover (`tile_document/cover.rs`) is cut at blocks of up to 32 cells where the cover is flat within 10 cm, and
-  a block no edge crosses is one quad: the polygons of `wildmen_city_a/medium` went from 1.66 to 0.78 million triangles, the overlays
-  from 6.1 to 3.4 ms of GPU a frame on the iGPU (`editor overlays` in `perf full`; the editor's passes after the image have timers of
-  their own).
+* The areas (polygons, sight views) are one full-screen draw (`renderer/painted.rs`): a pixel looks only at the shapes of its cell of a
+  grid over x, z, made again on the CPU when a shape changes (0.9 ms for `western_city_a/medium`), whatever the ground and the buildings
+  do. There, with a sight view over half the picture, it takes 0.35 ms of GPU on an RTX 5070 Ti laptop; on its integrated GPU the
+  overlays and the areas take 0.9 to 1.5 ms together, where the areas as meshes took 2.7 to 3. Making the tile's 230 polygons takes 1.2 ms.
 * `RenderScene`: dense id index (ids are sequential), `reserve`, a log of entities whose matrix changed (`moved_since`) so a dragged building patches one item, and revisions that tell structure
   changes from terrain and overlay payload updates.
 * `ModelCache` / `TextureCache` are thread safe and asynchronous: `try_get` queues a load on the io pool, nearest model first, and returns nothing until it is ready (the renderer keeps
@@ -96,8 +96,7 @@ it by default (`wce_render::gpu_adapter`: the high performance adapter unless `W
   other commands touched, by their numbers before and after it. What follows an edit reads the index rather than attribute texts
   (the real buildings for the rivers' bridges, the trees' inputs), the building columns keep a hash per building and find joints
   through a grid, and the minimap's siege overlay is read again only when what changed feeds it: `update_view` after an edit there
-  14 -> 6 ms, the edit frame 35-57 ms CPU. A full republish keeps the polygons' fills by their key, a polygon its own first (the
-  deployment zones' were built again, each zone's polygons rebuilding one another): 420 -> 207-227 ms there. Debug builds check every patch against a full build. On that
+  14 -> 6 ms, the edit frame 35-57 ms CPU. Debug builds check every patch against a full build. On that
   tile the index after a delete or undo went from 8-11 ms to 0.6 ms, `publish_change` from 13-16 ms to 5 ms. The scene follows by
   renumbering (`tile_document/shift.rs`). The selection highlight has a GPU buffer of its own and the renderer ignores changes of
   selection-mask overlays, so an edit no longer collects every overlay of the scene again (30 ms there). The Scene panel's tree pairs

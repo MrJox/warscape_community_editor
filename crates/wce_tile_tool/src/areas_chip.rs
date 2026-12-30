@@ -102,16 +102,7 @@ impl TileTool {
         }
 
         if gui::is_item_hovered() {
-            gui::set_tooltip("Draws the tile's polygons (areas) in the viewport.");
-        }
-
-        let v = t.display_mut();
-        if gui::checkbox("Over buildings##areas", &mut v.polygon_over_buildings) {
-            t.polygons_changed();
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The polygons' fill and edges go smoothly over the buildings; off: they stay on the terrain.");
+            gui::set_tooltip("Draws the tile's polygons (areas) in the viewport, painted on the ground and what stands on it.");
         }
 
         gui::separator();

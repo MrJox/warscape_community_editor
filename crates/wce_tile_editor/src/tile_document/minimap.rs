@@ -228,7 +228,7 @@ impl Tile {
             .flat_map(|w| {
                 w.footprint.iter().map(move |r| {
                     let ring = r.iter().map(|q| [q[0] as f32, q[1] as f32]).collect::<Vec<_>>();
-                    (w.gate, strip_triangles(&ring).unwrap_or_else(|| super::cover::ear_clip(&ring)))
+                    (w.gate, strip_triangles(&ring).unwrap_or_else(|| super::areas::ear_clip(&ring)))
                 })
             })
             .collect();

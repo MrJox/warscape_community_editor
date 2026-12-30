@@ -2477,7 +2477,7 @@ fn a_sight_point_shades_what_it_sees_and_no_export_sees_it() {
     assert!(view.counts.total() > 0, "{view:?}");
     let areas = d.tile().sight_areas_entity().expect("the view is drawn");
     assert!(
-        matches!(scene.find(areas).map(|e| &e.payload), Some(wce_scene::render_scene::Payload::Overlay(o)) if !o.triangles.is_empty()),
+        matches!(scene.find(areas).map(|e| &e.payload), Some(wce_scene::render_scene::Payload::Overlay(o)) if !o.surface.is_empty()),
         "as filled areas"
     );
 

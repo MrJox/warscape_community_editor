@@ -363,7 +363,7 @@ pub(crate) struct EditorGpu {
     /// was outlined, tinted and picked leaning along it while it is drawn upright.
     pick_tree_il: Option<ID3D11InputLayout>,
     ovl_cb: Option<ID3D11Buffer>,
-    ovl_slots_cb: Option<ID3D11Buffer>,
+    pub(super) ovl_slots_cb: Option<ID3D11Buffer>,
     pick_cb: Option<ID3D11Buffer>,
 
     /// The ground overlay's pixel shader, constants and picture (its id, the texture's view).
@@ -389,7 +389,7 @@ pub(crate) struct EditorGpu {
     ovl_log_cursor: u64,
 
     /// The small overlays that changed since the scene's last structural change (the highlight with the brush ring under the mouse): left
-    /// out of the cache and kept apart, so that they don't make the cache (a big tile's polygon cover) be built again.
+    /// out of the cache and kept apart, so that they don't make the cache (a big tile's walls and markers) be built again.
     ovl_volatile: std::collections::BTreeSet<EntityId>,
 
     /// On the GPU, each written only when it changes (the cache is millions of vertices on a big tile): the cache, the small overlays that
@@ -398,7 +398,7 @@ pub(crate) struct EditorGpu {
     ovl_gpu_volatile: OverlayBuffer,
     ovl_gpu_frame: OverlayBuffer,
 
-    /// The big overlays (a big tile's polygon covers, hundreds of thousands of vertices each) and the ones that ask for it
+    /// The big overlays (a big tile's contour lines, hundreds of thousands of vertices) and the ones that ask for it
     /// (`Overlay::own_buffer`), a buffer each, written again only when
     /// that overlay changes (its payload or its transform) or goes: a structural change elsewhere (a building moved, a column placed) made
     /// the cache with all of them in it be built again every frame (38 ms on a city with 2.3 M overlay vertices). The position in the
@@ -415,11 +415,11 @@ pub(crate) struct EditorGpu {
     /// they are drawn in the scene's order, as when everything was in the cache (a big zone's translucent fill after the city's small
     /// ones covered them).
     ovl_cache_marks: Vec<(EntityId, [u32; 4])>,
-    ovl_blend: Option<ID3D11BlendState>,
+    pub(super) ovl_blend: Option<ID3D11BlendState>,
     ovl_ds_test: Option<ID3D11DepthStencilState>,
-    ovl_ds_off: Option<ID3D11DepthStencilState>,
+    pub(super) ovl_ds_off: Option<ID3D11DepthStencilState>,
     pick_ds: Option<ID3D11DepthStencilState>,
-    ovl_rs: Option<ID3D11RasterizerState>,
+    pub(super) ovl_rs: Option<ID3D11RasterizerState>,
     /// The id pass's targets: the view's (`pick`, `pick_surface`) and the straight-down one (`surfaces_below`), each kept at its size.
     pick_view: PickTargets,
     pick_top: PickTargets,
@@ -470,7 +470,7 @@ pub(super) fn write_dynamic<T: bytemuck::NoUninit>(ctx: &ID3D11DeviceContext, bu
 }
 
 impl Renderer {
-    fn create_editor_resources(&mut self) -> Result<(), RenderError> {
+    pub(super) fn create_editor_resources(&mut self) -> Result<(), RenderError> {
         if self.editor.ready {
             return Ok(());
         }
@@ -1157,7 +1157,8 @@ impl Renderer {
 
         let meshes =
             selected.iter().any(|&id| scene.find(id).is_some_and(|e| matches!(e.payload, Payload::MeshInstance(_) | Payload::Terrain(_))));
-        if !meshes && n_tris == 0 && n_lines == 0 {
+        let painted = self.gather_outlined_shapes(scene, slot, &selected);
+        if !meshes && !painted && n_tris == 0 && n_lines == 0 {
             self.editor.outline_geometry[slot] = Some((geometry_key, 0, 0));
             return;
         }
@@ -1317,6 +1318,13 @@ impl Renderer {
                     self.ctx.draw(n_lines, n_tris);
                 }
             }
+        }
+
+        // The surface shapes are on visible surfaces wherever they are painted.
+        if painted {
+            self.ctx.set_render_targets(std::slice::from_ref(&self.editor.mask_rtv), None);
+            self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
+            self.draw_painted(scene, Some(slot), (w, h));
         }
 
         drop(prof_mask);

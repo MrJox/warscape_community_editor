@@ -44,7 +44,6 @@ pub struct TileView {
 
     /// The Areas chip.
     pub show_polygons: bool,
-    pub polygon_over_buildings: bool,
     pub polygon_fill: f32,
     pub polygon_outline: f32,
     pub polygon_type_fill: BTreeMap<String, f32>,
@@ -75,7 +74,6 @@ impl Default for TileView {
             contours: false,
             contour_interval_m: 5.0,
             show_polygons: true,
-            polygon_over_buildings: false,
             polygon_fill: look.fill,
             polygon_outline: look.outline,
             polygon_type_fill: look.type_fill,
@@ -156,7 +154,6 @@ impl TileTool {
             contours: v.contours,
             contour_interval_m: v.contour_interval_m,
             show_polygons: v.show_polygons,
-            polygon_over_buildings: v.polygon_over_buildings,
             polygon_fill: polygon.fill,
             polygon_outline: polygon.outline,
             polygon_type_fill: polygon.type_fill,
@@ -196,7 +193,7 @@ impl TileTool {
         (v.show_water, v.show_trees, v.show_grass, v.show_auto_nogo, v.show_sight) =
             (k.show_water, k.show_trees, k.show_grass, k.show_auto_nogo, k.show_sight);
         (v.contours, v.contour_interval_m) = (k.contours, k.contour_interval_m);
-        (v.show_polygons, v.polygon_over_buildings) = (k.show_polygons, k.polygon_over_buildings);
+        v.show_polygons = k.show_polygons;
         v.tech = TechSettings {
             kinds: k.tech_kinds,
             scope: if k.tech_selected { TechScope::Selected } else { TechScope::All },

@@ -15,6 +15,7 @@
 //! which scene it published into by its address only.
 
 pub mod ai_hint_checks;
+mod areas;
 mod baked_river;
 mod biome_paint;
 pub mod biomes;
@@ -28,8 +29,7 @@ mod collapse;
 mod columns;
 mod commands;
 mod contour_lines;
-mod cover;
-pub use self::cover::{EdgeColours, edge_strip};
+pub use self::areas::{EdgeColours, edge_strip};
 pub mod area_brush;
 mod bridges;
 pub mod context;
@@ -299,9 +299,6 @@ pub struct TileDisplay {
     /// How the polygons' outlines and fills are drawn.
     pub polygon_look: PolygonLook,
 
-    /// The polygons' cover goes over the buildings (else over the terrain only).
-    pub polygon_over_buildings: bool,
-
     /// Distance culling of the markers.
     pub lod: bool,
     pub veg_distance: f32,
@@ -381,7 +378,6 @@ impl Default for TileDisplay {
             hidden_types: BTreeSet::new(),
             show_polygons: true,
             polygon_look: PolygonLook::default(),
-            polygon_over_buildings: false,
             lod: true,
             veg_distance: 450.0,
             decal_distance: 300.0,
@@ -648,20 +644,15 @@ pub struct Tile {
     /// Polygon outlines by element.
     pub(crate) outline_entity: HashMap<usize, EntityId>,
 
-    /// The polygons' draped covers (`cover.rs`), the ones to rebuild at the next update, and the model tops they go over (`None`: the model
-    /// has none) with the ones still asked for.
-    pub(crate) covers: cover::Covers,
-    pub(crate) covers_dirty: BTreeSet<usize>,
+    /// The polygons and lines to rebuild at the next update (a wall laid again).
+    pub(crate) polygons_touched: BTreeSet<usize>,
 
-    /// The covers of the last rebuild of every polygon, by what they were built from (`Tile::cover_for`).
-    pub(crate) cover_spare: HashMap<u64, cover::Cover>,
-
-    /// Whether the last publish built every polygon on the buildings there are (so the rebuild it asked for is not done twice).
+    /// Whether the last publish built every polygon (so the rebuild it asked for is not done twice).
     pub(crate) polygons_published: bool,
+
+    /// The building models' tops the sight views stop at (`None`: the model has none), and the ones still asked for.
     pub(crate) tops: HashMap<String, Option<Arc<wce_scene::model_top::ModelTop>>>,
     pub(crate) tops_wanted: BTreeSet<String>,
-    pub(crate) tops_polls: u32,
-    pub(crate) tops_came: bool,
     pub(crate) models: BTreeMap<String, BuildingModel>,
 
     /// Key ids whose pieces are still loading.
@@ -670,7 +661,7 @@ pub struct Tile {
     pub(crate) markers_dirty: bool,
     pub(crate) polygons_dirty: bool,
 
-    /// Only Show polygons changed: the polygons are drawn again (or hidden) from the covers kept, nothing else is rebuilt.
+    /// Only Show polygons changed: the polygons are drawn again (or hidden), nothing else is rebuilt.
     pub(crate) polygons_toggled: bool,
 
     /// The procedural walls' preview pieces (`walls.rs`).
@@ -1186,14 +1177,10 @@ impl TileDocument {
             first_entity: vec![],
             entity_count: vec![],
             outline_entity: HashMap::new(),
-            covers: HashMap::new(),
-            covers_dirty: BTreeSet::new(),
-            cover_spare: HashMap::new(),
+            polygons_touched: BTreeSet::new(),
             polygons_published: false,
             tops: HashMap::new(),
             tops_wanted: BTreeSet::new(),
-            tops_polls: 0,
-            tops_came: false,
             models: BTreeMap::new(),
             unresolved: vec![],
             fallbacks: vec![],

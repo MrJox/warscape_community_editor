@@ -20,6 +20,7 @@ tile, terrain or tool crates: those fill the scene, the renderer draws it. No Im
   canal), `water_3k.rs` (water models, rivers and flat waters), `xml_material.rs` (meshes drawn with their material's own
   shader), `shadow_3k.rs`, `probe_3k.rs` and `sh_3k.rs` (the environment's light), `sky_3k.rs`, `post_3k.rs`.
 - `renderer/post.rs` — SSAO, tone mapping, hdr_to_screen, lens flare, debug displays; `dof.rs`, `oit.rs`, `nis.rs` (render scale).
+- `renderer/painted.rs` — the overlays' surface shapes (the tile's areas) painted on what the view shows, from the depth.
 - `renderer/editor.rs` — selection outline, overlay pass (scene overlays, grid), entity picking, ground tints.
 - `renderer/draws.rs`, `draw_set.rs` — the scene as culling items and instanced draw sets.
 - `shader_lib.rs` — game shaders by name (`ShaderLibrary::get`), bound by reflected names; `own` for the editor's own shaders; `leaf_cut.rs` takes
@@ -41,8 +42,8 @@ tile, terrain or tool crates: those fill the scene, the renderer draws it. No Im
 
 ## Invariants
 
-- Only the game's shaders draw the game's look. Editor-own HLSL exists only for editor passes (`renderer/editor.rs`, `shared.rs`),
-  the baked terrain views (`wce_terrain_baked_*` in `terrain.rs` / `terrain_rome2.rs`), Three Kingdoms' depth copies and its plain
+- Only the game's shaders draw the game's look. Editor-own HLSL exists only for editor passes (`renderer/editor.rs`,
+  `painted.rs`, `shared.rs`), the baked terrain views (`wce_terrain_baked_*` in `terrain.rs` / `terrain_rome2.rs`), Three Kingdoms' depth copies and its plain
   ground for a terrain without a 3K material (`wce_tk_*`), and NIS (`third_party/nis`). A new own shader for anything the game draws,
   or any visual deviation, needs explicit permission.
 - Pass order and shader choices follow the game; anything not confirmed against it is marked `ASSUMPTION` in a comment.
