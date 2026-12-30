@@ -31,6 +31,65 @@ pub struct Spot {
 
     /// The minimap pictures the launch carries, turned as their tiles are.
     pub radars: Vec<(String, Vec<u8>)>,
+
+    /// A settlement's battle as the campaign makes it: the groups of `tile_upgrades.xml` it asks for, in their order, and whose it is, told.
+    pub groups: Vec<String>,
+    pub case: Option<String>,
+}
+
+/// A case of the settlements' battle tiles (`town_upgrades`): the painted tile's cells, the groups, the tile they make, and the case, told.
+pub struct Case {
+    pub rect: [i32; 4],
+    pub groups: Vec<String>,
+    pub tile: String,
+    pub told: String,
+}
+
+/// The settlement battle area on a tile: a siege's before the others.
+///
+/// # Errors
+///
+/// None is there.
+pub fn area_on(e: &Editor, doc: DocumentId, rect: [i32; 4]) -> Result<u64, String> {
+    const KINDS: [&str; 4] = ["settlement_standard", "port_assault", "settlement_unfortified", "unfortified_port"];
+    let d = e.docs.find_as::<MapDocument>(doc).ok_or("no map shown")?;
+    let p = d.project().ok_or("this map has no .terry project")?;
+    let (w, h) = (f64::from(d.placed.width / 2), f64::from(d.placed.height / 2));
+    let on = |id: u64| {
+        let pos = p.world_position(id);
+        let (x, y) = ((pos[0] / 256.0 + w).floor() as i32, (h - pos[2] / 256.0).floor() as i32);
+        rect[0] <= x && x < rect[2] && rect[1] <= y && y < rect[3]
+    };
+    let found = p.entities.iter().filter_map(|x| {
+        let EntityKind::Bca(kind) = p.kind(x) else { return None };
+        let at = KINDS.iter().position(|k| *k == kind)?;
+        on(x.id).then_some((at, x.id))
+    });
+    found.min().map(|f| f.1).ok_or_else(|| "no settlement battle area is on its tile: generate the areas, or make one there".to_owned())
+}
+
+/// The spot of a case, at its settlement's battle area.
+///
+/// # Errors
+///
+/// As [`area_on`].
+pub fn case_spot(e: &Editor, doc: DocumentId, case: Case) -> Result<Spot, String> {
+    let mut s = spot(e, doc, Some(area_on(e, doc, case.rect)?))?;
+    let d = e.docs.find_as::<MapDocument>(doc).ok_or("no map shown")?;
+    let tile = case.tile.replace('\\', "/");
+    s.tiles = tile.rsplit_once('/').map(|(l, v)| (l.to_owned(), v.to_owned())).into_iter().collect();
+    s.radars = radars(e, d, (s.cell.0.floor() as i32, s.cell.1.floor() as i32), Some(&(case.rect, tile)));
+    s.groups = case.groups;
+    s.case = Some(case.told);
+    Ok(s)
+}
+
+fn radars(e: &Editor, d: &MapDocument, cell: (i32, i32), upgraded: Option<&([i32; 4], String)>) -> Vec<(String, Vec<u8>)> {
+    let (radars, bad) = e.files().map(|f| crate::launch_radar::turned(f.as_ref(), &d.placed, cell, upgraded)).unwrap_or_default();
+    for m in bad {
+        wce_foundation::log::warn(format!("launch in game: the minimap: {m}"));
+    }
+    radars
 }
 
 /// The BCA to launch at: the selected one (or the BCA of a selected region or zone), else the one given by id, else the first.
@@ -68,10 +127,7 @@ pub fn spot(e: &Editor, doc: DocumentId, id: Option<u64>) -> Result<Spot, String
     let here: Vec<_> = d.placed.placements.iter().filter(|p| on(p.rect())).collect();
     let climate = here.first().and_then(|p| d.placed.climate_of(p));
     let tiles = here.iter().map(|p| (p.location.replace('\\', "/").to_lowercase(), p.variation.to_string())).collect();
-    let (radars, bad) = e.files().map(|f| crate::launch_radar::turned(f.as_ref(), &d.placed, (cx, cy))).unwrap_or_default();
-    for m in bad {
-        wce_foundation::log::warn(format!("launch in game: the minimap: {m}"));
-    }
+    let radars = radars(e, d, (cx, cy), None);
 
     Ok(Spot {
         cell,
@@ -81,6 +137,8 @@ pub fn spot(e: &Editor, doc: DocumentId, id: Option<u64>) -> Result<Spot, String
         climate: climate.unwrap_or_default().to_owned(),
         tiles,
         radars,
+        groups: vec![],
+        case: None,
     })
 }
 
@@ -111,6 +169,12 @@ pub struct Launch {
 /// No weather file for it in the packs: the game would crash.
 pub fn battle_xml(e: &mut Editor, map: &str, w: u32, h: u32, l: &Launch) -> Result<String, String> {
     let (s, config) = (&l.spot, &l.config);
+    if !s.groups.is_empty() && !config.battle.is_some_and(BattleType::settlement) {
+        return Err("a settlement's tile is tried in a settlement's battle: choose one of those types".to_owned());
+    }
+
+    // The settlement's groups before the escalation, as the campaign asks for them.
+    let config = &LaunchConfig { tile_upgrades: s.groups.iter().chain(&config.tile_upgrades).cloned().collect(), ..config.clone() };
     let files = e.files().ok_or("the game's packs are not mounted")?;
     let chosen = Some(config.weather.environment.clone()).filter(|f| !f.is_empty()).or_else(|| l.weather.clone());
     let environment = chosen

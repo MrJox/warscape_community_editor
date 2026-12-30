@@ -51,6 +51,12 @@ struct Picker {
     filter: String,
 }
 
+/// What is asked for in the detail pane.
+enum Ask {
+    GoTo([i32; 4]),
+    Try(Case),
+}
+
 struct Shown {
     battles: Arc<Battles>,
     placed: Arc<PlacedMap>,
@@ -89,6 +95,11 @@ struct Shown {
 
     copy_filter: String,
 
+    /// The tiles looked at in the game, in the projects' folder; only those not seen yet are listed.
+    seen: BTreeSet<String>,
+    seen_path: PathBuf,
+    unseen: bool,
+
     /// The pickers of the problems' targets, by the source.
     pickers: BTreeMap<String, Picker>,
 
@@ -122,6 +133,9 @@ struct Shown {
 pub struct UpgradesWindow {
     shown: Option<Shown>,
     opens: bool,
+
+    /// A case's battle is being set up: the window comes back after it.
+    back: bool,
 }
 
 /// A tile in a cell: its size, then its layout.
@@ -243,6 +257,48 @@ impl Shown {
         self.read(f);
         self.said = Ok("Undone".to_owned());
         true
+    }
+
+    /// Ticks a tile off, or not.
+    fn set_seen(&mut self, tile: &str, seen: bool) -> Result<(), String> {
+        let tile = told(tile).to_owned();
+        if seen {
+            self.seen.insert(tile)
+        } else {
+            self.seen.remove(&tile)
+        };
+        let text: String = self.seen.iter().map(|t| format!("{t}\n")).collect();
+        let write = || {
+            std::fs::create_dir_all(self.seen_path.parent().unwrap_or(&self.seen_path))?;
+            std::fs::write(&self.seen_path, text)
+        };
+        write().map_err(|e| format!("{}: {e}", self.seen_path.display()))
+    }
+
+    fn is_seen(&self, tile: &str) -> bool {
+        self.seen.contains(told(tile))
+    }
+
+    /// The case to try a tile in: with one target, by who has the settlement at the start.
+    fn case_of(&self, tile: &str) -> Option<Case> {
+        let cases = &self.tiles.iter().find(|t| t.0 == tile)?.1;
+        let odd = |c: &Case| {
+            let theirs = self.table.towns[c.0].settlement.people == self.table.peoples[c.1].people.key;
+            (self.outcome(*c).is_none_or(|o| o.hits.len() > 1), !theirs)
+        };
+        cases.iter().copied().min_by_key(odd)
+    }
+
+    /// The battle of a case, as the campaign would make it.
+    fn battle_of(&self, c: Case) -> Result<crate::launch::Case, String> {
+        let f = self.fought(c).ok_or("no such case")?;
+        let tile = self.outcome(c).ok_or("no such level")?.tile().to_owned();
+        Ok(crate::launch::Case {
+            rect: self.table.towns[c.0].rect,
+            groups: self.upgrades.asked_of(f.people, f.level, f.capital),
+            told: format!("{}, built by {}, level {}: {}", self.name(c.0), f.people.name, f.level, short(&tile)),
+            tile,
+        })
     }
 
     /// A case, as an edit is told it.
@@ -390,6 +446,16 @@ impl Shown {
 
 const OWN: &str = "The project's own file";
 
+/// The tiles ticked off, a line each, of all the maps of the game.
+fn seen_path(e: &Editor) -> PathBuf {
+    e.projects_dir().join("launch").join(e.game().key).join("seen_tiles.txt")
+}
+
+fn read_seen(path: &std::path::Path) -> BTreeSet<String> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+}
+
 fn own_path(e: &Editor) -> PathBuf {
     e.settings_ref().kit_projects_dir().join("raw_data").join(FILE)
 }
@@ -457,6 +523,9 @@ impl TerrainTool {
             whom: None,
             picker: Picker::default(),
             copy_filter: String::new(),
+            seen: read_seen(&seen_path(e)),
+            seen_path: seen_path(e),
+            unseen: false,
             pickers: BTreeMap::new(),
             top: battles.settlements.iter().map(|s| s.top).max().unwrap_or(1),
             battles,
@@ -484,7 +553,7 @@ impl TerrainTool {
     pub(crate) fn open_upgrades(&mut self, e: &Editor) -> Result<String, String> {
         let shown = self.read_upgrades(e)?;
         let said = shown.summary();
-        self.upgrades = UpgradesWindow { shown: Some(shown), opens: true };
+        self.upgrades = UpgradesWindow { shown: Some(shown), opens: true, back: false };
         Ok(said)
     }
 
@@ -501,6 +570,9 @@ impl TerrainTool {
     }
 
     pub(super) fn draw_upgrades_window(&mut self, e: &mut Editor) {
+        if self.upgrades.back && !self.launch_asks() {
+            (self.upgrades.back, self.upgrades.opens) = (false, true);
+        }
         if std::mem::take(&mut self.upgrades.opens) {
             gui::open_popup(TITLE);
         }
@@ -513,7 +585,7 @@ impl TerrainTool {
         }
 
         draw_top(s);
-        let mut go = None;
+        let mut ask = None;
         let height = -(gui::frame_height_with_spacing() + gui::item_spacing().y * 2.0);
         if s.view == View::Problems {
             if gui::begin_child("##upgrades_problems", gui::v2(0.0, height), gui::CHILD_BORDERS, 0) {
@@ -541,7 +613,7 @@ impl TerrainTool {
             gui::end_child();
             gui::same_line();
             if gui::begin_child("##upgrades_detail", gui::v2(0.0, height), gui::CHILD_BORDERS, 0) {
-                go = draw_detail(e, s);
+                ask = draw_detail(e, s);
             }
             gui::end_child();
         }
@@ -552,7 +624,7 @@ impl TerrainTool {
         let Some(s) = &mut self.upgrades.shown else { return gui::end_popup() };
         let escape = gui::is_key_pressed(gui::KEY_ESCAPE, false) && !gui::is_any_item_active() && !changed;
         let tip = if changed { "Closes the window; what was edited since the last save is lost" } else { "Closes the window" };
-        if styled::wide_button("Close", 0.0, true, tip) || escape || !open || go.is_some() {
+        if styled::wide_button("Close", 0.0, true, tip) || escape || !open || matches!(ask, Some(Ask::GoTo(_))) {
             if let Some((key, _)) = s.picture.take() {
                 e.images.forget(&key);
             }
@@ -560,8 +632,27 @@ impl TerrainTool {
             gui::close_current_popup();
         }
 
+        // The battle's setup takes the window's place, until it is launched or closed.
+        let battle = match &ask {
+            Some(Ask::Try(c)) => self.upgrades.shown.as_ref().map(|s| s.battle_of(*c)),
+            _ => None,
+        };
+        if let Some(battle) = battle {
+            match battle.and_then(|b| self.open_launch_case(e, b)) {
+                Ok(_) => {
+                    self.upgrades.back = true;
+                    gui::close_current_popup();
+                }
+                Err(err) => {
+                    if let Some(s) = &mut self.upgrades.shown {
+                        s.said = Err(err);
+                    }
+                }
+            }
+        }
+
         gui::end_popup();
-        if let Some(rect) = go {
+        if let Some(Ask::GoTo(rect)) = ask {
             self.look_at_cells(e, rect.map(i64::from));
         }
     }
@@ -626,7 +717,7 @@ impl TerrainTool {
         const USAGE: &str = "usage: terrain_upgrades [show [all] | window [settlements|tiles|problems|missing] | town <region> [<subculture>] | problems | \
              missing | choose <layout> <subculture> <layout|none> | copy <subculture> | fill | \
              change <region> <subculture> <level> <people|culture> <tile> | drop <region> <subculture> <level> | \
-             fix [<line>] | target <line> <tile> | undo | game | save | close]";
+             fix [<line>] | target <line> <tile> | undo | game | save | try <region> <subculture> <level> | seen [<tile> [off]] | close]";
         let words: Vec<&str> = a.iter().map(String::as_str).collect();
         if words == ["close"] {
             self.upgrades.shown = None;
@@ -714,6 +805,19 @@ impl TerrainTool {
                 Ok(format!("{} chosen", s.copy_from(o)))
             }
             ["fill"] => s.fill(),
+            ["try", region, people, level] => {
+                let c = s.case_named(region, people, level)?;
+                if s.changed {
+                    return Err("save first: the game reads the saved file".to_owned());
+                }
+                let battle = s.battle_of(c)?;
+                self.open_launch_case(e, battle)
+            }
+            ["seen"] => Ok(format!("{} of {} seen", s.tiles.iter().filter(|t| s.is_seen(&t.0)).count(), s.tiles.len())),
+            ["seen", tile] | ["seen", tile, "off"] => {
+                let tile = s.upgrades.exact(tile).ok_or("no such tile")?.to_lowercase();
+                s.set_seen(&tile, words.len() == 2).map(|()| "ticked".to_owned())
+            }
             ["undo"] => s.undo().then(|| "undone".to_owned()).ok_or_else(|| "nothing to undo".to_owned()),
             ["game"] => {
                 let of = game_file(e).and_then(|f| UpgradesFile::parse(f.0));
@@ -1128,15 +1232,26 @@ fn draw_gap(e: &mut Editor, s: &mut Shown) {
 }
 
 fn draw_tiles(s: &mut Shown) {
-    gui::set_next_item_width(-1.0);
+    let seen = s.tiles.iter().filter(|t| s.is_seen(&t.0)).count();
+    let only = format!("Not seen yet ({})", s.tiles.len() - seen);
+    let chip = gui::button_width(&only) + gui::frame_height();
+    gui::set_next_item_width(gui::content_region_avail().x - chip - gui::item_spacing().x);
     gui::input_text("##upgrades_tiles_filter", Some(&format!("{}  a tile", icons::SEARCH)), &mut s.filter, 128, 0);
+    gui::same_line();
+    let tip = format!("{seen} of {} have been looked at in the game: Try it and Seen, on the right", s.tiles.len());
+    if styled::toggle_chip("upgrades_unseen", &only, s.unseen, chip, &tip) {
+        s.unseen = !s.unseen;
+    }
+
     let words = s.filter.to_lowercase();
-    let rows: Vec<&TileCases> = s.tiles.iter().filter(|t| words.split_whitespace().all(|w| t.0.contains(w))).collect();
+    let listed = |t: &&TileCases| words.split_whitespace().all(|w| t.0.contains(w)) && !(s.unseen && s.is_seen(&t.0));
+    let rows: Vec<&TileCases> = s.tiles.iter().filter(listed).collect();
     let mut picked = None;
     if gui::begin_child("##upgrades_tile_rows", gui::v2(0.0, 0.0), gui::CHILD_BORDERS, 0) {
         gui::clipped(rows.len(), |i| {
             let (tile, cases) = rows[i];
-            if gui::selectable(told(tile), s.tile.as_ref() == Some(tile), 0) {
+            let mark = if s.is_seen(tile) { format!("{}  ", icons::CHECK) } else { String::new() };
+            if gui::selectable(&format!("{mark}{}###{tile}", told(tile)), s.tile.as_ref() == Some(tile), 0) {
                 picked = Some(tile.clone());
             }
 
@@ -1180,8 +1295,33 @@ fn draw_picture(e: &mut Editor, s: &mut Shown, tile: &str) {
     gui::text_wrapped(told(tile));
 }
 
-/// The case or the tile chosen; where to go.
-fn draw_detail(e: &mut Editor, s: &mut Shown) -> Option<[i32; 4]> {
+/// The case shown tried in the game, and its tile ticked off.
+fn draw_try(s: &mut Shown, case: Case, tile: &str) -> Option<Ask> {
+    let width = (gui::content_region_avail().x - gui::item_spacing().x) / 2.0;
+    let tip = if s.changed {
+        "Save first: the game reads the saved file".to_owned()
+    } else {
+        format!(
+            "A battle in the game at {}, with the groups the campaign asks for when {} built it to level {}. The battle's setup opens; this \
+             window comes back after it",
+            s.name(case.0),
+            s.table.peoples[case.1].people.name,
+            case.2
+        )
+    };
+    let clicked = styled::wide_button(&format!("{}  Try it...", icons::PLAY), width, !s.changed, &tip);
+    gui::same_line();
+    let seen = s.is_seen(tile);
+    if styled::toggle_chip("upgrades_seen", "Seen", seen, width, "Ticks this tile off: looked at in the game, and as it should be")
+        && let Err(e) = s.set_seen(tile, !seen)
+    {
+        s.said = Err(e);
+    }
+    clicked.then_some(Ask::Try(case))
+}
+
+/// The case or the tile chosen; what is asked for there.
+fn draw_detail(e: &mut Editor, s: &mut Shown) -> Option<Ask> {
     if s.view == View::Missing {
         draw_gap(e, s);
         return None;
@@ -1193,6 +1333,7 @@ fn draw_detail(e: &mut Editor, s: &mut Shown) -> Option<[i32; 4]> {
             return None;
         };
         draw_picture(e, s, &tile);
+        let ask = s.case_of(&tile).and_then(|c| draw_try(s, c, &tile));
         gui::separator();
         let cases = s.tiles.iter().find(|t| t.0 == tile).map(|t| t.1.clone()).unwrap_or_default();
         // Settlement and owner -> the levels.
@@ -1219,7 +1360,7 @@ fn draw_detail(e: &mut Editor, s: &mut Shown) -> Option<[i32; 4]> {
         }
 
         gui::end_child();
-        return None;
+        return ask;
     }
 
     let Some((case, o)) = s.case.and_then(|c| Some((c, s.outcome(c)?.clone()))) else {
@@ -1227,6 +1368,7 @@ fn draw_detail(e: &mut Editor, s: &mut Shown) -> Option<[i32; 4]> {
         return None;
     };
     draw_picture(e, s, o.tile());
+    let ask = draw_try(s, case, o.tile());
     gui::separator();
     let town = &s.table.towns[case.0];
     let people = &s.table.peoples[case.1].people;
@@ -1258,7 +1400,7 @@ fn draw_detail(e: &mut Editor, s: &mut Shown) -> Option<[i32; 4]> {
         (true, "Closes the window, and the camera goes to the settlement")
     };
     let go = styled::wide_button(&format!("{}  Go there", icons::MAP_PIN), gui::content_region_avail().x, free, tip);
-    go.then_some(rect)
+    if go { Some(Ask::GoTo(rect)) } else { ask }
 }
 
 /// What puts a problem right, chosen in the list.

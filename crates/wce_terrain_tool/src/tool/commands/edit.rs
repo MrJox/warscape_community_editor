@@ -344,7 +344,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         "terrain_upgrades [show [all] | window [settlements|tiles|problems|missing] | town <region> [<subculture>] | problems | missing | \
          choose <layout> <subculture> <layout|none> | copy <subculture> | fill | change <region> \
          <subculture> <level> <people|culture> <tile> | drop <region> <subculture> <level> | fix [<line>] | target <line> <tile> | undo | \
-         game | save | close]",
+         game | save | try <region> <subculture> <level> | seen [<tile> [off]] | close]",
         "the Terrain tool: the tile each settlement of the shown battle map's campaign is fought on, by who built it and its level \
          (tile_upgrades.xml), changed there (the projects' own copy is saved), and what is wrong with the file",
         |e, a| {

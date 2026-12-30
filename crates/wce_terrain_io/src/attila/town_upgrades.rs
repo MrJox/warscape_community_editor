@@ -243,6 +243,11 @@ impl Upgrades {
         vec![format!("level{n}_{sub}"), format!("level{n}_{culture}"), sub.clone(), culture.clone()]
     }
 
+    /// Those of [`Upgrades::asked`] the file has: what a battle has to name for the game to make the same of its tiles.
+    pub fn asked_of(&self, people: &People, level: u32, capital: bool) -> Vec<String> {
+        Self::asked(people, level, capital).into_iter().filter(|n| self.first.contains_key(n)).collect()
+    }
+
     /// Every settlement's tiles, for every people and level.
     pub fn table(&self, battles: &Battles, placed: &PlacedMap) -> Table {
         let tiles = battles.tiles(placed);
