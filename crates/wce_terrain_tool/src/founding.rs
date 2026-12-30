@@ -24,8 +24,9 @@ use wce_terrain_io::attila::map_source::edits;
 use wce_terrain_io::attila::map_source::founding::{self, Founded, New};
 use wce_terrain_io::attila::places::{Places, Standing};
 
-use crate::armies::{Cell, Shown};
+use crate::armies::{Cell, Lists, Shown};
 use crate::armies_ui::{faction_items, picker};
+use crate::new_window::{NewWindow, Texts};
 use crate::provinces::{key_words, new_key, settlements_of};
 use crate::settlements::{Settlements, Table};
 use crate::tool::map_kind;
@@ -65,6 +66,7 @@ pub struct Making {
 
     /// The next click on the map puts it there.
     pub placing: bool,
+    window: NewWindow,
     hover: Option<Hover>,
     heirs: Option<Heirs>,
 
@@ -152,10 +154,35 @@ impl Making {
 }
 
 impl Settlements {
-    /// The form of a new settlement, over the list.
-    pub(crate) fn new_rows(&mut self, e: &Editor, doc: DocumentId, shown: &Shown, lists: &crate::armies::Lists) {
+    /// The button over the list that asks for a new settlement's name and owner, in a window, and has the next click on the map found it.
+    pub(crate) fn new_button(&mut self, e: &Editor, doc: DocumentId, shown: &Shown, lists: &Lists) {
+        const TEXTS: Texts = Texts {
+            title: "New settlement",
+            button: "New settlement",
+            tip: "Its name, whose it is and whether it has a port; then a click on the map puts its town there",
+            waiting: "Click where it stands",
+            place: "The next click on the map puts its town there. It takes the land around it, which its borders' brush refines, and is put \
+                in the province it stands in, or in one of its own when that has 4 regions already",
+        };
         let ready = e.docs.find_as::<MapDocument>(doc).is_some_and(|d| d.hexes().is_some()) && !self.loading();
-        gui::separator_text("New");
+        let (mut window, placing) = (std::mem::take(&mut self.making.window), self.making.placing);
+        let place = window.draw(&TEXTS, placing, ready, || {
+            self.new_rows(shown, lists);
+            if !ready {
+                gui::text_disabled("Reading the map's towns...");
+            }
+        });
+        self.making.window = window;
+        if let Some(start) = place {
+            self.making.stop();
+            self.making.placing = start;
+        }
+        if let Some((_, Err(why))) = self.making.hover.as_ref().filter(|_| self.making.placing) {
+            gui::text_wrapped(&format!("It can't stand there: {why}"));
+        }
+    }
+
+    fn new_rows(&mut self, shown: &Shown, lists: &Lists) {
         let w = &mut self.making.wanted;
         let row = styled::row("Name", "The settlement's and its region's");
         gui::set_next_item_width(row.width);
@@ -172,25 +199,6 @@ impl Settlements {
             w.owner = Some(f).filter(|f| !f.is_empty());
         }
         crate::rows::switch("With a port", "On the nearest shore of its land, when it has one", &mut w.port);
-
-        let placing = self.making.placing;
-        let label = if placing {
-            format!("{}  Click where it stands (stop)", icons::CROSSHAIR)
-        } else {
-            format!("{}  Place on the map", icons::PLUS)
-        };
-        let tip = "The next click on the map puts its town there. It takes the land around it, which its borders' brush refines, and is put \
-            in the province it stands in, or in one of its own when that has 4 regions already";
-        if styled::primary_button(&label, gui::content_region_avail().x, ready, tip) {
-            self.making.stop();
-            self.making.placing = !placing;
-        }
-        if !ready {
-            gui::text_disabled("Reading the map's towns...");
-        }
-        if let Some((_, Err(why))) = self.making.hover.as_ref().filter(|_| self.making.placing) {
-            gui::text_wrapped(&format!("It can't stand there: {why}"));
-        }
     }
 
     /// The left button and the cursor over the view while a settlement is being placed. What was done, on the click.

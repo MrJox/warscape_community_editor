@@ -20,6 +20,7 @@ mod layout_view;
 mod lighting;
 mod lines;
 mod map_panel;
+mod new_window;
 mod outline;
 mod picked;
 mod picker;
