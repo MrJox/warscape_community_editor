@@ -12,7 +12,8 @@ use wce_editor::{gui, icons, styled};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::LayerRole;
 use wce_terrain::cell_edit::CellStroke;
-use wce_terrain::cells::Rgba;
+use wce_terrain::cells::{CellLayer, Rgba};
+use wce_terrain::trees_image::{HexCells, TreeColour, bare_colour};
 use wce_terrain_editor::MapDocument;
 use wce_terrain_editor::cells::CellStrokeCommand;
 use wce_tile::battle_map::tile_db::TileDatabase;
@@ -64,6 +65,19 @@ pub struct Taken {
 /// How steep a cell is, in degrees.
 pub type Steepness = Arc<dyn Fn(Cell) -> f32>;
 
+/// Whether the land at a cell's south west corner is over the sea (where the tree of a hex stands whose colour the cell decides).
+pub type Dry = Arc<dyn Fn(Cell) -> bool>;
+
+/// A stroke that is done: in the layer, not on the history yet.
+pub struct Stroke {
+    pub doc: DocumentId,
+    pub role: LayerRole,
+    pub command: CellStrokeCommand,
+
+    /// For the status line.
+    pub said: String,
+}
+
 /// A stroke being painted.
 struct Painting {
     doc: DocumentId,
@@ -85,13 +99,16 @@ pub struct CellPaint {
     picker: Picker,
 
     /// The palette list of a layer (document, layer): names and colours.
-    entries: Option<(DocumentId, usize, Vec<Entry>)>,
+    entries: Option<(DocumentId, usize, usize, Vec<Entry>)>,
     kind: usize,
     painting: Option<Painting>,
     pub slopes: Slopes,
 
     /// The ground's slopes, of the view (set by the tool; none: no view).
     pub steepness: Option<Steepness>,
+
+    /// Which cells are over the sea: trees are painted there alone (set with `steepness`).
+    pub dry: Option<Dry>,
 
     /// The cells a fill from the cell under the cursor takes (none: too many to outline), and that cell; until the cells change.
     fill: Option<(usize, Cell, Option<Arc<HashSet<Cell>>>)>,
@@ -118,6 +135,7 @@ impl Default for CellPaint {
             painting: None,
             slopes: Slopes { on: false, from: 15.0, keep: true },
             steepness: None,
+            dry: None,
             fill: None,
             seen: None,
             dragging: None,
@@ -130,8 +148,8 @@ fn rgba(c: [f32; 3]) -> Rgba {
 }
 
 /// What can be painted on a layer: the tile database's tile sets, tiles and variations (the tile map), its climates, else the colours the
-/// layer has.
-fn palette(db: &TileDatabase, role: &LayerRole, used: &[Rgba]) -> Vec<Entry> {
+/// layer has. The trees' image: what its colours plant, and `bare`, which plants nothing.
+fn palette(db: &TileDatabase, role: &LayerRole, used: &[Rgba], trees: &[TreeColour], bare: Rgba) -> Vec<Entry> {
     let entry = |kind: usize, name: String, colour: Rgba| Entry { name, colour, kind };
     match role {
         LayerRole::TileMap => {
@@ -151,8 +169,27 @@ fn palette(db: &TileDatabase, role: &LayerRole, used: &[Rgba]) -> Vec<Entry> {
         }
 
         LayerRole::Climate => db.climates.iter().map(|c| entry(0, c.name.clone(), rgba(c.colour))).collect(),
+        LayerRole::Trees => {
+            let mut kinds: Vec<Entry> = trees.iter().map(|t| entry(0, t.name(), [t.colour[0], t.colour[1], t.colour[2], 255])).collect();
+            kinds.sort_by(|a, b| a.name.cmp(&b.name));
+            kinds.insert(0, entry(0, "no trees".to_owned(), bare));
+            kinds
+        }
+
         _ => used.iter().map(|c| entry(0, format!("{}, {}, {}", c[0], c[1], c[2]), *c)).collect(),
     }
+}
+
+/// The hexes of a layer, when it is the trees' image: its cells are painted by whole hexes.
+fn tree_hexes(d: &MapDocument, layer: usize) -> Option<HexCells> {
+    let (_, l) = d.model()?.layers.get(layer).filter(|(r, _)| *r == LayerRole::Trees)?;
+    HexCells::new(l.get().width(), l.get().height())
+}
+
+/// The cells of an area (end exclusive) that are on a layer.
+fn cells_of(area: [i64; 4], l: &CellLayer) -> impl Iterator<Item = Cell> + use<> {
+    let (x0, x1) = (area[0].max(0), area[2].min(i64::from(l.width())));
+    (area[1].max(0)..area[3].min(i64::from(l.height()))).flat_map(move |y| (x0..x1).map(move |x| (x, y)))
 }
 
 fn capital(name: &str) -> String {
@@ -228,17 +265,27 @@ impl CellPaint {
         }
 
         // What it paints with.
-        if self.entries.as_ref().is_none_or(|(dd, l, _)| *dd != doc || *l != self.layer) {
+        // (The trees' image gets a colour for a kind that has none.)
+        let kinds = d.tree_colours().map_or(0, |c| c.len());
+        if self.entries.as_ref().is_none_or(|(dd, l, n, _)| *dd != doc || *l != self.layer || *n != kinds) {
             let used: Vec<Rgba> = layer.histogram().into_iter().map(|(i, _)| layer.palette()[usize::from(i)]).collect();
-            self.entries = Some((doc, self.layer, palette(&d.db, role, &used)));
+            let trees = d.tree_colours().map_or(&[][..], |c| c.as_slice());
+            let bare = if *role == LayerRole::Trees { bare_colour(layer, trees) } else { [0, 0, 0, 255] };
+            let entries = palette(&d.db, role, &used, trees, bare);
+            // (Another layer's colour would plant nothing here, and look as if it should.)
+            if *role == LayerRole::Trees && !entries.iter().any(|e| e.colour[..3] == self.colour[..3]) {
+                self.colour = entries.get(1).map_or(bare, |e| e.colour);
+            }
+            self.entries = Some((doc, self.layer, kinds, entries));
         }
 
         gui::separator_text("Paint with");
-        let entries = &self.entries.as_ref().expect("made above").2;
+        let entries = &self.entries.as_ref().expect("made above").3;
         let colour = self.colour;
         let current = entries.iter().find(|e| e.colour[..3] == colour[..3]);
         crate::picker::swatch(colour);
-        gui::text_wrapped(current.map_or("a colour this map gives no meaning", |e| &e.name));
+        let other = if *role == LayerRole::Trees { "no trees (another colour)" } else { "a colour this map gives no meaning" };
+        gui::text_wrapped(current.map_or(other, |e| &e.name));
         if entries.iter().any(|e| e.kind > 0)
             && let Some(i) = styled::segmented_tips("cell_kind", &KINDS, &KIND_TIPS, Some(self.kind), width)
         {
@@ -252,7 +299,10 @@ impl CellPaint {
             self.colour = shown[i].colour;
         }
 
-        if m.built {
+        if *role == LayerRole::Trees {
+            gui::text_wrapped("A hex painted gets one tree of the kind, in place of those on it. Trees planted by hand show here too.");
+        }
+        if m.built || *role == LayerRole::Trees {
             self.picker.end();
             return false;
         }
@@ -281,11 +331,13 @@ impl CellPaint {
         }
     }
 
-    /// Whether a cell may be painted (all of them, unless [`Slopes`] is on).
-    fn takes(&self, d: &MapDocument, layer: usize) -> impl Fn(&wce_terrain::cells::CellLayer, i64, i64) -> bool + use<> {
+    /// Whether a cell may be painted: all of them, unless [`Slopes`] is on or trees are planted, which stand on land.
+    fn takes(&self, d: &MapDocument, layer: usize) -> impl Fn(&CellLayer, i64, i64) -> bool + use<> {
         let steep = self.steepness.clone().filter(|_| self.slopes.on).map(|s| (s, self.slopes.from));
         let tiles = d.model().and_then(|m| m.layers.get(layer)).is_some_and(|(r, _)| matches!(r, LayerRole::TileMap));
         let plain = (self.slopes.on && self.slopes.keep && tiles).then(|| d.db.plain_ground());
+        let plants = tree_hexes(d, layer).is_some() && d.tree_colours().is_some_and(|c| c.iter().any(|t| t.colour[..] == self.colour[..3]));
+        let dry = self.dry.clone().filter(|_| plants);
         move |l, x, y| {
             let inside = x >= 0 && y >= 0 && x < i64::from(l.width()) && y < i64::from(l.height());
             inside
@@ -294,7 +346,24 @@ impl CellPaint {
                     p.contains(&[c[0], c[1], c[2]])
                 })
                 && steep.as_ref().is_none_or(|(s, from)| s((x, y)) >= *from)
+                && dry.as_ref().is_none_or(|dry| dry((x, y)))
         }
+    }
+
+    /// Of the cells the tool reaches, those it paints: the ones it may ([`Self::takes`]), whole hexes of the trees' image. None: all.
+    fn painted(&self, d: &MapDocument, layer: usize, reached: impl Iterator<Item = Cell>) -> Option<HashSet<Cell>> {
+        let hexes = tree_hexes(d, layer);
+        if hexes.is_none() && !self.slopes.on {
+            return None;
+        }
+        let (l, takes) = (d.cell_layer(layer)?, self.takes(d, layer));
+        let Some(hexes) = hexes else { return Some(reached.filter(|&(x, y)| takes(l, x, y)).collect()) };
+        let on: HashSet<_> = reached.filter_map(|(x, y)| hexes.hex_of(x, y)).collect();
+        let on = on.into_iter().filter(|&h| {
+            let (x, y) = hexes.decides(h);
+            takes(l, i64::from(x), i64::from(y))
+        });
+        Some(on.flat_map(|h| hexes.cells(h)).map(|(x, y)| (i64::from(x), i64::from(y))).collect())
     }
 
     /// The cells of a layer changed: what a fill takes is looked for again.
@@ -356,18 +425,17 @@ impl CellPaint {
                 }
             }
         };
-        if !self.slopes.on {
-            return taken(whole, told);
-        }
-
-        // Of those, the steep ones.
-        let takes = self.takes(d, self.layer);
-        let cells: HashSet<Cell> = match &whole {
-            Shape::Rect([x0, y0, x1, y1]) => {
-                (*y0..*y1).flat_map(|y| (*x0..*x1).map(move |x| (x, y))).filter(|&(x, y)| takes(l, x, y)).collect()
-            }
-            Shape::Cells(c) => c.iter().copied().filter(|&(x, y)| takes(l, x, y)).collect(),
+        // Of those, the ones that may be painted.
+        let cells = match &whole {
+            // (A big area of whole hexes is outlined as it is dragged.)
+            Shape::Rect([x0, y0, x1, y1]) if !self.slopes.on && (x1 - x0) * (y1 - y0) > FILL_MOST as i64 => None,
+            Shape::Rect(r) => self.painted(d, self.layer, cells_of(*r, l)),
+            Shape::Cells(c) => self.painted(d, self.layer, c.iter().copied()),
         };
+        let Some(cells) = cells else { return taken(whole, told) };
+        if !self.slopes.on {
+            return taken(Shape::Cells(Arc::new(cells)), told);
+        }
         let told = if self.mode == 2 { format!("Fills {} cells of {}", cells.len(), told.trim_start_matches("Fills ")) } else { told };
         Some(Taken { cells: Shape::Cells(Arc::new(cells)), of: Some(whole), told })
     }
@@ -386,10 +454,11 @@ impl CellPaint {
             return true;
         }
 
+        let hexes = tree_hexes(d, self.layer).is_some();
         self.painting = Some(Painting { doc, layer: self.layer, stroke: CellStroke::default(), last: at, start: at });
         match self.mode {
             1 => self.dragging = Some([at.0, at.1, at.0, at.1]),
-            2 if self.slopes.on => {
+            2 if self.slopes.on || hexes => {
                 let all = {
                     let l = e.docs.find_as::<MapDocument>(doc).and_then(|d| d.cell_layer(self.layer));
                     l.and_then(|l| CellStroke::flooded(l, at.0 as u32, at.1 as u32, usize::MAX)).unwrap_or_default()
@@ -450,20 +519,22 @@ impl CellPaint {
         }
     }
 
-    /// The button released: the rectangle painted, the stroke onto the history. What happened, for the status line.
-    pub fn release(&mut self, e: &mut Editor) -> Option<String> {
+    /// The button released: the rectangle painted. The stroke, for the history (`TerrainTool::release_cells`).
+    pub fn release(&mut self, e: &mut Editor) -> Option<Stroke> {
         if let (1, Some(r)) = (self.mode, self.dragging.take()) {
             self.apply_in(e, [r[0], r[1], r[2] + 1, r[3] + 1], |_, _| true);
         }
 
         let p = self.painting.take()?;
         let d = e.docs.find_as_mut::<MapDocument>(p.doc)?;
-        let role = d.model().and_then(|m| m.layers.get(p.layer)).map(|(r, _)| role_name(r)).unwrap_or_default();
+        let of = d.model().and_then(|m| m.layers.get(p.layer)).map(|(r, _)| r.clone())?;
+        let role = role_name(&of);
         let record = p.stroke.finish(d.cell_layer(p.layer)?)?;
         let (rect, kb) = (record.rect, record.bytes() / 1024);
         let watch = d.cells.clone();
-        d.push_cells(CellStrokeCommand { layer: p.layer, name: format!("paint {role}"), record: Arc::new(record), watch });
-        Some(format!("{role}: cells {} .. {} x {} .. {} painted, the record keeps {kb} KB", rect[0], rect[2], rect[1], rect[3]))
+        let command = CellStrokeCommand { layer: p.layer, name: format!("paint {role}"), record: Arc::new(record), watch };
+        let said = format!("{role}: cells {} .. {} x {} .. {} painted, the record keeps {kb} KB", rect[0], rect[2], rect[1], rect[3]);
+        Some(Stroke { doc: p.doc, role: of, command, said })
     }
 
     /// The brush at a cell.
@@ -479,22 +550,18 @@ impl CellPaint {
     /// Paints the cells of `area` (end exclusive) where `inside` says, those that may be ([`Self::takes`]).
     fn apply_in(&mut self, e: &mut Editor, area: [i64; 4], inside: impl Fn(i64, i64) -> bool) {
         let Some(d) = self.painting.as_ref().and_then(|p| e.docs.find_as::<MapDocument>(p.doc)) else { return };
-        let takes = self.takes(d, self.layer);
         let Some(l) = d.cell_layer(self.layer) else { return };
         // Decided before the first of them is painted.
-        let cells: HashSet<Cell> = if self.slopes.on {
-            let (x1, y1) = (area[2].min(i64::from(l.width())), area[3].min(i64::from(l.height())));
-            let all = (area[1].max(0)..y1).flat_map(|y| (area[0].max(0)..x1).map(move |x| (x, y)));
-            all.filter(|&(x, y)| inside(x, y) && takes(l, x, y)).collect()
-        } else {
-            HashSet::new()
-        };
-        let slopes = self.slopes.on;
-        self.apply(e, |s, l, c| s.paint_where(l, area, c, |x, y| if slopes { cells.contains(&(x, y)) } else { inside(x, y) }));
+        let cells = self.painted(d, self.layer, cells_of(area, l).filter(|&(x, y)| inside(x, y)));
+        // (A hex reaches a cell past the area.)
+        let area = if cells.is_some() { [area[0] - 1, area[1] - 1, area[2] + 1, area[3] + 1] } else { area };
+        self.apply(e, |s, l, c| {
+            s.paint_where(l, area, c, |x, y| cells.as_ref().map_or_else(|| inside(x, y), |cells| cells.contains(&(x, y))))
+        });
     }
 
     /// An edit of the stroke's layer with the current colour; what it changed goes to the document's watch.
-    fn apply(&mut self, e: &mut Editor, f: impl FnOnce(&mut CellStroke, &mut wce_terrain::cells::CellLayer, Rgba) -> Option<[u32; 4]>) {
+    fn apply(&mut self, e: &mut Editor, f: impl FnOnce(&mut CellStroke, &mut CellLayer, Rgba) -> Option<[u32; 4]>) {
         let colour = self.colour;
         let Some(p) = self.painting.as_mut() else { return };
         let Some(d) = e.docs.find_as_mut::<MapDocument>(p.doc) else { return };

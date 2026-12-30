@@ -26,5 +26,6 @@ pub mod paged;
 pub mod pyramid;
 pub mod table_xml;
 pub mod terry;
+pub mod trees_image;
 
 pub use map::{Item, LayerRole, LfRole, MapKind, MapModel};

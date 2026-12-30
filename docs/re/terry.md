@@ -505,20 +505,28 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
     neighbour search is the plain reading (the game's loop also looks at the neighbours' neighbours; not decoded). `main_attila`: 19
     resources, 110 cells, 73 tiles (every cell of the 17 blocks reached: 731 cells, 483 tiles).
 - **Forests**: `campaign_maps/<map>/display/trees/trees.campaign_tree_list` (packs only): u32 version 3, f32 bounds (0, 0, 678.5,
-  556.14 on the main map: x east, z north over the whole map, not square to its cells), u32 models, per model a u16-length path and a u32
-  count of 15-byte trees (f32 x y z, u8 0/1, u8 0..5, u8 15). By the bounds all but 6 of 17 576 sampled trees stand on land
-  (`campaign_tree_fit`). The models (`rigidmodels/campaign/vegetation/*`, material CampaignVegetation, vertex format Uk12: f16 (position,
-  u), (normal, v)) are drawn by `rigidcampaignvegetation.hlsl`: the instance's position plus its vertices times 0.4 turned by its
-  angle and leaning towards the camera; the diffuse's alpha cut at 0.5.
-  **Settled by RenderDoc (2026-11-19, capture A, `campaign_tree_angles`):** the shader's instance is (x, y, z, angle) in the world's
-  units; the angle is the list's second byte times 60 degrees (every clump drawn, 0 off a sixth); the position is the list's plus 0.4
-  times the model's first mesh's pivot (`v_pivot`), not turned (exact for every tree matched one to one). The diffuse follows the
-  season: the models name `<base>_diffuse.dds`, the game's spring frame binds `<base>_sp_diffuse.dds` (the packs have `_sp`, `_au`,
-  `_wi`, `_sn`, `_br` beside the plain one; a texture without them, `pine_tree_diffuse.dds`, drawn plain); its `s_dissolve_map` is
-  `commontextures/dissolve.dds` (`campaign_frame --textures`). The suffixes (`MESH_V5_PARAMS::process_header`, on the campaign
-  map): each of `_sp`, `_su`, `_au`, `_wi` (`get_season_shortname`) inserted before `_diffuse` loads, when the file exists, into the
-  season's slot (`TEXTURE_PARAM_DIFFUSE_SP` .. `_WI`), `_sn` into `TEXTURE_PARAM_DIFFUSE_SNOW`, `_br` into `TEXTURE_PARAM_DIFFUSE_BURN`
-  (burnt trees); the packs have no `_su`. Which slot a frame binds (summer without `_su`, snow) is the draw's: not traced.
+  556.14 on the main map: x east, z north over the whole map, not square to its cells), u32 models, per model a u16-length path and a
+  u32 count of 15-byte trees (f32 x y z, u8 0/1, u8 0..5, u8 15). By the bounds all but 6 of 17 576 sampled trees stand on land
+  (`campaign_tree_fit`). BOB plants them from `trees.png` and `tree_database.xml` in `raw_data/EmpireDesignData/campaign_maps/<map>`
+  (not in the public kit; CAIME's templates have them). The image is `2 x columns` by `2 x rows + 1` pixels, the tile map's size. Hex
+  (c, r), from the west and the south, has the colour of pixel (2c, height - 1 - c mod 2 - 2r) and its centre at x = c * width /
+  (columns - 1), z = (r + (c mod 2) / 2) * height / (rows + 1/2) of the bounds. A colour that is a `TREE_TYPE`'s (`red`, `green`,
+  `blue`) gives the hex one tree: any of the models directly in `spring_folder`, as often as each other, up to 0.2 of the centre each
+  way, any of the six turns, all seasons, the first byte 1 with `can_be_removed = 'true'` (farmland clears it). Sea, roads and towns
+  stop none. It holds for every tree of `main_attila_map`, `cha_attila_map` and `bel_attila_map` (427,033;
+  `campaign_tree_image_check`), but for that byte on 132 of them. Folders that differ by season are in Rome 2's database alone: a tree
+  a folder, with its seasons, is an assumption there. The models (`rigidmodels/campaign/vegetation/*`, material CampaignVegetation,
+  vertex format Uk12: f16 (position, u), (normal, v)) are drawn by `rigidcampaignvegetation.hlsl`: the instance's position plus its
+  vertices times 0.4 turned by its angle and leaning towards the camera; the diffuse's alpha cut at 0.5. **Settled by RenderDoc
+  (2026-11-19, capture A, `campaign_tree_angles`):** the shader's instance is (x, y, z, angle) in the world's units; the angle is the
+  list's second byte times 60 degrees (every clump drawn, 0 off a sixth); the position is the list's plus 0.4 times the model's first
+  mesh's pivot (`v_pivot`), not turned (exact for every tree matched one to one). The diffuse follows the season: the models name
+  `<base>_diffuse.dds`, the game's spring frame binds `<base>_sp_diffuse.dds` (the packs have `_sp`, `_au`, `_wi`, `_sn`, `_br` beside
+  the plain one; a texture without them, `pine_tree_diffuse.dds`, drawn plain); its `s_dissolve_map` is `commontextures/dissolve.dds`
+  (`campaign_frame --textures`). The suffixes (`MESH_V5_PARAMS::process_header`, on the campaign map): each of `_sp`, `_su`, `_au`,
+  `_wi` (`get_season_shortname`) inserted before `_diffuse` loads, when the file exists, into the season's slot
+  (`TEXTURE_PARAM_DIFFUSE_SP` .. `_WI`), `_sn` into `TEXTURE_PARAM_DIFFUSE_SNOW`, `_br` into `TEXTURE_PARAM_DIFFUSE_BURN` (burnt
+  trees); the packs have no `_su`. Which slot a frame binds (summer without `_su`, snow) is the draw's: not traced.
 - **Heights of props and trees**: y is the ground's in the world's units: the LF's metres x 5/128 x the world's units a cell, plus the
   relief of the tile there (the LF alone misses the kit's props by 0.56 at the median).
 - **Props' seasons**: `prop_marker.markers`' `seasons` / the `.terry`'s `ECSeasonMask`: main_attila_map's `fallen_leaves` and

@@ -750,7 +750,7 @@ impl Document for MapDocument {
         let dir = if target.path.as_os_str().is_empty() { self.save_dir.as_ref().ok_or("no save destination")? } else { &target.path };
         let changed = self.io_changes.lock().map_err(|e| e.to_string())?.reason(dir)?;
         if changed.is_none() && self.is_save_dir(dir)? {
-            return Ok(self.start_changed()?.or(self.forest_changed()?).or(self.hexes_changed()?));
+            return Ok(self.start_changed()?.or(self.forest_changed()?).or(self.image_changed()?).or(self.hexes_changed()?));
         }
         Ok(changed)
     }
@@ -1417,6 +1417,7 @@ impl MapDocument {
         let owned = self.is_save_dir(&dir)?;
         // The start's tables have a folder of their own: a copy of the map elsewhere goes without them.
         let start = if owned { self.save_start(overwrite)? } else { 0 };
+        let image = owned && self.save_image(overwrite)?;
         let trees = owned && self.save_forest(overwrite)?;
         let hexes = owned && self.save_hexes(overwrite)?;
         // Preflight rejection leaves active/history/dirty state untouched. A successful save publishes a completed stroke only.
@@ -1497,6 +1498,9 @@ impl MapDocument {
             message += "; its trees written";
         } else if !owned && self.own_forest().is_some() {
             message += "; without the map's trees (they are the project's)";
+        }
+        if image {
+            message += "; the image of its trees written";
         }
         if hexes {
             message += "; its regions and towns written";

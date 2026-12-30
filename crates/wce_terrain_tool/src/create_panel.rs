@@ -35,10 +35,11 @@ pub struct TerrainSettings {
     pub create_recent: Vec<String>,
     pub create_grid: bool,
 
-    /// Trees are painted by the brush; its radius and the trees' spacing (cells).
+    /// Trees are painted by the brush; its radius and the trees' spacing (cells), and how many of a hundred *Thin out* takes away.
     pub tree_brush: bool,
     pub tree_radius: f32,
     pub tree_spacing: f32,
+    pub tree_share: f32,
 
     /// The placement chips: new things stand on whatever is under the mouse, and are tilted to it.
     pub place_on_things: bool,
@@ -76,6 +77,7 @@ impl Default for TerrainSettings {
             tree_brush: trees.by_brush,
             tree_radius: trees.radius,
             tree_spacing: trees.spacing,
+            tree_share: trees.share,
             place_on_things: false,
             place_tilted: false,
             brush_curve: BrushCurve::default(),
@@ -388,6 +390,7 @@ impl TerrainTool {
         if self.create.settings.is_none() {
             let s = e.tool_settings::<TerrainSettings>(TERRAIN_TOOL_ID);
             (self.trees.by_brush, self.trees.radius, self.trees.spacing) = (s.tree_brush, s.tree_radius, s.tree_spacing);
+            self.trees.share = s.tree_share.clamp(1.0, 100.0);
             self.create.list.grid = s.create_grid;
             // With nothing used yet, the list of every type is empty.
             self.create.list.category = (s.create_recent.is_empty() && s.create_favourites.is_empty()).then_some(0);
@@ -397,9 +400,9 @@ impl TerrainTool {
     }
 
     pub(super) fn keep_settings(&mut self, e: &mut Editor) {
-        let trees = (self.trees.by_brush, self.trees.radius, self.trees.spacing);
+        let trees = (self.trees.by_brush, self.trees.radius, self.trees.spacing, self.trees.share);
         let s = self.settings(e);
-        (s.tree_brush, s.tree_radius, s.tree_spacing) = trees;
+        (s.tree_brush, s.tree_radius, s.tree_spacing, s.tree_share) = trees;
         let s = s.clone();
         e.update_tool_settings(TERRAIN_TOOL_ID, |kept: &mut TerrainSettings| {
             // The brushes keep theirs themselves.

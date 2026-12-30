@@ -16,6 +16,7 @@
 #   WCE_THRONES  Thrones of Britannia's folder: its audio gates run too (skipped when not set)
 #   WCE_THREE_KINGDOMS  Three Kingdoms' folder: its audio gates run too (skipped when not set)
 #   WCE_ROME2_DB  Rome 2's tile database in the kit's format (the Terrain tool's packs tree: <cache>/neighbours/rome_2_*/raw_data/terrain/tiles/battle/_tile_database)
+#   WCE_TREE_IMAGES  a folder with <map>/trees.png and <map>/tree_database.xml of Attila's campaign maps: their trees are compared with them (skipped when not set)
 #   WCE_BOB_KIT  a scratch Assembly Kit BOB_Terrain ran in: the Heights & Normals and Tilemap gates compare with its outputs (skipped when not set)
 #   WCE_BOB_BUILDINGS  the working_data BOB made of assembly_kit's buildings (scripts/re/bob_oracle.py run --processor Building): the importer's are compared with it (skipped when not set)
 #   WCE_BOB_PARTS, WCE_BOB_CLIPS  the same of --processor Cs2: unit parts, and animations and skeletons, whose sources WCE_BOB_CLIPS_RAW has
@@ -189,6 +190,10 @@ fi
 # What follows an edit of a campaign map's heights (its normals, trees, camera heights and coarse files), over the game's maps
 run campaign_heights ex wce_terrain_io campaign_heights_check "$GAME" main_attila_map
 run campaign_heights_cha ex wce_terrain_io campaign_heights_check "$GAME" cha_attila_map
+# The campaign maps' trees against the images they were planted from (WCE_TREE_IMAGES: a folder of maps' trees.png and tree_database.xml)
+if [ -n "${WCE_TREE_IMAGES:-}" ]; then
+    run campaign_tree_images ex wce_terrain_io campaign_tree_image_check "$GAME" "$WCE_TREE_IMAGES" main_attila_map cha_attila_map bel_attila_map
+fi
 # BOB_Terrain's Heights & Normals outputs made from a kit map's LF, against a BOB run's (a scratch kit: docs/re/bob.md; skipped without one)
 BOBKIT="${WCE_BOB_KIT:-}"
 if [ -n "$BOBKIT" ] && [ -d "$BOBKIT/working_data/terrain/battles" ]; then

@@ -59,7 +59,14 @@ impl Loaded {
             wce_terrain_editor::document::TerryFrame::BATTLE
         };
         match self.forest {
-            Ok(Some(f)) => d.take_forest(f),
+            Ok(Some(f)) => {
+                match &f.image {
+                    Ok(Some(i)) => log::info(format!("terrain open {}: {}", d.name, i.said)),
+                    Ok(None) => {}
+                    Err(err) => log::error(format!("terrain open {}: the map's trees have no layer: {err}", d.name)),
+                }
+                d.take_forest(f);
+            }
             Ok(None) => {}
             Err(err) => log::error(format!("terrain open {}: the trees: {err}", d.name)),
         }
@@ -444,7 +451,9 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
     let forest = match &model {
         Some(m) if kind == MapKind::Campaign => {
             let game = |path: &str| i.files.as_ref()?.read(path).ok();
-            wce_terrain_editor::forest::ForestRead::new(map_kind(&i.name).1, m, &i.start.working(), restored_from.as_deref(), &game)
+            let working = i.start.working();
+            let places = (&*working, &*i.start.projects, &*i.roots);
+            wce_terrain_editor::forest::ForestRead::new(map_kind(&i.name).1, m, places, restored_from.as_deref(), world, &game)
         }
         _ => Ok(None),
     };

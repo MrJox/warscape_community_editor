@@ -2,7 +2,7 @@
 //! brush that paints, thins out and clears them) and the settings of that. The trees themselves are the document's
 //! (`wce_terrain_editor::forest`).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use wce_editor::editor::Editor;
 use wce_editor::tool::{ViewportEvent, ViewportEventKind};
@@ -66,7 +66,7 @@ pub enum Act {
 /// The brush's.
 const BRUSHES: [(Act, &str, &str); 3] = [
     (Act::Paint, "Paint", "The brush plants a forest of the kinds chosen, at the spacing set, between the trees that are there"),
-    (Act::Thin, "Thin out", "The brush takes away the trees nearer to another than the spacing"),
+    (Act::Thin, "Thin out", "The brush takes away a share of the trees it goes over: again over the same place, a share of those left"),
     (Act::Clear, "Clear", "The brush takes away every tree"),
 ];
 
@@ -75,6 +75,10 @@ struct Stroke {
     key: u64,
 
     act: Act,
+
+    /// Thinning: the trees it went over already, and what of the next one is to go (each adds the share; at 1 it goes).
+    judged: HashSet<TreeId>,
+    owed: f32,
 
     /// The last dab, in cells.
     last: Option<(f64, f64)>,
@@ -93,6 +97,9 @@ pub struct Trees {
     pub radius: f32,
     pub spacing: f32,
 
+    /// How many trees of a hundred thinning takes away.
+    pub share: f32,
+
     /// The models planted, one of them by chance each time (as the game's files are looked for).
     pub models: BTreeSet<String>,
     pub removable: bool,
@@ -103,7 +110,7 @@ pub struct Trees {
 
     stroke: Option<Stroke>,
     strokes: u64,
-    chance: Chance,
+    pub(crate) chance: Chance,
 
     /// The tree a click plants next.
     next: Option<(String, u8)>,
@@ -119,6 +126,7 @@ impl Default for Trees {
             by_brush: false,
             radius: 8.0,
             spacing: SPACING,
+            share: 30.0,
             models: BTreeSet::new(),
             removable: false,
             seasons: EVERY_SEASON,
@@ -164,6 +172,11 @@ fn listed(model: &str) -> String {
         Some((folder, name)) => format!("{VEGETATION}{folder}\\{name}"),
         None => format!("{VEGETATION}{rest}"),
     }
+}
+
+/// The models directly in a folder, of the ones known (both as the game's files are looked for), as a tree list writes them.
+pub fn models_in(known: &[String], folder: &str) -> Vec<String> {
+    known.iter().filter(|m| m.rsplit_once('/').is_some_and(|(f, _)| f == folder)).map(|m| listed(m)).collect()
 }
 
 impl Trees {
@@ -217,7 +230,9 @@ impl Trees {
     /// A stroke of the brush that does `act`.
     pub fn begin(&mut self, act: Act) {
         self.strokes += 1;
-        self.stroke = Some(Stroke { key: 0x7ee5 << 40 | self.strokes, act, last: None, planted: HashMap::new() });
+        // (The first tree a stroke goes over goes, so that no stroke over trees does nothing.)
+        let (judged, owed) = (HashSet::new(), 1.0);
+        self.stroke = Some(Stroke { key: 0x7ee5 << 40 | self.strokes, act, judged, owed, last: None, planted: HashMap::new() });
     }
 
     pub fn end(&mut self, e: &mut Editor, doc: DocumentId) {
@@ -286,12 +301,14 @@ impl Trees {
                 continue;
             }
             for id in ids {
-                let Some(t) = forest.tree(id).filter(|_| !gone.contains(&id)) else { continue };
-                let (x, y) = land.trees.cell(t.at);
-                let close = |o: TreeId| o != id && !gone.contains(&o) && forest.tree(o).is_some();
-                if land.trees.near(x, y, self.spacing).any(close) {
+                if !stroke.judged.insert(id) {
+                    continue;
+                }
+                if stroke.owed >= 1.0 {
+                    stroke.owed -= 1.0;
                     gone.insert(id);
                 }
+                stroke.owed += self.share / 100.0;
             }
         }
         let name = if stroke.act == Act::Clear { "clear trees" } else { "thin out trees" };
@@ -405,7 +422,7 @@ impl Trees {
     /// What is planted and how, in the Inspector while it is. Whether a setting that is kept changed.
     pub fn draw_settings(&mut self) -> bool {
         let width = gui::content_region_avail().x;
-        let was = (self.by_brush, self.radius, self.spacing);
+        let was = (self.by_brush, self.radius, self.spacing, self.share);
         let ways = ["One by one", "Brush"];
         let tips = ["A click plants one tree", "A drag plants a wood of them; Ctrl + drag takes trees away"];
         if let Some(i) = styled::segmented_tips("tree_ways", &ways, &tips, Some(usize::from(self.by_brush)), width) {
@@ -419,7 +436,10 @@ impl Trees {
             }
             rows::float("Radius", "The brush's, in map cells", &mut self.radius, 0.5, 64.0, "%.1f cells");
         }
-        if matches!(self.act, Act::Paint | Act::Thin) {
+        if self.act == Act::Thin {
+            rows::float("Take away", "The share of the trees a stroke takes away", &mut self.share, 1.0, 100.0, "%.0f%%");
+        }
+        if self.act == Act::Paint {
             let tip = "The least distance between two trees, in map cells (1.7 is as dense as the game's woods)";
             rows::float("Spacing", tip, &mut self.spacing, 0.4, 16.0, "%.1f cells");
         }
@@ -457,7 +477,7 @@ impl Trees {
             self.models.remove(&m);
         }
         gui::text_wrapped("Ctrl + click a tree in the Create panel to add its kind, or take it off.");
-        was != (self.by_brush, self.radius, self.spacing)
+        was != (self.by_brush, self.radius, self.spacing, self.share)
     }
 }
 

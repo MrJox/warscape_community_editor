@@ -49,7 +49,9 @@ fn restore_into(d: &mut MapDocument, working: &Path, copy: Option<&Path>) {
         }
         _ => None,
     };
-    let read = ForestRead::new("test", d.model().unwrap(), working, copy, &game).unwrap().unwrap();
+    let read = ForestRead::new("test", d.model().unwrap(), (working, &working.with_file_name("raw_data"), &[]), copy, None, &game)
+        .unwrap()
+        .unwrap();
     d.take_forest(read);
 }
 
@@ -228,4 +230,141 @@ fn a_prop_and_a_tree_are_copied_in_one_step() {
     assert_eq!((copies.len(), entities(&d), d.forest().unwrap().standing()), (2, 2, trees + 1));
     d.history_mut().undo();
     assert_eq!((entities(&d), d.forest().unwrap().standing(), d.history_mut().undo()), (1, trees, false));
+}
+
+/// `trees.png` of 4 x 2 hexes, bare but for one cell that is no hex's, and the kinds of its colours.
+fn put_image(raw: &Path) -> (PathBuf, Vec<u8>) {
+    use wce_formats::png_file::PngFile;
+    let dir = raw.join("EmpireDesignData/campaign_maps/test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut pixels = [9, 9, 9, 255].repeat(8 * 5);
+    pixels[..4].copy_from_slice(&[1, 2, 3, 255]);
+    let png = PngFile { width: 8, height: 5, bit_depth: 8, color_type: 6, pixels, ..Default::default() }.encode().unwrap();
+    std::fs::write(dir.join("trees.png"), &png).unwrap();
+    let kind = |folder: &str, red: u8, more: &str| {
+        let folders: String = ["spring", "summer", "autumn", "winter"].iter().map(|s| format!(" {s}_folder='{folder}'")).collect();
+        format!("<TREE_TYPE{folders} red='{red}' green='0' blue='0' {more}/>")
+    };
+    let kinds = kind("A/Oaks", 100, "can_be_removed = 'true'") + &kind("a/none", 200, "");
+    std::fs::write(dir.join("tree_database.xml"), format!("<TREE_DATABASE>{kinds}</TREE_DATABASE>")).unwrap();
+    (dir.join("trees.png"), png)
+}
+
+fn image_model() -> MapModel {
+    let mut m = model(10_000);
+    let tiles = wce_terrain::cells::CellLayer::filled(8, 5, false, [0, 0, 0, 255]);
+    m.layers.push((wce_terrain::LayerRole::TileMap, Item::new("tile_map.png", tiles, nothing())));
+    m
+}
+
+/// Paints cells of the image (a rectangle, end exclusive) and plants its trees.
+fn paint_image(d: &mut MapDocument, rect: [i64; 4], red: u8) -> crate::trees_image::Planted {
+    use wce_terrain::cell_edit::CellStroke;
+    let layer = d.model().unwrap().layers.len() - 1;
+    let mut stroke = CellStroke::default();
+    stroke.paint_where(d.cell_layer_mut(layer).unwrap(), rect, [red, 0, 0, 255], |_, _| true);
+    let record = Arc::new(stroke.finish(d.cell_layer(layer).unwrap()).unwrap());
+    let command = crate::cells::CellStrokeCommand { layer, name: "paint trees".to_owned(), record, watch: d.cells.clone() };
+    let mut by = crate::trees_image::Planting {
+        ground: &|x, _| (32.0, x < 1.0e9),
+        models: &|f| if f == "a/oaks" { vec!["a/oaks/oak.m".to_owned()] } else { vec![] },
+        chance: &mut || 0.5,
+    };
+    d.plant_cells(command, &mut by).unwrap()
+}
+
+#[test]
+fn a_painted_image_plants_its_trees() {
+    let dir = scratch("image");
+    let (file, png) = put_image(&dir.join("raw_data"));
+    let working = dir.join("working_data");
+    let mut d = document(image_model());
+    read_into(&mut d, &working);
+    assert_eq!(d.tree_colours().unwrap().len(), 2);
+    assert_eq!(d.model().unwrap().layers.last().unwrap().0, wce_terrain::LayerRole::Trees);
+
+    // Hex (0, 0) is the cells 0..2 x 3..5 (its south west one decides); the world's columns are 16 / 3 apart, its rows 8 / 2.5.
+    let one = paint_image(&mut d, [0, 3, 2, 5], 100);
+    assert_eq!((one.planted, one.removed, one.guessed, one.without_models), (1, 0, 0, 0));
+    let forest = d.forest().unwrap().clone();
+    let new = *forest.kinds.iter().find(|k| k.model() == "a/oaks/oak.m").unwrap().trees.last().unwrap();
+    assert!((new.at[0], new.at[2], new.removable, new.turn, new.seasons) == (0.0, 0.0, 1, 3, 15), "{new:?}");
+    // 32 units of the view on a map where 128 are a cell, 2 of the world.
+    assert!((new.at[1] - 0.5).abs() < 1e-3, "{new:?}");
+
+    // Cells that decide no hex's colour change no trees; a hex painted again has its new kind's in place of what stands on it.
+    assert_eq!(paint_image(&mut d, [3, 2, 4, 3], 100), Default::default());
+    let gone = paint_image(&mut d, [0, 0, 8, 5], 200);
+    assert_eq!((gone.planted, gone.removed, gone.without_models), (0, 4, 8), "the oak, and the three trees there were");
+    assert_eq!(d.forest().unwrap().standing(), 0);
+
+    // The cells and the trees are one step; all undone, nothing is the project's but the file it had.
+    for _ in 0..3 {
+        d.history_mut().undo();
+    }
+    assert_eq!(d.forest().unwrap().write(|_, _| 0.0), list());
+    assert!(d.own_forest().is_none() && !d.save_image(false).unwrap());
+    assert_eq!(std::fs::read(&file).unwrap(), png);
+
+    // Autosaved and restored, saved and opened again.
+    paint_image(&mut d, [0, 3, 2, 5], 100);
+    let copy = dir.join("copy");
+    d.autosave_forest(&copy).unwrap();
+    let mut restored = document(image_model());
+    restore_into(&mut restored, &working, Some(&copy));
+    assert!(restored.forest().unwrap().standing() == 4 && restored.image_changed().unwrap().is_none());
+    assert!(restored.save_image(false).unwrap() && restored.save_forest(false).unwrap());
+    let mut again = document(image_model());
+    read_into(&mut again, &working);
+    assert_eq!(again.cell_layer(1).unwrap().colour(0, 4), [100, 0, 0, 255]);
+    assert_eq!((again.cell_layer(1).unwrap().colour(0, 0), again.forest().unwrap().standing()), ([1, 2, 3, 255], 4));
+    assert!(!again.save_image(false).unwrap());
+
+    // The document that did not write it sees that it changed.
+    assert!(d.image_changed().unwrap().is_some() && d.save_image(false).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_map_without_an_image_gets_one_that_follows_its_trees() {
+    let dir = scratch("made");
+    let working = dir.join("working_data");
+    let mut d = document(image_model());
+    read_into(&mut d, &working);
+    // 4 x 2 hexes, 16 / 3 by 8 / 2.5 of the world: the oaks at (2, 2) and (4, 2) and the palm at (8, 4).
+    let image = |d: &MapDocument| {
+        let l = d.cell_layer(1).unwrap();
+        (0..5).map(|y| (0..8).map(|x| l.colour(x, y)).collect::<Vec<_>>()).collect::<Vec<_>>()
+    };
+    let bare = wce_terrain::trees_image::BARE;
+    let trees = |d: &MapDocument| image(d).iter().flatten().filter(|c| **c != bare).count();
+    let made = image(&d);
+    assert!(trees(&d) >= 4 && trees(&d) % 4 == 0);
+    let known = d.tree_colours().unwrap().len();
+
+    // Nothing edited, it is written: the project has it. So is what its colours are.
+    assert!(d.save_image(false).unwrap() && !d.save_image(false).unwrap());
+    let raw = dir.join("raw_data/EmpireDesignData/campaign_maps/test");
+    assert!(raw.join("trees.png").is_file() && raw.join("tree_database.xml").is_file());
+
+    // A gesture that deletes every tree and plants another kind: one step, of the image too.
+    let all: Vec<TreeId> = [OAK, OTHER, TreeId { kind: 1, tree: 0 }].into();
+    d.edit_forest("stroke", 7, |f| Ok(all.iter().filter(|&&t| f.delete(t)).count())).unwrap();
+    assert_eq!(trees(&d), 0);
+    let new = Tree { at: [16.0, 0.0, 0.5], removable: 0, turn: 0, seasons: 15, gone: false };
+    d.edit_forest("stroke", 7, |f| f.add("b/ash.m", new)).unwrap();
+    d.end_forest_stroke();
+    let edited = image(&d);
+    assert_eq!((trees(&d), d.tree_colours().unwrap().len()), (4, known + 1));
+    assert!(!d.cells.take().is_empty(), "the views are told");
+    d.history_mut().undo();
+    assert_eq!(image(&d), made);
+    d.history_mut().redo();
+    assert_eq!(image(&d), edited);
+
+    assert!(d.save_image(false).unwrap() && d.save_forest(false).unwrap());
+    let mut again = document(image_model());
+    read_into(&mut again, &working);
+    assert!(image(&again) == edited && again.tree_colours() == d.tree_colours());
+    std::fs::remove_dir_all(dir).unwrap();
 }

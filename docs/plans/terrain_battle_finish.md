@@ -16,6 +16,11 @@ unchanged). Next: the rest of Phase 7 (docs, README, `terrain` in `release`). Ha
 `~/wce_re/scratch/terrain_battle/` (`bca_stats.py`: the BCAs of a `.terry`; `l.txt`: the three launches, dry; `ship/`: the packs'
 `main_attila_map`).
 
+Since 2026-12-30 the other developers' feedback is worked on, a branch each. `feature/campaign-tree-paint` (on top of this one): *Thin
+out* takes a share of the trees, and every campaign map has its trees' image (`trees.png`) as a layer that plants them and follows
+their edits, made from the tree list when there is none ([../tools/terrain.md](../tools/terrain.md), *The trees' image*). Not tried: a
+map with no tree list at all (it starts with an empty one).
+
 Goal: what [terrain_finish.md](terrain_finish.md) did for campaign maps, for battle maps (`terrain/battles/<map>`): edit one, save it,
 generate its battle catchment areas (BCAs) without losing the ones made by hand, export it, and play it. Attila first:
 `main_attila_map`, then TDD's `rom_third_age_map`, then the 68 `settlement_*` maps. What exists is in
@@ -186,7 +191,16 @@ than planned: points are dragged themselves, not with the gizmo.
    here).
 
    To do: which areas count as made by hand (until then, *Generate* for the whole map replaces TDD's); telling when the pack a project
-   came from has changed (its digest is kept); normals after height edits on a map that ships none (look at it in game).
+   came from has changed (its digest is kept).
+
+   **Parked, 2026-12-30: normals for a map that ships none** (TDD's). Its exports have none either, so edited hills are lit like the
+   rest of the map. In the editor, flat normals against those of the heights change little (1.6 to 5.2 of 255 a pixel on average,
+   midday and evening): the slopes are gentle, half of the map under about 7 %. Only cliffs lose much. That is the editor's rendering;
+   what the game does without the chunks is not known.
+   - Making them for the whole map is little code (`attila::normals` makes a chunk from the heights alone), but 736 chunks of about
+     440 KB, some 325 MB unpacked, and plainer than CA's, which carry more than the heights. The slope scale is an assumption.
+   - Cheaper: only the chunks around steep edits, if the game takes a partial set. To test first: a small pack with a steep hill on
+     TDD's map and the chunks around it, and one battle there (are they read, is the strength right, does a partial set work).
 3. Normals (**first of this phase**: what an edit loses today): the packs' files as the baseline, so save and reopen between edits
    gives the same export. The gate then takes them in.
 
