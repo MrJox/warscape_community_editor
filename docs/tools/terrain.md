@@ -197,6 +197,14 @@ the packs', else a kit's.
   its set, or its series going letter to letter (`_a`, `_b`...). The rest is left to be chosen, one by one or *as for* another people;
   a town with a name can keep its own tile whoever has it. *Add lines* writes those with a layout, each painted size and level with the
   size the rest of the file gives it, where the peoples' other lines are.
+- **Lines**: the whole file (`upgrade_lines.rs`; `attila::upgrades_lines`), its groups by what the game asks them for: settlements,
+  encampments, farms, roads, sea battles, custom battles, and those never used. A line is a tile or a whole tile set, and what it
+  becomes; it is added, changed, moved, taken out, or given another target. What the game would pass over is refused (no such tile,
+  another size, the same line twice, an eighth target); a group nothing asks for is only warned of. *Group...* offers the names the
+  game asks for that the file lacks. A custom battle's group has a colour, and how much of the map's culture map has it; its `id`
+  follows its place. *Paint* lists those colours by name on the *Cultures* layer. *Culture...* makes a culture's (or a people's) groups
+  from another's: a tile set takes another's place, letter to letter, any layout can be chosen again, and every line is seen before it
+  is added; those without a tile are left out, and those the culture has already stay. A problem's *Show* goes to its line here.
 
 *Try it...* opens *Launch in game*'s setup at the settlement's own battle area; the battle names the groups the campaign asks for in
 that case (`tile_upgrade`, before the escalation), so the game itself picks the tile, and the minimap's picture is that tile's. The

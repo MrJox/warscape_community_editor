@@ -8,8 +8,8 @@ replays it in `wce_terrain_io::attila::town_upgrades`.
 ## The files
 
 - `terrain/tiles/battle/tile_upgrades.xml` (`tiles.pack`; no kit has it): `TILE_UPGRADES` > `UPGRADE_GROUP name` > `UPGRADE src dst`,
-  with an optional `enable_sprawl`. A group with an `id` (and `red`, `green`, `blue`) is a custom battle's, asked for where
-  `culture_map.png` has its colour.
+  with an optional `enable_sprawl` (it sets the tile's flag 0x1000; no file has it). A group with an `id` (and `red`, `green`, `blue`)
+  is a custom battle's ([below](#custom-battles-on-the-campaigns-map)).
 - `terrain/tiles/battle/tile_upgrades_ex.xml`: `UPGRADES` > `UPGRADE name optional_layer infield_climate enable_destruction_climate`.
   It changes no tile: it switches a tile's layer on. The game's three are `escalation1` to `3`, the last with the destruction climate.
 - `terrain/tiles/campaign/tile_upgrades.xml`: the same format, for the campaign map's roads and farmland ([terry.md](terry.md)).
@@ -43,9 +43,20 @@ Without a campaign the front end asks for a bare `level1` or `level2`.
 - A source given more than once in a group has several targets, up to 7: the place of the battle chooses (a hash of its centre cell).
 - A target that is no variation of the tile database is passed over without a word: the next group is looked in, else the painted tile
   stays.
-- A source can be a tile set's name: the target then takes its place in the tile's path (`roads` to `roads_stone`).
+- A source can be a tile set's name, alone: the target then takes its place in the tile's path (`roads` to `roads_stone`).
+  `naval_normal`'s one line, in Attila's file and TDD's, has the set's path (`terrain\tiles\battle\sea_coast_landing`): it does
+  nothing.
 - A group whose first source is empty puts its target in the middle of the battle (the encampments).
 - The new tile is turned until its links fit its neighbours; its size is not compared with the old one's.
+
+## Custom battles on the campaign's map
+
+Compiling a map, the k-th group of the file with an `id` and a colour gives its bit (0x400, 0x800, 0x1000, 0x4000, 0x8000) to the
+mask's cells of that colour in `culture_map.png`: five at most. In the game `BATTLE_LOCATIONS_MAP::get_culture_id` gives the bit's
+number, 0 to 4, and `TERRAIN_SETUP::load_upgrades` asks for the group whose `id` is that number too: so an `id` has to be its group's
+place among those with a colour. Only the front end asks for them (a custom battle placed on the campaign's map, multiplayer). The
+masks of `main_attila_map` and of TDD's `rom_third_age_map` have none of the bits: there these groups do nothing until the map is
+exported with the colours painted.
 
 ## Measured
 
@@ -53,8 +64,8 @@ Without a campaign the front end asks for a bare `level1` or `level2`.
 
 | | groups, lines | settlements | cases | tiles | wrong |
 |---|---|---|---|---|---|
-| Attila | 41, 1292 | 186 | 6696 | 68 | 12 groups never looked in |
-| TDD 1.2.0 | 73, 3820 | 156 | 7488 | 109 | the same 12; 4 groups nothing asks for; 38 settlements' layouts change |
+| Attila | 41, 1292 | 186 | 6696 | 68 | 12 groups never looked in; `naval_normal`'s line |
+| TDD 1.2.0 | 73, 3820 | 156 | 7488 | 109 | the same; 4 groups nothing asks for; 38 settlements' layouts change |
 
 The layouts that change are `rom_cult_good`'s: its `level2_` group gives `middle_men_city_c` where the others give `middle_men_city_b`,
 and the other way round (`dunedain_city_a` to `c` go round as well). `rom_cult_dwarves` has the same for two Easterling layouts painted

@@ -66,22 +66,126 @@ impl UpgradesFile {
     }
 
     /// Sets an attribute of a line (`src`, `dst`).
-    fn set(&mut self, at: At, name: &str, value: &str) -> Result<(), String> {
+    pub(super) fn set(&mut self, at: At, name: &str, value: &str) -> Result<(), String> {
         let e = self.element(at)?;
         self.doc.set(e, name, value);
         Ok(())
     }
 
-    fn remove(&mut self, lines: &[At]) -> Result<(), String> {
+    pub(super) fn remove(&mut self, lines: &[At]) -> Result<(), String> {
         let mut of = lines.iter().map(|&at| self.element(at)).collect::<Result<Vec<_>, _>>()?;
         self.remove_elements(&mut of)
     }
 
     /// Whole groups.
-    fn remove_groups(&mut self, groups: &[usize]) -> Result<(), String> {
+    pub(super) fn remove_groups(&mut self, groups: &[usize]) -> Result<(), String> {
         let all = self.groups();
         let mut of = groups.iter().map(|&g| all.get(g).copied().ok_or("no such group")).collect::<Result<Vec<_>, _>>()?;
         self.remove_elements(&mut of)
+    }
+
+    fn group_at(&self, group: usize) -> Result<usize, String> {
+        self.groups().get(group).copied().ok_or_else(|| "the file has no such group".to_owned())
+    }
+
+    pub(super) fn set_group(&mut self, group: usize, name: &str, value: &str) -> Result<(), String> {
+        let e = self.group_at(group)?;
+        self.doc.set(e, name, value);
+        Ok(())
+    }
+
+    /// Text put in at an offset of the file as it is now.
+    fn put(&mut self, at: usize, text: Vec<u8>) -> Result<(), String> {
+        self.doc = self.doc.with_spans_replaced(vec![(at, at, text)]).map_err(wrong)?;
+        Ok(())
+    }
+
+    /// The edits made part of the text: what is found by offsets is then where it says.
+    fn baked(&mut self) -> Result<(), String> {
+        self.doc = self.doc.baked_copy().map_err(wrong)?;
+        Ok(())
+    }
+
+    /// Where the line of an element that ends at `at` ends, a comment after it included (it is about it).
+    fn line_end(&self, at: usize) -> usize {
+        let rest = &self.doc.original_text()[at..];
+        let end = rest.iter().position(|b| matches!(b, b'\r' | b'\n')).unwrap_or(rest.len());
+        let after = rest[..end].trim_ascii();
+        let comment = after.starts_with(b"<!--") && after.ends_with(b"-->");
+        if comment || after.is_empty() { at + end } else { at }
+    }
+
+    /// A line in a group, after one of its own (none: after its last).
+    pub(super) fn put_line(&mut self, group: usize, after: Option<usize>, src: &str, dst: &str) -> Result<(), String> {
+        self.baked()?;
+        let e = self.group_at(group)?;
+        let lines = self.lines(e);
+        let text = line_text(src, dst).into_bytes();
+        let el = &self.doc.elements()[e];
+        let near = after.and_then(|k| lines.get(k)).or(lines.last()).map(|&l| &self.doc.elements()[l]);
+        match near {
+            Some(l) => self.put(self.line_end(l.end_off), [self.doc.eol(), &self.doc.indent_at(l.start_off), &text].concat()),
+            // (A group of comments alone keeps them, after it.)
+            None if !el.self_closing => self.put(el.start_end, [self.doc.eol(), &self.doc.indent_at(el.start_off), b"\t", &text].concat()),
+            None => {
+                self.doc = self.doc.with_child_text(e, &text).map_err(wrong)?.0;
+                Ok(())
+            }
+        }
+    }
+
+    /// A group without lines, after another (none: at the file's end); `attributes`: its name first.
+    pub(super) fn put_group(&mut self, after: Option<usize>, attributes: &[(&str, String)]) -> Result<(), String> {
+        self.baked()?;
+        let of: String = attributes.iter().map(|(k, v)| format!(" {k}='{}'", written(v))).collect();
+        let eol = self.doc.eol();
+        match after {
+            Some(g) => {
+                let el = &self.doc.elements()[self.group_at(g)?];
+                let indent = self.doc.indent_at(el.start_off);
+                let text = [eol, &indent, format!("<{GROUP}{of}>").as_bytes(), eol, &indent, format!("</{GROUP}>").as_bytes()].concat();
+                self.put(el.end_off, text)
+            }
+            None => {
+                let root = self.doc.roots()[0];
+                self.doc = self.doc.with_child_text(root, format!("<{GROUP}{of}/>").as_bytes()).map_err(wrong)?.0;
+                Ok(())
+            }
+        }
+    }
+
+    /// A copy of a group under another name, after it, its comments and all; not its custom battle's colour.
+    pub(super) fn copy_group(&mut self, group: usize, name: &str) -> Result<(), String> {
+        let (mut doc, copy) = self.doc.duplicated_element(self.group_at(group)?).map_err(wrong)?;
+        for a in ["id", "red", "green", "blue"] {
+            if let Some(at) = doc.find_attr(copy, a) {
+                doc = doc.without_attr(copy, at).map_err(wrong)?;
+            }
+        }
+        doc.set(copy, "name", name);
+        self.doc = doc;
+        self.baked()
+    }
+
+    /// Two groups in each other's place; what is between them stays there.
+    pub(super) fn swap_groups(&mut self, a: usize, b: usize) -> Result<(), String> {
+        self.baked()?;
+        self.swap(self.group_at(a)?, self.group_at(b)?)
+    }
+
+    pub(super) fn swap_lines(&mut self, a: At, b: At) -> Result<(), String> {
+        self.baked()?;
+        self.swap(self.element(a)?, self.element(b)?)
+    }
+
+    fn swap(&mut self, a: usize, b: usize) -> Result<(), String> {
+        let of = |e: usize| {
+            let e = &self.doc.elements()[e];
+            (e.start_off, e.end_off, self.doc.original_text()[e.start_off..e.end_off].to_vec())
+        };
+        let (a, b) = (of(a), of(b));
+        self.doc = self.doc.with_spans_replaced(vec![(a.0, a.1, b.2), (b.0, b.1, a.2)]).map_err(wrong)?;
+        Ok(())
     }
 
     fn remove_elements(&mut self, of: &mut Vec<usize>) -> Result<(), String> {
@@ -278,7 +382,7 @@ impl Upgrades {
                     }
                 }
                 Kind::NoSource => lines.extend(&p.at),
-                Kind::Again => groups.extend(p.at.iter().map(|at| at.group)),
+                Kind::Again | Kind::Unasked => groups.extend(p.at.iter().map(|at| at.group)),
                 _ => return Err(format!("{}: there is a choice to make", p.kind.told())),
             }
         }

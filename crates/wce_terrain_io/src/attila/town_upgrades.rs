@@ -10,12 +10,13 @@ use wce_tile::battle_map::context::PlacedMap;
 use wce_tile::battle_map::tile_db::TileDatabase;
 
 use super::battle_checks::{Battles, People, Settlement};
+use super::upgrades_lines::{Purpose, purpose};
 
 /// Where the battle tiles are, as the file writes it.
 const TILES: &str = "terrain\\tiles\\battle\\";
 
 /// The most targets of a source the game keeps in a group.
-const TARGETS: usize = 7;
+pub const TARGETS: usize = 7;
 
 /// A path as the game compares a target's: lower case, backslashes, none at the end.
 fn plain(path: &str) -> String {
@@ -158,6 +159,11 @@ impl Upgrades {
         if layout.starts_with(TILES) { layout.to_owned() } else { format!("{TILES}{layout}") }
     }
 
+    /// The database's tiles: as it writes each, its cells and its set.
+    pub(super) fn known(&self) -> impl Iterator<Item = (&str, (i32, i32), &str)> {
+        self.tiles.values().map(|k| (k.exact.as_str(), k.size, k.set.as_str()))
+    }
+
     /// Whether a layout has a tile.
     pub(super) fn is_layout(&self, layout: &str) -> bool {
         self.tiles.keys().any(|t| split(t).0 == layout)
@@ -295,6 +301,21 @@ impl Upgrades {
                     gone.entry((Kind::NoTarget, &u.dst)).or_default().push(at);
                 }
                 if !whole(&u.src) {
+                    if u.src.is_empty() {
+                        continue;
+                    }
+                    // A set's line: by its name alone.
+                    match self.counterparts(&u.src, &u.dst) {
+                        (_, 0) => gone.entry((Kind::NoSource, &u.src)).or_default().push(at),
+                        (0, _) => out.push(Problem {
+                            kind: Kind::NoTarget,
+                            text: format!("{} becomes {}: no tile of the set has one there, so the line does nothing", u.src, u.dst),
+                            line: u.line,
+                            lines: 1,
+                            at: vec![],
+                        }),
+                        _ => {}
+                    }
                     continue;
                 }
 
@@ -329,6 +350,9 @@ impl Upgrades {
 
         for ((kind, path), lines) in gone {
             let what = match kind {
+                Kind::NoSource if path.matches(['\\', '/']).count() < 5 => {
+                    "no tile set's name (the game compares the name alone, without a path), so these lines do nothing"
+                }
                 Kind::NoSource => "no such tile, so these lines do nothing",
                 Kind::Spelling => "not written as the tile database has it (capitals, or / for \\): the game doesn't find these lines",
                 _ => "no such tile: the game passes over these lines, and takes the next group's or leaves the painted tile",
@@ -339,24 +363,15 @@ impl Upgrades {
     }
 
     fn wrong_groups(&self, battles: &Battles, out: &mut Vec<Problem>) {
-        let mut asked: HashSet<String> = ["road", "naval_normal", "encampment_rom_Roman"].map(str::to_owned).into();
-        asked.extend(["sassanid", "nordic", "eastern", "western"].map(|f| format!("farm_{f}")));
-        asked.extend((1..=4).map(|n| format!("level{n}")));
-        for p in &battles.peoples {
-            asked.insert(format!("encampment_{}", p.culture));
-            for who in [&p.key, &p.culture] {
-                asked.insert(who.clone());
-                asked.extend((1..=9).map(|n| format!("level{n}_{who}")));
-            }
-        }
-
         for (i, g) in self.groups.iter().enumerate() {
             let first = &self.groups[self.first[&g.name]];
             let (kind, text) = if self.first[&g.name] != i {
                 let text = format!("{}: the game looks in the first group of this name only, on line {}", g.name, first.line);
                 (Kind::Again, text)
-            } else if !battles.peoples.is_empty() && g.id.is_none() && !asked.contains(&g.name) {
+            } else if !battles.peoples.is_empty() && purpose(g, &battles.peoples) == Purpose::Unasked {
                 (Kind::Unasked, format!("{}: no campaign battle asks for a group of this name", g.name))
+            } else if let Some(why) = self.custom_wrong(i) {
+                (Kind::Custom, format!("{}: {why}", g.name))
             } else {
                 continue;
             };
@@ -375,10 +390,12 @@ pub enum Kind {
     Targets,
     Again,
     Unasked,
+    Custom,
 }
 
 impl Kind {
-    pub const ALL: [Self; 7] = [Self::NoTarget, Self::NoSource, Self::Spelling, Self::Footprint, Self::Targets, Self::Again, Self::Unasked];
+    pub const ALL: [Self; 8] =
+        [Self::NoTarget, Self::NoSource, Self::Spelling, Self::Footprint, Self::Targets, Self::Again, Self::Unasked, Self::Custom];
 
     /// The game doesn't do what the lines say; the others change nothing, or may be meant.
     pub fn is_error(self) -> bool {
@@ -398,12 +415,13 @@ impl Kind {
     pub fn told(self) -> &'static str {
         match self {
             Self::NoTarget => "Targets that are no tile",
-            Self::NoSource => "Sources that are no tile",
+            Self::NoSource => "Sources that are no tile or set",
             Self::Spelling => "Sources spelled another way",
             Self::Footprint => "Targets of another size",
             Self::Targets => "Too many targets",
             Self::Again => "Groups never looked in: their name is taken",
             Self::Unasked => "Groups nothing asks for",
+            Self::Custom => "Custom battle groups the game never reaches",
         }
     }
 }

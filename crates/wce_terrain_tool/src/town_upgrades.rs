@@ -1,7 +1,7 @@
 //! The window of the battle `tile_upgrades.xml` (`wce_terrain_io::attila::town_upgrades`): which tile each settlement of the campaign is
 //! fought on, by who built it and its main building's level, with the line of the file that says so; the tiles they are all fought on;
-//! what is wrong with the file; and the lines it lacks, proposed where its others agree. Edited as a draft: another tile for a case, a line taken away, a problem put right. *Save* writes the
-//! projects' own copy, whichever file it came from.
+//! what is wrong with the file; the lines it lacks, proposed where its others agree; and the file itself, group by group and line by line
+//! (`upgrade_lines.rs`). Edited as a draft: *Save* writes the projects' own copy, whichever file it came from.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -10,6 +10,7 @@ use std::sync::Arc;
 use wce_editor::editor::Editor;
 use wce_editor::{gui, icons, pickers, styled, theme};
 use wce_game_lists::tile_upgrades::FILE;
+use wce_terrain::map::LayerRole;
 use wce_terrain_editor::MapDocument;
 use wce_terrain_io::attila::battle_checks::Battles;
 use wce_terrain_io::attila::town_upgrades::{At, Doubt, Kind, Outcome, Problem, Table, Upgrades, group_level, split, told};
@@ -18,6 +19,9 @@ use wce_terrain_io::attila::upgrades_fill::{Gap, Sizes};
 use wce_tile::battle_map::context::PlacedMap;
 
 use super::TerrainTool;
+
+#[path = "upgrade_lines.rs"]
+mod lines;
 
 const TITLE: &str = "Settlement battle tiles###town_upgrades";
 
@@ -35,6 +39,7 @@ enum View {
     Tiles,
     Problems,
     Missing,
+    Lines,
 }
 
 /// A case: the settlement and the owner (their places in the table), the main building's level.
@@ -117,6 +122,10 @@ struct Shown {
     all: bool,
     tiles: Vec<TileCases>,
     view: View,
+    lines: lines::Lines,
+
+    /// The colours of the map's culture map, and their cells (none: it has no such map).
+    cultures: Option<BTreeMap<[u8; 3], usize>>,
     owner: usize,
     filter: String,
 
@@ -185,6 +194,7 @@ impl Shown {
         self.file = Ok(file);
         self.picker = Picker::default();
         self.pickers.clear();
+        self.lines.changed(&self.upgrades.groups);
         if self.tile.as_ref().is_some_and(|t| self.tiles.iter().all(|x| x.0 != *t)) {
             self.tile = None;
         }
@@ -205,7 +215,11 @@ impl Shown {
 
             self.was.push(old);
             let cases = self.read(new);
-            if cases.is_empty() { "Changed: no settlement's tile does".to_owned() } else { format!("Changed: {}", told_cases(&cases)) }
+            if cases.is_empty() {
+                "Done: no settlement's tile changes by it".to_owned()
+            } else {
+                format!("Changed: {}", told_cases(&cases))
+            }
         });
         self.said.clone()
     }
@@ -488,6 +502,24 @@ fn game_file(e: &Editor) -> Result<(Vec<u8>, &'static str, String), String> {
     packs().or_else(kits).ok_or_else(|| format!("no project, pack or kit has {FILE}"))
 }
 
+/// The colours of a map's culture map, and their cells.
+fn culture_colours(d: &MapDocument) -> Option<BTreeMap<[u8; 3], usize>> {
+    let layer = d.model()?.layers.iter().find(|l| l.0 == LayerRole::Culture)?.1.get();
+    let mut out = BTreeMap::new();
+    for (i, n) in layer.histogram() {
+        let c = layer.palette()[usize::from(i)];
+        *out.entry([c[0], c[1], c[2]]).or_default() += n;
+    }
+    Some(out)
+}
+
+/// The custom battles' colours in the projects' file (or the packs'), by their groups' names.
+pub(crate) fn custom_colours(e: &Editor) -> Vec<(String, [u8; 3])> {
+    let Ok((bytes, ..)) = read_file(e) else { return vec![] };
+    let groups = wce_game_lists::tile_upgrades::read(&String::from_utf8_lossy(&bytes));
+    groups.into_iter().filter(|g| g.id.is_some()).filter_map(|g| Some((g.name, g.colour?))).collect()
+}
+
 impl TerrainTool {
     fn read_upgrades(&mut self, e: &Editor) -> Result<Shown, String> {
         let d = e.docs.find_as::<MapDocument>(self.shown).ok_or("no battle map shown")?;
@@ -537,6 +569,8 @@ impl TerrainTool {
             all: false,
             tiles: vec![],
             view: View::default(),
+            lines: lines::Lines::default(),
+            cultures: culture_colours(d),
             owner: 0,
             filter: String::new(),
             only: 0,
@@ -592,6 +626,8 @@ impl TerrainTool {
                 draw_problems(s);
             }
             gui::end_child();
+        } else if s.view == View::Lines {
+            lines::draw(e, s, height);
         } else {
             let middle = gui::content_region_avail().x - DETAIL - gui::item_spacing().x;
             if s.view == View::Settlements {
@@ -707,6 +743,7 @@ impl TerrainTool {
             if let Err(err) = &said {
                 s.said = Err(err.clone());
             }
+            self.cells.forget_palette();
             crate::armies::Armies::say(e, said);
         }
         gui::same_line();
@@ -714,7 +751,7 @@ impl TerrainTool {
 
     /// The window from a script.
     pub(crate) fn upgrades_command(&mut self, e: &mut Editor, a: &[String]) -> Result<String, String> {
-        const USAGE: &str = "usage: terrain_upgrades [show [all] | window [settlements|tiles|problems|missing] | town <region> [<subculture>] | problems | \
+        const USAGE: &str = "usage: terrain_upgrades [show [all] | window [settlements|tiles|problems|missing|lines] | town <region> [<subculture>] | problems | \
              missing | choose <layout> <subculture> <layout|none> | copy <subculture> | fill | \
              change <region> <subculture> <level> <people|culture> <tile> | drop <region> <subculture> <level> | \
              fix [<line>] | target <line> <tile> | undo | game | save | try <region> <subculture> <level> | seen [<tile> [off]] | close]";
@@ -730,6 +767,9 @@ impl TerrainTool {
             self.upgrades.shown = Some(self.read_upgrades(e)?);
         }
         let s = self.upgrades.shown.as_mut().ok_or("nothing read")?;
+        if let Some(done) = lines::command(s, &words) {
+            return done;
+        }
         match words[..] {
             [] | ["show"] => Ok(s.summary()),
             ["show", "all"] => {
@@ -742,6 +782,7 @@ impl TerrainTool {
                     Some(&"tiles") => View::Tiles,
                     Some(&"problems") => View::Problems,
                     Some(&"missing") => View::Missing,
+                    Some(&"lines") => View::Lines,
                     _ => return Err(USAGE.to_owned()),
                 };
                 self.upgrades.opens = true;
@@ -823,9 +864,12 @@ impl TerrainTool {
                 let of = game_file(e).and_then(|f| UpgradesFile::parse(f.0));
                 s.edit(|_, _| of)
             }
-            ["save"] => s.save(own_path(e)),
+            ["save"] => {
+                self.cells.forget_palette();
+                s.save(own_path(e))
+            }
             ["problems"] => Ok(s.problems.iter().map(|p| format!("line {}: {}", p.line, p.text)).collect::<Vec<_>>().join("\n")),
-            _ => Err(USAGE.to_owned()),
+            _ => Err(format!("{USAGE}\n{}", lines::USAGE)),
         }
     }
 }
@@ -848,6 +892,11 @@ fn draw_top(s: &mut Shown) {
             View::Missing,
             format!("Missing ({})", s.gaps_of(None).len()),
             "The painted tiles no line is about for a people: the lines a new tile or a new people needs",
+        ),
+        (
+            View::Lines,
+            format!("Lines ({})", s.upgrades.groups.iter().map(|g| g.upgrades.len()).sum::<usize>()),
+            "The whole file, group by group: encampments, farms, roads and custom battles too, and new groups",
         ),
     ];
     let labels: Vec<&str> = views.iter().map(|v| v.1.as_str()).collect();
@@ -1424,6 +1473,14 @@ fn draw_fix(s: &mut Shown, p: &Problem) -> Option<Fix> {
         return clicked.then(|| Fix::These(vec![p.clone()]));
     }
 
+    if p.kind == Kind::Unasked {
+        let clicked = gui::small_button("Remove");
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Takes the group out of the file, with its lines (Undo brings it back)");
+        }
+        return clicked.then(|| Fix::These(vec![p.clone()]));
+    }
+
     if !p.kind.wants_target() || p.at.is_empty() {
         return None;
     }
@@ -1437,7 +1494,7 @@ fn draw_fix(s: &mut Shown, p: &Problem) -> Option<Fix> {
 }
 
 fn draw_problems(s: &mut Shown) {
-    let mut fix = None;
+    let (mut fix, mut show) = (None, None);
     for kind in Kind::ALL {
         let of: Vec<Problem> = s.problems.iter().filter(|p| p.kind == kind).cloned().collect();
         if of.is_empty() {
@@ -1461,9 +1518,16 @@ fn draw_problems(s: &mut Shown) {
             {
                 fix = Some(f);
             }
-            if s.file.is_ok() && (kind.is_fixable() || kind.wants_target()) {
+            if s.file.is_ok() && (kind.is_fixable() || kind.wants_target() || kind == Kind::Unasked) {
                 gui::same_line();
             }
+            if gui::small_button("Show") {
+                show = s.place_of(p);
+            }
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Goes to it in Lines");
+            }
+            gui::same_line();
             let more = if p.lines > 1 { format!(" ({} lines)", p.lines) } else { String::new() };
             gui::text_wrapped(&format!("Line {}{more}: {}", p.line, p.text));
             gui::pop_id();
@@ -1472,6 +1536,10 @@ fn draw_problems(s: &mut Shown) {
         gui::spacing();
     }
 
+    if let Some((group, line)) = show {
+        s.go_to(group, line);
+        return;
+    }
     match fix {
         Some(Fix::These(of)) => {
             let _ = s.edit(|u, f| u.fixed(f, &of));
