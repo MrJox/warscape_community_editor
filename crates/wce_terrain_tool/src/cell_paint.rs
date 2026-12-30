@@ -99,7 +99,7 @@ pub struct CellPaint {
     picker: Picker,
 
     /// The palette list of a layer (document, layer): names and colours.
-    entries: Option<(DocumentId, usize, usize, Vec<Entry>)>,
+    entries: Option<(DocumentId, usize, Option<Arc<Vec<TreeColour>>>, Vec<Entry>)>,
     kind: usize,
     painting: Option<Painting>,
     pub slopes: Slopes,
@@ -115,6 +115,12 @@ pub struct CellPaint {
 
     /// What [`Self::taken`] said last, and of what; until the cells change.
     seen: Option<(Seen, Option<Taken>)>,
+
+    /// Another kind of tree is asked for (`tree_kinds`).
+    pub new_kind: bool,
+
+    /// The kind of tree painted with is in the Inspector, until closed there.
+    pub kind_shown: bool,
 
     /// The rectangle being dragged (cells, inclusive corners), for the Map panel to outline.
     pub dragging: Option<[i64; 4]>,
@@ -138,6 +144,8 @@ impl Default for CellPaint {
             dry: None,
             fill: None,
             seen: None,
+            new_kind: false,
+            kind_shown: true,
             dragging: None,
         }
     }
@@ -265,9 +273,13 @@ impl CellPaint {
         }
 
         // What it paints with.
-        // (The trees' image gets a colour for a kind that has none.)
-        let kinds = d.tree_colours().map_or(0, |c| c.len());
-        if self.entries.as_ref().is_none_or(|(dd, l, n, _)| *dd != doc || *l != self.layer || *n != kinds) {
+        // (The kinds of tree are edited.)
+        let kinds = d.tree_colours().cloned();
+        if self
+            .entries
+            .as_ref()
+            .is_none_or(|(dd, l, n, _)| *dd != doc || *l != self.layer || n.as_ref().map(Arc::as_ptr) != kinds.as_ref().map(Arc::as_ptr))
+        {
             let used: Vec<Rgba> = layer.histogram().into_iter().map(|(i, _)| layer.palette()[usize::from(i)]).collect();
             let trees = d.tree_colours().map_or(&[][..], |c| c.as_slice());
             let bare = if *role == LayerRole::Trees { bare_colour(layer, trees) } else { [0, 0, 0, 255] };
@@ -297,9 +309,12 @@ impl CellPaint {
         let picked = self.picker.draw("cells", "Search", 220.0, list, |i| shown[i].colour[..3] == colour[..3]);
         if let Some(i) = picked {
             self.colour = shown[i].colour;
+            self.kind_shown = true;
         }
 
         if *role == LayerRole::Trees {
+            let tip = "Another kind of tree, with a colour of its own; the one painted with is edited in the Inspector";
+            self.new_kind |= styled::wide_button(&format!("{}  New kind", icons::PLUS), width, true, tip);
             gui::text_wrapped("A hex painted gets one tree of the kind, in place of those on it. Trees planted by hand show here too.");
         }
         if m.built || *role == LayerRole::Trees {
@@ -451,6 +466,7 @@ impl CellPaint {
         // The picker takes the colour and is done.
         if self.mode == 3 {
             self.colour = l.colour(at.0 as u32, at.1 as u32);
+            self.kind_shown = true;
             return true;
         }
 

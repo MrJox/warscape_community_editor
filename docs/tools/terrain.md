@@ -196,17 +196,23 @@ BOB plants a campaign map's trees from an image, `trees.png`, a colour a kind (t
   over the ground while trees are planted or brushed. A hex with trees of several kinds keeps its colour if one of them is of it, else
   has the most common one's; BOB would plant one tree there, the map's own list keeps them all.
 - The cells and the trees are one undo step.
+- **The kinds** are the map's own `tree_database.xml`. The one painted with is edited in the Inspector, one undo step an edit: its
+  *Colour* (its hexes take the new one; no two kinds share one), the folder its *Models* come from (its trees get models of the new
+  one, at random), the *Snow* folder (only in the file: the map's trees don't show it) and *Farmland clears them* (its trees follow).
+  *New kind* is under the list of kinds, *Duplicate* and *Delete* in the Inspector; deleting a kind that is on the map asks whether
+  its trees are removed or turned into another kind. A kind with other models in other seasons keeps them as the file has them.
 
-It is read from `raw_data/EmpireDesignData/campaign_maps/<map>/trees.png` of the projects, then of the Assembly Kits. Without one it
-is made from the map's trees, which gives the image back exactly for a map BOB planted (TDD's too). Its colours are those of the
+It is read from `raw_data/EmpireDesignData/campaign_maps/<map>/trees.png` of the projects, then of the Assembly Kits. Without one it is
+made from the map's trees, which gives the image back exactly for a map BOB planted (TDD's too). Its colours are those of the
 `tree_database.xml` there, else those of Attila's own maps; a kind that has none (TDD's mallorns) gets a new one. *Save* always writes
-both files into the projects; a database that is there only has the new kinds added at its end. An image of another size than the
-map's `tile_map.png` is left alone: the map then has no such layer, and the log says why. A map without a tree list starts with no
-trees. From a script: `terrain_cells trees brush|rect|fill ...`. Code: `wce_terrain::trees_image` (the rule, both ways),
-`wce_terrain_editor::trees_image` (reading, planting, saving), `cell_paint.rs`.
+both files into the projects; in a database that is there only what was edited changes, and new kinds go at its end. An image of
+another size than the map's `tile_map.png` is left alone: the map then has no such layer, and the log says why. A map without a tree
+list starts with no trees. From a script: `terrain_cells trees brush|rect|fill ...`. Code: `wce_terrain::trees_image` (the rule, both
+ways, and the database), `wce_terrain_editor::trees_image` (reading, planting, editing the kinds, saving), `cell_paint.rs`,
+`tree_kinds.rs`.
 
 A settlement's own buildings are not props: they come with its tiles and its start. Commands:
-`terrain_scene`, `terrain_make`, `terrain_terry` and `terrain_trees`.
+`terrain_scene`, `terrain_make`, `terrain_terry`, `terrain_trees` and `terrain_tree_kinds`.
 
 ## Armies, navies and agents
 

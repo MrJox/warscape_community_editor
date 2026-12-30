@@ -12,7 +12,8 @@ use wce_foundation::files::write_replacing;
 use wce_terrain::cells::CellLayer;
 use wce_terrain::forest::{Forest, TURNS, Tree};
 use wce_terrain::trees_image::{
-    BARE, CellChange, Hex, HexCells, JITTER, TreeColour, database_with, follow_trees, hexes_changed, known_kinds, read_database,
+    BARE, CellChange, Hex, HexCells, JITTER, KindEdit, TreeColour, database_with, edit_kind, follow_trees, hexes_changed, kind_use,
+    known_kinds, new_kind, read_database,
 };
 use wce_terrain::{Item, LayerRole, MapModel};
 use wce_tile_model::Blob;
@@ -62,17 +63,15 @@ pub(crate) struct ImageState {
     image: OnDisk,
     database: OnDisk,
 
-    /// The `tree_database.xml` read, the projects' or a kit's.
+    /// The `tree_database.xml` read, the projects' or a kit's: the kinds (`MapModel::tree_kinds`) say where in it they are.
     known: Option<Vec<u8>>,
-
-    /// What the colours plant: the database's, and the kinds that had none.
-    colours: Arc<Vec<TreeColour>>,
 }
 
 /// The image read or made, on a worker.
 pub struct ImageRead {
     state: ImageState,
     layer: Item<CellLayer>,
+    kinds: Vec<TreeColour>,
 
     /// Where it is from, for the log.
     pub said: String,
@@ -144,16 +143,24 @@ impl ImageRead {
                 said += &format!(", {} cells", cells.len());
             }
         }
-        let state = ImageState { image, database, known, colours: Arc::new(colours) };
-        Ok(Some(Self { state, layer, said }))
+        let state = ImageState { image, database, known };
+        Ok(Some(Self { state, layer, kinds: colours, said }))
     }
 
     /// The image into the map's layers.
     pub(crate) fn give(self, model: &mut MapModel) -> ImageState {
         model.layers.retain(|(r, _)| *r != LayerRole::Trees);
         model.layers.push((LayerRole::Trees, self.layer));
+        model.tree_kinds = Arc::new(self.kinds);
         self.state
     }
+}
+
+/// What an edit changes in the image: cells of its layer, in order, and the kinds (before, after) when they are others.
+pub(crate) struct ImageChange {
+    pub(crate) layer: usize,
+    pub(crate) cells: Vec<CellChange>,
+    pub(crate) kinds: Option<(Arc<Vec<TreeColour>>, Arc<Vec<TreeColour>>)>,
 }
 
 /// What a stroke on the image did to the trees.
@@ -184,7 +191,8 @@ pub struct Planting<'a> {
 impl MapDocument {
     /// What the image's colours plant; none: the map has no image.
     pub fn tree_colours(&self) -> Option<&Arc<Vec<TreeColour>>> {
-        self.forest.image.as_ref().map(|i| &i.colours)
+        self.forest.image.as_ref()?;
+        self.model().map(|m| &m.tree_kinds)
     }
 
     /// A finished stroke on the image (it is in the layer already) onto the history, with the trees it plants and takes away: each hex
@@ -264,7 +272,9 @@ impl MapDocument {
             return Ok(None);
         };
         let cells = wce_terrain_io::attila::layer_bytes(item).map_err(|e| e.to_string())?;
-        Ok(Some((cells, database_with(i.known.as_deref(), &i.colours))))
+        let kinds = self.model().map_or(&[][..], |m| m.tree_kinds.as_slice());
+        let database = database_with(i.known.as_deref(), kinds).map_err(|e| format!("{DATABASE}: {e}"))?;
+        Ok(Some((cells, database)))
     }
 
     /// Why saving the image would lose something: a file of it is not as it was last read or saved.
@@ -280,28 +290,74 @@ impl MapDocument {
         }
         let files = self.image_files()?;
         let Some((i, (image, database))) = self.forest.image.as_mut().zip(files) else { return Ok(false) };
-        i.known = Some(database.clone());
         let database = i.database.write(database)?;
         Ok(i.image.write(image)? || database)
     }
 
-    /// What an edit of the trees changes in the image: its layer, and the cells. A kind without a colour gets one.
-    pub(crate) fn image_follows(&mut self, before: &Forest, after: &Forest) -> Option<(usize, Vec<CellChange>)> {
-        let layer = self.model()?.layers.iter().position(|(r, _)| *r == LayerRole::Trees)?;
+    /// The image's place in the model's layers.
+    fn image_layer(&self) -> Option<usize> {
+        self.model()?.layers.iter().position(|(r, _)| *r == LayerRole::Trees)
+    }
+
+    /// What an edit of the trees changes in the image. A kind without a colour gets one.
+    pub(crate) fn image_follows(&self, before: &Forest, after: &Forest) -> Option<ImageChange> {
+        let layer = self.image_layer()?;
         let image = self.cell_layer(layer)?;
         let on = hexes_changed(&HexCells::new(image.width(), image.height())?, before, after);
         if on.is_empty() {
             return None;
         }
-        let mut colours = (**self.tree_colours()?).clone();
-        let had = colours.len();
+        let was = self.tree_colours()?;
+        let mut colours = (**was).clone();
         let cells = follow_trees(image, after, &mut colours, Some(&on));
-        if colours.len() > had
-            && let Some(i) = &mut self.forest.image
-        {
-            i.colours = Arc::new(colours);
+        let kinds = (colours.len() > was.len()).then(|| (was.clone(), Arc::new(colours)));
+        (!cells.is_empty()).then_some(ImageChange { layer, cells, kinds })
+    }
+
+    /// Edits a kind of tree (its place in [`Self::tree_colours`]), with its cells in the image and its trees, as one step of the history.
+    /// `pick`: a model of a folder by chance, as a tree list writes it. How many trees changed.
+    ///
+    /// # Errors
+    ///
+    /// The map has no image of its trees, or what [`edit_kind`] says.
+    pub fn edit_tree_kind(&mut self, k: usize, edit: KindEdit, pick: &mut dyn FnMut(&str) -> Option<String>) -> Result<usize, String> {
+        let layer = self.image_layer().ok_or("this map has no image of its trees")?;
+        let (image, forest) = self.cell_layer(layer).zip(self.forest()).ok_or("this map has no trees that can be edited")?;
+        let kinds = self.tree_colours().ok_or("this map has no image of its trees")?.clone();
+        let name = match (&edit, kinds.get(k).map(TreeColour::name).unwrap_or_default()) {
+            (KindEdit::To(_), kind) => format!("edit the tree kind {kind}"),
+            (_, kind) => format!("delete the tree kind {kind}"),
+        };
+        let done = edit_kind(image, forest, &kinds, k, edit, pick)?;
+        let forest = if done.trees > 0 { Arc::new(done.forest) } else { forest.clone() };
+        if done.kinds != *kinds {
+            let change = ImageChange { layer, cells: done.cells, kinds: Some((kinds, Arc::new(done.kinds))) };
+            self.push_image(&name, forest, change);
         }
-        (!cells.is_empty()).then_some((layer, cells))
+        Ok(done.trees)
+    }
+
+    /// A new kind of tree of a folder of models, with a colour of its own: its place in the list.
+    ///
+    /// # Errors
+    ///
+    /// The map has no image of its trees.
+    pub fn add_tree_kind(&mut self, folder: &str, removable: bool) -> Result<usize, String> {
+        let layer = self.image_layer().ok_or("this map has no image of its trees")?;
+        let (image, forest) = self.cell_layer(layer).zip(self.forest()).ok_or("this map has no trees that can be edited")?;
+        let kinds = self.tree_colours().ok_or("this map has no image of its trees")?.clone();
+        let mut more = (*kinds).clone();
+        more.push(new_kind(image, &kinds, folder, removable));
+        let forest = forest.clone();
+        self.push_image("add a tree kind", forest, ImageChange { layer, cells: vec![], kinds: Some((kinds.clone(), Arc::new(more))) });
+        Ok(kinds.len())
+    }
+
+    /// How many hexes of the image are of a kind, and how many trees.
+    pub fn tree_kind_use(&self, k: usize) -> (usize, usize) {
+        let image = self.image_layer().and_then(|l| self.cell_layer(l));
+        let found = image.zip(self.forest()).zip(self.tree_colours());
+        found.map_or((0, 0), |((image, forest), kinds)| kind_use(image, forest, kinds, k))
     }
 
     /// The image into an autosave copy's folder of trees.
