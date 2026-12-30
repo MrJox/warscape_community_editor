@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use wce_editor::editor::Editor;
 use wce_editor::{gui, icons, styled, theme};
+use wce_terrain::bca::KEEP_UNUSED;
 use wce_terrain::bca::rules::{List, RulesFile, TYPES, unnamed};
 use wce_terrain::bca::{BcaType, Spec};
 use wce_terrain_editor::MapDocument;
@@ -507,6 +508,13 @@ fn draw_globals(r: &mut Draft) {
     let tip = "An area with an error (no room to deploy, a tile it is kept from) is not made";
     if crate::rows::switch("Leave out wrong ones", tip, &mut drop) {
         set = Some(("delete_invalid", drop.to_string()));
+    }
+
+    let mut unused = !s.keep_unused;
+    let tip = "An ambush is only fought where the no-go map allows land battles on all of an area's 8 x 8 cells: the areas without are not \
+               made. The Assembly Kit's Terry makes them";
+    if crate::rows::switch("Leave out unused ambushes", tip, &mut unused) {
+        set = Some((KEEP_UNUSED, (!unused).to_string()));
     }
 
     for (label, name, v, tip) in [

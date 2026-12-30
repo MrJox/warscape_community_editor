@@ -47,6 +47,9 @@ pub struct BcaType {
     pub deployment: Option<DeploymentSpec>,
 }
 
+/// The attribute of `<global>` for [`Spec::keep_unused`].
+pub const KEEP_UNUSED: &str = "wce_keep_unused_ambushes";
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Spec {
     pub deployment_min_area: f32,
@@ -54,6 +57,9 @@ pub struct Spec {
     pub deployment_coarseness: f32,
     pub map_border_for_outfield: i32,
     pub delete_invalid: bool,
+
+    /// The editor's own (`wce_keep_unused_ambushes`): the ambushes the no-go map keeps the game from ever using are made too, as Terry does.
+    pub keep_unused: bool,
 
     /// `<debug x y>`: only the BCA centred there is made.
     pub debug: Option<(i32, i32)>,
@@ -80,6 +86,7 @@ impl Spec {
             s.deployment_coarseness = num(g, "deployment_coarseness");
             s.map_border_for_outfield = int(g, "map_border_for_outfield");
             s.delete_invalid = g.attribute("delete_invalid") == Some("true");
+            s.keep_unused = g.attribute(KEEP_UNUSED) == Some("true");
         }
 
         s.debug = root.child("debug").map(|d| (int(d, "x"), int(d, "y")));

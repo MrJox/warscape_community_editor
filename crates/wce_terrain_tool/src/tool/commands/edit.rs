@@ -150,7 +150,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("terrain_cells", "terrain_cells <layer index | tile_map | climate | trees> brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>", "the Terrain tool: one cell stroke on a kit map's layer (its index in the Cell layers list; rect corners inclusive), onto the history", |e, a| {
+    c.add("terrain_cells", "terrain_cells <layer index | tile_map | climate | nogo | trees> brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>", "the Terrain tool: one cell stroke on a kit map's layer (its index in the Cell layers list; rect corners inclusive), onto the history", |e, a| {
         let usage = "usage: terrain_cells <layer> brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>";
         let (Some(layer), Some(mode)) = (a.first().cloned(), a.get(1)) else { return CommandResult::fail(usage) };
         let n: Vec<i64> = a[2..].iter().filter_map(|v| v.parse().ok()).collect();
@@ -162,10 +162,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         };
 
         with_terrain(e, |t, e| {
-            // A layer by index or role (tile_map, climate, trees).
+            // A layer by index or role (tile_map, climate, nogo, trees).
             let role = match layer.as_str() {
                 "tile_map" => Some(wce_terrain::LayerRole::TileMap),
                 "climate" => Some(wce_terrain::LayerRole::Climate),
+                "nogo" => Some(wce_terrain::LayerRole::NoGo),
                 "trees" => Some(wce_terrain::LayerRole::Trees),
                 _ => None,
             };
@@ -194,6 +195,18 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             }
         })
     });
+
+    c.add(
+        "terrain_nogo_new",
+        "terrain_nogo_new",
+        "the Terrain tool: a no-go map (nogo.dds) for a battle map without one, from its tiles",
+        |e, _| {
+            with_terrain(e, |t, e| match t.new_nogo(e) {
+                Ok(said) => CommandResult::success(said),
+                Err(err) => CommandResult::fail(err),
+            })
+        },
+    );
 
     c.add(
         "terrain_brush_cells",

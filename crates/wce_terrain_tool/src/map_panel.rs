@@ -12,6 +12,7 @@ use wce_map_view::MapView;
 use wce_map_view::maps::minimap_pixels;
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::LayerRole;
+use wce_terrain::nogo::Allowed;
 use wce_terrain_editor::MapDocument;
 use wce_tile::battle_map::context::CELL;
 use wce_tool_ui::pills::pill;
@@ -157,6 +158,10 @@ fn colour_name(d: &MapDocument, role: Option<&LayerRole>, c: [u8; 4]) -> String 
     let db = &d.db;
     if role == Some(&LayerRole::Climate) {
         return db.climates.iter().find(|k| eq(k.colour)).map_or_else(|| "no climate of the database".to_owned(), |k| k.name.clone());
+    }
+
+    if role == Some(&LayerRole::NoGo) {
+        return Allowed::of(c).told().to_owned();
     }
 
     if role == Some(&LayerRole::Trees) {

@@ -9,6 +9,8 @@ use std::hash::{Hash, Hasher};
 use wce_formats::xml_doc::{XmlError, XmlSplice};
 
 use super::{Bca, Dz, Spec, is_generated, terry_xml};
+use crate::cells::CellLayer;
+use crate::nogo::{self, Allowed};
 use crate::terry::{EntityKind, TerryEntity, TerryProject};
 
 /// Metres in a cell.
@@ -50,6 +52,16 @@ pub struct Row {
 
     /// Why.
     pub note: String,
+
+    /// An ambush the game never uses for the no-go map (left out, unless it is protected): how many of its cells allow no land battles.
+    pub blocked: usize,
+}
+
+impl Row {
+    /// Whether some of its cells keep it from being used, and not all.
+    pub fn partly(&self) -> bool {
+        (1..nogo::CELLS).contains(&self.blocked)
+    }
 }
 
 /// Which BCAs are generated again.
@@ -173,6 +185,17 @@ fn within(rects: &[[f64; 4]], c: (f64, f64)) -> bool {
 
 impl Plan {
     pub fn new(p: &TerryProject, made: &Made, scope: &Scope) -> Self {
+        Self::on(p, made, scope, None)
+    }
+
+    /// [`Self::new`] on a map with a no-go map: the ambushes the game would never use for it are left out, unless the spec keeps them.
+    pub fn on(p: &TerryProject, made: &Made, scope: &Scope, nogo: Option<&CellLayer>) -> Self {
+        let nogo = nogo.filter(|_| !made.spec.keep_unused);
+        let blocked_at = |kind: &str, cell| nogo.filter(|_| kind == "land_ambush").map_or(0, |l| nogo::blocked(l, Allowed::Land, cell));
+        let unused = |blocked: usize| match blocked {
+            0 => String::new(),
+            n => format!("the no-go map allows no land battles on {n} of its {} cells: the game never uses it", nogo::CELLS),
+        };
         let mut at: HashMap<(i32, i32), Vec<(&TerryEntity, String)>> = HashMap::new();
         let (mut guards, mut rows, mut out) = (vec![], vec![], vec![]);
         for e in p.with_component("ECBattleCatchmentArea") {
@@ -191,10 +214,12 @@ impl Plan {
                 kind: kind.clone(),
                 at: c,
                 note: note.to_owned(),
+                blocked: 0,
             };
             if !is_generated(p, e) {
                 if asked {
-                    rows.push(row(Fate::Protected, ""));
+                    let blocked = exact(c).map_or(0, |c| blocked_at(&kind, c));
+                    rows.push(Row { blocked, ..row(Fate::Protected, &unused(blocked)) });
                 }
                 guards.push((c, kind));
                 continue;
@@ -244,12 +269,22 @@ impl Plan {
             }
 
             let guarded = by_kind.get(b.kind.as_str()).is_some_and(|v| v.iter().any(|&c| made.stands_on(b, c)));
-            let left_out = made.spec.delete_invalid && !b.errors.is_empty();
-            let row =
-                |fate, note: String| Row { fate, id: None, made: Some(i), name: b.name.clone(), kind: b.kind.clone(), at: here, note };
+            let blocked = blocked_at(&b.kind, b.cell);
+            let left_out = blocked > 0 || (made.spec.delete_invalid && !b.errors.is_empty());
+            let why = || b.errors.iter().cloned().chain((blocked > 0).then(|| unused(blocked))).collect::<Vec<_>>().join("; ");
+            let row = |fate, note: String| Row {
+                fate,
+                id: None,
+                made: Some(i),
+                name: b.name.clone(),
+                kind: b.kind.clone(),
+                at: here,
+                note,
+                blocked,
+            };
             match old.map(|e| (e, place[&e.id])) {
                 Some((_, k)) if guarded => "a protected one of its type is on its tile".clone_into(&mut rows[k].note),
-                Some((_, k)) if left_out => rows[k].note = b.errors.join("; "),
+                Some((_, k)) if left_out => (rows[k].note, rows[k].blocked) = (why(), blocked),
                 Some((e, k)) => {
                     let what = difference(p, e, b, made);
                     let r = &mut rows[k];
@@ -257,12 +292,13 @@ impl Plan {
                     (r.made, r.note) = (Some(i), what.unwrap_or_default().to_owned());
                 }
                 None if guarded => {}
-                None if left_out => rows.push(row(Fate::LeftOut, b.errors.join("; "))),
+                None if left_out => rows.push(row(Fate::LeftOut, why())),
                 None => rows.push(row(Fate::New, b.errors.join("; "))),
             }
         }
 
-        rows.sort_by_key(|r| r.fate);
+        // Those that a few painted cells would bring back first.
+        rows.sort_by_key(|r| (r.fate, if r.partly() { r.blocked } else { nogo::CELLS }));
         Self { rows }
     }
 

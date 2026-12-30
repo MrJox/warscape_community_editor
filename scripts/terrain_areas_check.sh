@@ -130,6 +130,26 @@ gone="$(diff <(tr -d '\r' < "$GAME/assembly_kit/$RULES") <(tr -d '\r' < "$dir/pr
 [ "$gone" = "< sea_coast_landing" ] || fail "the saved rules differ in more than the edit: $gone"
 [[ "$(said rules2 plan)" =~ ^0\ new,\ 0\ changed,\ [1-9][0-9]*\ removed ]] || fail "the coasts' areas are still made: $(said rules2 plan)"
 [ "$(said rules plan)" = "$(said rules2 plan)" ] || fail "saved, the rules make others than when opened again"
+
+# The ambushes the no-go map keeps the game from using: with none allowed, all go; undone, they stay; the rules can have them all made.
+step unused <<S
+terrain_start $MAP
+terrain_wait 90
+terrain_terry plan
+terrain_cells nogo rect 0 0 5000 5000 255 0 0
+terrain_terry plan
+undo
+terrain_terry plan
+terrain_rules global wce_keep_unused_ambushes true
+terrain_rules save
+terrain_terry plan
+quit
+S
+mapfile -t unused < <(said unused plan)
+number() { grep -o "[0-9]* $2" <<< "$1" | cut -d' ' -f1; }
+[ "$(number "${unused[1]:-}" removed)" -gt $(($(number "${unused[0]:-}" removed) + 10000)) ] || fail "with no land battles, ambushes stay: ${unused[1]:-nothing}"
+[ "${unused[0]:-}" = "${unused[2]:-nothing}" ] || fail "undone, the plan is another: ${unused[2]:-nothing}"
+[ "$(number "${unused[3]:-}" new)" -gt 10000 ] || fail "told to keep them, the unused ambushes are not made: ${unused[3]:-nothing}"
 [ "$rules_before" = "$(sha256sum < "$GAME/assembly_kit/$RULES")" ] || fail "the kit's rules changed"
 
 [ "$kit_before" = "$(sha256sum < "$KIT")" ] || fail "the kit's map changed"

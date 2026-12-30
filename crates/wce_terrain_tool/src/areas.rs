@@ -10,9 +10,11 @@ use wce_editor::editor::Editor;
 use wce_editor::{gui, icons, styled, theme};
 use wce_foundation::worker::{Poll, Worker};
 use wce_scene::render_scene::DocumentId;
+use wce_terrain::LayerRole;
 use wce_terrain::bca::one::{Rules, placement};
 use wce_terrain::bca::plan::{Fate, Made, Plan, Row, Scope};
 use wce_terrain::bca::rules::{RulesFile, built_in, unnamed};
+use wce_terrain::cells::CellLayer;
 use wce_terrain_editor::MapDocument;
 use wce_tile::battle_map::context::PlacedMap;
 use wce_tile::battle_map::tile_db::TileDatabase;
@@ -45,6 +47,9 @@ struct Preview {
     /// The scene's revision it is of.
     revision: u64,
 
+    /// Whether the map had a no-go map.
+    nogo: bool,
+
     /// Those it would change or take away that were edited by hand.
     by_hand: Vec<u64>,
     listed: Fate,
@@ -66,8 +71,8 @@ pub struct Areas {
 const FATES: [(Fate, &str, &str); 6] = [
     (Fate::New, "New", "Made by the map's tiles, and not there yet"),
     (Fate::Changed, "Changed", "There, but the generator makes them another way: replaced"),
-    (Fate::Gone, "Removed", "Made by Generate before, and by no tile now"),
-    (Fate::LeftOut, "Left out", "Made with errors: the spec has those left out"),
+    (Fate::Gone, "Removed", "Made by Generate before, and by no tile now, or left out by the rules"),
+    (Fate::LeftOut, "Left out", "Made with errors, which the rules leave out, or ambushes the no-go map keeps the game from using"),
     (Fate::Protected, "Protected", "Not the generator's: left as they are"),
     (Fate::Same, "Unchanged", "As the generator makes them: left as they are"),
 ];
@@ -166,6 +171,11 @@ pub fn zones(e: &mut Editor, doc: DocumentId, ids: &[u64]) -> Result<String, Str
     e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?.remake_zones(ids)
 }
 
+/// A map's no-go map.
+fn nogo_of(d: &MapDocument) -> Option<&CellLayer> {
+    d.model()?.layer(&LayerRole::NoGo).map(|l| l.get())
+}
+
 fn summary(plan: &Plan) -> String {
     FATES.map(|(f, name, _)| format!("{} {}", plan.count(f), name.to_lowercase())).join(", ")
 }
@@ -178,12 +188,13 @@ impl Areas {
 
     fn show(&mut self, doc: DocumentId, d: &MapDocument, made: &Made, scope: Scope) {
         let Some(p) = d.project() else { return };
-        let plan = Plan::new(p, made, &scope);
+        let nogo = nogo_of(d);
+        let plan = Plan::on(p, made, &scope, nogo);
         let first = FATES.iter().map(|f| f.0).find(|&f| plan.count(f) > 0).unwrap_or(Fate::Same);
         let was = self.preview.as_ref().filter(|v| v.doc == doc).map(|v| v.listed);
         let listed = was.filter(|&f| plan.count(f) > 0).unwrap_or(first);
         let by_hand = d.areas_by_hand(&plan);
-        self.preview = Some(Preview { doc, scope, plan, revision: d.terry_revision.now(), by_hand, listed });
+        self.preview = Some(Preview { doc, scope, plan, revision: d.terry_revision.now(), nogo: nogo.is_some(), by_hand, listed });
     }
 
     /// The rules for a map, read once: the projects', the first kit's, or our own.
@@ -219,6 +230,13 @@ impl Areas {
     /// The rules are read again, and what was made by them is forgotten.
     pub(crate) fn forget_rules(&mut self) {
         *self = Self::default();
+    }
+
+    /// The no-go map was painted: what is left out for it may be others.
+    pub(crate) fn nogo_painted(&mut self) {
+        if let Some(v) = &mut self.preview {
+            v.revision = u64::MAX;
+        }
     }
 
     /// The settlement sets a map has that its rules make no area of.
@@ -320,7 +338,7 @@ impl TerrainTool {
             return;
         };
         // Not while something is dragged: it takes about 0.1 s on the largest map.
-        if v.revision != d.terry_revision.now()
+        if (v.revision != d.terry_revision.now() || v.nogo != nogo_of(d).is_some())
             && !gui::is_mouse_down(0)
             && let Some(made) = self.areas.made_of(self.shown, d)
         {
@@ -391,7 +409,7 @@ impl TerrainTool {
         let made = self.areas.made_of(doc, d).ok_or("the map's tiles changed: generate again")?;
         let scope = self.areas.preview.take().filter(|v| v.doc == doc).ok_or("nothing was generated")?.scope;
         // Of the scene as it is now.
-        let plan = Plan::new(d.project().ok_or("this map has no .terry project")?, &made, &scope);
+        let plan = Plan::on(d.project().ok_or("this map has no .terry project")?, &made, &scope, nogo_of(d));
         d.generate_areas(&plan, &made)?;
         Ok(format!("battle catchment areas: {}", summary(&plan)))
     }
@@ -473,7 +491,9 @@ impl TerrainTool {
             gui::clipped(rows.len(), |i| {
                 let r = &rows[i];
                 gui::push_id_int(i as i32);
-                if gui::selectable(&format!("{} ({})", r.name, r.kind), false, 0) {
+                // (Partly: only ambushes are.)
+                let what = if r.partly() { format!("{} blocked", r.blocked) } else { r.kind.clone() };
+                if gui::selectable(&format!("{} ({what})", r.name), false, 0) {
                     go = Some(r.clone());
                 }
 

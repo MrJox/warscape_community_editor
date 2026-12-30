@@ -22,6 +22,7 @@ pub mod lf_region;
 pub mod locations;
 pub mod map;
 pub mod map_hex;
+pub mod nogo;
 pub mod paged;
 pub mod pyramid;
 pub mod table_xml;

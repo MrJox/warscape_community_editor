@@ -68,6 +68,34 @@ impl Command<Option<MapModel>> for CellStrokeCommand {
     }
 }
 
+/// A layer the map had not, put after the others: their places stay.
+pub struct NewLayerCommand {
+    pub role: wce_terrain::LayerRole,
+    pub item: wce_terrain::Item<wce_terrain::cells::CellLayer>,
+}
+
+impl Command<Option<MapModel>> for NewLayerCommand {
+    fn name(&self) -> String {
+        format!("new {}", self.item.path)
+    }
+
+    fn apply(&mut self, model: &mut Option<MapModel>) {
+        if let Some(m) = model {
+            m.layers.push((self.role.clone(), self.item.clone()));
+        }
+    }
+
+    fn revert(&mut self, model: &mut Option<MapModel>) {
+        if let Some(m) = model {
+            m.layers.retain(|(r, _)| *r != self.role);
+        }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 /// Edits done and undone together: one step on the history.
 pub struct StepsCommand {
     pub name: String,
