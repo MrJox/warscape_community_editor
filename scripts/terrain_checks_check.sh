@@ -2,7 +2,8 @@
 # The checks of the kit's main battle map in the Terrain tool of wce, scripted, in throw-away settings and projects folders (under a
 # minute): unedited it has nothing but the game's own findings; a settlement's battle area deleted (a custom battle stands on it too),
 # an ambush area moved off its tile and a settlement's tile painted away are found, each alone, and are found again, the game's own
-# still apart, when the saved map is opened. The settlements' tiles by owner and level (tile_upgrades.xml) are the game's.
+# still apart, when the saved map is opened. The settlements' tiles by owner and level (tile_upgrades.xml) are the game's; one changed is
+# in the project's own copy, the other lines byte for byte the packs', and is exported with the map.
 #   scripts/terrain_checks_check.sh [out dir]        Environment: WCE_BIN (default target/release, or $CARGO_TARGET_DIR/release), WCE_GAME
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -41,16 +42,28 @@ terrain_validate
 save
 quit
 S
+TILE='settlement_western_cities\western_city_a\small'
 step reopen <<S
 terrain_start $MAP
 terrain_wait 90
 terrain_validate
 terrain_upgrades
+terrain_upgrades change att_reg_italia_fiorentia att_sub_cult_roman_west 4 people $TILE
+terrain_upgrades save
+terrain_export $(winpath "$dir/out") --wait
+terrain_upgrades game
+terrain_upgrades save
 quit
 S
 
 grep -q "terrain_upgrades -> .*: 185 settlements, 9 peoples, 6660 cases on 68 tiles; 0 errors, 12 warnings; \[\]" "$dir/reopen.log" \
     || fail "the settlements' tiles by owner and level: $(grep -o "terrain_upgrades -> .*" "$dir/reopen.log")"
+edited="$dir/out/terrain/tiles/battle/tile_upgrades.xml"
+packs="$(find "$dir/projects" -name tile_upgrades.xml)"
+{ [ -f "$edited" ] && [ -f "$packs" ]; } || fail "the project's tile_upgrades.xml is not saved or not exported"
+lines="$(diff "$packs" "$edited" | grep -c '^[<>]')"
+{ [ "$lines" -ge 1 ] && [ "$lines" -le 3 ]; } || fail "a settlement's tile changed: $lines lines of tile_upgrades.xml differ"
+diff "$packs" "$edited" | grep -qF "dst='terrain\\tiles\\battle\\$TILE'" || fail "the changed line does not lead to the tile"
 own="$(counts edit | head -1 | sed 's/.*(\([0-9]*\) more/\1/')"
 [ "$(counts edit | sed -n 1p)" = "0 errors, 0 warnings (${own:-none} more" ] || fail "the unedited map: $(counts edit | sed -n 1p)"
 [ "$(counts edit | sed -n 2p)" = "2 errors, 0 warnings ($own more" ] || fail "a battle area deleted: $(counts edit | sed -n 2p)"
@@ -62,5 +75,6 @@ grep -q "^Error: the custom battle att_nordic_city_a " "$dir/edit.found" || fail
 grep -q "^Warning: BCA 00025 (land_ambush) .* no tile there makes" "$dir/edit.found" || fail "the moved battle area is not found"
 grep -q "^Error: .* no settlement tile is painted there" "$dir/edit.found" || fail "the settlement's missing tile is not found"
 cmp -s "$dir/edit.found" "$dir/reopen.found" || { fail "opened again, other findings"; diff "$dir/edit.found" "$dir/reopen.found" | head; }
+rm -rf "$dir/out"   # (300 MB)
 [ $bad = 0 ] && echo "passed: $(wc -l < "$dir/edit.found") findings, $own of the game's own apart"
 exit $bad

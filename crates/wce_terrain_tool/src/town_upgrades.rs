@@ -1,15 +1,20 @@
 //! The window of the battle `tile_upgrades.xml` (`wce_terrain_io::attila::town_upgrades`): which tile each settlement of the campaign is
 //! fought on, by who built it and its main building's level, with the line of the file that says so; the tiles they are all fought on;
-//! and what is wrong with the file. Only shown: nothing is written.
+//! and what is wrong with the file. Edited as a draft: another tile for a case, a line taken away, a problem put right. *Save* writes the
+//! projects' own copy, whichever file it came from.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use wce_editor::editor::Editor;
-use wce_editor::{gui, icons, styled, theme};
+use wce_editor::{gui, icons, pickers, styled, theme};
 use wce_game_lists::tile_upgrades::FILE;
 use wce_terrain_editor::MapDocument;
-use wce_terrain_io::attila::town_upgrades::{Doubt, Kind, Outcome, Problem, Table, Upgrades, group_level, split, told};
+use wce_terrain_io::attila::battle_checks::Battles;
+use wce_terrain_io::attila::town_upgrades::{At, Doubt, Kind, Outcome, Problem, Table, Upgrades, group_level, split, told};
+use wce_terrain_io::attila::upgrades_file::{Case as Fought, UpgradesFile, Whom};
+use wce_tile::battle_map::context::PlacedMap;
 
 use super::TerrainTool;
 
@@ -36,10 +41,46 @@ type Case = (usize, usize, u32);
 /// A tile, and the cases fought on it.
 type TileCases = (String, Vec<Case>);
 
+/// A tile picker: what it is for, the tiles to choose from ([`told`]) and its filter.
+#[derive(Default)]
+struct Picker {
+    of: String,
+    tiles: Vec<String>,
+    filter: String,
+}
+
 struct Shown {
+    battles: Arc<Battles>,
+    placed: Arc<PlacedMap>,
+
+    /// The highest level a main building of these settlements has.
+    top: u32,
     upgrades: Upgrades,
     table: Table,
     problems: Vec<Problem>,
+
+    /// The file as it is edited, or why it can't be; as it was before each edit; as it was saved last.
+    file: Result<UpgradesFile, String>,
+    was: Vec<UpgradesFile>,
+    saved: Vec<u8>,
+    changed: bool,
+
+    /// The projects' own file as it was read; what it lacks of what is on the disk was written by others.
+    own: Option<Vec<u8>>,
+
+    /// The table before any edit, and where this one differs.
+    before: Table,
+    edited: BTreeSet<Case>,
+
+    /// Whom a case is changed for, once chosen: until then, whom its line is for.
+    whom: Option<Whom>,
+    picker: Picker,
+
+    /// The pickers of the problems' targets, by the source.
+    pickers: BTreeMap<String, Picker>,
+
+    /// What the last edit did, or why it wasn't.
+    said: Result<String, String>,
 
     /// Whose the file is, and where.
     whose: &'static str,
@@ -55,7 +96,7 @@ struct Shown {
     owner: usize,
     filter: String,
 
-    /// Only the settlements with this doubt; the first choice is all of them, the second any doubt.
+    /// Only the settlements with this doubt; the first choice is all of them, the second any doubt, the last the edited ones.
     only: i32,
     case: Option<Case>,
     tile: Option<String>,
@@ -89,7 +130,124 @@ fn plural(n: usize, one: &str, more: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { more })
 }
 
+/// Settlements, peoples and cases, told.
+fn told_cases(cases: &[Case]) -> String {
+    let count = |of: BTreeSet<usize>| of.len();
+    let (towns, owners) = (count(cases.iter().map(|c| c.0).collect()), count(cases.iter().map(|c| c.1).collect()));
+    let (towns, owners) = (plural(towns, "settlement", "settlements"), plural(owners, "people", "peoples"));
+    format!("{towns}, {owners}, {}", plural(cases.len(), "case", "cases"))
+}
+
 impl Shown {
+    /// The table and the rest, of the file as it is now; the cases that changed.
+    fn read(&mut self, file: UpgradesFile) -> Vec<Case> {
+        self.upgrades = self.upgrades.with(&file.text());
+        let old = std::mem::replace(&mut self.table, self.upgrades.table(&self.battles, &self.placed));
+        self.problems = self.upgrades.problems(&self.battles);
+        self.doubts = doubts(&self.table);
+        self.edited = self.table.changes(&self.before).into_iter().collect();
+        self.tiles = self.table.tiles(self.all);
+        self.changed = file.save() != self.saved;
+        self.file = Ok(file);
+        self.picker = Picker::default();
+        self.pickers.clear();
+        if self.tile.as_ref().is_some_and(|t| self.tiles.iter().all(|x| x.0 != *t)) {
+            self.tile = None;
+        }
+
+        self.table.changes(&old)
+    }
+
+    /// An edit: one step of the window's own undo; what it changed is told.
+    fn edit(&mut self, how: impl FnOnce(&Upgrades, &UpgradesFile) -> Result<UpgradesFile, String>) -> Result<String, String> {
+        let done = match &self.file {
+            Ok(f) => how(&self.upgrades, f).map(|new| (f.clone(), new)),
+            Err(e) => Err(e.clone()),
+        };
+        self.said = done.map(|(old, new)| {
+            if new.save() == old.save() {
+                return "Nothing to change: the file says so already".to_owned();
+            }
+
+            self.was.push(old);
+            let cases = self.read(new);
+            if cases.is_empty() { "Changed: no settlement's tile does".to_owned() } else { format!("Changed: {}", told_cases(&cases)) }
+        });
+        self.said.clone()
+    }
+
+    fn undo(&mut self) -> bool {
+        let Some(f) = self.was.pop() else { return false };
+        self.read(f);
+        self.said = Ok("Undone".to_owned());
+        true
+    }
+
+    /// A case, as an edit is told it.
+    fn fought(&self, c: Case) -> Option<Fought<'_>> {
+        let town = self.table.towns.get(c.0)?;
+        let people = &self.table.peoples.get(c.1)?.people;
+        Some(Fought { painted: &town.painted, people, level: c.2, capital: town.settlement.capital, top: self.top })
+    }
+
+    /// Whom a case is changed for: those chosen, else those its line is for.
+    fn whom(&self, c: Case) -> Whom {
+        let by = || {
+            let group = &self.upgrades.group(self.outcome(c)?.hits.first()?.by?).name;
+            let culture = &self.fought(c)?.people.culture;
+            (group.strip_suffix(culture.as_str())?.is_empty() || group.ends_with(&format!("_{culture}"))).then_some(Whom::Culture)
+        };
+        self.whom.unwrap_or_else(|| by().unwrap_or_default())
+    }
+
+    fn case_named(&self, region: &str, people: &str, level: &str) -> Result<Case, String> {
+        let t = self.table.towns.iter().position(|t| t.settlement.region.eq_ignore_ascii_case(region)).ok_or("no such settlement")?;
+        let o = self.table.peoples.iter().position(|p| p.people.key.eq_ignore_ascii_case(people)).ok_or("no such subculture")?;
+        let c = (t, o, level.parse().map_err(|_| "a level is a number")?);
+        self.outcome(c).map(|_| c).ok_or_else(|| "no such level".to_owned())
+    }
+
+    fn edit_case(
+        &mut self,
+        c: Case,
+        how: impl FnOnce(&Upgrades, &UpgradesFile, Fought) -> Result<UpgradesFile, String>,
+    ) -> Result<String, String> {
+        let f = self.fought(c).ok_or("no such case")?;
+        let (painted, people, level, capital, top) = (&f.painted.to_owned(), &f.people.clone(), f.level, f.capital, f.top);
+        self.edit(|u, file| how(u, file, Fought { painted, people, level, capital, top }))
+    }
+
+    fn change(&mut self, c: Case, whom: Whom, tile: &str) -> Result<String, String> {
+        self.edit_case(c, |u, f, case| u.changed(f, case, whom, tile))
+    }
+
+    fn take_away(&mut self, c: Case) -> Result<String, String> {
+        self.edit_case(c, |u, f, case| u.undecided(f, case))
+    }
+
+    /// Writes the file as the projects' own.
+    fn save(&mut self, path: PathBuf) -> Result<String, String> {
+        let bytes = self.file.as_ref().map_err(Clone::clone)?.save();
+        if std::fs::read(&path).ok() != self.own {
+            return Err(format!("Not saved: something else changed the file. Close the window and open it again ({})", path.display()));
+        }
+
+        let write = || {
+            std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
+            let part = path.with_extension("xml.part");
+            std::fs::write(&part, &bytes)?;
+            std::fs::rename(&part, &path)
+        };
+        write().map_err(|e| format!("{}: {e}", path.display()))?;
+        self.own = Some(bytes.clone());
+        self.saved = bytes;
+        self.changed = false;
+        self.whose = OWN;
+        self.path = path.display().to_string();
+        self.said = Ok("Saved: it goes into the pack with the battle map's next export".to_owned());
+        Ok(format!("settlement battle tiles saved: {}", self.path))
+    }
+
     fn set_all(&mut self, all: bool) {
         self.all = all;
         self.tiles = self.table.tiles(all);
@@ -164,17 +322,38 @@ impl Shown {
     }
 }
 
-/// The file the project's battles go by: the projects' own, else the packs', else a kit's; whose it is and where.
+const OWN: &str = "The project's own file";
+
+fn own_path(e: &Editor) -> PathBuf {
+    e.settings_ref().kit_projects_dir().join("raw_data").join(FILE)
+}
+
+/// The projects' own `tile_upgrades.xml`, of all their battle maps.
+pub(crate) fn own_file(e: &Editor) -> Option<Vec<u8>> {
+    std::fs::read(own_path(e)).ok()
+}
+
+/// By owner, by settlement.
+fn doubts(table: &Table) -> Vec<Vec<Vec<Doubt>>> {
+    (0..table.peoples.len()).map(|o| table.towns.iter().map(|t| t.doubts(o)).collect()).collect()
+}
+
+/// The file the project's battles go by: the projects' own, else the game's; whose it is and where.
 fn read_file(e: &Editor) -> Result<(Vec<u8>, &'static str, String), String> {
+    let own = own_file(e).map(|b| (b, OWN, own_path(e).display().to_string()));
+    own.map_or_else(|| game_file(e), Ok)
+}
+
+/// The packs' file, else a kit's.
+fn game_file(e: &Editor) -> Result<(Vec<u8>, &'static str, String), String> {
     let of = |p: PathBuf, whose| std::fs::read(&p).ok().map(|b| (b, whose, p.display().to_string()));
-    let own = || of(e.settings_ref().kit_projects_dir().join("raw_data").join(FILE), "The project's own file");
     let packs = || {
         let files = e.files()?;
         let source = files.source(FILE).map(|s| s.1).unwrap_or_default();
         Some((files.read(FILE).ok()?, "The packs' file", source))
     };
     let kits = || e.settings_ref().assembly_kit_raw_dirs().iter().find_map(|r| of(r.join(FILE), "The Assembly Kit's file"));
-    own().or_else(packs).or_else(kits).ok_or_else(|| format!("no project, pack or kit has {FILE}"))
+    packs().or_else(kits).ok_or_else(|| format!("no project, pack or kit has {FILE}"))
 }
 
 impl TerrainTool {
@@ -192,14 +371,28 @@ impl TerrainTool {
             return Err("the game's peoples can't be read (cultures_subcultures)".to_owned());
         }
 
-        let doubts = (0..table.peoples.len()).map(|o| table.towns.iter().map(|t| t.doubts(o)).collect()).collect();
+        let file = UpgradesFile::parse(bytes.clone());
         let mut out = Shown {
             problems: upgrades.problems(&battles),
+            before: upgrades.table(&battles, &d.placed),
+            doubts: doubts(&table),
+            said: file.as_ref().map(|_| String::new()).map_err(|e| format!("It can't be edited: {e}")),
+            file,
+            was: vec![],
+            own: (whose == OWN).then(|| bytes.clone()),
+            saved: bytes,
+            changed: false,
+            edited: BTreeSet::new(),
+            whom: None,
+            picker: Picker::default(),
+            pickers: BTreeMap::new(),
+            top: battles.settlements.iter().map(|s| s.top).max().unwrap_or(1),
+            battles,
+            placed: d.placed.clone(),
             upgrades,
             table,
             whose,
             path,
-            doubts,
             all: false,
             tiles: vec![],
             view: View::default(),
@@ -225,8 +418,8 @@ impl TerrainTool {
 
     /// The Settlements section's button to the window.
     pub(super) fn draw_upgrades_button(&mut self, e: &mut Editor) {
-        let tip = "Which tile each settlement is fought on, by who built it and its level (tile_upgrades.xml), and what is wrong with the \
-                   file";
+        let tip = "Which tile each settlement is fought on, by who built it and its level (tile_upgrades.xml), to look at and to change, and \
+                   what is wrong with the file";
         if styled::wide_button("Battle tiles by owner and level...", gui::content_region_avail().x, true, tip) {
             let said = self.open_upgrades(e);
             if said.is_err() {
@@ -278,11 +471,12 @@ impl TerrainTool {
         }
 
         gui::separator();
-        gui::align_text_to_frame_padding();
-        gui::text_disabled("Only shown: the file isn't changed here.");
-        gui::same_line_at(gui::window_width() - gui::button_width("Close") - gui::style_frame_padding().x * 2.0);
-        let escape = gui::is_key_pressed(gui::KEY_ESCAPE, false) && !gui::is_any_item_active();
-        if styled::wide_button("Close", 0.0, true, "Closes the window") || escape || !open || go.is_some() {
+        let changed = s.changed;
+        self.draw_upgrades_footer(e);
+        let Some(s) = &mut self.upgrades.shown else { return gui::end_popup() };
+        let escape = gui::is_key_pressed(gui::KEY_ESCAPE, false) && !gui::is_any_item_active() && !changed;
+        let tip = if changed { "Closes the window; what was edited since the last save is lost" } else { "Closes the window" };
+        if styled::wide_button("Close", 0.0, true, tip) || escape || !open || go.is_some() {
             if let Some((key, _)) = s.picture.take() {
                 e.images.forget(&key);
             }
@@ -296,10 +490,66 @@ impl TerrainTool {
         }
     }
 
+    /// The window's undo, the game's file again, what was said, and *Save*; the place of *Close* is after them.
+    fn draw_upgrades_footer(&mut self, e: &mut Editor) {
+        let Some(s) = &mut self.upgrades.shown else { return };
+        if styled::wide_button(&format!("{}  Undo", icons::UNDO_2), 0.0, !s.was.is_empty(), "Undoes the last edit of this file") {
+            s.undo();
+        }
+
+        gui::same_line();
+        let tip = "Puts the packs' file (the game's, or the mod's) in the place of the project's own (Undo brings it back)";
+        if styled::wide_button("Use the packs' file", 0.0, s.whose == OWN && s.file.is_ok(), tip) {
+            let of = game_file(e).and_then(|f| UpgradesFile::parse(f.0));
+            let _ = s.edit(|_, _| of);
+        }
+
+        gui::same_line();
+        let save = format!("{}  Save", icons::SAVE);
+        let end = gui::window_width()
+            - gui::button_width("Close")
+            - gui::button_width(&save)
+            - gui::item_spacing().x
+            - gui::style_frame_padding().x * 2.0;
+        gui::align_text_to_frame_padding();
+        let room = end - gui::cursor_pos_x() - gui::item_spacing().x;
+        let (text, colour) = match &s.said {
+            Ok(t) => (t, theme::dim()),
+            Err(t) => (t, theme::error()),
+        };
+        let whole = gui::calc_text_size(text).x <= room;
+        // (Cut where it no longer fits: the tooltip has it all.)
+        let fits = |t: &str| gui::calc_text_size(t).x <= room;
+        let cut = || {
+            let mut t = text.clone();
+            while !t.is_empty() && !fits(&format!("{t}...")) {
+                t.pop();
+            }
+            format!("{t}...")
+        };
+        gui::text_colored(colour, &if whole { text.clone() } else { cut() });
+        if !whole && gui::is_item_hovered() {
+            gui::set_tooltip(text);
+        }
+
+        gui::same_line_at(end);
+        let path = own_path(e);
+        let tip = format!("Writes the projects' own file, for every battle map edited in them:\n{}", path.display());
+        if styled::primary_button(&save, 0.0, s.changed && s.file.is_ok(), &tip) {
+            let said = s.save(path);
+            if let Err(err) = &said {
+                s.said = Err(err.clone());
+            }
+            crate::armies::Armies::say(e, said);
+        }
+        gui::same_line();
+    }
+
     /// The window from a script.
     pub(crate) fn upgrades_command(&mut self, e: &mut Editor, a: &[String]) -> Result<String, String> {
-        const USAGE: &str =
-            "usage: terrain_upgrades [show [all] | window [settlements|tiles|problems] | town <region> [<subculture>] | problems | close]";
+        const USAGE: &str = "usage: terrain_upgrades [show [all] | window [settlements|tiles|problems] | town <region> [<subculture>] | problems | \
+             change <region> <subculture> <level> <people|culture> <tile> | drop <region> <subculture> <level> | \
+             fix [<line>] | target <line> <tile> | undo | game | save | close]";
         let words: Vec<&str> = a.iter().map(String::as_str).collect();
         if words == ["close"] {
             self.upgrades.shown = None;
@@ -337,6 +587,40 @@ impl TerrainTool {
                     |l: u32| format!("{l}: {} ({})", told(s.outcome((t, o, l)).map_or("", Outcome::tile)), s.why((t, o, l)).join("; "));
                 Ok((1..=s.table.towns[t].cells[o].len() as u32).map(of).collect::<Vec<_>>().join("\n"))
             }
+            ["change", region, people, level, whom, tile] => {
+                let whom = match whom {
+                    "people" => Whom::People,
+                    "culture" => Whom::Culture,
+                    _ => return Err(USAGE.to_owned()),
+                };
+                let c = s.case_named(region, people, level)?;
+                s.case = Some(c);
+                s.change(c, whom, tile)
+            }
+            ["drop", region, people, level] => {
+                let c = s.case_named(region, people, level)?;
+                s.take_away(c)
+            }
+            ["fix"] | ["fix", _] => {
+                let line = words.get(1).map(|l| l.parse::<usize>().map_err(|_| USAGE)).transpose()?;
+                let of: Vec<Problem> = s.problems.iter().filter(|p| line.map_or(p.kind.is_fixable(), |l| p.line == l)).cloned().collect();
+                if of.is_empty() {
+                    return Err("no such problem".to_owned());
+                }
+                s.edit(|u, f| u.fixed(f, &of))
+            }
+            ["target", line, tile] => {
+                let line: usize = line.parse().map_err(|_| USAGE)?;
+                let p = s.problems.iter().find(|p| p.line == line && p.kind.wants_target()).ok_or("no such problem")?;
+                let at = p.at.clone();
+                s.edit(|u, f| u.retargeted(f, &at, tile))
+            }
+            ["undo"] => s.undo().then(|| "undone".to_owned()).ok_or_else(|| "nothing to undo".to_owned()),
+            ["game"] => {
+                let of = game_file(e).and_then(|f| UpgradesFile::parse(f.0));
+                s.edit(|_, _| of)
+            }
+            ["save"] => s.save(own_path(e)),
             ["problems"] => Ok(s.problems.iter().map(|p| format!("line {}: {}", p.line, p.text)).collect::<Vec<_>>().join("\n")),
             _ => Err(USAGE.to_owned()),
         }
@@ -344,7 +628,7 @@ impl TerrainTool {
 }
 
 fn draw_top(s: &mut Shown) {
-    gui::text(&format!("{}.", s.whose));
+    gui::text(&format!("{}{}.", s.whose, if s.changed { ", edited" } else { "" }));
     gui::same_line();
     gui::text_disabled(&s.path);
     let doubts: usize =
@@ -405,6 +689,7 @@ fn draw_owners(s: &mut Shown) {
         if clicked {
             s.owner = o;
             s.case = s.case.map(|c| (c.0, o, c.2));
+            s.whom = None;
         }
     }
 }
@@ -415,6 +700,8 @@ fn draw_towns(s: &mut Shown) {
         let n = s.doubts[s.owner].iter().filter(|x| x.contains(&d)).count();
         format!("{} ({n})", d.told().0)
     }));
+    let edited: BTreeSet<usize> = s.edited.iter().filter(|c| c.1 == s.owner).map(|c| c.0).collect();
+    options.push(format!("Edited ({})", edited.len()));
     let labels: Vec<&str> = options.iter().map(String::as_str).collect();
     let width = (gui::content_region_avail().x - gui::item_spacing().x) / 2.0;
     gui::set_next_item_width(width);
@@ -431,7 +718,7 @@ fn draw_towns(s: &mut Shown) {
             match s.only {
                 0 => true,
                 1 => !doubts.is_empty(),
-                n => doubts.contains(&Doubt::ALL[n as usize - 2]),
+                n => Doubt::ALL.get(n as usize - 2).map_or_else(|| edited.contains(&t), |d| doubts.contains(d)),
             }
         })
         .filter(|&t| {
@@ -487,20 +774,26 @@ fn draw_towns(s: &mut Shown) {
             let before = l.checked_sub(1).map(|b| split(town.cells[owner][b].tile()).0);
             let odd = !cell.passed.is_empty() || cell.stays() || cell.hits.len() > 1 || before.is_some_and(|b| b != split(cell.tile()).0);
             let same = l > 0 && !odd && town.cells[owner][l - 1].tile() == cell.tile();
-            let colour = match (odd, same) {
-                (true, _) => theme::warning(),
-                (_, true) => theme::dim(),
+            let edited = s.edited.contains(&case);
+            let colour = match (edited, odd, same) {
+                (true, ..) => theme::modified(),
+                (_, true, _) => theme::warning(),
+                (_, _, true) => theme::dim(),
                 _ => theme::text(),
             };
             gui::push_id_int(l as i32);
             gui::push_style_color(gui::COL_TEXT, theme::v4(colour));
-            if gui::selectable(&fitted(cell.tile(), gui::content_region_avail().x), s.case == Some(case), 0) {
+            let mark = if edited { format!("{} ", icons::PENCIL) } else { String::new() };
+            let room = gui::content_region_avail().x - gui::calc_text_size(&mark).x;
+            if gui::selectable(&format!("{mark}{}", fitted(cell.tile(), room)), s.case == Some(case), 0) {
                 picked = Some(case);
             }
 
             gui::pop_style_color(1);
             if gui::is_item_hovered() {
-                gui::set_tooltip(&format!("{}\n{}", told(cell.tile()), s.why(case).join("\n")));
+                let was =
+                    if edited { format!("\nEdited: it was {}", told(s.before.towns[t].cells[owner][l].tile())) } else { String::new() };
+                gui::set_tooltip(&format!("{}\n{}{was}", told(cell.tile()), s.why(case).join("\n")));
             }
             gui::pop_id();
         }
@@ -508,8 +801,60 @@ fn draw_towns(s: &mut Shown) {
         gui::pop_id();
     });
     gui::end_table();
-    if picked.is_some() {
-        s.case = picked;
+    if picked.is_some() && s.case != picked {
+        (s.case, s.whom) = (picked, None);
+    }
+}
+
+/// The tile of a case changed, for these people or all of their culture, or its line taken away.
+fn draw_change(s: &mut Shown, case: Case) {
+    if s.file.is_err() {
+        return;
+    }
+
+    let Some(fought) = s.fought(case) else { return };
+    let painted = fought.painted.to_owned();
+    let whom = s.whom(case);
+    let (own, culture) = (fought.people.name.clone(), fought.people.culture.clone());
+    let group = s.upgrades.place(fought, whom);
+    let peers: Vec<&str> = s.table.peoples.iter().filter(|p| p.people.culture == culture).map(|p| p.people.name.as_str()).collect();
+    let peers = peers.join(", ");
+    let towns: Vec<&str> = (0..s.table.towns.len()).filter(|&t| s.table.towns[t].painted == painted).map(|t| s.name(t)).collect();
+    let towns = (towns.len(), towns.chunks(6).map(|c| c.join(", ")).collect::<Vec<_>>().join(",\n"));
+    let now = s.outcome(case).map(|o| o.tile().to_owned()).unwrap_or_default();
+    let of = format!("{painted} {now}");
+    if s.picker.of != of {
+        s.picker = Picker { tiles: s.upgrades.fitting(&painted, &now), of, filter: String::new() };
+    }
+
+    gui::separator();
+    gui::text("Change it to");
+    gui::set_next_item_width(-1.0);
+    let tip = "The tiles of the painted one's size: the sizes of the town it is now, that town's set, the painted town, then the others";
+    let picked = pickers::search_combo("##upgrades_change", tip, &mut s.picker.filter, "Choose a tile...", &s.picker.tiles);
+    let tips = [format!("For {own} alone"), format!("For all the peoples of their culture: {peers}")];
+    let at = usize::from(whom == Whom::Culture);
+    let width = gui::content_region_avail().x;
+    let tips = tips.each_ref().map(String::as_str);
+    if let Some(i) = styled::segmented_tips("upgrades_whom", &["This people", "Its culture"], &tips, Some(at), width) {
+        s.whom = Some(if i == 1 { Whom::Culture } else { Whom::People });
+    }
+
+    let line = s.upgrades.lines_of(&group, s.upgrades.exact(&painted).unwrap_or(&painted)).first().map(|&at| s.upgrades.line(at));
+    let what = line.map_or_else(|| format!("Adds a line to group {group}"), |l| format!("Changes line {l}, group {group}"));
+    gui::text_wrapped(&format!("{what}, for all that are painted {}: {}", short(&painted), plural(towns.0, "settlement", "settlements")));
+    if gui::is_item_hovered() {
+        gui::set_tooltip(&towns.1);
+    }
+
+    let has = s.outcome(case).is_some_and(|o| o.hits.iter().any(|h| h.by.is_some()));
+    let tip = "Takes the line that decides it out of the file: the next group with a line decides, or the painted tile stays";
+    let away = styled::wide_button(&format!("{}  Take its line away", icons::TRASH_2), gui::content_region_avail().x, has, tip);
+    if let Some(tile) = picked {
+        s.whom = Some(whom);
+        let _ = s.change(case, whom, &tile);
+    } else if away {
+        let _ = s.take_away(case);
     }
 }
 
@@ -591,6 +936,7 @@ fn draw_detail(e: &mut Editor, s: &mut Shown) -> Option<[i32; 4]> {
                 }
                 gui::pop_id();
                 if clicked {
+                    s.whom = None;
                     s.case = Some((*t, *o, levels[0].parse().unwrap_or(1)));
                     (s.view, s.owner, s.only) = (View::Settlements, *o, 0);
                     s.filter = s.name(*t).to_owned();
@@ -630,29 +976,96 @@ fn draw_detail(e: &mut Editor, s: &mut Shown) -> Option<[i32; 4]> {
         gui::pop_style_color(1);
     }
 
-    let go = styled::wide_button(
-        &format!("{}  Go there", icons::MAP_PIN),
-        gui::content_region_avail().x,
-        true,
-        "Closes the window, and the camera goes to the settlement",
-    );
-    go.then_some(town.rect)
+    let rect = town.rect;
+    draw_change(s, case);
+    let (free, tip) = if s.changed {
+        (false, "Save first (or undo): it closes the window")
+    } else {
+        (true, "Closes the window, and the camera goes to the settlement")
+    };
+    let go = styled::wide_button(&format!("{}  Go there", icons::MAP_PIN), gui::content_region_avail().x, free, tip);
+    go.then_some(rect)
+}
+
+/// What puts a problem right, chosen in the list.
+enum Fix {
+    These(Vec<Problem>),
+    Target(Vec<At>, String),
+}
+
+/// A problem's button: what can only be one way, or the tile to choose.
+fn draw_fix(s: &mut Shown, p: &Problem) -> Option<Fix> {
+    if p.kind.is_fixable() {
+        let (text, tip) = match p.kind {
+            Kind::Spelling => ("Correct", "Writes it as the tile database has it"),
+            Kind::Again => ("Remove", "Takes the group out of the file: the game never looks in it"),
+            _ => ("Remove", "Takes the lines out of the file: they do nothing"),
+        };
+        let clicked = gui::small_button(text);
+        if gui::is_item_hovered() {
+            gui::set_tooltip(tip);
+        }
+        return clicked.then(|| Fix::These(vec![p.clone()]));
+    }
+
+    if !p.kind.wants_target() || p.at.is_empty() {
+        return None;
+    }
+
+    let src = s.upgrades.group(p.at[0]).upgrades[p.at[0].upgrade].src.clone();
+    let tip = "Choose another target for these lines, of their source's size";
+    let tiles = || s.upgrades.fitting(&src, &src);
+    let picker = s.pickers.entry(src.clone()).or_insert_with(|| Picker { tiles: tiles(), of: src.clone(), filter: String::new() });
+    let picked = pickers::pick_button("target", tip, &mut picker.filter, "", &picker.tiles);
+    picked.map(|t| Fix::Target(p.at.clone(), t))
 }
 
 fn draw_problems(s: &mut Shown) {
+    let mut fix = None;
     for kind in Kind::ALL {
-        let of: Vec<&Problem> = s.problems.iter().filter(|p| p.kind == kind).collect();
+        let of: Vec<Problem> = s.problems.iter().filter(|p| p.kind == kind).cloned().collect();
         if of.is_empty() {
             continue;
         }
 
         let colour = if kind.is_error() { theme::error() } else { theme::warning() };
         gui::text_colored(colour, &format!("{} ({})", kind.told(), of.len()));
-        for p in of {
+        gui::push_id_int(kind as i32);
+        if kind.is_fixable() && of.len() > 1 && s.file.is_ok() {
+            gui::same_line();
+            if gui::small_button(if kind == Kind::Spelling { "Correct all" } else { "Remove all" }) {
+                fix = Some(Fix::These(of.clone()));
+            }
+        }
+
+        for (i, p) in of.iter().enumerate() {
+            gui::push_id_int(i as i32);
+            if s.file.is_ok()
+                && let Some(f) = draw_fix(s, p)
+            {
+                fix = Some(f);
+            }
+            if s.file.is_ok() && (kind.is_fixable() || kind.wants_target()) {
+                gui::same_line();
+            }
             let more = if p.lines > 1 { format!(" ({} lines)", p.lines) } else { String::new() };
             gui::text_wrapped(&format!("Line {}{more}: {}", p.line, p.text));
+            gui::pop_id();
         }
+        gui::pop_id();
         gui::spacing();
+    }
+
+    match fix {
+        Some(Fix::These(of)) => {
+            let _ = s.edit(|u, f| u.fixed(f, &of));
+            return;
+        }
+        Some(Fix::Target(at, tile)) => {
+            let _ = s.edit(|u, f| u.retargeted(f, &at, &tile));
+            return;
+        }
+        None => {}
     }
 
     let mut go = None;

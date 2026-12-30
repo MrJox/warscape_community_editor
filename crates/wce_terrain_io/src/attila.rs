@@ -44,6 +44,7 @@ pub mod tables;
 pub mod town_tiles;
 pub mod town_upgrades;
 pub mod trade_routes;
+pub mod upgrades_file;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

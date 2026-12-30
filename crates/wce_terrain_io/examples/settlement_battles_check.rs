@@ -64,7 +64,8 @@ fn main() {
     let battles = Battles::read(&source, map, (tm.width, tm.height)).expect("the campaign's battles");
     println!("{} settlements, {} custom battles, read in {:.1?}", battles.settlements.len(), battles.presets.len(), t.elapsed());
     let t = Instant::now();
-    let found = Field { db: &db, placed: &placed, areas: &areas, rules: Some(&rules), nogo: None, files: vfs.as_ref() }.check(&battles);
+    let found = Field { db: &db, placed: &placed, areas: &areas, rules: Some(&rules), nogo: None, files: vfs.as_ref(), upgrades: None }
+        .check(&battles);
     println!("checked in {:.1?}: {} findings", t.elapsed(), found.len());
     let mut kinds: BTreeMap<String, Vec<_>> = BTreeMap::new();
     for f in found {

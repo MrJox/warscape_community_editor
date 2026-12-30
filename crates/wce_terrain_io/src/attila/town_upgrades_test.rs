@@ -3,7 +3,7 @@ use wce_tile::battle_map::tile_db::{Tile, TileSet, Variation};
 
 use super::*;
 
-const XML: &str = r"<TILE_UPGRADES>
+pub(crate) const XML: &str = r"<TILE_UPGRADES>
 <UPGRADE_GROUP name='men'>
 <UPGRADE src='terrain\tiles\battle\settlement_men\city_a\minor' dst='terrain\tiles\battle\settlement_men\city_a\minor'/>
 <UPGRADE src='terrain\tiles\battle\settlement_men\city_b\minor' dst='terrain\tiles\battle\settlement_men\city_b\minor'/>
@@ -26,7 +26,7 @@ const XML: &str = r"<TILE_UPGRADES>
 </UPGRADE_GROUP>
 </TILE_UPGRADES>";
 
-fn db() -> TileDatabase {
+pub(crate) fn db() -> TileDatabase {
     let tile = |set: usize, location: &str, size: i32, variations: &[&str]| Tile {
         location: format!("terrain\\tiles\\battle\\{location}"),
         set: Some(set),
@@ -54,12 +54,12 @@ fn db() -> TileDatabase {
     }
 }
 
-fn people(key: &str) -> People {
+pub(crate) fn people(key: &str) -> People {
     People { key: key.to_owned(), culture: format!("{key}_culture"), name: key.to_owned() }
 }
 
-const A: &str = "terrain\\tiles\\battle\\settlement_men\\city_a\\minor";
-const B: &str = "terrain\\tiles\\battle\\settlement_men\\city_b\\minor";
+pub(crate) const A: &str = "terrain\\tiles\\battle\\settlement_men\\city_a\\minor";
+pub(crate) const B: &str = "terrain\\tiles\\battle\\settlement_men\\city_b\\minor";
 
 #[test]
 fn a_groups_level_is_a_share_rounded_up() {

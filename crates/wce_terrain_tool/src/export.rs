@@ -165,7 +165,8 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
     let revision = wce_editor_core::document::Document::history(d).version();
     let env = kit_file(kit_roots, "warscape_asset_variation_db/environment_map.xml");
     let of_packs = wce_terrain_io::attila::from_packs::is_from_packs(&model);
-    let upgrades = crate::tool::battle_upgrades(kit_roots, e.files().as_deref(), of_packs);
+    let own_upgrades = crate::tool::own_upgrades_file(e).filter(|_| model.kind != wce_terrain::MapKind::Campaign);
+    let upgrades = own_upgrades.clone().unwrap_or_else(|| crate::tool::battle_upgrades(kit_roots, e.files().as_deref(), of_packs));
     let profile = e.game();
     let packs = e.files();
     let kits = e.settings_ref().assembly_kit_raw_dirs();
@@ -191,6 +192,9 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
         if campaign {
             scope.push(&display);
         }
+        if own_upgrades.is_some() {
+            scope.push(wce_game_lists::tile_upgrades::FILE);
+        }
 
         let attempt = changes.lock().map_err(|e| e.to_string()).and_then(|changes| changes.begin_export_scoped(&out, &scope));
         attempt.and_then(|attempt| {
@@ -213,6 +217,8 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
                 .and_then(|mut b| {
                     let mut elsewhere =
                         if campaign { campaign_heights(&mut b, &model, bare, metres, cells_wide, packs.as_deref()) } else { vec![] };
+                    // The project's own settlement tiles by owner and level: every battle map's, so they go with each.
+                    elsewhere.extend(own_upgrades.map(|b| (wce_game_lists::tile_upgrades::FILE.to_owned(), b)));
                     if let Some(forest) = &forest {
                         let path = wce_terrain_io::attila::campaign_heights::tree_list(bare);
                         elsewhere.retain(|(p, _)| *p != path);
