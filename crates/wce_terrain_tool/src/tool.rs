@@ -39,8 +39,11 @@ mod campaign;
 mod campaign_map;
 mod campaign_start;
 mod commands;
+mod extract;
 mod launching;
+mod map_list;
 mod open;
+mod open_prompt;
 mod output;
 mod pages;
 mod paint;
@@ -50,6 +53,8 @@ use campaign::{CampaignCamera, campaign_camera_limits, campaign_roads, campaign_
 use campaign_start::{StartPlaces, StartRead, read_start};
 pub(crate) use campaign_start::{layouts_dir, make_start};
 use commands::with_terrain;
+pub(crate) use extract::battle_upgrades;
+use map_list::{MapOrigin, map_shown, origin_of};
 use open::*;
 pub(crate) use open::{kit_map_dir, kit_roots, map_kind};
 use output::{EXPORT_KEY, EXPORT_TIP};
@@ -89,15 +94,9 @@ const UNIT: f64 = 2.0;
 pub const TERRAIN_TOOL_ID: &str = "terrain";
 
 pub struct TerrainTool {
-    maps: Vec<String>,
-
-    /// How the map list shows each of `maps`: its name and where it is read from (`map_label`).
-    map_labels: Vec<String>,
-
-    /// The shown map the list was last set to.
-    map_followed: DocumentId,
-    map: i32,
-    maps_for: Vec<PathBuf>,
+    /// The maps to open, by where they come from.
+    maps: map_list::MapList,
+    open_prompt: open_prompt::OpenPrompt,
     rings: Rings,
 
     /// The other kind's rings (a campaign map's while a battle map shows, and the other way), whether `rings` are a campaign map's, and
@@ -255,11 +254,8 @@ pub struct TerrainTool {
 impl Default for TerrainTool {
     fn default() -> Self {
         Self {
-            maps: vec![],
-            map_labels: vec![],
-            map_followed: 0,
-            map: 0,
-            maps_for: vec![],
+            maps: Default::default(),
+            open_prompt: Default::default(),
             rings: Rings::default(),
             rings_other: Rings::default(),
             rings_campaign: false,
@@ -812,10 +808,11 @@ impl Tool for TerrainTool {
         }
 
         let id = e.docs.of_tool(TERRAIN_TOOL_ID)?;
-        let name = e.docs.find_as::<MapDocument>(id)?.name.clone();
+        let d = e.docs.find_as::<MapDocument>(id)?;
+        let (name, origin) = (d.name.clone(), origin_of(d));
         e.close_document(id);
-        self.refresh_maps(e);
-        self.start_open(e, &name);
+        // A map of the packs only looked at stays so.
+        self.start_open(e, &name, &origin, HowOpened::Look);
         Some(Ok(format!("reloading {name}")))
     }
 
@@ -856,6 +853,7 @@ impl Tool for TerrainTool {
         self.draw_create_panel(e);
         self.draw_quick_add(e);
         self.draw_launch_dialog(e);
+        self.draw_open_prompt(e);
         self.brushes.draw_falloff_window::<create_panel::TerrainSettings>(e);
         self.draw_lf_region_window(e);
         self.map_panel.paint = self.cells.on || self.explicit.placing || self.terry.claims_left_button() || self.placements.claims();

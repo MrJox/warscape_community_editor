@@ -2,6 +2,30 @@
 
 use super::*;
 
+impl TerrainTool {
+    /// What a script asks to open: a map by its name, from a place it says or the first that has it. The projects' copy of a map of the packs
+    /// opens unless `fresh` is said (nobody is asked in a script), and `campaign` alone is the game's, only looked at.
+    fn map_asked(&mut self, e: &Editor, name: &str, words: &[String]) -> Result<(String, MapOrigin, HowOpened), String> {
+        self.maps.refresh(e, true);
+        let place = words.iter().map(String::as_str).find(|w| ["project", "kit", "game"].contains(w));
+        if name == "campaign" && place.is_none() {
+            return Ok((wce_map_view::maps::GAME_MAP.to_owned(), MapOrigin::Game, HowOpened::Look));
+        }
+
+        let name = if name == "campaign" { wce_map_view::maps::GAME_MAP } else { name };
+        let (found, origin) =
+            self.maps.find(name, place).ok_or_else(|| format!("no map {name}{}", place.map_or(String::new(), |p| format!(" ({p})"))))?;
+        if origin == MapOrigin::Game
+            && !words.iter().any(|w| w == "fresh")
+            && let Some((_, own)) = self.project_copy(e, &found)
+        {
+            return Ok((own, MapOrigin::Project, HowOpened::Fresh));
+        }
+
+        Ok((found, origin, HowOpened::Fresh))
+    }
+}
+
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "terrain_maps",
@@ -10,8 +34,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         |e, a| {
             let filter = a.first().map(|f| f.to_lowercase()).unwrap_or_default();
             with_terrain(e, |t, e| {
-                t.refresh_maps(e);
-                let shown: Vec<&str> = t.map_labels.iter().map(String::as_str).filter(|l| l.to_lowercase().contains(&filter)).collect();
+                t.maps.refresh(e, true);
+                let shown: Vec<String> = t.maps.labels().into_iter().filter(|l| l.to_lowercase().contains(&filter)).collect();
                 CommandResult::success(format!("{} maps: {}", shown.len(), shown.join("; ")))
             })
         },
@@ -19,15 +43,18 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "terrain_open",
-        "terrain_open <map | campaign>",
+        "terrain_open <map | campaign> [project|kit|game] [fresh]",
         "the Terrain tool: open a battle map (the map list's name; `campaign`: the game's campaign battle map) and show it",
         |e, a| {
-            let Some(name) = a.first() else { return CommandResult::fail("usage: terrain_open <map | campaign>") };
-            let want = if name == "campaign" { wce_map_view::maps::GAME_MAP.to_owned() } else { name.clone() };
+            let Some(name) = a.first() else {
+                return CommandResult::fail("usage: terrain_open <map | campaign> [project|kit|game] [fresh]");
+            };
             with_terrain(e, |t, e| {
-                t.refresh_maps(e);
-                let want = if t.maps.contains(&want) { want } else { format!("{want}{}", wce_map_view::maps::GAME_FILES) };
-                match t.open_now(e, &want) {
+                let (want, origin, how) = match t.map_asked(e, name, &a[1..]) {
+                    Ok(m) => m,
+                    Err(err) => return CommandResult::fail(err),
+                };
+                match t.open_now(e, &want, &origin, how) {
                     Ok(s) => CommandResult::success(s),
                     Err(err) => CommandResult::fail(err),
                 }
@@ -56,15 +83,18 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "terrain_start",
-        "terrain_start <map | campaign>",
+        "terrain_start <map | campaign> [project|kit|game] [fresh]",
         "the Terrain tool: what its Open button does (the map read on a worker); `terrain_wait` for the view",
         |e, a| {
-            let Some(name) = a.first() else { return CommandResult::fail("usage: terrain_start <map | campaign>") };
-            let want = if name == "campaign" { wce_map_view::maps::GAME_MAP.to_owned() } else { name.clone() };
+            let Some(name) = a.first() else {
+                return CommandResult::fail("usage: terrain_start <map | campaign> [project|kit|game] [fresh]");
+            };
             with_terrain(e, |t, e| {
-                t.refresh_maps(e);
-                let want = if t.maps.contains(&want) { want } else { format!("{want}{}", wce_map_view::maps::GAME_FILES) };
-                t.start_open(e, &want);
+                let (want, origin, how) = match t.map_asked(e, name, &a[1..]) {
+                    Ok(m) => m,
+                    Err(err) => return CommandResult::fail(err),
+                };
+                t.start_open(e, &want, &origin, how);
                 CommandResult::success(format!("{}{}", t.busy, t.status))
             })
         },

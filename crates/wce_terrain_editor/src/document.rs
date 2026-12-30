@@ -129,6 +129,10 @@ pub struct MapDocument {
     /// The items of trees that took the place of the selected ones (another model): the tool selects them.
     pub moved_trees: Vec<u64>,
 
+    /// The project's own copy of the map is what it shows: it was opened from it, or saved into it since. Else saving replaces what the
+    /// project has of the map.
+    pub from_project: bool,
+
     /// Opened from an autosave copy (the folder it reads its files from: `Editor`'s session keeps it until the session ends): modified
     /// until saved into `save_dir`.
     pub restored_from: Option<PathBuf>,
@@ -327,6 +331,7 @@ impl MapDocument {
             forest_lift: None,
             moved_trees: vec![],
             restored_from: None,
+            from_project: false,
         }
     }
 
@@ -639,6 +644,24 @@ impl MapDocument {
 
         s
     }
+}
+
+/// After another version of a map was saved over a project's: the sources only the replaced one had go (its placements would be taken for
+/// this map's), files that are no source stay. Returns the files removed.
+fn drop_replaced(dir: &Path, written: &std::collections::BTreeMap<String, wce_tile_model::Blob>) -> Vec<PathBuf> {
+    let mut gone = vec![];
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = f.file_name().to_string_lossy().into_owned();
+        let left = wce_terrain_io::attila::is_source(&name) && !written.keys().any(|k| k.eq_ignore_ascii_case(&name));
+        if left {
+            match std::fs::remove_file(f.path()) {
+                Ok(()) => gone.push(f.path()),
+                Err(e) => wce_foundation::log::warn(format!("{}: of the replaced map, not removed: {e}", f.path().display())),
+            }
+        }
+    }
+
+    gone
 }
 
 impl Document for MapDocument {
@@ -1455,6 +1478,14 @@ impl MapDocument {
         if owned {
             self.history.mark_saved();
             self.restored_from = None;
+            if !self.from_project && !writing.built {
+                let mut changes = self.io_changes.lock().map_err(|e| e.to_string())?;
+                for gone in drop_replaced(&dir, &files.folder) {
+                    changes.note_owned(&gone)?;
+                }
+            }
+
+            self.from_project = true;
         }
         let mut message = format!("{}: {written} files written, {kept} already there", dir.display());
         match self.own_start().map(|t| &t.campaign) {
