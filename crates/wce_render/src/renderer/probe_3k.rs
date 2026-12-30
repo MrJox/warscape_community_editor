@@ -98,7 +98,7 @@ impl TkProbe {
     }
 
     /// Lets go of the scene the cube shows: the next one is drawn from its first face, and nothing sampled until it is whole.
-    fn forget(&mut self) {
+    pub(super) fn forget(&mut self) {
         (self.valid, self.key, self.face) = (false, None, 0);
     }
 
