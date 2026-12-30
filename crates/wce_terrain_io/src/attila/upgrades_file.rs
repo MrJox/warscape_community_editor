@@ -19,6 +19,14 @@ fn wrong(e: wce_formats::xml_doc::XmlError) -> String {
     format!("tile_upgrades.xml: {e}")
 }
 
+fn written(s: &str) -> String {
+    String::from_utf8_lossy(&encode_entities(s.as_bytes(), b'\'')).into_owned()
+}
+
+fn line_text(src: &str, dst: &str) -> String {
+    format!("<{LINE} src='{}' dst='{}' />", written(src), written(dst))
+}
+
 impl UpgradesFile {
     /// # Errors
     ///
@@ -86,11 +94,45 @@ impl UpgradesFile {
         Ok(())
     }
 
+    /// Lines (group, source, target) at the end of their groups, in this order; the groups there are none of are made at the file's end.
+    pub(super) fn with_lines(&self, lines: &[(String, String, String)]) -> Result<Self, String> {
+        let mut out = self.clone();
+        let mut names: Vec<&String> = vec![];
+        for (name, ..) in lines {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        // The first of each group as one alone, the others after it: read again once.
+        let mut rest = vec![];
+        for name in names {
+            let mut of = lines.iter().filter(|l| l.0 == *name);
+            let Some((_, src, dst)) = of.next() else { continue };
+            out.add(name, src, dst)?;
+            rest.push((name, of.collect::<Vec<_>>()));
+        }
+
+        out.doc = out.doc.baked_copy().map_err(wrong)?;
+        let mut spans = vec![];
+        for (name, of) in rest {
+            let group = out.group_named(name).ok_or("no such group")?;
+            let &last = out.lines(group).last().ok_or("an empty group")?;
+            let at = &out.doc.elements()[last];
+            let lead = [out.doc.eol(), &out.doc.indent_at(at.start_off)].concat();
+            let text = of.iter().flat_map(|(_, src, dst)| [lead.clone(), line_text(src, dst).into_bytes()].concat()).collect();
+            spans.push((at.end_off, at.end_off, text));
+        }
+        out.doc = out.doc.with_spans_replaced(spans).map_err(wrong)?;
+        Ok(out)
+    }
+
+    fn group_named(&self, name: &str) -> Option<usize> {
+        self.groups().into_iter().find(|&g| self.doc.get(g, "name").as_deref() == Some(name))
+    }
+
     /// A line at the end of the first group of this name, made at the file's end when there is none.
     fn add(&mut self, group: &str, src: &str, dst: &str) -> Result<(), String> {
-        let written = |s: &str| String::from_utf8_lossy(&encode_entities(s.as_bytes(), b'\'')).into_owned();
-        let found = self.groups().into_iter().find(|&g| self.doc.get(g, "name").as_deref() == Some(group));
-        let parent = match found {
+        let parent = match self.group_named(group) {
             Some(g) => g,
             None => {
                 let root = self.doc.roots()[0];
@@ -99,8 +141,7 @@ impl UpgradesFile {
                 g
             }
         };
-        let line = format!("<{LINE} src='{}' dst='{}' />", written(src), written(dst));
-        self.doc = self.doc.with_child_text(parent, line.as_bytes()).map_err(wrong)?.0;
+        self.doc = self.doc.with_child_text(parent, line_text(src, dst).as_bytes()).map_err(wrong)?.0;
         Ok(())
     }
 }
@@ -274,7 +315,7 @@ impl Upgrades {
         self.group(at).upgrades[at.upgrade].line
     }
 
-    fn fits(&self, from: &str, to: &str) -> Result<(), String> {
+    pub(super) fn fits(&self, from: &str, to: &str) -> Result<(), String> {
         match (self.size(from), self.size(to)) {
             (Some(a), Some(b)) if a != b => Err(format!(
                 "{} is {} x {} cells, and {} is {} x {}: it would not fill the place, or cover the tiles beside it",

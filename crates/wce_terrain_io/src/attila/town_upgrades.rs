@@ -153,6 +153,16 @@ impl Upgrades {
         known.map(|k| k.exact.as_str())
     }
 
+    /// A layout (a tile's folder) as it is [`told`] or whole, whole.
+    pub fn whole_layout(&self, layout: &str) -> String {
+        if layout.starts_with(TILES) { layout.to_owned() } else { format!("{TILES}{layout}") }
+    }
+
+    /// Whether a layout has a tile.
+    pub(super) fn is_layout(&self, layout: &str) -> bool {
+        self.tiles.keys().any(|t| split(t).0 == layout)
+    }
+
     /// A tile's cells.
     pub fn size(&self, tile: &str) -> Option<(i32, i32)> {
         self.tiles.get(&plain(tile)).map(|k| k.size)
@@ -224,7 +234,11 @@ impl Upgrades {
 
     /// The groups the campaign asks for at a settlement of these people, its main building at `level`.
     pub fn asked(people: &People, level: u32, capital: bool) -> Vec<String> {
-        let n = group_level(level, capital);
+        Self::asked_at(people, group_level(level, capital))
+    }
+
+    /// The same, by the groups' level.
+    pub(super) fn asked_at(people: &People, n: u32) -> Vec<String> {
         let (sub, culture) = (&people.key, &people.culture);
         vec![format!("level{n}_{sub}"), format!("level{n}_{culture}"), sub.clone(), culture.clone()]
     }

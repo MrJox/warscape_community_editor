@@ -191,6 +191,12 @@ the packs', else a kit's.
   the game never looks in or asks for; then the settlements a missing target or no line is about, whose layout changes or whose size
   shrinks as the building grows, or with several targets. Those with one way out have a button (a source's spelling, lines and groups
   that do nothing); a missing or ill-sized target has a picker.
+- **Missing**: the painted tiles no line is about for a people, or for a level above the first (the town then never grows), and those a
+  people with groups of its own takes from its culture's: what a new tile or a new people needs (`attila::upgrades_fill`). A layout is
+  offered only where the file's other lines agree: those for its other levels, every other culture keeping it, the other named towns of
+  its set, or its series going letter to letter (`_a`, `_b`...). The rest is left to be chosen, one by one or *as for* another people;
+  a town with a name can keep its own tile whoever has it. *Add lines* writes those with a layout, each painted size and level with the
+  size the rest of the file gives it, where the peoples' other lines are.
 
 It is a draft with its own *Undo*. *Save* writes the projects' own copy (`raw_data/terrain/tiles/battle/tile_upgrades.xml`), the other
 lines byte for byte (`attila::upgrades_file`); it is every battle map's, goes into the pack and the loose files of each one's export,
