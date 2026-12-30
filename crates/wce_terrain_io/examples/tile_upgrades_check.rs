@@ -1,5 +1,7 @@
 //! The battle `tile_upgrades.xml` of the packs against the campaign's settlements on a battle map (`attila::town_upgrades`): what is wrong
-//! with it, and which tiles the settlements are fought on, for the peoples that have one at the start. Exit 1 when the file has errors.
+//! with it, and which tiles the settlements are fought on, for the peoples that have one at the start; then every kind of case is changed
+//! to another tile (`attila::upgrades_file`): it must end on it, and the lines of the file it isn't about stay byte for byte. Exit 1 when
+//! the file has errors or an edit goes wrong.
 //!
 //!   cargo run --release -p wce_terrain_io --example tile_upgrades_check -- <game dir> <map> [most a kind, 6]
 //!
@@ -12,7 +14,8 @@ use std::time::Instant;
 
 use wce_terrain_io::attila::battle_checks::Battles;
 use wce_terrain_io::attila::start::CampaignSource;
-use wce_terrain_io::attila::town_upgrades::{Doubt, Kind, Upgrades, told};
+use wce_terrain_io::attila::town_upgrades::{Doubt, Kind, Table, Upgrades, group_level, told};
+use wce_terrain_io::attila::upgrades_file::{Case, UpgradesFile, Whom};
 use wce_tile::battle_map::context::PlacedMap;
 use wce_tile::battle_map::tile_db::TileDatabase;
 use wce_tile::battle_map::tile_map::TileMap;
@@ -77,5 +80,77 @@ fn main() {
         }
     }
 
-    std::process::exit(i32::from(problems.iter().any(|p| p.kind.is_error())));
+    let wrong = edits(&upgrades, &table, &battles, &placed, &xml);
+    wrong.iter().take(most).for_each(|w| println!("    {w}"));
+    std::process::exit(i32::from(!wrong.is_empty() || problems.iter().any(|p| p.kind.is_error())));
+}
+
+/// Changes a case of each painted tile, people and group to another tile, for the people and for the culture; what went wrong.
+fn edits(upgrades: &Upgrades, table: &Table, battles: &Battles, placed: &PlacedMap, xml: &[u8]) -> Vec<String> {
+    let file = UpgradesFile::parse(xml.to_vec()).expect("the file, to edit");
+    assert!(file.save() == xml, "the file isn't written as it was read");
+    let mut wrong = vec![];
+    let mut done = BTreeSet::new();
+    let (mut set, mut added, mut refused) = (0, 0, 0);
+    let t0 = Instant::now();
+    let lines = |b: &[u8]| b.split_inclusive(|c| *c == b'\n').map(<[u8]>::to_vec).collect::<Vec<_>>();
+    let before = lines(xml);
+    for town in &table.towns {
+        for (owner, whom) in table.owners(false).flat_map(|o| [(o, Whom::People), (o, Whom::Culture)]) {
+            for level in 1..=town.settlement.top {
+                let people = &table.peoples[owner].people;
+                let case = Case { painted: &town.painted, people, level, capital: town.settlement.capital, top: town.settlement.top };
+                if !done.insert((town.painted.clone(), owner, upgrades.place(case, whom))) {
+                    continue;
+                }
+
+                let now = town.cells[owner][level as usize - 1].tile();
+                let Some(to) = upgrades.fitting(&town.painted, now).into_iter().find(|t| t != told(now)) else { continue };
+                let what = format!("{} of {} at {level}, {whom:?}", town.settlement.region, people.key);
+                let out = match upgrades.changed(&file, case, whom, &to) {
+                    Ok(f) => {
+                        // For these people alone, or this culture, at this level: no other case changes.
+                        let now = upgrades.with(&f.text());
+                        for (o, l) in table.owners(true).flat_map(|o| (1..=town.settlement.top).map(move |l| (o, l))) {
+                            let p = &table.peoples[o].people;
+                            let meant = group_level(l, case.capital) == group_level(level, case.capital)
+                                && (o == owner || whom == Whom::Culture && p.culture == people.culture);
+                            let asked = Upgrades::asked(p, l, case.capital);
+                            if !meant && now.resolve(&town.painted, &asked).tile() != town.cells[o][l as usize - 1].tile() {
+                                wrong.push(format!("{what}: {} at {l} changes too", p.key));
+                            }
+                        }
+                        f.save()
+                    }
+                    Err(e) => {
+                        refused += 1;
+                        wrong.push(format!("{what}: {e}"));
+                        continue;
+                    }
+                };
+                // What differs is a run of a few lines (a line set or added, a group made).
+                let after = lines(&out);
+                let same = before.iter().zip(&after).take_while(|(a, b)| a == b).count();
+                let end = before[same..].iter().rev().zip(after[same..].iter().rev()).take_while(|(a, b)| a == b).count();
+                let (gone, new) = (before.len() - same - end, after.len() - same - end);
+                match (gone, new) {
+                    (1, 1) => set += 1,
+                    (0, 1..=3) => added += 1,
+                    _ if whom == Whom::Culture => added += 1,
+                    // (Written more than once there: one is left.)
+                    _ if upgrades.lines_of(&upgrades.place(case, whom), upgrades.exact(&town.painted).unwrap_or_default()).len() > 1 => {
+                        set += 1
+                    }
+                    _ => wrong.push(format!("{what}: {gone} lines became {new}")),
+                }
+            }
+        }
+    }
+
+    println!("{} edits: {set} of a line, {added} of lines added, {refused} refused, in {:.1?}", done.len(), t0.elapsed());
+    let t0 = Instant::now();
+    let again = upgrades.with(&file.text());
+    let (table, _) = (again.table(battles, placed), again.problems(battles));
+    println!("read again with {} settlements in {:.1?}", table.towns.len(), t0.elapsed());
+    wrong
 }

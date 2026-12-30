@@ -2,10 +2,10 @@
 
 ## Status
 
-2026-12-30, branch `feature/tile-upgrades` (on top of `feature/battle-bedding`). Step 1 done: the window *Settlement battle tiles* and
-its checks. Next: step 2. Harness: the example `tile_upgrades_check` (the packs' file), `scripts/terrain_checks_check.sh` (gate), and
-`terrain_upgrades` in scripts. Not tried in the game: the rules are read in its code
-([../re/tile_upgrades.md](../re/tile_upgrades.md)).
+2026-12-30, branch `feature/tile-upgrades` (on top of `feature/battle-bedding`). Steps 1 and 2 done: the window *Settlement battle
+tiles*, its checks and its editing. Next: step 3. Harness: the example `tile_upgrades_check` (the packs' file, and every kind of case
+edited), `scripts/terrain_checks_check.sh` (gate), and `terrain_upgrades` in scripts. Not tried in the game: the rules are read in its
+code ([../re/tile_upgrades.md](../re/tile_upgrades.md)).
 
 Asked for by the mods' developers: the file is easy to get wrong, no error is told, and its variations are too many to try.
 

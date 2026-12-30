@@ -176,19 +176,26 @@ what would change is left to be looked at instead. From a script: `terrain_battl
 
 ### Their tiles by owner and level
 
-*Battle tiles by owner and level...*, in the same section, shows what the game makes of the painted tiles (`town_upgrades.rs`; the
-rules in [../re/tile_upgrades.md](../re/tile_upgrades.md)), from the projects' own `tile_upgrades.xml`, else the packs', else a kit's.
-Nothing is written.
+*Battle tiles by owner and level...*, in the same section, shows, and changes, what the game makes of the painted tiles
+(`town_upgrades.rs`; the rules in [../re/tile_upgrades.md](../re/tile_upgrades.md)), from the projects' own `tile_upgrades.xml`, else
+the packs', else a kit's.
 
 - **Settlements**: a row each, a column for each level of the main building, for the people chosen on the left (*All peoples*: those
   with no settlement at the start too). A tile that needs a look is in the warning colour, one the same as the level before is dim. A
-  click shows its picture and the line that says so; *Go there* takes the camera to the settlement.
+  click shows its picture and the line that says so; *Go there* takes the camera to the settlement. *Change it to* gives the case
+  another tile of the painted one's size, for the people alone or all of its culture: its line is changed, or one is added (and the
+  group, when there is none). A line is about every settlement painted with that tile at that level: how many is told before, and what
+  changed after. *Take its line away* leaves it to the next group. Edited cells have a pencil.
 - **Tiles**: the tiles they are all fought on, with who is fought on each.
 - **Problems**: targets and sources that are no tile, sources spelled another way than the database, targets of another size, groups
   the game never looks in or asks for; then the settlements a missing target or no line is about, whose layout changes or whose size
-  shrinks as the building grows, or with several targets.
+  shrinks as the building grows, or with several targets. Those with one way out have a button (a source's spelling, lines and groups
+  that do nothing); a missing or ill-sized target has a picker.
 
-From a script: `terrain_upgrades`.
+It is a draft with its own *Undo*. *Save* writes the projects' own copy (`raw_data/terrain/tiles/battle/tile_upgrades.xml`), the other
+lines byte for byte (`attila::upgrades_file`); it is every battle map's, goes into the pack and the loose files of each one's export,
+and is what the map's checks go by. *Use the packs' file* puts theirs in its place, as an edit: while the project has its own, a newer
+one of the mod's is not seen. From a script: `terrain_upgrades`.
 
 ## How the map is shown: the viewport's chips
 

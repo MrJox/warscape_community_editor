@@ -3,6 +3,7 @@
 //! The game says nothing of a wrong line: it goes on to the next group, or leaves the painted tile.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use wce_game_lists::tile_upgrades::{self, Group};
 use wce_tile::battle_map::context::PlacedMap;
@@ -88,7 +89,7 @@ struct Known {
 /// The file with the tiles it is about.
 pub struct Upgrades {
     pub groups: Vec<Group>,
-    tiles: HashMap<String, Known>,
+    tiles: Arc<HashMap<String, Known>>,
 
     /// Name -> its first group (the only one the game looks in), then source -> its lines there.
     first: HashMap<String, usize>,
@@ -97,7 +98,6 @@ pub struct Upgrades {
 
 impl Upgrades {
     pub fn new(xml: &str, db: &TileDatabase) -> Self {
-        let groups = tile_upgrades::read(xml);
         let mut tiles = HashMap::new();
         for t in &db.tiles {
             let set = t.set.map(|s| db.sets[s].name.clone()).unwrap_or_default();
@@ -107,6 +107,16 @@ impl Upgrades {
             }
         }
 
+        Self::of(xml, Arc::new(tiles))
+    }
+
+    /// Another file (this one edited) with the same tiles.
+    pub fn with(&self, xml: &str) -> Self {
+        Self::of(xml, self.tiles.clone())
+    }
+
+    fn of(xml: &str, tiles: Arc<HashMap<String, Known>>) -> Self {
+        let groups = tile_upgrades::read(xml);
         let mut first = HashMap::new();
         let mut lines = vec![];
         for (i, g) in groups.iter().enumerate() {
@@ -130,6 +140,43 @@ impl Upgrades {
 
     pub fn is_tile(&self, path: &str) -> bool {
         self.tiles.contains_key(&plain(path))
+    }
+
+    /// The first group of a name: the one the game looks in.
+    pub(super) fn first_of(&self, name: &str) -> Option<usize> {
+        self.first.get(name).copied()
+    }
+
+    /// A tile, whole or as it is [`told`], as the database writes it.
+    pub fn exact(&self, tile: &str) -> Option<&str> {
+        let known = self.tiles.get(&plain(tile)).or_else(|| self.tiles.get(&plain(&format!("{TILES}{tile}"))));
+        known.map(|k| k.exact.as_str())
+    }
+
+    /// A tile's cells.
+    pub fn size(&self, tile: &str) -> Option<(i32, i32)> {
+        self.tiles.get(&plain(tile)).map(|k| k.size)
+    }
+
+    /// The tiles that may take the place of one (all, when it is not known), [`told`]: the layout it becomes now (`near`), the others of
+    /// that one's set, its own layout, those the file leads to, then the others.
+    pub fn fitting(&self, tile: &str, near: &str) -> Vec<String> {
+        let size = self.size(tile);
+        let (tile, near) = (plain(tile), plain(near));
+        let folder = |p: &str| split(p).0.to_owned();
+        let (own, now) = (folder(&tile), folder(&near));
+        let set = self.tiles.get(&near).map(|k| k.set.as_str()).filter(|s| !s.is_empty());
+        let led: HashSet<String> = self.groups.iter().flat_map(|g| &g.upgrades).map(|u| plain(&u.dst)).collect();
+        let place = |path: &str, k: &Known| match split(path).0 {
+            f if f == now => 0,
+            _ if Some(k.set.as_str()) == set => 1,
+            f if f == own => 2,
+            _ => 4 - u8::from(led.contains(path)),
+        };
+        let fit = self.tiles.iter().filter(|(_, k)| size.is_none_or(|s| s == k.size));
+        let mut out: Vec<(u8, &str)> = fit.map(|(path, k)| (place(path, k), told(path))).collect();
+        out.sort_unstable();
+        out.into_iter().map(|t| t.1.to_owned()).collect()
     }
 
     /// What a tile (`terrain\tiles\battle\<set>\<tile>\<variation>`) becomes with these groups asked for, in their order.
@@ -220,20 +267,21 @@ impl Upgrades {
 
     fn wrong_paths(&self, out: &mut Vec<Problem>) {
         // Target or source -> its lines. A path without a tile's four folders is a set's, or a part of one.
-        let mut gone: BTreeMap<(Kind, &str), Vec<usize>> = BTreeMap::new();
+        let mut gone: BTreeMap<(Kind, &str), Vec<At>> = BTreeMap::new();
         for (i, g) in self.groups.iter().enumerate().filter(|(i, g)| self.first.get(&g.name) == Some(i)) {
-            for u in &g.upgrades {
+            for (k, u) in g.upgrades.iter().enumerate() {
+                let at = At { group: i, upgrade: k };
                 let whole = |p: &str| p.matches(['\\', '/']).count() >= 5;
                 if (u.src.is_empty() || whole(&u.src)) && !self.is_tile(&u.dst) {
-                    gone.entry((Kind::NoTarget, &u.dst)).or_default().push(u.line);
+                    gone.entry((Kind::NoTarget, &u.dst)).or_default().push(at);
                 }
                 if !whole(&u.src) {
                     continue;
                 }
 
                 match self.tiles.get(&plain(&u.src)) {
-                    None => gone.entry((Kind::NoSource, &u.src)).or_default().push(u.line),
-                    Some(k) if k.exact != u.src => gone.entry((Kind::Spelling, &u.src)).or_default().push(u.line),
+                    None => gone.entry((Kind::NoSource, &u.src)).or_default().push(at),
+                    Some(k) if k.exact != u.src => gone.entry((Kind::Spelling, &u.src)).or_default().push(at),
                     Some(k) => {
                         if let Some(to) = self.tiles.get(&plain(&u.dst)).filter(|t| t.size != k.size) {
                             let text = format!(
@@ -245,7 +293,7 @@ impl Upgrades {
                                 to.size.0,
                                 to.size.1
                             );
-                            out.push(Problem { kind: Kind::Footprint, text, line: u.line, lines: 1 });
+                            out.push(Problem { kind: Kind::Footprint, text, line: u.line, lines: 1, at: vec![at] });
                         }
                     }
                 }
@@ -255,7 +303,7 @@ impl Upgrades {
                 let n = g.upgrades.iter().filter(|u| u.src == *src).count();
                 if n > TARGETS && self.lines[i][src].first().is_some_and(|&k| g.upgrades[k].line == first) {
                     let text = format!("{}: {} has {n} targets, and the game keeps the first {TARGETS}", g.name, told(src));
-                    out.push(Problem { kind: Kind::Targets, text, line: first, lines: n });
+                    out.push(Problem { kind: Kind::Targets, text, line: first, lines: n, at: vec![] });
                 }
             }
         }
@@ -267,7 +315,7 @@ impl Upgrades {
                 _ => "no such tile: the game passes over these lines, and takes the next group's or leaves the painted tile",
             };
             let path = if path.is_empty() { "(nothing)" } else { told(path) };
-            out.push(Problem { kind, text: format!("{path}: {what}"), line: lines[0], lines: lines.len() });
+            out.push(Problem { kind, text: format!("{path}: {what}"), line: self.line(lines[0]), lines: lines.len(), at: lines });
         }
     }
 
@@ -293,7 +341,7 @@ impl Upgrades {
             } else {
                 continue;
             };
-            out.push(Problem { kind, text, line: g.line, lines: g.upgrades.len() });
+            out.push(Problem { kind, text, line: g.line, lines: g.upgrades.len(), at: vec![At { group: i, upgrade: 0 }] });
         }
     }
 }
@@ -318,6 +366,16 @@ impl Kind {
         matches!(self, Self::NoTarget | Self::Spelling | Self::Footprint)
     }
 
+    /// There is one way out, and the game does the same after it, or what the line says (`Upgrades::fixed`).
+    pub fn is_fixable(self) -> bool {
+        matches!(self, Self::NoSource | Self::Spelling | Self::Again)
+    }
+
+    /// Another target puts it right: which is to be chosen.
+    pub fn wants_target(self) -> bool {
+        matches!(self, Self::NoTarget | Self::Footprint)
+    }
+
     pub fn told(self) -> &'static str {
         match self {
             Self::NoTarget => "Targets that are no tile",
@@ -339,6 +397,9 @@ pub struct Problem {
     /// Its (first) line in the file, and how many it is about.
     pub line: usize,
     pub lines: usize,
+
+    /// Those lines; a group's, its first.
+    pub at: Vec<At>,
 }
 
 /// A people of the table.
@@ -429,6 +490,20 @@ impl Table {
         (0..self.peoples.len()).filter(move |&i| all || self.peoples[i].starts)
     }
 
+    /// The cases (settlement, owner, level) that end on other tiles than in another table of the same settlements.
+    pub fn changes(&self, other: &Self) -> Vec<(usize, usize, u32)> {
+        let mut out = vec![];
+        for (t, (a, b)) in self.towns.iter().zip(&other.towns).enumerate() {
+            for (o, (a, b)) in a.cells.iter().zip(&b.cells).enumerate() {
+                let tiles = |c: &Outcome| c.hits.iter().map(|h| h.tile.clone()).collect::<Vec<_>>();
+                let of = a.iter().zip(b).enumerate().filter(|(_, (a, b))| tiles(a) != tiles(b));
+                out.extend(of.map(|(l, _)| (t, o, l as u32 + 1)));
+            }
+        }
+
+        out
+    }
+
     /// The tiles these owners' settlements are fought on, with the cases (settlement, owner, level) of each; the most used first.
     pub fn tiles(&self, all: bool) -> Vec<(String, Vec<(usize, usize, u32)>)> {
         let mut out: HashMap<&str, Vec<(usize, usize, u32)>> = HashMap::new();
@@ -450,4 +525,4 @@ impl Table {
 
 #[cfg(test)]
 #[path = "town_upgrades_test.rs"]
-mod tests;
+pub(super) mod tests;

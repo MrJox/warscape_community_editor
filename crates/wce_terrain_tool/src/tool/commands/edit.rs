@@ -341,9 +341,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
     c.add(
         "terrain_upgrades",
-        "terrain_upgrades [show [all] | window [settlements|tiles|problems] | town <region> [<subculture>] | problems | close]",
+        "terrain_upgrades [show [all] | window [settlements|tiles|problems] | town <region> [<subculture>] | problems | change <region> \
+         <subculture> <level> <people|culture> <tile> | drop <region> <subculture> <level> | fix [<line>] | target <line> <tile> | undo | \
+         game | save | close]",
         "the Terrain tool: the tile each settlement of the shown battle map's campaign is fought on, by who built it and its level \
-         (tile_upgrades.xml), and what is wrong with the file",
+         (tile_upgrades.xml), changed there (the projects' own copy is saved), and what is wrong with the file",
         |e, a| {
             with_terrain(e, |t, e| match t.upgrades_command(e, a) {
                 Ok(m) => CommandResult::success(m),

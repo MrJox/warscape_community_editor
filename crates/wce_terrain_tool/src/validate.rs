@@ -110,6 +110,9 @@ pub(crate) struct Sources {
 
     /// The battles fought on the map; or why they can't be read.
     pub battles: Result<Arc<Battles>, String>,
+
+    /// The projects' own `tile_upgrades.xml`.
+    pub upgrades: Option<Vec<u8>>,
 }
 
 /// Marks the findings the map had before.
@@ -299,7 +302,8 @@ pub(crate) fn check(d: &Subject, from: &Sources) -> Vec<Finding> {
                 "no no-go map (nogo.dds): the game has no place for the campaign's open field and sea battles (Tiles page, New no-go map)";
             out.push(Finding::new(Severity::Warning, text.to_owned(), None).about("no nogo".to_owned()));
         }
-        let field = Field { db, placed: &d.placed, areas: &d.areas(), rules: d.rules.as_deref(), nogo, files };
+        let field =
+            Field { db, placed: &d.placed, areas: &d.areas(), rules: d.rules.as_deref(), nogo, files, upgrades: from.upgrades.as_deref() };
         out.extend(field.check(battles).into_iter().map(Finding::from));
     }
 

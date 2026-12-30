@@ -154,7 +154,7 @@ impl TerrainTool {
         self.give_rules(e);
         self.follow_battle_towns(e);
         let d = e.docs.find_as::<MapDocument>(self.shown).ok_or("no map shown")?;
-        let (roots, files) = (kit_roots(e), e.files());
+        let (roots, files, upgrades) = (kit_roots(e), e.files(), crate::tool::own_upgrades_file(e));
         let of: For = (d.name.clone(), files.as_ref().map_or(0, |f| f.mount_id()), roots.clone());
         let kept = self.checks.kept.clone().filter(|k| k.of == of);
         let before = if kept.as_ref().is_some_and(|k| k.before.is_some()) { Before::No } else { self.map_before(e, d) };
@@ -163,7 +163,7 @@ impl TerrainTool {
         let worker = Worker::spawn("terrain check", move || {
             let battles = battles.map_or_else(|| Ok(Arc::default()), |b| b.wait().clone());
             let mut kept = kept.unwrap_or(Kept { before: None, of });
-            let from = Sources { roots, files, battles };
+            let from = Sources { roots, files, battles, upgrades };
             let mut found = check(&subject, &from);
             match &before {
                 Before::Itself => kept.before = Some(Arc::new(keys_of(&found))),

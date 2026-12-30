@@ -343,6 +343,9 @@ pub struct Field<'a> {
     /// Its no-go map; none: what needs it is not checked.
     pub nogo: Option<&'a CellLayer>,
     pub files: &'a dyn Files,
+
+    /// The projects' own `tile_upgrades.xml`; none: the packs'.
+    pub upgrades: Option<&'a [u8]>,
 }
 
 /// A placement's tile as its folder in the packs (`terrain/tiles/battle/<set>/<tile>/<variation>`), and as it is told.
@@ -506,7 +509,8 @@ impl Field<'_> {
     /// The painted sizes: what the building levels make of them (`tile_upgrades.xml`), and unwalled battles on walled ones.
     fn sizes(&self, out: &mut Vec<Found>) {
         let tiles = settlement_tiles(self.placed);
-        let text = self.files.read(tile_upgrades::FILE).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+        let read = self.upgrades.map(<[u8]>::to_vec).or_else(|| self.files.read(tile_upgrades::FILE).ok());
+        let text = read.map(|b| String::from_utf8_lossy(&b).into_owned());
         let groups: Vec<UpgradeGroup> = text.map(|t| tile_upgrades::parse(&t)).unwrap_or_default();
         let mut used: BTreeMap<String, Vec<(i32, i32)>> = BTreeMap::new();
         for t in &tiles {
@@ -809,7 +813,7 @@ mod tests {
         let db = TileDatabase { sets: vec![], climates: vec![], tiles: vec![tile(TOWN, "large")] };
         let map = placed(&[(TOWN, "large", 100, 100), (TOWN, "large", 4, 60)]);
         let areas = [area("settlement_standard", (104, 104))];
-        let field = Field { db: &db, placed: &map, areas: &areas, rules: None, nogo: None, files: &files };
+        let field = Field { db: &db, placed: &map, areas: &areas, rules: None, nogo: None, files: &files, upgrades: None };
         // One on its tile; one by its side, which has no other; one whose tile is at the edge; one with nothing painted.
         let settlements = vec![town("a", 103.0, 103.0), town("b", 110.0, 103.0), town("c", 8.0, 64.0), town("d", 160.0, 20.0)];
         let found = field.check(&Battles { settlements, ..Default::default() });
@@ -831,7 +835,9 @@ mod tests {
         let s = Settlement { region: "a".to_owned(), places: vec![(90.0, 103.0), (103.0, 103.0)], ..Default::default() };
         let battles = Battles { settlements: vec![s], ..Default::default() };
         let mut areas = vec![area("settlement_standard", (104, 104)), area("settlement_unfortified", (104, 104))];
-        let of = |areas: &[Area]| keys(&Field { db: &db, placed: &map, areas, rules: None, nogo: None, files: &files }, &battles);
+        let of = |areas: &[Area]| {
+            keys(&Field { db: &db, placed: &map, areas, rules: None, nogo: None, files: &files, upgrades: None }, &battles)
+        };
         assert_eq!(of(&areas), ["no area a port_assault unfortified_port"]);
         areas.extend([area("port_assault", (104, 104)), area("unfortified_port", (104, 104))]);
         assert!(of(&areas).is_empty());
@@ -850,7 +856,7 @@ mod tests {
         let db = TileDatabase { sets: vec![], climates: vec![], tiles: vec![tile(TOWN, "large"), tile(TOWN, "small")] };
         let large = placed(&[(TOWN, "large", 100, 100)]);
         let small = placed(&[(TOWN, "small", 100, 100)]);
-        let field = |placed| Field { db: &db, placed, areas: &[], rules: None, nogo: None, files: &files };
+        let field = |placed| Field { db: &db, placed, areas: &[], rules: None, nogo: None, files: &files, upgrades: None };
         write("terrain/tiles/battle/settlement_roman/city_a/large/");
         assert!(keys(&field(&large), &Battles::default()).is_empty());
         assert_eq!(keys(&field(&small), &Battles::default()), ["no upgrade terrain/tiles/battle/settlement_roman/city_a/small"]);
@@ -871,7 +877,7 @@ mod tests {
         let db = TileDatabase { sets: vec![], climates: vec![], tiles: vec![tile(WOOD, "one")] };
         let map = placed(&[(WOOD, "one", 100, 100)]);
         let areas = [area("land_ambush", (104, 104)), area("land_ambush", (104, 104)), area("land_ambush", (150, 104))];
-        let field = Field { db: &db, placed: &map, areas: &areas, rules: Some(&rules), nogo: None, files: &files };
+        let field = Field { db: &db, placed: &map, areas: &areas, rules: Some(&rules), nogo: None, files: &files, upgrades: None };
         let ambush = "ambush terrain/tiles/battle/ambush/wood_a/one";
         assert_eq!(keys(&field, &Battles::default()), ["twice land_ambush 104 104", "off its tile land_ambush 150 104", ambush]);
         std::fs::write(dir.join("terrain/tiles/battle/ambush/wood_a/one/deployment_areas.xml"), "<a category='DAC_AMBUSH'/>").unwrap();
@@ -889,8 +895,8 @@ mod tests {
         nogo.paint(43, 23, Allowed::Nothing.colour());
         nogo.paint(60, 20, Allowed::Nothing.colour());
         (12..28).flat_map(|y| (72..88).map(move |x| (x, y))).for_each(|(x, y)| assert!(nogo.paint(x, y, Allowed::Nothing.colour())));
-        let found =
-            Field { db: &db, placed: &map, areas: &areas, rules: None, nogo: Some(&nogo), files: &files }.check(&Battles::default());
+        let found = Field { db: &db, placed: &map, areas: &areas, rules: None, nogo: Some(&nogo), files: &files, upgrades: None }
+            .check(&Battles::default());
         let of: Vec<_> = found.iter().filter(|f| f.key.ends_with("no-go land_ambush")).map(|f| (f.key.as_str(), f.cell)).collect();
         assert_eq!(of, [("no-go land_ambush", Some((80, 20))), ("partly no-go land_ambush", Some((40, 20)))]);
         std::fs::remove_dir_all(dir).unwrap();
@@ -902,7 +908,8 @@ mod tests {
         let db = TileDatabase { sets: vec![], climates: vec![], tiles: vec![tile(TOWN, "large")] };
         let map = placed(&[(TOWN, "large", 100, 100)]);
         let areas = [area("settlement_standard", (104, 106)), area("settlement_standard", (90, 104))];
-        let found = Field { db: &db, placed: &map, areas: &areas, rules: None, nogo: None, files: &files }.check(&Battles::default());
+        let found = Field { db: &db, placed: &map, areas: &areas, rules: None, nogo: None, files: &files, upgrades: None }
+            .check(&Battles::default());
         assert!(found[0].text.contains("settlement_roman/city_a/large (cells: 2 south)"), "{found:?}");
         assert!(found[1].text.ends_with("on no settlement tile"), "{found:?}");
         std::fs::remove_dir_all(dir).unwrap();
@@ -914,7 +921,7 @@ mod tests {
         let db = TileDatabase { sets: vec![], climates: vec![], tiles: vec![] };
         let map = placed(&[]);
         let areas = [area("land_ambush", (50, 50))];
-        let field = Field { db: &db, placed: &map, areas: &areas, rules: None, nogo: None, files: &files };
+        let field = Field { db: &db, placed: &map, areas: &areas, rules: None, nogo: None, files: &files, upgrades: None };
         let with = |p| Battles { presets: vec![p], ..Default::default() };
         assert!(keys(&field, &with(preset("land_ambush", (54, 47)))).is_empty());
         assert!(keys(&field, &with(preset("land_normal", (120, 120)))).is_empty());
@@ -939,7 +946,7 @@ mod tests {
         let map = placed(&[(TOWN, "large", 100, 100)]);
         let left = Battles { settlements: vec![], ..own };
         let areas = [area("settlement_standard", (104, 104))];
-        let field = |areas| Field { db: &db, placed: &map, areas, rules: None, nogo: None, files: &files };
+        let field = |areas| Field { db: &db, placed: &map, areas, rules: None, nogo: None, files: &files, upgrades: None };
         assert_eq!(keys(&field(&areas), &left), ["gone c"]);
         assert!(keys(&field(&[]), &left).is_empty());
 
