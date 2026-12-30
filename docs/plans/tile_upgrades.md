@@ -2,11 +2,14 @@
 
 ## Status
 
-2026-12-30, branch `feature/tile-upgrades` (on top of `feature/battle-bedding`). Steps 1 to 3 done: the window *Settlement battle
-tiles*, its checks, its editing and its *Missing* lines. Next: step 4. Harness: the examples `tile_upgrades_check` (the packs' file,
-and every kind of case edited) and `tile_upgrades_fill_check` (lines taken out of it, and what is offered for them),
-`scripts/terrain_checks_check.sh` (gate), and `terrain_upgrades` in scripts. Not tried in the game: the rules are read in its code
-([../re/tile_upgrades.md](../re/tile_upgrades.md)).
+2026-12-30, branch `feature/tile-upgrades` (on top of `feature/battle-bedding`). The four steps are done: the window *Settlement battle
+tiles*, its checks, its editing, its *Missing* lines, and its cases tried in the game. The first case tried in the game, Minas Tirith,
+crashed it: TDD's escalations were not found, so the walls had no gates ([../re/battle_xml.md](../re/battle_xml.md)); mended, and it
+plays (user, 2026-12-30). The rules are read in the game's code ([../re/tile_upgrades.md](../re/tile_upgrades.md)). For later: a
+*Lines* view of the whole file, to add any line or group (encampments, farms, roads, custom battles, several targets). Harness: the
+examples `tile_upgrades_check` (the packs' file, and every kind of case edited) and `tile_upgrades_fill_check` (lines taken out of it,
+and what is offered for them), `scripts/terrain_checks_check.sh` and `scripts/terrain_launch_check.sh` (gates), and `terrain_upgrades`
+in scripts.
 
 Asked for by the mods' developers: the file is easy to get wrong, no error is told, and its variations are too many to try.
 

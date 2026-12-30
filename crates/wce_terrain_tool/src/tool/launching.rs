@@ -100,15 +100,34 @@ impl TerrainTool {
     /// Opens Launch in game...: the area's last setup, else the preset with the area's own type.
     pub(crate) fn open_launch_dialog(&mut self, e: &mut Editor, id: Option<u64>) -> Result<String, String> {
         let spot = self.launch_spot(e, id)?;
+        self.open_launch_dialog_at(e, spot)
+    }
+
+    /// The same for a case of the settlements' battle tiles.
+    pub(crate) fn open_launch_case(&mut self, e: &mut Editor, case: crate::launch::Case) -> Result<String, String> {
+        let area = crate::launch::area_on(e, self.shown, case.rect)?;
+        self.launch_spot(e, Some(area))?;
+        let spot = crate::launch::case_spot(e, self.shown, case)?;
+        self.open_launch_dialog_at(e, spot)
+    }
+
+    /// The dialog, or the question after it, is open.
+    pub(crate) fn launch_asks(&self) -> bool {
+        self.launching.ui.dialog.is_some() || self.launching.question.is_some()
+    }
+
+    fn open_launch_dialog_at(&mut self, e: &mut Editor, spot: Spot) -> Result<String, String> {
         let map = map_kind(&e.docs.find_as::<MapDocument>(self.shown).ok_or("no map shown")?.name).1.to_owned();
         let files = e.files().ok_or("the game's packs are not mounted (setup <game folder>)")?;
-        let path = config::config_path(&e.projects_dir(), e.game().key, &format!("battles/{map}"), &file_of(&spot.name));
+        // (The settlements' cases share one: they are tried one after another.)
+        let kept = if spot.case.is_some() { "settlement tiles".to_owned() } else { file_of(&spot.name) };
+        let path = config::config_path(&e.projects_dir(), e.game().key, &format!("battles/{map}"), &kept);
         let battle = BattleType::of_xml_type(&spot.kind);
         let config = LaunchConfig::load(&path)?.unwrap_or_else(|| LaunchConfig { battle, ..dialog::preset(e) });
         let (escalations, bastions) = walls(e, &spot);
         let environment = self.battle_weather(e).or_else(|| crate::launch_weather::weather(&*files, &spot.climate)).unwrap_or_default();
         let setup = Setup {
-            title: format!("{map} / {} ({})", spot.name, spot.kind),
+            title: spot.case.clone().unwrap_or_else(|| format!("{map} / {} ({})", spot.name, spot.kind)),
             path,
             map_type: config.battle.or(battle).map(BattleType::map_type),
             config,
@@ -166,10 +185,15 @@ impl TerrainTool {
     /// Launches with the shown map's last export when it is of this map and the map has not changed since, else after an export.
     fn launch(&mut self, e: &mut Editor, launch: Launch) -> Result<String, String> {
         let d = e.docs.find_as::<MapDocument>(self.shown).ok_or("no map shown")?;
+        // The project's own tile_upgrades.xml goes with the map, and is no edit of it.
+        let own = own_upgrades_file(e);
+        let same = |x: &crate::export::Exported| {
+            x.elsewhere.iter().find(|f| f.0 == wce_game_lists::tile_upgrades::FILE).map(|f| &f.1) == own.as_ref()
+        };
         let fresh = self
             .exported
             .as_ref()
-            .is_some_and(|x| x.map == d.name && x.revision == wce_editor_core::document::Document::history(d).version());
+            .is_some_and(|x| x.map == d.name && x.revision == wce_editor_core::document::Document::history(d).version() && same(x));
         if !fresh {
             let m = self.start_export(e, e.build_dir().join("terrain_export"))?;
             self.launching.after_export = Some(launch);
@@ -185,7 +209,11 @@ impl TerrainTool {
         let (w, h) = (d.placed.width, d.placed.height);
         let p = crate::launch::prepare(e, &x, w, h, launch)?;
         let spot = &launch.spot;
-        let at = format!("{} ({}) at cell {:.0}, {:.0}", spot.name, spot.kind, spot.cell.0, spot.cell.1);
+        let mut at = format!("{} ({}) at cell {:.0}, {:.0}", spot.name, spot.kind, spot.cell.0, spot.cell.1);
+        if let Some(case) = &spot.case {
+            at += &format!(" [{case}]");
+        }
+
         if launch.dry_run {
             let xml = e.build_dir().join("dry_wce_launch.xml");
             let _ = std::fs::write(&xml, &p.xml);

@@ -198,6 +198,12 @@ the packs', else a kit's.
   a town with a name can keep its own tile whoever has it. *Add lines* writes those with a layout, each painted size and level with the
   size the rest of the file gives it, where the peoples' other lines are.
 
+*Try it...* opens *Launch in game*'s setup at the settlement's own battle area; the battle names the groups the campaign asks for in
+that case (`tile_upgrade`, before the escalation), so the game itself picks the tile, and the minimap's picture is that tile's. The
+file has to be saved first; the window comes back when the setup is launched or closed. The cases share one setup. *Seen* ticks a tile
+off, on every map (`<projects>/launch/<game>/seen_tiles.txt`), and *Not seen yet* lists the rest: a tile is looked at once, not once a
+case. A tick stays when the tile is changed later.
+
 It is a draft with its own *Undo*. *Save* writes the projects' own copy (`raw_data/terrain/tiles/battle/tile_upgrades.xml`), the other
 lines byte for byte (`attila::upgrades_file`); it is every battle map's, goes into the pack and the loose files of each one's export,
 and is what the map's checks go by. *Use the packs' file* puts theirs in its place, as an edit: while the project has its own, a newer

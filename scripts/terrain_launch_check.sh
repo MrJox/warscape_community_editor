@@ -66,6 +66,21 @@ quit
 S
 cp "$XML" "$dir/kept.xml" 2>/dev/null || fail "no battle in the setup's weather"
 
+# A case of the settlements' battle tiles: the groups the campaign asks for, before the escalation; its line changed and saved, the map
+# is exported again though it has no edit.
+run case <<S
+terrain_start $MAP
+terrain_wait 90
+terrain_upgrades try att_reg_italia_fiorentia att_sub_cult_roman_west 4
+terrain_launch_dialog launch --dry-run
+terrain_upgrades change att_reg_italia_fiorentia att_sub_cult_roman_west 4 people settlement_western_cities\\western_city_a\\small
+terrain_upgrades save
+terrain_upgrades try att_reg_italia_fiorentia att_sub_cult_roman_west 4
+terrain_launch_dialog launch --dry-run
+quit
+S
+cp "$XML" "$dir/case.xml" 2>/dev/null || fail "no battle for a settlement's case"
+
 has() { grep -q "$2" "$dir/$1" || fail "$1 has no $2"; }
 hasnt() { grep -q "$2" "$dir/$1" && fail "$1 has $2"; }
 armies() { [ "$(grep -c "<army>" "$dir/$1")" = "$2" ] || fail "$1: $(grep -c "<army>" "$dir/$1") armies, not $2"; }
@@ -75,7 +90,16 @@ has view.log '^battle = "land_normal"'
 has view.xml "$NIGHT"; has view.xml "<time_of_day>night<"; has view.xml "land_normal"; armies view.xml 2
 has kept.log '^battle = "land_bridge"'; has kept.log '^battle = "settlement_standard"'
 has kept.xml "day_med_2.environment"; has kept.xml "<time_of_day>day<"; hasnt kept.xml "$NIGHT"; armies kept.xml 3
-[ "$(ls "$KEPT" | wc -l)" = 2 ] || fail "the setups kept: $(ls "$KEPT" | tr '\n' ' ')"
+[ "$(ls "$KEPT" | wc -l)" = 3 ] || fail "the setups kept: $(ls "$KEPT" | tr '\n' ' ')"
+
+groups="$(grep -o "<tile_upgrade>[^<]*" "$dir/case.xml" | sed 's/.*>//' | tr '\n' ' ')"
+case "$groups" in
+    "level2_att_sub_cult_roman_west level2_att_cult_roman att_cult_roman escalation"[0-9]" ") ;;
+    *) fail "the groups of a settlement's case: $groups" ;;
+esac
+[ "$(grep -c "\[info\] terrain_launch_dialog launch --dry-run -> exported" "$dir/case.log")" = 2 ] \
+    || fail "the map is not exported again with a changed tile_upgrades.xml"
+[ -n "$(find "$dir/projects/build/terrain_export" -name tile_upgrades.xml)" ] || fail "the case's tile_upgrades.xml is not in its export"
 
 [ $bad = 0 ] && echo "terrain_launch_check: all well"
 exit $bad

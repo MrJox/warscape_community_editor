@@ -25,6 +25,12 @@ They are not kept in the repo, because they are CA's file.
 The benchmark skips deployment, so its AI attacker never plans one: the approach-line planner where the 2026-12-08 siege launch
 divided by zero (docs/re/battle_ai.md) does not run.
 
+## A walled settlement names its escalation (code, game, 2026-12-30)
+
+Without `<tile_upgrade>escalation<n>` a tile that has its gates in `bmd_data_escalation<n>` stands without them, and an attacking AI
+crashes the game as it deploys ([siege_ai.md](siege_ai.md), "The engine"): TDD's Minas Tirith fought on `middle_men_city_c/small`. The
+game's own tiles have each escalation as `.xml` and `.bin`, TDD's the `.bin` alone: Launch in game looks for both.
+
 ## Settlement maps need their map type (user, 2026-12-11)
 
 The siege launch crashes of 2026-12-08 came from a settlement tile loaded as a **land** map (`map_info.xml` type `land`; before

@@ -40,6 +40,13 @@ No ids: an edge's nodes come from geometry. Every vanilla instance has `add_boun
   matched against wall area nodes only. Each street boundary is reversed if needed so its ends lie in the nodes' **Boundary** polygons.
 - **Capacity** (`FUN_10537330`, tweak `settlement_ai_area_overoccupation_penalty`): a node's rectangle width x height / (units + 1). The
   Bounding Box is the occupiable area, the Boundary the walkable outline.
+- **An attacking AI needs a way in, or the game crashes as it deploys** (`0xC0000094` at `+0x502e7e`, no `crash_report`): it scores each
+  of its approach lines (Linux `AI_DETACHMENT_ATTACK_SETTLEMENT::generate_assault_designations`, `update_deployment`) by the nearest
+  **entry node** that is nobody's or its own, and by the nearest **intact gate piece** of the fort's walls; destroying and climbing the
+  walls always score 0. No gate and no free entry: every score is 0, and it divides by how many are over 0. A gate's own entry node is
+  the defender's, so doesn't count. Many walled tiles have their gates only in `bmd_data_escalation<n>`: a battle that names no
+  escalation crashes on 22 of TDD's town tiles (15 `small`, 7 `medium`) and 16 of the game's; with any of the tile's own none does,
+  and every `minor` has entries (2026-12-30: the hint 30 records and the buildings' names, counted in the packs' files).
 - **Debug draw** (`FUN_10226910`): the settlement's ways in are labelled "Entry Node", "Wall", "Gate".
 - No graph-level check, assert or log anywhere: a broken graph fails silently. TEd checks only each instance ("Siege AI Node should have
   a main box shape", "Siege AI Node has no boundary", "Siege AI Edge should have a main street shape", "Street Edge needs to have two

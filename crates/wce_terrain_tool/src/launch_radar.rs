@@ -9,13 +9,20 @@ use wce_vfs::files::Files;
 /// The ground the game loads around a battle's place, in cells to each side.
 const REACH: i32 = 4;
 
-/// The pictures to ship (path in the packs, bytes) for a battle at `cell`, and those that don't read.
-pub(crate) fn turned(files: &dyn Files, map: &PlacedMap, cell: (i32, i32)) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
+/// The pictures to ship (path in the packs, bytes) for a battle at `cell`, and those that don't read. `upgraded`: a placement's cells and
+/// the tile the battle has there instead.
+pub(crate) fn turned(
+    files: &dyn Files,
+    map: &PlacedMap,
+    cell: (i32, i32),
+    upgraded: Option<&([i32; 4], String)>,
+) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
     let (mut out, mut bad) = (vec![], vec![]);
     let area = [cell.0 - REACH, cell.1 - REACH, cell.0 + REACH, cell.1 + REACH];
     for i in map.in_rect(area) {
         let p = &map.placements[i];
-        let path = wce_vfs::normalize(&format!("{}/{}/loading_screen_radar.jpg", p.location, p.variation));
+        let tile = upgraded.filter(|u| u.0 == p.rect()).map_or_else(|| format!("{}/{}", p.location, p.variation), |u| u.1.clone());
+        let path = wce_vfs::normalize(&format!("{tile}/loading_screen_radar.jpg"));
         if out.iter().any(|(known, _)| *known == path) || !files.exists(&path) {
             continue;
         }

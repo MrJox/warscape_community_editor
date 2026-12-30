@@ -1,6 +1,6 @@
 //! A settlement tile's walls, as a battle's `tile_upgrade` keys (docs/re/battle_xml.md, gates G4b and G3x): the upgrade groups of the
 //! battle `tile_upgrades.xml` that change the tile (at a placement the group picks the settlement's variation), and the tile's own
-//! escalations (`bmd_data_escalation<n>.xml`: the buildings of its gates and towers, loaded only when the battle names one).
+//! escalations (`bmd_data_escalation<n>`: the buildings of its gates and towers, loaded only when the battle names one).
 
 use wce_vfs::files::Files;
 
@@ -112,14 +112,15 @@ pub fn groups_of(groups: &[UpgradeGroup], location: &str) -> Vec<String> {
     names
 }
 
-/// The escalations of a tile variation's folder in the packs (`escalation1`...), in order.
+/// The escalations of a tile variation's folder in the packs (`escalation1`...), in order. The game's own tiles have each as `.xml` and
+/// `.bin`, a mod's can have the `.bin` alone (TDD's all do).
 pub fn escalations(files: &dyn Files, variation: &str) -> Vec<String> {
     let prefix = format!("{}/bmd_data_escalation", folder(variation));
-    let mut found: Vec<(u32, String)> = files
-        .list(&prefix, ".xml")
+    let mut found: Vec<(u32, String)> = [".xml", ".bin"]
         .into_iter()
-        .filter_map(|p| {
-            let n = p.strip_prefix(&prefix)?.strip_suffix(".xml")?.parse::<u32>().ok()?;
+        .flat_map(|ext| files.list(&prefix, ext).into_iter().map(move |p| (p, ext)))
+        .filter_map(|(p, ext)| {
+            let n = p.strip_prefix(&prefix)?.strip_suffix(ext)?.parse::<u32>().ok()?;
             Some((n, format!("escalation{n}")))
         })
         .collect();
@@ -174,6 +175,33 @@ mod tests {
         assert_eq!(g.iter().map(|g| (g.line, g.upgrades[0].line)).collect::<Vec<_>>(), [(5, 6), (12, 13), (15, 16)]);
         assert_eq!(g[1].upgrades[0].src, r"terrain\tiles\battle\settlement_western_cities\western_city_a\minor");
         assert_eq!(read("<UPGRADE_GROUP name='custom' red='1' id='2'></UPGRADE_GROUP>")[0].id, Some(2));
+    }
+
+    /// A folder's files by their names alone.
+    struct Named(&'static [&'static str]);
+
+    impl Files for Named {
+        fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+            Err(path.to_owned())
+        }
+
+        fn exists(&self, path: &str) -> bool {
+            self.0.contains(&path)
+        }
+
+        fn list(&self, prefix: &str, extension: &str) -> Vec<String> {
+            self.0.iter().filter(|p| p.starts_with(prefix) && p.ends_with(extension)).map(|p| (*p).to_owned()).collect()
+        }
+    }
+
+    #[test]
+    fn escalations_of_both_kinds_of_file() {
+        let both =
+            Named(&["t/a/small/bmd_data_escalation1.bin", "t/a/small/bmd_data_escalation1.xml", "t/a/small/bmd_data_escalation3.xml"]);
+        assert_eq!(escalations(&both, "t\\a\\small"), ["escalation1", "escalation3"]);
+        let compiled =
+            Named(&["t/a/small/bmd_data_escalation2.bin", "t/a/small/bmd_data_escalation1.bin", "t/a/medium/bmd_data_escalation3.bin"]);
+        assert_eq!(escalations(&compiled, "t/a/small"), ["escalation1", "escalation2"]);
     }
 
     #[test]
