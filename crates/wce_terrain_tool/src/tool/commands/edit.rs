@@ -150,7 +150,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("terrain_cells", "terrain_cells <layer index | tile_map | climate | nogo | trees> brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>", "the Terrain tool: one cell stroke on a kit map's layer (its index in the Cell layers list; rect corners inclusive), onto the history", |e, a| {
+    c.add("terrain_cells", "terrain_cells <layer index | tile_map | climate | nogo | trees> brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>", "the Terrain tool: one cell stroke on a kit map's layer (its index, or its name as terrain_tiles has it; rect corners inclusive), onto the history", |e, a| {
         let usage = "usage: terrain_cells <layer> brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>";
         let (Some(layer), Some(mode)) = (a.first().cloned(), a.get(1)) else { return CommandResult::fail(usage) };
         let n: Vec<i64> = a[2..].iter().filter_map(|v| v.parse().ok()).collect();
@@ -162,17 +162,9 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         };
 
         with_terrain(e, |t, e| {
-            // A layer by index or role (tile_map, climate, nogo, trees).
-            let role = match layer.as_str() {
-                "tile_map" => Some(wce_terrain::LayerRole::TileMap),
-                "climate" => Some(wce_terrain::LayerRole::Climate),
-                "nogo" => Some(wce_terrain::LayerRole::NoGo),
-                "trees" => Some(wce_terrain::LayerRole::Trees),
-                _ => None,
-            };
-
+            // A layer by index or name.
             let model = e.docs.find_as::<MapDocument>(t.shown).and_then(|d| d.model());
-            let Some(layer) = layer.parse::<usize>().ok().or_else(|| model.and_then(|m| m.layers.iter().position(|(r, _)| Some(r) == role.as_ref()))) else {
+            let Some(layer) = layer.parse::<usize>().ok().or_else(|| model.and_then(|m| m.layers.iter().position(|(r, _)| key(r) == layer))) else {
                 return CommandResult::fail("no such layer on the shown map");
             };
 
@@ -211,15 +203,18 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "terrain_brush_cells",
         "terrain_brush_cells brush|rect|fill|pick <radius> <r> <g> <b> [<degrees> | flat]",
-        "the Terrain tool: the Tiles page's tool, radius and colour, on the tile map, and the slopes it is kept to",
+        "the Terrain tool: the brush of the cells: its tool, radius and colour, on the tile map, and the slopes it is kept to",
         |e, a| {
             let mode = a.first().and_then(|m| ["brush", "rect", "fill", "pick"].iter().position(|k| k == m));
             let n: Vec<i32> = a.iter().skip(1).filter_map(|v| v.parse().ok()).collect();
             let (Some(mode), [radius, r, g, b, slope @ ..]) = (mode, &n[..]) else {
                 return CommandResult::fail("usage: terrain_brush_cells brush|rect|fill|pick <radius> <r> <g> <b> [<degrees> | flat]");
             };
-            with_terrain(e, |t, _| {
-                t.set_page(Page::Tiles);
+            with_terrain(e, |t, e| {
+                t.follow_page(e);
+                if !t.set_tiles(e, Some(TilesBy::Layer(wce_terrain::LayerRole::TileMap))) {
+                    return CommandResult::fail("the shown map has no tile map to paint");
+                }
                 (t.cells.mode, t.cells.radius) = (mode as i32, (*radius).clamp(0, 64));
                 t.cells.colour = [*r as u8, *g as u8, *b as u8, 255];
                 t.cells.slopes.on = !slope.is_empty();

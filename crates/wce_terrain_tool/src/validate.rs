@@ -298,8 +298,7 @@ pub(crate) fn check(d: &Subject, from: &Sources) -> Vec<Finding> {
         };
         let nogo = m.layer(&LayerRole::NoGo).map(|l| l.get());
         if nogo.is_none() && !m.built && !battles.settlements.is_empty() {
-            let text =
-                "no no-go map (nogo.dds): the game has no place for the campaign's open field and sea battles (Tiles page, New no-go map)";
+            let text = "no no-go map (nogo.dds): the game has no place for the campaign's open field and sea battles (the No-go map chip, on the viewport's left)";
             out.push(Finding::new(Severity::Warning, text.to_owned(), None).about("no nogo".to_owned()));
         }
         let field =

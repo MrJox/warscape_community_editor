@@ -449,7 +449,7 @@ impl TerrainTool {
             self.create.making = Some(format!("{n} kinds of tree"));
         } else {
             self.stop_making(e);
-            self.leave_brush(e);
+            self.leave_brush();
             self.create.making = Some(en.label.clone());
             match &en.make {
                 Make::Prop(m) => {

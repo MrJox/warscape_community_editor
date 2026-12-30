@@ -355,6 +355,9 @@ Asked for before the in-game tests: the heights and the placing had a UI of thei
 - **Done: one chip on the Map panel** for its picture and the ground's copy of it; a painted layer other than the tile map (the climates)
   is shown over the ground while it is painted.
 - **Done: the lists with a filter** (tiles, armies, settlements, factions, people) take the height their panel has left.
+- **Done (2026-12-30, branch `feature/terrain-ui`): the Tiles page taken apart** (the user: bring it in line with the other editors). A
+  chip a layer in the mode strip, one for the snow's seasons and one for the season masks', one for placing tiles; the settings in the
+  Inspector. The panel keeps what is about the whole map. Not looked at by the user yet; more of the interface is to follow.
 - **Next:** more adjustments, once the user has looked at these. The Tiles page and the placing of armies and settlements are as before.
 
 ### 6g. In-game tests (user, 2026-12-28)

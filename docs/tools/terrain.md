@@ -28,26 +28,30 @@ map chosen if that place has it.
 - **From a script:** `terrain_open` / `terrain_start <map> [project|kit|game] [fresh]`. Nothing is asked: the project's version is
   opened when there is one, unless `fresh`. Gate: `terrain_extract_check.sh`.
 
-## The Terrain panel's pages
+## The Terrain panel and the tiles' chips
 
-The page is also what the left button does over the map (`tool/pages.rs`), unless a sculpt brush is on ("The heights"). The mode strip
-has a chip for the sculpt brushes and one for the tiles. Esc stops what is being placed, then goes back to the first page.
+The panel has what is done to the map as a whole (`tool/pages.rs`): a battle map's is one page, a campaign map has two. The left button
+selects, unless a chip of the viewport's mode strip gave it to something else: the sculpt brushes ("The heights"), or the layers and
+the tiles below them (`tool/tiles.rs`), whose settings are in the Inspector meanwhile. Esc, the chip again, the Inspector's X or Select
+give it back; so does making or placing something else, or picking something in a list.
 
 - **Campaign** (campaign maps, their first page): the start's armies, navies, agents, settlements and factions, below.
-- **Tiles:** *Paint* the cell layers, *Place* explicit tiles, or a built map's *Placements*, as the map has them. What the button takes
-  is outlined on the ground before the click (`cell_marks`): the cells of the brush, the area or the fill in green (a fill's number of
-  cells at the cursor, up to 40,000 outlined), big tiles that would break in red, a tile to place in green or red, those placed in
-  blue. *Only on slopes* keeps any of the tools to ground steeper than an angle, as the map is seen, and off roads, rivers, coasts and
-  tiles of several cells (*Keep roads, rivers and mountains*): the whole brush is then outlined in white, the cells it paints in green.
-  `terrain_brush_cells` sets all of it from a script. For rock on plain hills there are no sets in the game: `campaign_rock_tiles` (a
-  `wce_tile_io` example) makes three, light to heavy, and a pack with them for the mod the map is played with.
+- **The layers' chips**, those the map has: the tile map, the climates, the cultures, the no-go map (made there when a battle map has
+  none), the layout guide, the trees; the snow and the season masks have one chip each, which opens their seasons. Each keeps the
+  colour it was painted with last. **Place tiles** puts tiles at a cell of their own and lists them; a built map has its *Placements*
+  there. What the button takes is outlined on the ground before the click (`cell_marks`): the cells of the brush, the area or the fill
+  in green (a fill's number of cells at the cursor, up to 40,000 outlined), big tiles that would break in red, a tile to place in green
+  or red, those placed in blue. *Only on slopes* keeps any of the tools to ground steeper than an angle, as the map is seen, and off
+  roads, rivers, coasts and tiles of several cells (*Keep roads, rivers and mountains*): the whole brush is then outlined in white, the
+  cells it paints in green. `terrain_brush_cells` sets all of it from a script. For rock on plain hills there are no sets in the game:
+  `campaign_rock_tiles` (a `wce_tile_io` example) makes three, light to heavy, and a pack with them for the mod the map is played with.
 - **The Map panel** has two chips over the map: what it shows (heights, the tiles placed, a cell layer) and whether the viewport's
   ground has it too, with its opacity; and fit. While a layer other than the tile map is painted (the climates), it shows that layer,
   on the ground too, and goes back to what it showed afterwards (`MapPanel::follow_paint`). The cell under the cursor is described at
   the cursor. A brush or rectangle over a part of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and
   says how many of its cells would stay empty: painting any of it takes all of it away.
 - **Places:** the viewport's coordinates have the map's cell (columns from the west, rows from the **north**) beside the editor's units
-  and the game's metres (from the map's middle, z north). A tile placed by hand (*Tiles* > *Place*) is listed by its north-west cell;
+  and the game's metres (from the map's middle, z north). A tile placed by hand (*Place tiles*) is listed by its north-west cell;
   its tooltip has the game's metres on a battle map, and a double click brings the camera there.
 - **Export** (a battle map's first page): *Check the map*, *Export built files...* (also File > Export > Built files...,
   `terrain_export`) and *Launch in game...* (`tool/launching.rs`, `terrain_launch_dialog`; also *Launch in game here...* in a battle
@@ -57,17 +61,17 @@ has a chip for the sculpt brushes and one for the tiles. Esc stops what is being
   battle catchment areas...* ("A battle map's catchment areas"), the campaign's settlements ("A battle map's settlements")
   and *Bed the tiles...* ("The ground under a battle map's tiles").
 
-`terrain_page` shows a page from a script.
+`terrain_page` shows a page from a script, `terrain_tiles <layer|place|built|off>` is a chip.
 
 **Tiles without files.** An export names its tiles and carries none, so a tile in no pack is a hole in game. The fill never picks a
 variation of the kits' databases whose files are in no pack and no kit (a tile deleted while its `TILES` entry stayed; the log says how
 many). One that is only in a kit is used, and *Check the map* warns about it: export the tile to a mod pack and choose that pack.
 
-The mouse is the Tile tool's on every page: the left button selects and works, the right one turns the camera, the middle one moves it.
+The mouse is the Tile tool's: the left button selects and works, the right one turns the camera, the middle one moves it.
 
 ## Where battles may be fought: the no-go map
 
-A battle map's `nogo.dds` is a layer of the Tiles page (*Paint*, *No-go map*), a colour a cell: **land battles** (green), **sea
+A battle map's `nogo.dds` is a layer (the *No-go map* chip), a colour a cell: **land battles** (green), **sea
 battles** (blue), **no battles** (red, and any other colour). It is painted like the climates, and seen over the ground meanwhile.
 
 - An open field or sea battle is fought at the nearest place where all the 8 x 8 cells about it allow it; an ambush at the nearest
@@ -202,7 +206,7 @@ the packs', else a kit's.
   becomes; it is added, changed, moved, taken out, or given another target. What the game would pass over is refused (no such tile,
   another size, the same line twice, an eighth target); a group nothing asks for is only warned of. *Group...* offers the names the
   game asks for that the file lacks. A custom battle's group has a colour, and how much of the map's culture map has it; its `id`
-  follows its place. *Paint* lists those colours by name on the *Cultures* layer. *Culture...* makes a culture's (or a people's) groups
+  follows its place. The *Cultures* chip lists those colours by name. *Culture...* makes a culture's (or a people's) groups
   from another's: a tile set takes another's place, letter to letter, any layout can be chosen again, and every line is seen before it
   is added; those without a tile are left out, and those the culture has already stay. A problem's *Show* goes to its line here.
 
@@ -270,11 +274,10 @@ out of `prop_marker.markers` (`built::markers`). Armies, settlements and faction
   *Thin out* takes a share of the trees it goes over (30 % unless changed; at least one a stroke, each tree judged once a stroke),
   whoever planted them.
 
-On the map, on every page but Tiles, and with no brush on (theirs is the left button): a click selects whatever is under it, tree or
-prop, a drag that starts on one moves it, a drag that starts on nothing (or one after B) draws a box; Shift adds, Ctrl takes away.
-Trees and props are selected, moved, duplicated (Ctrl+D) and deleted together (`picked.rs`), a gesture being one undo step. A tree
-turns by sixths of a circle and has no size of its own: another size is another model. "To the ground" puts the selected ones on the
-ground as drawn.
+On the map, while no chip has the left button: a click selects whatever is under it, tree or prop, a drag that starts on one moves it,
+a drag that starts on nothing (or one after B) draws a box; Shift adds, Ctrl takes away. Trees and props are selected, moved,
+duplicated (Ctrl+D) and deleted together (`picked.rs`), a gesture being one undo step. A tree turns by sixths of a circle and has no
+size of its own: another size is another model. "To the ground" puts the selected ones on the ground as drawn.
 
 An effect moved takes what it has in the air along (`Particles::carry`), the bursts it started too: a cloud lives for 40 s, and the
 next bursts come up to a minute later. One deleted stops, and what it has in the air lives out its time.
@@ -286,10 +289,10 @@ and the trees' files when they are edited (the trees' also when the land is).
 ### The trees' image
 
 BOB plants a campaign map's trees from an image, `trees.png`, a colour a kind (the rule: *Forests* in
-[../re/terry.md](../re/terry.md)). Every campaign map has it here, as the layer **Trees**: in the Map panel, and in the Tiles page's
-*Layer* list. It always says which trees stand where, whichever way they are edited.
+[../re/terry.md](../re/terry.md)). Every campaign map has it here, as the layer **Trees**: in the Map panel, and as a chip. It always
+says which trees stand where, whichever way they are edited.
 
-- **Painted** (Tiles page; Brush, Area, Fill and Pick, by whole hexes): a hex painted with a kind gets one tree of it, in place of
+- **Painted** (the *Trees* chip; Brush, Area, Fill and Pick, by whole hexes): a hex painted with a kind gets one tree of it, in place of
   whatever trees stand there; painted with *no trees*, it is cleared. Kinds aren't painted in the sea. Trees painted far from the view
   stand on the land without its tiles' relief when those aren't loaded; the status line says how many, *To the ground* puts them
   right.
@@ -297,11 +300,11 @@ BOB plants a campaign map's trees from an image, `trees.png`, a colour a kind (t
   over the ground while trees are planted or brushed. A hex with trees of several kinds keeps its colour if one of them is of it, else
   has the most common one's; BOB would plant one tree there, the map's own list keeps them all.
 - The cells and the trees are one undo step.
-- **The kinds** are the map's own `tree_database.xml`. The one painted with is edited in the Inspector, one undo step an edit: its
-  *Colour* (its hexes take the new one; no two kinds share one), the folder its *Models* come from (its trees get models of the new
-  one, at random), the *Snow* folder (only in the file: the map's trees don't show it) and *Farmland clears them* (its trees follow).
-  *New kind* is under the list of kinds, *Duplicate* and *Delete* in the Inspector; deleting a kind that is on the map asks whether
-  its trees are removed or turned into another kind. A kind with other models in other seasons keeps them as the file has them.
+- **The kinds** are the map's own `tree_database.xml`. The one painted with is edited in the Inspector, under the brush, one undo step
+  an edit: its *Colour* (its hexes take the new one; no two kinds share one), the folder its *Models* come from (its trees get models
+  of the new one, at random), the *Snow* folder (only in the file: the map's trees don't show it) and *Farmland clears them* (its trees
+  follow). *New kind* is under the list of kinds, *Duplicate* and *Delete* in the Inspector; deleting a kind that is on the map asks
+  whether its trees are removed or turned into another kind. A kind with other models in other seasons keeps them as the file has them.
 
 It is read from `raw_data/EmpireDesignData/campaign_maps/<map>/trees.png` of the projects, then of the Assembly Kits. Without one it is
 made from the map's trees, which gives the image back exactly for a map BOB planted (TDD's too). Its colours are those of the

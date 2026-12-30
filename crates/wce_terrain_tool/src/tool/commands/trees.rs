@@ -24,7 +24,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 }
 
-const KINDS_USAGE: &str = "usage: terrain_tree_kinds [refused] [list | add [folder] | paint <kind> | set <kind> <colour <rrggbb> | folder <folder> | snow <folder> | removable <0|1>> | delete <kind> [into <kind>]] (a kind: its colour, rrggbb; paint: the Tiles page's brush paints with it)";
+const KINDS_USAGE: &str = "usage: terrain_tree_kinds [refused] [list | add [folder] | paint <kind> | set <kind> <colour <rrggbb> | folder <folder> | snow <folder> | removable <0|1>> | delete <kind> [into <kind>]] (a kind: its colour, rrggbb; paint: the Trees layer is painted with it)";
 
 fn colour_of(v: &str) -> Result<[u8; 3], String> {
     let n = u32::from_str_radix(v, 16).ok().filter(|_| v.len() == 6).ok_or_else(|| KINDS_USAGE.to_owned())?;
@@ -62,10 +62,11 @@ fn run_kinds(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String
         ["add", folder] => t.add_tree_kind(e, Some(folder)),
         ["paint", kind] => {
             let [r, g, b] = kinds[find(kind)?].colour;
-            let layer = d.model().and_then(|m| m.layers.iter().position(|(role, _)| *role == wce_terrain::LayerRole::Trees));
-            t.set_page(super::super::pages::Page::Tiles);
-            t.set_tiles_by(super::super::pages::TilesBy::Paint);
-            (t.cells.layer, t.cells.colour, t.cells.kind_shown) = (layer.ok_or("no trees' layer")?, [r, g, b, 255], true);
+            t.follow_page(e);
+            if !t.set_tiles(e, Some(TilesBy::Layer(wce_terrain::LayerRole::Trees))) {
+                return Err("no trees' layer".to_owned());
+            }
+            t.cells.colour = [r, g, b, 255];
             Ok(format!("painting {kind}"))
         }
         ["set", kind, what, value] => {
@@ -175,7 +176,7 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
         }
         ["act", act] => {
             t.stop_making(e);
-            t.leave_brush(e);
+            t.leave_brush();
             t.trees.act = match act {
                 "select" => Act::Select,
                 "plant" => Act::Plant,
