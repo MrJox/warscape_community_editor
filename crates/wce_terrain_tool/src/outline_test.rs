@@ -1,6 +1,6 @@
 use super::*;
+use std::sync::Arc;
 use wce_editor_core::document::Document;
-use wce_terrain::forest::Tree;
 use wce_terrain::{Item, MapModel};
 use wce_terrain_editor::MapSource;
 
@@ -15,7 +15,7 @@ fn prop(id: u64, model: &str) -> String {
 }
 
 fn document() -> MapDocument {
-    let models = ["rocks/a", "rocks/b", "ports/pier", "rocks/a", "ports/old/pier"];
+    let models = ["rocks/a", "rocks/b", "ports/pier", "rocks/a", "ports/old/pier", "vegetation/oaks/oak"];
     let mut all: String = models.iter().zip(10..).map(|(m, id)| prop(id, m)).collect();
     all += &entity(20, "<ECVFX vfx=\"smoke\"/>", &[]);
     all += &entity(30, "<ECBattleCatchmentArea catchment_type=\"land_normal\"/>", &[31]);
@@ -23,18 +23,10 @@ fn document() -> MapDocument {
     let xml = format!("<project version=\"3\"><scene version=\"10\">{all}</scene></project>");
     let project = TerryProject::parse(xml.into_bytes()).unwrap();
 
-    let mut forest = Forest { bounds: [0.0, 0.0, 16.0, 8.0], kinds: vec![] };
-    for (model, x) in [("woods/oak.m", 2.0), ("woods/oak.m", 4.0), ("sands/palm.m", 8.0)] {
-        forest.add(model, tree(x)).unwrap();
-    }
     let blob = wce_tile_model::Blob::Bytes(Arc::from([]));
-    let model = MapModel { project: Some(Item::new("test.terry", project, blob)), forest: Some(Arc::new(forest)), ..MapModel::default() };
+    let model = MapModel { project: Some(Item::new("test.terry", project, blob)), ..MapModel::default() };
     let source = MapSource::Packs("terrain/campaigns/test".to_owned());
     MapDocument::new("campaigns/test".to_owned(), source, Some(model), Arc::default(), None, Arc::default())
-}
-
-fn tree(x: f32) -> Tree {
-    Tree { at: [x, 1.0, 2.0], removable: 0, turn: 0, seasons: 15, gone: false }
 }
 
 /// The rows as text, each found again where it is.
@@ -105,20 +97,14 @@ fn the_rows_are_by_type_and_folder() {
         "      e13 0",
         "  Effects 1",
         "    e20 0",
-        "  Vegetation 3",
-        "    sands 1",
-        "      palm.m 1",
-        "        palm.m 1 0",
-        "    woods 2",
-        "      oak.m 2",
-        "        oak.m 1 0",
-        "        oak.m 2 0",
+        "  Vegetation 1",
+        "    oaks 1",
+        "      e15 0",
         "  Battle areas 1",
         "    land_normal 1",
         "      e30 1",
         "        e31 0",
     ];
-    // (A test tree's model has no real extension.)
     assert_eq!(rows(&o, &d)[1..], want[1..]);
 
     o.filter = "e13".to_owned();
@@ -186,7 +172,7 @@ fn an_area_opens_with_its_types_alone_shown() {
 fn the_rows_follow_every_edit() {
     let (mut d, mut o) = (document(), Outline::default());
     follows(&mut o, &d, "as read");
-    let steps: [(&str, fn(&mut MapDocument)); 7] = [
+    let steps: [(&str, fn(&mut MapDocument)); 6] = [
         ("an area of another type", |d| {
             d.push_terry(Box::new(wce_terrain_editor::terry::TerryAttrCommand {
                 id: 30,
@@ -202,11 +188,8 @@ fn the_rows_follow_every_edit() {
         ("the last effect deleted", |d| remove(d, &[20])),
         ("an area deleted with its region", |d| remove(d, &[30])),
         ("renamed", |d| d.rename_entity(13, "the e31 rock")),
-        ("a tree planted", |d| {
-            d.edit_forest("plant", 0, |f| f.add("woods/ash.m", tree(9.0))).unwrap();
-        }),
         ("added", |d| {
-            let xml = format!("{}{}", prop(100, "new/z"), prop(101, "rocks/a"));
+            let xml = format!("{}{}", prop(100, "new/z"), prop(101, "vegetation/oaks/ash"));
             d.edit_scene("add", |p| p.insert_entities(&xml).map_err(|e| e.to_string())).unwrap();
         }),
     ];
@@ -225,10 +208,9 @@ fn what_is_over_an_item_hides_and_locks_it() {
     let (d, mut o) = (document(), Outline::default());
     o.follow(1, &d);
     o.arrange(&d);
-    let oak = tree_item(TreeId { kind: 0, tree: 1 });
     let rocks = heading_key(o.named[&(o.named[&(0, "Models".to_owned())], "rocks".to_owned())]);
     o.show(&d, &[rocks], false);
-    assert_eq!([10, 11, 12, 13, oak].map(|i| o.shows(i)), [false, false, true, false, true]);
+    assert_eq!([10, 11, 12, 13, 15].map(|i| o.shows(i)), [false, false, true, false, true]);
     assert_eq!(o.touched, [10, 11, 13]);
     o.show(&d, &[rocks], true);
     assert!(o.shows(10));
@@ -237,8 +219,8 @@ fn what_is_over_an_item_hides_and_locks_it() {
     assert_eq!([30, 31, 10].map(|i| o.locks(i)), [true, true, false]);
 
     o.show_type(TREES, false);
-    assert!(!o.shows(oak) && o.shows(10));
-    assert_eq!(o.touched_trees.len(), 3);
+    assert!(!o.shows(15) && o.shows(10));
+    assert_eq!(o.touched.last(), Some(&15));
     o.arrange(&d);
     assert!(!rows(&o, &d).iter().any(|r| r.contains("Vegetation")));
 

@@ -1,22 +1,20 @@
-//! What a map's Scene panel lists: its `.terry` entities by what they are and their model's folder, a campaign's trees by their forest and
-//! model, each group in the order of the files; and which of them are hidden or locked, which the view asks for (`shows`, `locks`).
+//! What a map's Scene panel lists: its `.terry` entities by what they are and their model's folder, each group in the order of the files;
+//! and which of them are hidden or locked, which the view asks for (`shows`, `locks`). A campaign's painted trees are not among them: they
+//! are the Trees layer's, as the ground is the tile map's.
 //!
-//! It follows the document by what its edits touched (`MapDocument::scene_since`, the forest's kinds): a tree planted is one group looked
-//! at again. The rows are not kept: a group's are a run, found by where it begins, so a forest of 100,000 trees is a few runs.
+//! It follows the document by what its edits touched (`MapDocument::scene_since`). The rows are not kept: a group's are a run, found by
+//! where it begins.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 use wce_editor::icons;
 use wce_foundation::id_hash::IdMap;
 use wce_scene::render_scene::DocumentId;
-use wce_terrain::forest::{Forest, TreeId};
 use wce_terrain::terry::{EntityKind, TerryEntity, TerryProject};
 use wce_terrain_editor::MapDocument;
-use wce_terrain_editor::forest::{item_tree, model_name, tree_item};
 
-/// The top 16 bits of a heading's key; under them its place in the list. (An entity's ids are far below, a tree's have its own.)
+/// The top 16 bits of a heading's key; under them its place in the list. (An entity's ids are far below.)
 const HEADING: u64 = 0xf0e6;
 
 /// A type of thing on a map.
@@ -46,12 +44,15 @@ pub const KINDS: [Kind; 9] = [
 pub const MODELS: usize = 0;
 pub const EFFECTS: usize = 1;
 pub const LIGHTING: usize = 2;
+
+/// The props whose model is a tree.
 pub const TREES: usize = 3;
 pub const BATTLE_AREAS: usize = 4;
 
 /// What an entity is, and the model, effect or lighting it is of.
 fn kind_of(p: &TerryProject, x: &TerryEntity) -> (usize, String) {
     match p.kind(x) {
+        EntityKind::Prop(model) if crate::trees::is_tree(&model) => (TREES, model),
         EntityKind::Prop(model) => (MODELS, model),
         EntityKind::Vfx(effect) => (EFFECTS, effect),
         EntityKind::EnvironmentVolume(lighting) => (LIGHTING, lighting),
@@ -71,7 +72,7 @@ pub fn folder_of(model: &str) -> (String, String) {
     (folder.to_owned(), name.to_owned())
 }
 
-/// A heading: the map, a type, a folder, a tree's model.
+/// A heading: the map, a type, a folder.
 struct Head {
     name: String,
     kind: Option<usize>,
@@ -130,8 +131,6 @@ struct Value {
 pub struct Outline {
     doc: Option<DocumentId>,
     revision: u64,
-    forest_revision: u64,
-    forest: Option<Arc<Forest>>,
 
     heads: Vec<Head>,
     named: HashMap<(usize, String), usize>,
@@ -140,10 +139,7 @@ pub struct Outline {
     homes: IdMap<u64, Home>,
     parents: IdMap<u64, u64>,
 
-    /// The heading of each of the forest's kinds.
-    tree_heads: Vec<usize>,
-
-    /// What the entities are of; another version when the map has the first or the last of one no more, a tree's model among them.
+    /// What the entities are of; another version when the map has the first or the last of one no more.
     values: Vec<Value>,
     value_at: HashMap<(usize, String), usize>,
     pub values_version: u64,
@@ -166,9 +162,8 @@ pub struct Outline {
     locked: HashSet<u64>,
     types_off: [bool; KINDS.len()],
 
-    /// Entities and trees whose eye or arrow, or that of what holds them, was switched since the view last looked.
+    /// Entities whose eye or arrow, or that of what holds them, was switched since the view last looked.
     pub touched: Vec<u64>,
-    pub touched_trees: Vec<u64>,
 }
 
 pub fn heading_key(head: usize) -> u64 {
@@ -190,7 +185,6 @@ impl Outline {
             self.revision = d.terry_revision.now();
             self.read(d);
             self.follow_values();
-            self.forest_revision = u64::MAX;
         }
         let now = d.terry_revision.now();
         if self.revision != now {
@@ -205,10 +199,6 @@ impl Outline {
             }
             self.revision = now;
             self.follow_values();
-        }
-        if self.forest_revision != d.forest_revision() {
-            self.forest_revision = d.forest_revision();
-            self.follow_forest(d.forest());
         }
     }
 
@@ -271,6 +261,7 @@ impl Outline {
         let (kind, of) = kind_of(p, x);
         let folder = match kind {
             MODELS => folder_of(&of).0,
+            TREES => folder_of(&of).0.trim_start_matches("vegetation/").to_owned(),
             BATTLE_AREAS => of.clone(),
             _ => String::new(),
         };
@@ -315,48 +306,8 @@ impl Outline {
         self.found.remove(&head);
     }
 
-    /// The models whose trees are others are read again.
-    fn follow_forest(&mut self, forest: Option<&Arc<Forest>>) {
-        wce_foundation::wce_prof!("outline.forest");
-        let was = std::mem::replace(&mut self.forest, forest.cloned());
-        let kinds = forest.map_or(&[][..], |f| &f.kinds);
-        // The kinds an undo took away, and any after one that is of another model now.
-        let same = |k: usize| was.as_ref().and_then(|w| w.kinds.get(k)).zip(kinds.get(k)).is_some_and(|(a, b)| a.model() == b.model());
-        let stay = (0..self.tree_heads.len()).take_while(|&k| same(k)).count();
-        for head in self.tree_heads.split_off(stay) {
-            let items = std::mem::take(&mut self.heads[head].items);
-            self.values_version += u64::from(!items.is_empty());
-            self.found.remove(&head);
-            self.count(head, -(items.len() as isize));
-        }
-        for (k, kind) in kinds.iter().enumerate() {
-            if k < stay && was.as_ref().and_then(|w| w.kinds.get(k)).is_some_and(|w| Arc::ptr_eq(&w.trees, &kind.trees)) {
-                continue;
-            }
-            if self.tree_heads.len() <= k {
-                let name = model_name(&kind.model());
-                let (folder, own) = name.split_once(" / ").unwrap_or(("", &name));
-                let folder = self.folder(TREES, folder);
-                let head = self.head(folder, own, TREES);
-                self.tree_heads.push(head);
-            }
-            let head = self.tree_heads[k];
-            let of = |tree: usize| tree_item(TreeId { kind: k as u32, tree: tree as u32 });
-            let items: Vec<u64> = kind.trees.iter().enumerate().filter(|(_, t)| !t.gone).map(|(i, _)| of(i)).collect();
-            let by = items.len() as isize - self.heads[head].items.len() as isize;
-            self.values_version += u64::from(items.is_empty() != self.heads[head].items.is_empty());
-            self.heads[head].items = items;
-            self.found.remove(&head);
-            self.count(head, by);
-        }
-        self.stale = true;
-    }
-
     /// The heading right over an item, or over the entity it hangs from.
     fn home(&self, item: u64) -> Option<usize> {
-        if let Some(id) = item_tree(item) {
-            return self.tree_heads.get(id.kind as usize).copied();
-        }
         let mut id = item;
         while let Some(&up) = self.parents.get(&id) {
             id = up;
@@ -365,7 +316,7 @@ impl Outline {
     }
 
     fn kind(&self, item: u64) -> Option<usize> {
-        if item_tree(item).is_some() { Some(TREES) } else { self.homes.get(&item).map(|h| h.kind) }
+        self.homes.get(&item).map(|h| h.kind)
     }
 
     /// What is over a row: the entity it hangs from, the headings.
@@ -418,12 +369,11 @@ impl Outline {
     }
 
     fn touch(&mut self, d: &MapDocument, key: u64) {
-        for item in self.under(d, key) {
-            if item_tree(item).is_some() { self.touched_trees.push(item) } else { self.touched.push(item) }
-        }
+        let under = self.under(d, key);
+        self.touched.extend(under);
     }
 
-    /// All the entities and trees at and under a row.
+    /// All the entities at and under a row.
     pub fn under(&self, d: &MapDocument, key: u64) -> Vec<u64> {
         let (mut out, mut heads) = (vec![], vec![]);
         match key_heading(key) {
@@ -448,7 +398,6 @@ impl Outline {
     pub fn types(&self) -> Vec<(usize, usize, bool)> {
         let mut n = [0; KINDS.len()];
         self.homes.values().for_each(|h| n[h.kind] += 1);
-        n[TREES] = self.forest.as_ref().map_or(0, |f| f.standing());
         (0..KINDS.len()).filter(|&k| n[k] > 0).map(|k| (k, n[k], !self.types_off[k])).collect()
     }
 
@@ -461,12 +410,7 @@ impl Outline {
             return;
         }
         self.types_off[kind] = !on;
-        if kind == TREES {
-            let heads = self.tree_heads.iter().flat_map(|&h| &self.heads[h].items);
-            self.touched_trees.extend(heads);
-        } else {
-            self.touched.extend(self.homes.iter().filter(|(_, h)| h.kind == kind).map(|(id, _)| *id));
-        }
+        self.touched.extend(self.homes.iter().filter(|(_, h)| h.kind == kind).map(|(id, _)| *id));
         self.stale = true;
     }
 
@@ -485,12 +429,8 @@ impl Outline {
         }
     }
 
-    /// The name of an entity or a tree, as its row has it.
+    /// The name of an entity, as its row has it.
     pub fn label<'a>(&self, d: &'a MapDocument, item: u64) -> Cow<'a, str> {
-        if let Some(id) = item_tree(item) {
-            let head = self.tree_heads.get(id.kind as usize).map_or("", |&h| self.heads[h].name.as_str());
-            return Cow::Owned(format!("{head} {}", id.tree + 1));
-        }
         d.project().and_then(|p| p.entity(item)).map_or(Cow::Borrowed(""), |x| Cow::Borrowed(x.name.as_str()))
     }
 
@@ -563,11 +503,11 @@ impl Outline {
         any |= n > 0;
         let p = d.project().filter(|p| !p.entities.is_empty());
         let opened: Vec<(usize, u64)> = match p {
-            Some(p) if !self.tree_heads.contains(&head) => {
+            Some(p) => {
                 let opens = |id: u64| p.entity(id).is_some_and(|x| !x.children.is_empty()) && self.opens(p, id, whole);
                 listed.iter().copied().enumerate().filter(|&(_, id)| opens(id)).collect()
             }
-            _ => vec![],
+            None => vec![],
         };
         let mut from = 0;
         for (i, id) in opened {
@@ -667,7 +607,6 @@ impl Outline {
     pub fn holds(&self, d: &MapDocument, at: At) -> usize {
         match at {
             At::Head(h) => self.heads[h].total,
-            At::Item(id) if item_tree(id).is_some() => 0,
             At::Item(id) => d.project().and_then(|p| p.entity(id)).map_or(0, |x| x.children.len()),
         }
     }

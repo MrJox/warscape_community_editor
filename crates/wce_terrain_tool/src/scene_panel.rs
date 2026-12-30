@@ -7,7 +7,6 @@ use wce_editor::scene_tree::{self, Event, Head, Row, Rows, Switch, Tree, Type};
 use wce_editor::{gui, icons, shortcuts, theme};
 use wce_scene::render_scene::{DocumentId, SourceRef};
 use wce_terrain_editor::MapDocument;
-use wce_terrain_editor::forest::item_tree;
 
 use crate::outline::{At, BATTLE_AREAS, KINDS, Outline, heading_key};
 use crate::tool::TerrainTool;
@@ -146,7 +145,7 @@ impl Rows for MapRows<'_> {
                 let acts = menu_acts(self.d, id);
                 self.asked.extend(acts.map(Asked::Do));
                 let rename = shortcuts::label("terrain.rename");
-                if item_tree(id).is_none() && gui::menu_item(&format!("{}  Rename", icons::PENCIL), rename.as_deref(), false, true) {
+                if gui::menu_item(&format!("{}  Rename", icons::PENCIL), rename.as_deref(), false, true) {
                     self.asked.push(Asked::Rename(i));
                 }
             }
@@ -267,7 +266,6 @@ impl TerrainTool {
         let open_now: Vec<bool> = events.iter().map(|ev| matches!(ev, Event::DoubleClicked(i) if rows.o.is_open(d, *i))).collect();
         if let Some(Asked::Rename(i)) = asked.iter().find(|a| matches!(a, Asked::Rename(_)))
             && let At::Item(id) = rows.at(*i).0
-            && item_tree(id).is_none()
         {
             let name = rows.o.label(d, id).into_owned();
             self.scene.tree.begin_rename(id, name);
@@ -279,7 +277,7 @@ impl TerrainTool {
                 Event::Picked => {
                     self.scene.synced = e.selection.items().first().filter(|s| s.doc == doc).map(|s| s.item);
                     if !e.selection.is_empty() {
-                        self.stop_making(e);
+                        self.stop_making();
                         e.pending_focus = Some("Inspector".to_owned());
                     }
                 }
@@ -369,7 +367,7 @@ impl TerrainTool {
             Act::PutDown => self.put_down = true,
             Act::LookAt => self.look_at = e.selection.items().iter().find(|s| s.doc == doc).map(|s| s.item),
             Act::EditPoints => {
-                self.stop_making(e);
+                self.stop_making();
                 self.terry.mode = crate::terry_view::Mode::EditPoints;
                 e.status("drag a point where it goes; Shift + click a side adds one, Ctrl + click a point removes it; Esc stops", false);
             }

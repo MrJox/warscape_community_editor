@@ -263,7 +263,7 @@ impl Drawing<'_> {
 
     fn stand(&self, item: u64) -> Option<Stand> {
         let id = item_tree(item)?;
-        let t = self.trees.forest.tree(id).filter(|t| !t.gone && self.v.outline.shows(item) && self.wanted(id, t))?;
+        let t = self.trees.forest.tree(id).filter(|t| !t.gone && self.wanted(id, t))?;
         // A tree in deep snow takes its model's snow diffuse (`CAMPAIGN_TREE_DISPLAY::season_change`, the season's mask 0xC4 or 0xFF at
         // it; `RIGID_MESH_CAMPAIGN_VEGETATION_V5::set_instance_batch_changes`): filed under its `#snow` model.
         let (w, h) = (f64::from(self.v.frame.map.width.max(1)), f64::from(self.v.frame.map.height.max(1)));
@@ -271,7 +271,7 @@ impl Drawing<'_> {
         let snowy = self.v.snow.is_some_and(|g| snow_zone(g.at_fraction(f64::from(x) / w, f64::from(y) / h)));
         let model = &self.trees.models[id.kind as usize];
         let model = if snowy { format!("{model}{MODEL_SNOW_SUFFIX}") } else { model.clone() };
-        Some(Stand { world: self.world(t), payload: mesh(model, None), item, locked: self.v.outline.locks(item) })
+        Some(Stand { world: self.world(t), payload: mesh(model, None), item: u64::MAX, locked: true })
     }
 }
 
@@ -347,7 +347,6 @@ impl Trees {
     pub fn update(&mut self, v: &View, files: Option<&dyn Files>, scene: &mut RenderScene, layer: LayerId) {
         wce_foundation::wce_prof!("props.trees");
         let mut ids = self.follow(v, files);
-        ids.extend(&v.outline.touched_trees);
         let roads = v.d.view_roads.as_ref().filter(|_| v.d.roads_at_start);
         let farmed = !same(roads, self.farms.as_ref().map(|f| &f.roads));
         if farmed {

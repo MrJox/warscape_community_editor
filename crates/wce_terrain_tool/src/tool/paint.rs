@@ -266,7 +266,7 @@ impl TerrainTool {
         }
 
         if !self.paint.on {
-            self.stop_making(e);
+            self.stop_making();
             self.set_page(self.page);
         }
         self.armies.on = false;
@@ -588,8 +588,12 @@ impl TerrainTool {
         match done {
             Ok(p) => {
                 let mut said = format!("trees: {} planted, {} taken away", p.planted, p.removed);
-                if p.guessed > 0 {
-                    said += &format!("; {} stand on ground not loaded yet: go there, select them and put them To the ground", p.guessed);
+                if !p.guessed.is_empty() {
+                    said += &format!("; {} stand on ground not loaded yet: go there and press To the ground", p.guessed.len());
+                    if self.trees.guessed.0 != stroke.doc {
+                        self.trees.guessed = (stroke.doc, vec![]);
+                    }
+                    self.trees.guessed.1.extend(p.guessed);
                 }
                 if p.without_models > 0 {
                     said += &format!("; {} hexes without a tree: the game has no models for their kind", p.without_models);
@@ -600,6 +604,40 @@ impl TerrainTool {
                 e.status(&format!("Terrain: the image is painted, but no trees planted: {err}"), true);
                 None
             }
+        }
+    }
+
+    /// The trees painted where the ground was not read yet, that still stand.
+    fn guessed_trees(&self, e: &Editor) -> Vec<wce_terrain::forest::TreeId> {
+        let (doc, ids) = &self.trees.guessed;
+        let forest = e.docs.find_as::<MapDocument>(self.shown).filter(|_| *doc == self.shown).and_then(|d| d.forest());
+        forest.map_or_else(Vec::new, |f| ids.iter().copied().filter(|&id| f.tree(id).is_some()).collect())
+    }
+
+    /// Puts those of them on the ground whose ground is read now.
+    pub(super) fn trees_to_ground(&mut self, e: &mut Editor) -> Result<String, String> {
+        let (ids, view) = (self.guessed_trees(e), &self.view);
+        let ground = |x, z| Some(view.ground_so_far(x, z)).filter(|g| g.1).map(|g| g.0);
+        let put = e.docs.find_as_mut::<MapDocument>(self.shown).ok_or("no map shown")?.trees_to_ground(&ids, &ground)?;
+        self.trees.guessed.1.retain(|id| !put.contains(id));
+        let left = ids.len() - put.len();
+        let more = if left > 0 { format!("; {left} are where the ground is not loaded yet") } else { String::new() };
+        Ok(format!("{} trees put on the ground{more}", put.len()))
+    }
+
+    /// Those trees, under the Trees layer's settings.
+    pub(super) fn draw_guessed_trees(&mut self, e: &mut Editor) {
+        let n = self.guessed_trees(e).len();
+        if n == 0 {
+            return;
+        }
+        gui::separator_text("To the ground");
+        gui::text_wrapped(&format!("{n} painted before the ground under them was loaded: they may float or sink."));
+        let tip = "Those near the view, whose ground is loaded now";
+        let label = format!("{}  To the ground", icons::ARROW_DOWN_TO_LINE);
+        if styled::wide_button(&label, gui::content_region_avail().x, true, tip) {
+            let said = self.trees_to_ground(e);
+            crate::armies::Armies::say(e, said);
         }
     }
 
@@ -864,21 +902,6 @@ impl TerrainTool {
     /// The brush's ring on the ground at the cursor (an overlay on a layer of the tool's), or none.
     pub(super) fn update_ring(&mut self, e: &mut Editor) {
         let ring = (|| {
-            if self.trees.brush() {
-                let ((p, _), frame) = (self.cursor?, self.view.frame()?);
-                let (cx, cy) = frame.cell_of(f64::from(p.x), f64::from(p.z));
-                let at = |k: i32| {
-                    let (s, c) = (f64::from(k) / 64.0 * std::f64::consts::TAU).sin_cos();
-                    let r = f64::from(self.trees.radius);
-                    let (x, z) = frame.from_map.apply(cx + c * r, cy + s * r);
-                    wce_scene::render_scene::OverlayVertex {
-                        p: Float3::new(x as f32, self.view.ground_at(x, z) + 0.5, z as f32),
-                        rgba: 0xFF40_D0FF,
-                    }
-                };
-                let lines = (0..64).flat_map(|k| [at(k), at(k + 1)]).collect();
-                return Some(wce_scene::render_scene::Overlay { lines, depth_test: false, ..Default::default() });
-            }
             if !self.paint.on {
                 return None;
             }

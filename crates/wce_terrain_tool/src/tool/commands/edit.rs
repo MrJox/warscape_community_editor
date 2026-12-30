@@ -150,14 +150,15 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("terrain_cells", "terrain_cells <layer index | tile_map | climate | nogo | trees> brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>", "the Terrain tool: one cell stroke on a kit map's layer (its index, or its name as terrain_tiles has it; rect corners inclusive), onto the history", |e, a| {
-        let usage = "usage: terrain_cells <layer> brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>";
+    c.add("terrain_cells", "terrain_cells <layer index | tile_map | climate | nogo | trees> thin <x> <y> <radius> <share> | brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>", "the Terrain tool: one cell stroke on a kit map's layer (its index, or its name as terrain_tiles has it; rect corners inclusive; thin: the trees alone, a share of a hundred), onto the history", |e, a| {
+        let usage = "usage: terrain_cells <layer> thin <x> <y> <radius> <share> | brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>";
         let (Some(layer), Some(mode)) = (a.first().cloned(), a.get(1)) else { return CommandResult::fail(usage) };
         let n: Vec<i64> = a[2..].iter().filter_map(|v| v.parse().ok()).collect();
         let (mode, from, to, radius, colour) = match (mode.as_str(), &n[..]) {
             ("brush", [x, y, rad, r, g, b]) => (0, (*x, *y), (*x, *y), *rad, [*r, *g, *b]),
             ("rect", [x0, y0, x1, y1, r, g, b]) => (1, (*x0, *y0), (*x1, *y1), 0, [*r, *g, *b]),
             ("fill", [x, y, r, g, b]) => (2, (*x, *y), (*x, *y), 0, [*r, *g, *b]),
+            ("thin", [x, y, rad, _]) => (4, (*x, *y), (*x, *y), *rad, [0; 3]),
             _ => return CommandResult::fail(usage),
         };
 
@@ -168,7 +169,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 return CommandResult::fail("no such layer on the shown map");
             };
 
-            let saved = (t.cells.layer, t.cells.mode, t.cells.radius, t.cells.colour);
+            let saved = (t.cells.layer, t.cells.mode, t.cells.radius, t.cells.colour, t.cells.share);
+            if mode == 4 {
+                t.cells.share = (n[3] as f32).clamp(1.0, 100.0);
+            }
             (t.cells.layer, t.cells.mode, t.cells.radius) = (layer, mode, radius as i32);
             t.cells.colour = [colour[0] as u8, colour[1] as u8, colour[2] as u8, 255];
             t.ready_cells();
@@ -180,7 +184,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 None
             };
 
-            (t.cells.layer, t.cells.mode, t.cells.radius, t.cells.colour) = saved;
+            (t.cells.layer, t.cells.mode, t.cells.radius, t.cells.colour, t.cells.share) = saved;
             match r {
                 Some(m) => CommandResult::success(m),
                 None => CommandResult::fail("no cells changed (no kit map, no such layer, or outside it)"),
@@ -451,7 +455,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 }),
                 (Some("ground"), 2) => hex(&a[1]).ok_or_else(|| usage.to_owned()).and_then(|id| {
                     let (view, d) = (&t.view, e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?);
-                    d.put_down(&[id], &|x, z| view.ground_at(x, z)).map(|n| format!("{n} on the ground"))
+                    Ok(format!("{} on the ground", d.stand_entities(&[id], &|x, z| view.ground_at(x, z))))
                 }),
                 (Some("turn"), 3) => match (hex(&a[1]), a[2].parse::<f64>(), e.docs.find_as_mut::<MapDocument>(doc)) {
                     (Some(id), Ok(degrees), Some(d)) => turn(d, wce_scene::render_scene::SourceRef { doc, item: id }, degrees),

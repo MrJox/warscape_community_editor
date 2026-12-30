@@ -1,5 +1,5 @@
 //! A campaign map's trees in its document: the forest (`MapModel::forest`), its own file in the projects (`working_data/campaign_maps/...`),
-//! and what the view's gizmo and the Inspector do to the trees picked.
+//! which the strokes on the trees' image edit (`trees_image`). A tree is no item of the scene: nothing picks one.
 //!
 //! A tree's height is the one it has on the land the forest was read with ([`Self::land`](ForestState::land)); how far that land has been
 //! moved since is added where it is drawn and where it is written, so no edit of the heights touches the trees' history.
@@ -9,11 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use wce_editor_core::command::Command;
-use wce_editor_core::inspector::Inspector;
 use wce_foundation::files::write_replacing;
-use wce_foundation::math::Float4x4;
-use wce_scene::render_scene::SourceRef;
-use wce_terrain::forest::{Forest, TURNS, Tree, TreeId};
+use wce_terrain::forest::{Forest, TreeId};
 use wce_terrain::paged::PagedU16;
 use wce_terrain::trees_image::{HexCells, usual_bounds};
 use wce_terrain::{LfRole, MapModel};
@@ -23,14 +20,11 @@ use crate::MapDocument;
 use crate::cells::CellWatch;
 use crate::trees_image::{ImageChange, ImageRead, ImageState};
 
-/// The top 16 bits of a scene item's id that say it is a tree; under them its model's place in the list, then its own among the model's.
+/// The top 16 bits of a key that say it is a tree's (the view's drawn ones); under them its model's place in the list, then its own among the model's.
 const TREE: u64 = 0xf0e5;
 
 /// The trees' folder in an autosave copy.
 const AUTOSAVE_TREES: &str = "trees";
-
-/// The seasons' names in the Inspector, by their bits.
-const SEASONS: [&str; 4] = ["spring", "summer", "autumn", "winter"];
 
 pub fn tree_item(id: TreeId) -> u64 {
     TREE << 48 | u64::from(id.kind & 0xffff) << 32 | u64::from(id.tree)
@@ -302,187 +296,29 @@ impl MapDocument {
         ((x0 + cx / f64::from(w.max(1)) * (x1 - x0)) as f32, (z0 + (1.0 - cy / f64::from(h.max(1))) * (z1 - z0)) as f32)
     }
 
-    /// The height of the land under a tree now, as the trees have theirs.
-    fn tree_ground(&self, forest: &Forest, at: [f32; 3]) -> f64 {
-        let (u, v) = forest.across_down(at);
-        self.placed.lf_metres(u * f64::from(self.placed.width), v * f64::from(self.placed.height)) / 0.2 * self.terry_frame.unit
-    }
-
     /// How far the land under a tree is from where it was when the forest was read.
     pub fn lift_at(&self, forest: &Forest, at: [f32; 3]) -> f64 {
         let (u, v) = forest.across_down(at);
         self.forest_lift.as_ref().map_or(0.0, |l| f64::from(l.at(u, v)))
     }
 
-    pub(crate) fn tree_transform(&self, id: TreeId) -> Option<Float4x4> {
-        let forest = self.forest()?;
-        let t = forest.tree(id)?;
-        let (x, z) = self.tree_in_view(forest, t.at);
-        let mut m = Float4x4::IDENTITY;
-        let (s, c) = (f32::from(t.turn) * std::f32::consts::TAU / f32::from(TURNS)).sin_cos();
-        (m.m[0][0], m.m[0][2], m.m[2][0], m.m[2][2]) = (c, s, -s, c);
-        let y = f64::from(t.at[1]) + self.lift_at(forest, t.at);
-        (m.m[0][3], m.m[1][3], m.m[2][3]) = (x as f32, (y / self.terry_frame.unit) as f32, z as f32);
-        Some(m)
-    }
-
-    /// Moves and turns trees by the gizmo's `delta` since the drag began: over the ground, which they follow; their turn is by sixths.
-    pub(crate) fn transform_trees(&mut self, starts: &[(TreeId, Tree)], delta: &Float4x4, gesture: u64) {
-        let Some(forest) = self.forest().cloned() else { return };
-        let d = &delta.m;
-        let turned = d[0][2].atan2(d[0][0]) / std::f32::consts::TAU * f32::from(TURNS);
-        let turned = turned.round() as i32;
+    /// Puts trees on the ground of the view (`ground`: its height at a point; none: not known). Those that were.
+    ///
+    /// # Errors
+    ///
+    /// The map has no trees to edit.
+    pub fn trees_to_ground(&mut self, ids: &[TreeId], ground: &dyn Fn(f64, f64) -> Option<f32>) -> Result<Vec<TreeId>, String> {
+        let forest = self.forest().ok_or("this map has no trees that can be edited")?.clone();
         let unit = self.terry_frame.unit;
-        let mut to = vec![];
-        for &(id, t) in starts {
-            let from = self.tree_in_view(&forest, t.at);
-            let (x, y, z) = (from.0 as f32, (f64::from(t.at[1]) / unit) as f32, from.1 as f32);
-            let at: [f32; 3] = std::array::from_fn(|r| d[r][0] * x + d[r][1] * y + d[r][2] * z + d[r][3]);
-            let mut n = t;
-            n.turn = (i32::from(t.turn) + turned).rem_euclid(i32::from(TURNS)) as u8;
-            let moved = (at[0] - x).abs() > 0.01 || (at[2] - z).abs() > 0.01;
-            if moved {
-                let (e, s) = self.view_to_trees(&forest, f64::from(at[0]), f64::from(at[2]));
-                if !forest.inside(e, s) {
-                    continue;
-                }
-                (n.at[0], n.at[2]) = (e, s);
-            }
-            let ground = |at| self.tree_ground(&forest, at) - self.lift_at(&forest, at);
-            let up = f64::from(at[1] - y) * unit + if moved { ground(n.at) - ground(t.at) } else { 0.0 };
-            n.at[1] = if up.abs() < 1e-6 { t.at[1] } else { (f64::from(t.at[1]) + up) as f32 };
-            to.push((id, n));
-        }
-        let name = if to.len() == 1 { "move a tree".to_owned() } else { format!("move {} trees", to.len()) };
-        let _ = self.edit_forest(&name, gesture | 1 << 63, |f| {
-            for (id, n) in to {
-                f.edit(id, |t| *t = n);
-            }
-            Ok(())
+        let heights = ids.iter().filter_map(|&id| {
+            let at = forest.tree(id)?.at;
+            let (x, z) = self.tree_in_view(&forest, at);
+            Some((id, (f64::from(ground(x, z)?) * unit - self.lift_at(&forest, at)) as f32))
         });
-    }
-
-    /// Copies of trees, `east` further east.
-    ///
-    /// # Errors
-    ///
-    /// The map has no trees to edit.
-    pub fn copy_trees(&mut self, ids: &[TreeId], east: f32) -> Result<Vec<TreeId>, String> {
-        let forest = self.forest().ok_or("this map has no trees that can be edited")?;
-        let trees: Vec<(String, Tree)> =
-            ids.iter().filter_map(|&id| Some((forest.kinds.get(id.kind as usize)?.model(), *forest.tree(id)?))).collect();
-        self.edit_forest("duplicate trees", 0, |f| {
-            trees
-                .iter()
-                .map(|(m, t)| {
-                    let at = [t.at[0] + east, t.at[1], t.at[2]];
-                    f.add(m, Tree { at, ..*t })
-                })
-                .collect()
+        let heights: Vec<(TreeId, f32)> = heights.collect();
+        self.edit_forest("trees to the ground", 0, |f| {
+            Ok(heights.iter().filter(|(id, y)| f.edit(*id, |t| t.at[1] = *y)).map(|h| h.0).collect())
         })
-    }
-
-    /// Puts items on the ground of the view (`ground`: its height at a point): trees and the scene's entities. How many.
-    ///
-    /// # Errors
-    ///
-    /// Trees, on a map with none to edit.
-    pub fn put_down(&mut self, items: &[u64], ground: &dyn Fn(f64, f64) -> f32) -> Result<usize, String> {
-        let unit = self.terry_frame.unit;
-        let trees: Vec<TreeId> = items.iter().filter_map(|&i| item_tree(i)).collect();
-        if !trees.is_empty() {
-            let forest = self.forest().ok_or("this map has no trees that can be edited")?.clone();
-            let heights: Vec<(TreeId, f32)> = trees
-                .iter()
-                .filter_map(|&id| {
-                    let at = forest.tree(id)?.at;
-                    let (x, z) = self.tree_in_view(&forest, at);
-                    Some((id, (f64::from(ground(x, z)) * unit - self.lift_at(&forest, at)) as f32))
-                })
-                .collect();
-            return self
-                .edit_forest("trees to the ground", 0, |f| Ok(heights.iter().filter(|(id, y)| f.edit(*id, |t| t.at[1] = *y)).count()));
-        }
-        Ok(self.stand_entities(items, ground))
-    }
-
-    /// Deletes trees. How many there were.
-    ///
-    /// # Errors
-    ///
-    /// The map has no trees to edit.
-    pub fn delete_trees(&mut self, ids: &[TreeId]) -> Result<usize, String> {
-        let name = if ids.len() == 1 { "delete a tree".to_owned() } else { format!("delete {} trees", ids.len()) };
-        self.edit_forest(&name, 0, |f| Ok(ids.iter().filter(|&&id| f.delete(id)).count()))
-    }
-
-    pub(crate) fn describe_tree(&self, id: TreeId) -> String {
-        let model = self.forest().filter(|f| f.tree(id).is_some()).map(|f| f.kinds[id.kind as usize].model());
-        model.map_or_else(String::new, |m| format!("{} (tree)", model_name(&m)))
-    }
-
-    /// The Inspector of the trees picked: what they are, for all of them at once.
-    pub(crate) fn inspect_trees(&mut self, ids: &[TreeId], ins: &mut dyn Inspector) {
-        let Some(forest) = self.forest().cloned() else { return };
-        let trees: Vec<(TreeId, Tree)> = ids.iter().filter_map(|&id| Some((id, *forest.tree(id)?))).collect();
-        let Some(&(first, t)) = trees.first() else { return };
-        let label = |name: &str, differ: usize| if differ == 0 { name.to_owned() } else { format!("{name} ({differ} differ)") };
-        let differ = |f: &dyn Fn(&(TreeId, Tree)) -> u32| trees.iter().filter(|x| f(x) != f(&trees[0])).count();
-        ins.section(&if trees.len() == 1 { "Tree".to_owned() } else { format!("{} trees", trees.len()) });
-
-        let mut edit: Option<Box<dyn Fn(&mut Tree)>> = None;
-        let mut models: Vec<String> = forest.kinds.iter().map(|k| k.model()).collect();
-        let own = models[first.kind as usize].clone();
-        models.sort_unstable();
-        let names: Vec<String> = models.iter().map(|m| model_name(m)).collect();
-        let mut k = models.iter().position(|m| *m == own).unwrap_or(0) as i32;
-        let model = ins
-            .edit_choice("tree.model", &label("model", differ(&|x| x.0.kind)), &mut k, &names)
-            .then(|| models[k.max(0) as usize].clone());
-
-        let turns: Vec<String> = (0..TURNS).map(|n| format!("{}°", u32::from(n) * 360 / u32::from(TURNS))).collect();
-        let mut turn = i32::from(t.turn.min(TURNS - 1));
-        if ins.edit_choice("tree.turn", &label("turn", differ(&|x| u32::from(x.1.turn))), &mut turn, &turns) {
-            edit = Some(Box::new(move |t| t.turn = turn as u8));
-        }
-        let mut removable = t.removable != 0;
-        if ins.edit_bool("tree.removable", &label("farmland clears it", differ(&|x| u32::from(x.1.removable != 0))), &mut removable) {
-            edit = Some(Box::new(move |t| t.removable = u8::from(removable)));
-        }
-        for (bit, name) in SEASONS.iter().enumerate() {
-            let bit = 1u8 << bit;
-            let mut on = t.seasons & bit != 0;
-            if ins.edit_bool(&format!("tree.{name}"), &label(name, differ(&|x| u32::from(x.1.seasons & bit))), &mut on) {
-                edit = Some(Box::new(move |t| t.seasons = if on { t.seasons | bit } else { t.seasons & !bit }));
-            }
-        }
-        if trees.len() == 1 {
-            ins.text("tree.at", "on the map", &format!("{:.2}, {:.2}, {:.2}", t.at[0], t.at[1], t.at[2]));
-        }
-
-        if let Some(edit) = edit {
-            let _ = self.edit_forest("change trees", 0, |f| {
-                for (id, _) in &trees {
-                    f.edit(*id, &edit);
-                }
-                Ok(())
-            });
-        }
-        if let Some(model) = model {
-            let _ = self.set_tree_models(&trees.iter().map(|t| t.0).collect::<Vec<_>>(), &model);
-        }
-    }
-
-    /// Gives trees another model: the trees they now are, for the selection (`moved_trees`).
-    ///
-    /// # Errors
-    ///
-    /// The map has no trees to edit, or a model no tree can have.
-    pub fn set_tree_models(&mut self, ids: &[TreeId], model: &str) -> Result<Vec<TreeId>, String> {
-        let new: Vec<TreeId> =
-            self.edit_forest("another model for trees", 0, |f| ids.iter().map(|&id| f.set_model(id, model)).collect())?;
-        self.moved_trees = new.iter().map(|&id| tree_item(id)).collect();
-        Ok(new)
     }
 
     /// Why saving the trees would lose something: their file is not as it was last read or saved.
@@ -520,12 +356,6 @@ impl MapDocument {
         std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         std::fs::write(&file, made.bytes(model)).map_err(|e| format!("{}: {e}", file.display()))
     }
-}
-
-/// The trees among scene items, when they are all trees.
-pub(crate) fn trees_of(items: &[SourceRef]) -> Option<Vec<TreeId>> {
-    let ids: Vec<TreeId> = items.iter().filter_map(|i| item_tree(i.item)).collect();
-    (!ids.is_empty() && ids.len() == items.len()).then_some(ids)
 }
 
 /// A model's name for the panels: its forest and its own (`spruce dense / tree clump spruce 2`).

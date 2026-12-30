@@ -1,6 +1,6 @@
 //! Painting the cell layers of a kit map, or of a map of Attila's packs (its made from its placements; docs/plans/terrain_editor.md,
 //! Phase 4): the tile map (tile sets, tiles, variations by their colours in the tile database), the climates and the other layers, with
-//! a brush (round or square), a rectangle, a flood fill and a picker, in
+//! a brush (round or square), a rectangle, a flood fill and a picker (and, for the trees, thinning out), in
 //! the Map panel or on the ground of the 3D view, all of them on steep ground alone when asked (`Slopes`). A stroke is one step on the map's history (`CellStrokeCommand`).
 
 use crate::rows;
@@ -14,7 +14,7 @@ use wce_terrain::LayerRole;
 use wce_terrain::cell_edit::CellStroke;
 use wce_terrain::cells::{CellLayer, Rgba};
 use wce_terrain::nogo::Allowed;
-use wce_terrain::trees_image::{HexCells, TreeColour, bare_colour};
+use wce_terrain::trees_image::{Hex, HexCells, TreeColour, bare_colour};
 use wce_terrain_editor::MapDocument;
 use wce_terrain_editor::cells::CellStrokeCommand;
 use wce_tile::battle_map::tile_db::TileDatabase;
@@ -24,6 +24,9 @@ use crate::picker::{Picker, role_name};
 
 /// The most cells a fill is outlined over before it is made.
 const FILL_MOST: usize = 40_000;
+
+/// The tool of the trees' image that takes a share of the trees away ([`CellPaint::mode`]).
+const THIN: i32 = 4;
 
 /// What the tile database's colours name, as the list is split.
 const KINDS: [&str; 3] = ["Sets", "Tiles", "Variations"];
@@ -86,17 +89,38 @@ struct Painting {
     stroke: CellStroke,
     last: (i64, i64),
     start: (i64, i64),
+    thinning: Option<Thinning>,
+}
+
+/// A stroke that thins out the trees.
+struct Thinning {
+    /// The colour without trees.
+    bare: Rgba,
+
+    /// The hexes it went over already, and what of the next one is to go (each adds the share; at 1 it goes).
+    judged: HashSet<Hex>,
+    owed: f32,
+}
+
+/// A hex's place in an order without rows, which a share taken in turn would show.
+fn scattered((c, r): Hex) -> u64 {
+    let z = (u64::from(c) << 32 | u64::from(r)).wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let z = (z ^ z >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z ^ z >> 27
 }
 
 pub struct CellPaint {
     pub on: bool,
 
-    /// The layer's index in the model, the tool (0 brush, 1 rectangle, 2 fill, 3 pick), the brush's radius in cells (0: one cell) and shape.
+    /// The layer's index in the model, the tool (0 brush, 1 rectangle, 2 fill, 3 pick, 4 thin out), the brush's radius in cells (0: one cell) and shape.
     pub layer: usize,
     pub mode: i32,
     pub radius: i32,
     pub round: bool,
     pub colour: Rgba,
+
+    /// How many trees of a hundred thinning takes away.
+    pub share: f32,
     picker: Picker,
 
     /// The palette list of a layer (document, layer): names and colours.
@@ -137,6 +161,7 @@ impl Default for CellPaint {
             radius: 2,
             round: true,
             colour: [0, 0, 0, 255],
+            share: 30.0,
             picker: Picker::default(),
             entries: None,
             kind: 0,
@@ -237,6 +262,9 @@ impl CellPaint {
             self.colours.insert(was, self.colour);
             self.colour = self.colours.get(&self.name).copied().unwrap_or(self.colour);
             self.cells_changed();
+            if self.mode == THIN {
+                self.mode = 0;
+            }
         }
         self.layer = layer;
     }
@@ -256,23 +284,29 @@ impl CellPaint {
         self.layer = self.layer.min(m.layers.len() - 1);
         gui::text_disabled(&m.layers[self.layer].1.path);
         let width = gui::content_region_avail().x;
-        let tools = [
+        let trees = m.layers[self.layer].0 == LayerRole::Trees;
+        let mut tools = vec![
             format!("{}  Brush", icons::BRUSH),
             format!("{}  Area", icons::SQUARE_DASHED),
             format!("{}  Fill", icons::LAND_PLOT),
             format!("{}  Pick", icons::PIPETTE),
         ];
-        let tips = [
+        let mut tips = vec![
             "Drag to paint, on the ground or in the Map panel",
             "Drag a rectangle from corner to corner",
             "A click paints all the cells of one colour that touch",
             "A click takes the colour that is there",
         ];
-        if let Some(i) = styled::segmented_tips("cell_tool", &tools.each_ref().map(String::as_str), &tips, Some(self.mode as usize), width)
-        {
+        if trees {
+            // (Five of them have no room for icons.)
+            tools = ["Brush", "Area", "Fill", "Pick", "Thin"].map(str::to_owned).to_vec();
+            tips.push("A drag takes away a share of the trees it goes over: again over the same place, a share of those left");
+        }
+        let tools: Vec<&str> = tools.iter().map(String::as_str).collect();
+        if let Some(i) = styled::segmented_tips("cell_tool", &tools, &tips, Some(self.mode as usize), width) {
             self.mode = i as i32;
         }
-        if self.mode == 0 {
+        if self.brushes() {
             rows::int("Radius", "The brush's, in cells", &mut self.radius, 0, 64);
             let row = styled::row("Shape", "");
             if let Some(i) = styled::segmented("cell_shape", &["Round", "Square"], Some(usize::from(!self.round)), row.width) {
@@ -280,12 +314,21 @@ impl CellPaint {
             }
         }
 
+        if self.mode == THIN {
+            rows::float("Take away", "The share of the trees a stroke takes away", &mut self.share, 1.0, 100.0, "%.0f%%");
+        }
+
         let (role, layer) = (&m.layers[self.layer].0, m.layers[self.layer].1.get());
         if self.mode != 3 {
             self.draw_slopes(matches!(role, LayerRole::TileMap));
         }
 
-        // What it paints with.
+        // What it paints with: nothing, thinning out.
+        if self.mode == THIN {
+            gui::text_wrapped("Trees of every kind. At least one goes with every stroke over trees.");
+            self.picker.end();
+            return false;
+        }
         // (The kinds of tree are edited.)
         let kinds = d.tree_colours().cloned();
         if self
@@ -370,12 +413,24 @@ impl CellPaint {
         }
     }
 
+    /// The tool is a brush, with a radius and a shape.
+    fn brushes(&self) -> bool {
+        matches!(self.mode, 0 | THIN)
+    }
+
+    /// Whether a kind is being painted with, for its settings to be shown.
+    pub fn paints_kinds(&self) -> bool {
+        self.mode != THIN
+    }
+
     /// Whether a cell may be painted: all of them, unless [`Slopes`] is on or trees are planted, which stand on land.
     fn takes(&self, d: &MapDocument, layer: usize) -> impl Fn(&CellLayer, i64, i64) -> bool + use<> {
         let steep = self.steepness.clone().filter(|_| self.slopes.on).map(|s| (s, self.slopes.from));
         let tiles = d.model().and_then(|m| m.layers.get(layer)).is_some_and(|(r, _)| matches!(r, LayerRole::TileMap));
         let plain = (self.slopes.on && self.slopes.keep && tiles).then(|| d.db.plain_ground());
-        let plants = tree_hexes(d, layer).is_some() && d.tree_colours().is_some_and(|c| c.iter().any(|t| t.colour[..] == self.colour[..3]));
+        let plants = self.mode != THIN
+            && tree_hexes(d, layer).is_some()
+            && d.tree_colours().is_some_and(|c| c.iter().any(|t| t.colour[..] == self.colour[..3]));
         let dry = self.dry.clone().filter(|_| plants);
         move |l, x, y| {
             let inside = x >= 0 && y >= 0 && x < i64::from(l.width()) && y < i64::from(l.height());
@@ -461,7 +516,7 @@ impl CellPaint {
             },
             _ => {
                 let rect = self.reach(at)?;
-                if self.mode == 0 && self.round && self.radius > 0 {
+                if self.brushes() && self.round && self.radius > 0 {
                     let cells = (rect[1]..rect[3]).flat_map(|y| (rect[0]..rect[2]).map(move |x| (x, y)));
                     (Shape::Cells(Arc::new(cells.filter(|&c| self.paints(at, c)).collect())), String::new())
                 } else {
@@ -499,7 +554,16 @@ impl CellPaint {
         }
 
         let hexes = tree_hexes(d, self.layer).is_some();
-        self.painting = Some(Painting { doc, layer: self.layer, stroke: CellStroke::default(), last: at, start: at });
+        if self.mode == THIN && !hexes {
+            return false;
+        }
+        // (The first tree a stroke goes over goes, so that no stroke over trees does nothing.)
+        let thinning = (self.mode == THIN).then(|| Thinning {
+            bare: bare_colour(l, d.tree_colours().map_or(&[][..], |c| c.as_slice())),
+            judged: HashSet::new(),
+            owed: 1.0,
+        });
+        self.painting = Some(Painting { doc, layer: self.layer, stroke: CellStroke::default(), last: at, start: at, thinning });
         match self.mode {
             1 => self.dragging = Some([at.0, at.1, at.0, at.1]),
             2 if self.slopes.on || hexes => {
@@ -522,7 +586,7 @@ impl CellPaint {
     /// The cells (their box, end exclusive) the button would paint at `at`, or does now; none for the fill and the picker.
     pub fn reach(&self, at: (i64, i64)) -> Option<[i64; 4]> {
         match self.mode {
-            0 => {
+            0 | THIN => {
                 let r = i64::from(self.radius.max(0));
                 Some([at.0 - r, at.1 - r, at.0 + r + 1, at.1 + r + 1])
             }
@@ -537,14 +601,14 @@ impl CellPaint {
         if cell.0 < x0 || cell.1 < y0 || cell.0 >= x1 || cell.1 >= y1 {
             return false;
         }
-        self.mode != 0 || !self.round || wce_terrain::cell_edit::in_round_brush(self.radius.max(0) as u32, cell.0 - at.0, cell.1 - at.1)
+        !self.brushes() || !self.round || wce_terrain::cell_edit::in_round_brush(self.radius.max(0) as u32, cell.0 - at.0, cell.1 - at.1)
     }
 
     /// The button held over cell `at`: the brush along the way from the last cell, the rectangle's corner.
     pub fn drag(&mut self, e: &mut Editor, at: (i64, i64)) {
         let Some(p) = self.painting.as_mut() else { return };
         match self.mode {
-            0 => {
+            0 | THIN => {
                 let from = p.last;
                 p.last = at;
                 let n = (at.0 - from.0).abs().max((at.1 - from.1).abs());
@@ -576,7 +640,8 @@ impl CellPaint {
         let record = p.stroke.finish(d.cell_layer(p.layer)?)?;
         let (rect, kb) = (record.rect, record.bytes() / 1024);
         let watch = d.cells.clone();
-        let command = CellStrokeCommand { layer: p.layer, name: format!("paint {role}"), record: Arc::new(record), watch };
+        let name = if p.thinning.is_some() { "thin out trees".to_owned() } else { format!("paint {role}") };
+        let command = CellStrokeCommand { layer: p.layer, name, record: Arc::new(record), watch };
         let said = format!("{role}: cells {} .. {} x {} .. {} painted, the record keeps {kb} KB", rect[0], rect[2], rect[1], rect[3]);
         Some(Stroke { doc: p.doc, role: of, command, said })
     }
@@ -598,16 +663,44 @@ impl CellPaint {
         // Decided before the first of them is painted.
         let cells = self.painted(d, self.layer, cells_of(area, l).filter(|&(x, y)| inside(x, y)));
         // (A hex reaches a cell past the area.)
+        let cells = if self.mode == THIN { cells.map(|c| self.thinned(e, &c)) } else { cells };
         let area = if cells.is_some() { [area[0] - 1, area[1] - 1, area[2] + 1, area[3] + 1] } else { area };
         self.apply(e, |s, l, c| {
             s.paint_where(l, area, c, |x, y| cells.as_ref().map_or_else(|| inside(x, y), |cells| cells.contains(&(x, y))))
         });
     }
 
-    /// An edit of the stroke's layer with the current colour; what it changed goes to the document's watch.
+    /// Of cells the brush is over, those of the trees that go: the hexes with one, judged once a stroke.
+    fn thinned(&mut self, e: &Editor, cells: &HashSet<Cell>) -> HashSet<Cell> {
+        let share = self.share / 100.0;
+        let found = self.painting.as_mut().and_then(|p| {
+            let d = e.docs.find_as::<MapDocument>(p.doc)?;
+            Some((tree_hexes(d, p.layer)?, d.cell_layer(p.layer)?, d.tree_colours()?, p.thinning.as_mut()?))
+        });
+        let Some((hexes, l, kinds, t)) = found else { return HashSet::new() };
+        let over: HashSet<Hex> = cells.iter().filter_map(|&(x, y)| hexes.hex_of(x, y)).collect();
+        let mut over: Vec<Hex> = over.into_iter().filter(|h| !t.judged.contains(h)).collect();
+        over.sort_unstable_by_key(|&h| scattered(h));
+        let mut gone = HashSet::new();
+        for h in over {
+            t.judged.insert(h);
+            let colour = hexes.colour(l, h);
+            if !kinds.iter().any(|k| k.colour == colour) {
+                continue;
+            }
+            if t.owed >= 1.0 {
+                t.owed -= 1.0;
+                gone.extend(hexes.cells(h).map(|(x, y)| (i64::from(x), i64::from(y))));
+            }
+            t.owed += share;
+        }
+        gone
+    }
+
+    /// An edit of the stroke's layer with the current colour (the bare one, thinning out); what it changed goes to the document's watch.
     fn apply(&mut self, e: &mut Editor, f: impl FnOnce(&mut CellStroke, &mut CellLayer, Rgba) -> Option<[u32; 4]>) {
-        let colour = self.colour;
         let Some(p) = self.painting.as_mut() else { return };
+        let colour = p.thinning.as_ref().map_or(self.colour, |t| t.bare);
         let Some(d) = e.docs.find_as_mut::<MapDocument>(p.doc) else { return };
         let watch = d.cells.clone();
         let Some(l) = d.cell_layer_mut(p.layer) else { return };

@@ -254,30 +254,30 @@ and in) and *Apply the tiles' height patches* (`lf_mask.tif`). Commands: `terrai
 They are the Tile tool's, drawn by the same code (`wce_editor::scene_tree` the rows, `wce_editor::create_list` the list, its rail,
 search, favourites and grid; [tile/scene_panel.md](tile/scene_panel.md) and [tile/placement.md](tile/placement.md) say how they work).
 They hold what has a place of its own on the map: a battle map's `.terry` project, and a campaign map's landmarks (gates, beacons,
-statues, wonders), effects, lighting volumes and trees. A kit map's are its `.terry`'s and its tree list's; a pack map's props are read
-out of `prop_marker.markers` (`built::markers`). Armies, settlements and factions are on the Campaign page.
+statues, wonders), effects, lighting volumes and the trees placed one by one. The woods painted on the Trees layer are not among them:
+as the ground, they are neither listed nor picked, and a click goes through them. A kit map's are its `.terry`'s; a pack map's props
+are read out of `prop_marker.markers` (`built::markers`). Armies, settlements and factions are on the Campaign page.
 
-- **Scene** (`scene_panel.rs`; what it lists is `outline.rs`): by kind, then by the folders of the model's path, trees by their model.
-  Click, Ctrl and Shift select, a double click frames, F2 renames, the funnel filters by type. The eye and the arrow hide and lock
-  **for this session only**: a map's files have no such flags, and what is hidden is still exported. A row is made only when it is
-  seen, and an edit updates the rows it touched, not the list (`Outline::follow`). A name filter opens what holds a match, and any row
-  still closes and opens; a match itself opens to all it holds. What an entity holds is listed whatever types are shown (greyed).
+- **Scene** (`scene_panel.rs`; what it lists is `outline.rs`): by kind, then by the folders of the model's path; tree props are
+  *Vegetation*. Click, Ctrl and Shift select, a double click frames, F2 renames, the funnel filters by type. The eye and the arrow hide
+  and lock **for this session only**: a map's files have no such flags, and what is hidden is still exported. A row is made only when
+  it is seen, and an edit updates the rows it touched, not the list (`Outline::follow`). A name filter opens what holds a match, and
+  any row still closes and opens; a match itself opens to all it holds. What an entity holds is listed whatever types are shown
+  (greyed).
 - **Create** (`create_panel.rs`): Vegetation, Models, Effects and Lighting on a campaign map, Gameplay on a battle map. Entries that
-  the map already has are green. A "forest: ..." entry is a whole forest's mix. The thing being placed is drawn under the mouse as it
-  will stand; clicks place it, Esc stops, and the Inspector has its settings meanwhile. As in the Tile tool, R / Shift+R turn it, Alt
-  holds it where it is and turns it with the mouse, Ctrl + Alt sizes it (Shift: by steps), and a click then places it there. A tree
-  turns by sixths and has no size. The chips at the viewport's top right choose what it stands on (the ground, or whatever is under the
-  mouse) and, for a model, whether it is tilted to that. A model that is on the map starts at its size there. Space over the map opens
-  the search at the mouse. *Place more like it* is in a thing's right-click menu.
-- **Trees with the brush:** a chip there chooses between one tree a click and the brush, which paints the kinds chosen (Ctrl+click in
-  the list adds one), spaced as asked and never in the sea; Ctrl+drag clears under it, and the Inspector has its radius and spacing.
-  *Thin out* takes a share of the trees it goes over (30 % unless changed; at least one a stroke, each tree judged once a stroke),
-  whoever planted them.
+  the map already has are green. The thing being placed is drawn under the mouse as it will stand; clicks place it, Esc stops, and the
+  Inspector has its settings meanwhile. As in the Tile tool, R / Shift+R turn it, Alt holds it where it is and turns it with the mouse,
+  Ctrl + Alt sizes it (Shift: by steps), and a click then places it there. The chips at the viewport's top right choose what it stands
+  on (the ground, or whatever is under the mouse) and, for a model, whether it is tilted to that. A model that is on the map starts at
+  its size there. Space over the map opens the search at the mouse. *Place more like it* is in a thing's right-click menu.
+- **A tree placed here is a prop** of the `.terry` like any other, as the 15 CA placed on `main_attila_map`: the forest, `trees.png`
+  and the hex it stands on know nothing of it, painting there leaves it, and farmland doesn't clear it. The game's shader for tree
+  models takes a place and a turn, so they have no size or tilt here (0.4 is written, the size they are drawn at). Woods are painted,
+  cleared and thinned out on the Trees layer ("The trees' image").
 
-On the map, while no chip has the left button: a click selects whatever is under it, tree or prop, a drag that starts on one moves it,
-a drag that starts on nothing (or one after B) draws a box; Shift adds, Ctrl takes away. Trees and props are selected, moved,
-duplicated (Ctrl+D) and deleted together (`picked.rs`), a gesture being one undo step. A tree turns by sixths of a circle and has no
-size of its own: another size is another model. "To the ground" puts the selected ones on the ground as drawn.
+On the map, while no chip has the left button: a click selects the thing under it, a drag that starts on one moves it, a drag that
+starts on nothing (or one after B) draws a box; Shift adds, Ctrl takes away. What is selected is moved, duplicated (Ctrl+D) and deleted
+together (`picked.rs`), a gesture being one undo step. "To the ground" puts it on the ground as drawn.
 
 An effect moved takes what it has in the air along (`Particles::carry`), the bursts it started too: a cloud lives for 40 s, and the
 next bursts come up to a minute later. One deleted stops, and what it has in the air lives out its time.
@@ -290,15 +290,17 @@ and the trees' files when they are edited (the trees' also when the land is).
 
 BOB plants a campaign map's trees from an image, `trees.png`, a colour a kind (the rule: *Forests* in
 [../re/terry.md](../re/terry.md)). Every campaign map has it here, as the layer **Trees**: in the Map panel, and as a chip. It always
-says which trees stand where, whichever way they are edited.
+says which trees stand where. *Painted trees* in the Ground chip, over the view, hides them.
 
-- **Painted** (the *Trees* chip; Brush, Area, Fill and Pick, by whole hexes): a hex painted with a kind gets one tree of it, in place of
-  whatever trees stand there; painted with *no trees*, it is cleared. Kinds aren't painted in the sea. Trees painted far from the view
-  stand on the land without its tiles' relief when those aren't loaded; the status line says how many, *To the ground* puts them
-  right.
-- **Followed:** trees planted, brushed, thinned out, moved, deleted or made another kind change their hexes' colours. The image lies
-  over the ground while trees are planted or brushed. A hex with trees of several kinds keeps its colour if one of them is of it, else
-  has the most common one's; BOB would plant one tree there, the map's own list keeps them all.
+- **Painted** (the *Trees* chip; Brush, Area, Fill, Pick and Thin, by whole hexes): a hex painted with a kind gets one tree of it, in
+  place of whatever trees stand there; painted with *no trees*, it is cleared. Kinds aren't painted in the sea. Trees painted far from
+  the view stand on the land without its tiles' relief when those aren't loaded; the status line says how many, and until the map is
+  closed the Inspector has *To the ground* for them, to press once the view is there.
+- **Thinned out** (*Thin*, on this layer only): the brush clears a share of the hexes with trees it goes over (*Take away*, 30 % unless
+  changed; at least one a stroke, each hex judged once a stroke), of every kind.
+- **The image says what stands**: only what is done on this layer, or to its kinds, changes the forest. A hex of a forest read with
+  trees of several kinds keeps its colour if one of them is of it, else has the most common one's; BOB would plant one tree there, the
+  map's own list keeps them all. Trees that are props change nothing.
 - The cells and the trees are one undo step.
 - **The kinds** are the map's own `tree_database.xml`. The one painted with is edited in the Inspector, under the brush, one undo step
   an edit: its *Colour* (its hexes take the new one; no two kinds share one), the folder its *Models* come from (its trees get models
@@ -311,8 +313,8 @@ made from the map's trees, which gives the image back exactly for a map BOB plan
 `tree_database.xml` there, else those of Attila's own maps; a kind that has none (TDD's mallorns) gets a new one. *Save* always writes
 both files into the projects; in a database that is there only what was edited changes, and new kinds go at its end. An image of
 another size than the map's `tile_map.png` is left alone: the map then has no such layer, and the log says why. A map without a tree
-list starts with no trees. From a script: `terrain_cells trees brush|rect|fill ...`. Code: `wce_terrain::trees_image` (the rule, both
-ways, and the database), `wce_terrain_editor::trees_image` (reading, planting, editing the kinds, saving), `cell_paint.rs`,
+list starts with no trees. From a script: `terrain_cells trees brush|rect|fill|thin ...`. Code: `wce_terrain::trees_image` (the rule,
+both ways, and the database), `wce_terrain_editor::trees_image` (reading, planting, editing the kinds, saving), `cell_paint.rs`,
 `tree_kinds.rs`.
 
 A settlement's own buildings are not props: they come with its tiles and its start. Commands:

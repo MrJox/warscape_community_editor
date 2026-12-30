@@ -133,6 +133,13 @@ pub struct NewCampaignEntity {
     pub any_turn: bool,
 }
 
+impl NewCampaignEntity {
+    /// The next prop's size: a tree has the one the game draws them at.
+    pub fn prop_size(&self) -> f32 {
+        if crate::trees::is_tree(&self.model) { crate::prop_models::TREE_SIZE } else { self.scale }
+    }
+}
+
 /// Where a battle area of a type goes for a cell of a map's tiles, and the tile it goes on.
 struct AreaPlace {
     of: (String, (i32, i32), std::sync::Arc<wce_tile::battle_map::context::PlacedMap>),
@@ -547,7 +554,7 @@ impl TerryView {
             Mode::EditPoints => Some(self.edit_point(e, doc, at).unwrap_or_else(|err| err)),
             Mode::NewBca => Some(new_bca(e, doc, at, &self.area.clone()).unwrap_or_else(|err| err)),
             Mode::NewProp => Some({
-                let made = new_prop(e, doc, at, y, &self.new.model, self.new.scale, rotation);
+                let made = new_prop(e, doc, at, y, &self.new.model, self.new.prop_size(), rotation);
                 self.any_turn();
                 made.unwrap_or_else(|err| err)
             }),
@@ -566,6 +573,11 @@ impl TerryView {
                 Some(format!("deployment zone: point {} (click the first point again, or Finish, to make it)", self.points.len()))
             }
         }
+    }
+
+    /// Whether a tree is what is placed.
+    pub fn makes_tree(&self) -> bool {
+        self.mode == Mode::NewProp && crate::trees::is_tree(&self.new.model)
     }
 
     /// The turn (degrees) and the size of what is placed, of a kind that has them.

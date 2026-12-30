@@ -344,6 +344,9 @@ pub struct PropModels {
     /// Props within this many cells of the camera's target get their model.
     pub radius_cells: f64,
 
+    /// The painted trees are drawn.
+    pub forest_shown: bool,
+
     /// With the fog of war on, the faction's shroud: no tree where it has not explored (RenderDoc: Rome 2's captures of unexplored land
     /// only, E, G, L2 and M, draw no tree; A, C, F1, S and W, over explored land, 500 to 1 400).
     pub sight: Option<Arc<CampaignShroud>>,
@@ -372,6 +375,7 @@ impl Default for PropModels {
         Self {
             on: true,
             radius_cells: 96.0,
+            forest_shown: true,
             sight: None,
             season_bit: 2,
             doc: None,
@@ -446,6 +450,7 @@ impl PropModels {
             *self = Self {
                 on: was.on,
                 radius_cells: was.radius_cells,
+                forest_shown: was.forest_shown,
                 sight: was.sight,
                 season_bit: was.season_bit,
                 doc: Some(doc),
@@ -475,8 +480,8 @@ impl PropModels {
         if !d.terry_frame.y_from_lf {
             return self.clear(e);
         }
-        // Without a `.terry` or a list of trees of its own there is nothing of the document's to pick.
-        let (props_locked, trees_locked) = (d.project().is_none(), d.forest().is_none());
+        // Without a `.terry` there is nothing of the document's to pick.
+        let props_locked = d.project().is_none();
         if self.settlements.take_asked() {
             let cell = settlements::read_settlements(e, d);
             self.settlements.read(cell);
@@ -501,12 +506,13 @@ impl PropModels {
             });
         }
         let Some(layers) = self.layers else { return };
-        // The rest is not locked: a click on a building does not reach what is behind it.
-        for (id, locked) in [(layers.props, props_locked), (layers.trees, trees_locked), (layers.rest, false)] {
+        // The painted trees are as the ground: a click goes through them. The rest is not locked: a click on a building does not reach what is behind it.
+        for (id, locked) in [(layers.props, props_locked), (layers.trees, true), (layers.rest, false)] {
             if let Some(l) = e.scene.layer_mut(id) {
                 l.locked = locked;
             }
         }
+        e.scene.set_layer_visible(layers.trees, self.forest_shown);
 
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
         let snow = self.snow.as_ref().and_then(|s| s.1.as_ref());

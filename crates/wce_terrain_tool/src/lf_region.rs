@@ -40,7 +40,6 @@ impl TerrainTool {
             || self.cells.dragging.is_some()
             || self.explicit.placing
             || self.terry.claims_left_button()
-            || self.trees.painting()
             || self.placements.claims()
             || self.worker.is_some()
             || self.refill.busy()

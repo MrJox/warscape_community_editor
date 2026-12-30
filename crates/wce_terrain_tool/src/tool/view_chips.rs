@@ -264,15 +264,17 @@ impl TerrainTool {
         }
     }
 
-    /// What of the ground is shown: the start's roads and farmland, the layout guide.
+    /// What of the ground is shown: the start's roads and farmland, the painted trees, the layout guide.
     fn ground_chip(&mut self, e: &mut Editor) {
         let roads = e.docs.find_as::<MapDocument>(self.shown).filter(|d| d.view_roads.is_some()).map(|d| d.roads_at_start);
         let layout = LayoutView::has(e, self.shown);
-        if roads.is_none() && !layout {
+        let forest = e.docs.find_as::<MapDocument>(self.shown).is_some_and(|d| d.forest().is_some());
+        if roads.is_none() && !layout && !forest {
             return;
         }
 
-        if !popup_chip(layout && self.layout.on, icons::LAYERS, "mapground", "Ground: the roads and farmland, the layout guide") {
+        let tip = "Ground: the roads and farmland, the painted trees, the layout guide";
+        if !popup_chip(layout && self.layout.on || !self.props.forest_shown, icons::LAYERS, "mapground", tip) {
             return;
         }
 
@@ -286,6 +288,11 @@ impl TerrainTool {
             if again && let Some(d) = e.docs.find_as_mut::<MapDocument>(self.shown) {
                 d.roads_at_start = on;
             }
+        }
+
+        if forest {
+            let tip = "The woods of the Trees layer. The view only: the map keeps them";
+            rows::switch("Painted trees", tip, &mut self.props.forest_shown);
         }
 
         if layout {
