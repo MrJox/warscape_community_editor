@@ -83,7 +83,7 @@ impl Settlements {
             gui::text_disabled("Reading the game's buildings...");
         }
 
-        self.new_rows(e, doc, shown, lists);
+        self.new_button(e, doc, shown, lists);
         gui::separator_text(&format!("{} in the start", table.all.len()));
         let row = styled::row("Faction", "Whose are listed");
         let items = || {

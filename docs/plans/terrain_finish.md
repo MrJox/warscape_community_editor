@@ -363,7 +363,10 @@ Asked for before the in-game tests: the heights and the placing had a UI of thei
   as decoration changed the hex's kind). *Thin* is the layer's fifth tool. The painted trees are out of the Scene panel and no longer
   selected, moved or edited one by one (the user: as the forests of tiles). Lost with the brush: its spacing, and thinning out only
   some kinds. Not in game yet: a tree model as a prop, though CA has them.
-- **Next:** more adjustments, once the user has looked at these. The Tiles page and the placing of armies and settlements are as before.
+- **Done (2026-12-30, same branch): the Campaign page's "New" sections are a button each**, *New army, navy or agent...* and *New
+  settlement...*, which opens a window with what was in the panel (`new_window.rs`). *Place on the map* closes it; the button then
+  tells what is awaited and stops it.
+- **Next:** more adjustments, once the user has looked at these.
 
 ### 6g. In-game tests (user, 2026-12-28)
 

@@ -14,6 +14,7 @@ use wce_terrain_io::attila::roster::{FAMILY_NAME, FORENAME};
 use crate::armies::{Armies, Asked, Lists, New, Shown, What};
 use crate::factions::Factions;
 use crate::kin::KinAct;
+use crate::new_window::{NewWindow, Texts};
 use crate::picker::list_height;
 use crate::settlements::Settlements;
 
@@ -43,6 +44,7 @@ pub struct UiState {
     /// The unit the units list replaces; none: it adds.
     replace: Option<String>,
     pub open_units: bool,
+    new_window: NewWindow,
 
     /// The strength being dragged (unit, percent): one edit when let go.
     strength: Option<(String, i32)>,
@@ -178,12 +180,19 @@ impl Armies {
                 return;
             }
         }
-        self.new_rows(&shown);
+        self.new_button(&shown);
         self.list(&shown);
     }
 
-    fn new_rows(&mut self, shown: &Arc<Shown>) {
-        gui::separator_text("New");
+    /// The button that asks what a new one is to be, in a window, and has the next click on the map put it there.
+    fn new_button(&mut self, shown: &Arc<Shown>) {
+        const TEXTS: Texts = Texts {
+            title: "New army, navy or agent",
+            button: "New army, navy or agent",
+            tip: "Whose it is, what and led by whom; then a click on the map puts it there",
+            waiting: "Click where it starts",
+            place: "The next click on the map puts it there: an army or an agent on land or in a settlement of its faction's, a navy at sea",
+        };
         let lists = self.lists.clone();
         let default = || New { what: What::Force(ForceKind::Army), faction: String::new(), general: None };
         let mut new = self.new.clone().unwrap_or_else(default);
@@ -192,6 +201,19 @@ impl Armies {
             (new.faction, new.general) = (faction_items(shown, &lists).first().map(|i| i.key.clone()).unwrap_or_default(), None);
         }
 
+        let (mut window, placing, ready) = (std::mem::take(&mut self.ui.new_window), self.placing, !self.loading());
+        let place = window.draw(&TEXTS, placing, ready, || self.new_rows(shown, &mut new));
+        self.ui.new_window = window;
+        if let Some(start) = place {
+            self.stop();
+            self.placing = start;
+        }
+        // (Kept with the window closed too: the map's menu makes them of this faction at sea.)
+        self.new = Some(new);
+    }
+
+    fn new_rows(&mut self, shown: &Arc<Shown>, new: &mut New) {
+        let lists = self.lists.clone();
         let key = shown.factions.get(&new.faction).cloned().unwrap_or_default();
         let name = |id: &str| faction_items(shown, &lists).into_iter().find(|i| i.key == id).map(|i| i.name).unwrap_or_default();
         let row = styled::row("Faction", "Whose it is");
@@ -237,19 +259,6 @@ impl Armies {
                 new.general = Some(id).filter(|id| !id.is_empty());
             }
         }
-
-        let label = if self.placing {
-            format!("{}  Click where it starts (stop)", icons::CROSSHAIR)
-        } else {
-            format!("{}  Place on the map", icons::PLUS)
-        };
-        let tip = "The next click on the map puts it there: an army or an agent on land or in a settlement of its faction's, a navy at sea";
-        if styled::primary_button(&label, gui::content_region_avail().x, !self.loading(), tip) {
-            let start = !self.placing;
-            self.stop();
-            self.placing = start;
-        }
-        self.new = Some(new);
     }
 
     fn list(&mut self, shown: &Arc<Shown>) {
@@ -371,7 +380,7 @@ impl Armies {
                 self.asked = Some(Asked::New(menu.cell));
             }
             if gui::is_item_hovered_allow_disabled() {
-                gui::set_tooltip("As the Settlements list's New has it. It takes the land around it");
+                gui::set_tooltip("As the Settlements list's New settlement has it. It takes the land around it");
             }
             said
         })();

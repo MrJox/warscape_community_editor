@@ -332,9 +332,10 @@ step on the `start_pos_*` tables; the figures are drawn from the tables, so they
   generals of its faction on its hex go with an army. Nobody starts on an impassable area of the map's (mountains, lakes).
 - **Right click:** on a figure, duplicate, disband or delete it (Ctrl+D, Delete); on the ground, a new army, navy or agent of the
   faction whose land it is.
-- **New:** the faction, army, navy or agent (the kinds the faction has), and for a force who leads it: a new general, with one of the
-  faction's names, or one of its generals who leads nothing. "Place on the map", then a click. A new navy has one ship besides its
-  flagship, as the game takes none without.
+- **New army, navy or agent** (`new_window.rs`, the button over the list): a window asks for the faction, army, navy or agent (the kinds
+  the faction has), and for a force who leads it: a new general, with one of the faction's names, or one of its generals who leads
+  nothing. "Place on the map" closes it, and the next click on the map puts it there; until then the button (or Esc) stops it. A new
+  navy has one ship besides its flagship, as the game takes none without.
 - **Inspector** (a selected one): faction, name, family name, looks (the character art set; empty: the game draws one), where it
   starts, the general's own unit, and the units: add, replace, copy, remove, the percentage of its men it starts with. Up to 20 units
   with the general's. Units the faction can't recruit are listed on request and allowed ("Check the map" tells of them). The game
@@ -355,14 +356,14 @@ borders painted.
 
 - **On the map:** click a settlement, or one of its slots, to select it; the hexes of what the gizmo moves are marked. A figure there
   is picked first. Right click has "Make it the capital", "Delete the settlement" and "New settlement here".
-- **New** (`founding.rs`): a name, a faction (or whose the land is) and whether it has a port, then "Place on the map". Under the
-  cursor the town's hexes and the edge of the land it would take are marked in green, or its hex in red with the reason in the panel.
-  It takes the land within 12 hexes that is nearer to it than to any other town, whoever has it, never a town's own hexes. Its port
-  goes to the nearest shore of that land, its slots (4 with the main one and the port, as the game's villages) to the nearest room, and
-  it gets a road and a sea route. It starts like the nearest village of its faction (else of its people): its numbers, religions,
-  slots' templates and unit resources, with the first town and port its faction builds. Its province is the one it stands in, or, when
-  that has 4 regions, a new one with the same mercenaries and seasons. On a map whose towns are stacked (TDD's) all its slots stand in
-  the town itself.
+- **New settlement** (`founding.rs`, the button over the list): a window asks for a name, a faction (or whose the land is) and whether
+  it has a port, then "Place on the map", as for an army. Under the cursor the town's hexes and the edge of the land it would take are
+  marked in green, or its hex in red with the reason in the panel. It takes the land within 12 hexes that is nearer to it than to any
+  other town, whoever has it, never a town's own hexes. Its port goes to the nearest shore of that land, its slots (4 with the main one
+  and the port, as the game's villages) to the nearest room, and it gets a road and a sea route. It starts like the nearest village of
+  its faction (else of its people): its numbers, religions, slots' templates and unit resources, with the first town and port its
+  faction builds. Its province is the one it stands in, or, when that has 4 regions, a new one with the same mercenaries and seasons.
+  On a map whose towns are stacked (TDD's) all its slots stand in the town itself.
 - **Delete** (the end of the Inspector's page, or the Delete key): the region goes too, its land to a neighbour, "Land goes to": of its
   province, the one that shares the longest border, unless another is picked. Those who start in it start beside where it was, its
   faction's capital passes on, and victory conditions no longer ask for it. "Check the map" lists the scripts, events and objectives of
