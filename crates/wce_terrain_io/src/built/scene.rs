@@ -48,6 +48,12 @@ fn attr<'a>(e: &'a Element, name: &str) -> &'a str {
 /// The scene of a map's locations and deployment files (by number). Errors: the ids are not in each type's file order (the order
 /// could not be kept).
 pub fn scene(blm: &BattleLocations, deployments: &BTreeMap<u32, Element>) -> Result<TerryProject, String> {
+    scene_in_order(blm, deployments, &[])
+}
+
+/// [`scene`] with its battle types met in this order (indices into the file's types), as far as the deployment numbers allow: a type
+/// without a deployment file comes before the first location of the next type that has one. Types not in it: last, in the file's order.
+pub fn scene_in_order(blm: &BattleLocations, deployments: &BTreeMap<u32, Element>, types: &[usize]) -> Result<TerryProject, String> {
     let (cx, cy) = ((blm.width / 2) as i32, (blm.height / 2) as i32);
     // (type, index in the type, deployment number)
     let mut with: Vec<(usize, usize, u32)> = vec![];
@@ -87,7 +93,17 @@ pub fn scene(blm: &BattleLocations, deployments: &BTreeMap<u32, Element>) -> Res
     // file order), then the rest of those.
     let mut order: Vec<(usize, usize, Option<u32>)> = vec![];
     let mut done = vec![false; without.len()];
+    let deployed: std::collections::BTreeSet<usize> = with.iter().map(|w| w.0).collect();
     for &(t, i, n) in &with {
+        for before in types.iter().take_while(|&&k| k != t).filter(|k| !deployed.contains(k)) {
+            for (k, &(tt, ii)) in without.iter().enumerate() {
+                if !done[k] && tt == *before {
+                    done[k] = true;
+                    order.push((tt, ii, None));
+                }
+            }
+        }
+
         for (k, &(tt, ii)) in without.iter().enumerate() {
             if !done[k] && tt == t && ii < i {
                 done[k] = true;
@@ -98,7 +114,10 @@ pub fn scene(blm: &BattleLocations, deployments: &BTreeMap<u32, Element>) -> Res
         order.push((t, i, Some(n)));
     }
 
-    order.extend(without.iter().enumerate().filter(|(k, _)| !done[*k]).map(|(_, &(t, i))| (t, i, None)));
+    let mut rest: Vec<(usize, usize)> = without.iter().enumerate().filter(|(k, _)| !done[*k]).map(|(_, &w)| w).collect();
+    rest.sort_by_key(|w| types.iter().position(|t| *t == w.0).unwrap_or(types.len()));
+    order.extend(rest.into_iter().map(|(t, i)| (t, i, None)));
+
     for (t, i, dep) in order {
         let (kind, locs) = &blm.types[t];
         let l = &locs[i];

@@ -2,8 +2,8 @@
 
 ## Status
 
-2026-12-30, branch `feature/terrain-battle-finish`. Phases 0 to 2, 4 and 6 done, Phase 3 but its step 2, which waits for TDD's raw
-battle map (decision 1), and Phase 5 (its step 3, *Put its battle tile here*, 2026-12-30: not seen in game yet).
+2026-12-30, branch `feature/terrain-battle-finish`. Phases 0 to 2, 4 and 6 done, Phase 3 but its step 2 (under way: the sources of a
+packs' battle map can be made, the editor doesn't open them yet), and Phase 5 (its step 3, *Put its battle tile here*, 2026-12-30: not seen in game yet).
 Phase 7's in-game round on `main_attila_map` is done (the user, no problem reported): a hill, a siege, a river crossing, an ambush, a
 coastal landing and a protected area, launched from the new dialog (`~/wce_re/scratch/terrain_battle/p7/`: `round/start.sh` opens the
 editor on it, `edit.txt` makes its edits again). Fixed on the way: the sculpt brushes' radius on battle maps, shown as a quarter of
@@ -169,6 +169,19 @@ than planned: points are dragged themselves, not with the gizmo.
    opens with the game's tiles from now on. Checks: `terrain_game_tiles_check.sh` (gate), the example `tile_game_base_check`.
 2. **Packs' battle maps edited** (TDD's): the cells made from `tile_map.index` / `.tiles`, painted, spliced back, and the BCAs from
    `locations.blm` and `deployment/`. Gate: unedited, every file comes back byte for byte.
+
+   Changed, 2026-12-30: such a map becomes a kit map project instead, its sources made from the packs' files, as a tile's are
+   (`attila::from_packs`). Done: the conversion, and its check (`from_packs_check`: made, built again unedited, painted in three places).
+   - TDD's `rom_third_age_map`: all 244 files come back byte for byte; 5 x 5 cells painted change tiles up to 15 cells away.
+   - `main_attila_map` (it has kit sources; a test only): `locations.blm` and its masks come back, and the 889 deployment files in use
+     but for their CRLF line endings. Not the same: 232,781 heights one step off (values BOB's conversion can't write; CA's file came
+     from another one), `tile_map.png` (75,551 cells named another tile set than the tile on them), and 137 cells' tiles. The packs have
+     1,185 more deployment files that no location names.
+   - The small custom maps (`lossarnach`, `soissons`) convert, but their `terrain.tile_list` doesn't come back: `lossarnach`'s has a
+     placement of a tile the packs' database doesn't have, which is lost; `soissons`' not looked into.
+
+   To do: opening such a map as a project (its tile database: the packs' tiles and the colours made for a mod's sets have to go with
+   it); which areas count as made by hand; the pack it came from, to tell when that changes; TDD's map has no normal chunks.
 3. Normals (**first of this phase**: what an edit loses today): the packs' files as the baseline, so save and reopen between edits
    gives the same export. The gate then takes them in.
 
