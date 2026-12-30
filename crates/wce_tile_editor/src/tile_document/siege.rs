@@ -825,8 +825,11 @@ impl Tile {
             exported_names.extend(self.wall_tower_captures(w).into_iter().map(|c| c.name));
         }
 
+        // The buildings as the scene has them now: `instances` is of the last frame until the view follows an edit, and the Inspector asks in
+        // between (an undone paste left it numbers past the scene's end).
+        let buildings = sc.find_all("BUILDING_INSTANCE");
         let mut out = vec![];
-        for &e in &self.instances {
+        for &e in &buildings {
             let Some(wanted) = sc.get(e, "capture_location").filter(|c| !c.trim().is_empty()) else { continue };
             if !exported(sc, e) || exported_names.contains(wanted.as_str()) {
                 continue;
@@ -840,8 +843,7 @@ impl Tile {
         }
 
         // Tower and gate capture locations no building holds.
-        let named: std::collections::BTreeSet<String> = self
-            .instances
+        let named: std::collections::BTreeSet<String> = buildings
             .iter()
             .filter(|&&e| exported(sc, e))
             .filter_map(|&e| sc.get(e, "capture_location"))
@@ -1681,6 +1683,33 @@ mod tests {
     fn check(d: &TileDocument, what: &str) {
         let (kept, read) = (d.tile().minimap_siege().input, d.tile().siege_input_with(true));
         assert_eq!(format!("{:?}", kept.obstacles), format!("{:?}", read.obstacles), "{what}");
+    }
+
+    /// The Inspector asks in the frame of an edit, before the view has followed it.
+    #[test]
+    fn the_capture_links_read_right_after_an_undone_paste() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = open(dir.path());
+        let mut scene = RenderScene::default();
+        let scene_layer = scene.add_layer(d.id(), "tile");
+        d.publish(&mut scene, scene_layer);
+        let follow = |d: &mut TileDocument, scene: &mut RenderScene| {
+            let dirty = d.history_mut().take_dirty();
+            d.republish(scene, scene_layer, &dirty);
+        };
+        let b = d.tile().tscene().find_all("BUILDING_INSTANCE")[1];
+        assert!(d.set_attribute(b, "capture_location", "gone"));
+        follow(&mut d, &mut scene);
+        let before = d.tile().capture_reference_errors();
+        assert_eq!(before.len(), 1);
+
+        let layer = d.tile().tscene().find_all("LayerInstance")[1];
+        let items = d.copy_items(&[b]);
+        d.paste(&items, layer, wce_foundation::math::Float3::new(3.0, 0.0, 3.0)).unwrap();
+        assert_eq!(d.tile().capture_reference_errors().len(), 2, "the pasted one too, at once");
+        follow(&mut d, &mut scene);
+        d.history_mut().undo();
+        assert_eq!(d.tile().capture_reference_errors(), before);
     }
 
     #[test]
