@@ -2468,7 +2468,7 @@ fn river_nodes(mesh: &[u8], extent_z: f64, unit: f64) -> (Vec<Node>, Vec<wce_til
 }
 
 /// [`river_nodes`] from the rivers' rows, fitted within `tolerance`; their z counts from the tile's edge at `far`, or is the scene's.
-fn river_nodes_of(
+pub(super) fn river_nodes_of(
     rivers: &[Vec<super::river::RiverRow>],
     far: Option<f64>,
     unit: f64,

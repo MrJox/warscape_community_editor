@@ -4,7 +4,8 @@
 //! - **buried**: the ground over the water's middle: the river vanishes under it;
 //! - **steps**: the water dropping more steeply than [`STEP_GRADE`] between two samples: a kink in the ribbon.
 //!
-//! Each is reported once a stretch, with its worst place. Outside the tile (a river's ends just past the edge) nothing is checked.
+//! Each is reported once a stretch, with its worst place, inside the tile. Three Kingdoms' battle rivers are also checked for vertical
+//! spline segments, whose heights the exported mesh can miss.
 
 use super::TileDocument;
 use super::river_links::{RiverFix, RiverProblem};
@@ -28,8 +29,7 @@ enum Kind {
 }
 
 impl TileDocument {
-    /// The rivers' water problems (spills, buried stretches, steps), one a stretch, with a fix where one does (a buried river that cuts
-    /// no bed: cut it).
+    /// The rivers' water problems (spills, buried stretches, steps and vertical segments), with a fix where one applies.
     pub fn river_water_problems(&self) -> Vec<RiverProblem> {
         let t = self.tile();
         let (ex, ez) = (t.extent_x(), t.extent_z());
@@ -54,8 +54,29 @@ impl TileDocument {
                 })
             })
         };
+        let tk_battle = !ribbons.is_empty() && t.rivers_keep_heights() && wce_tile::project_files::is_three_kingdoms(&t.project.dir);
         for (e, (_, samples)) in ribbons.iter().map(|(e, r)| (*e, r)) {
             let name = sc.name(e);
+            if tk_battle {
+                // Check the anchors and both handles. A loop can return to the same place, and a waterfall adds a sample at its lip.
+                let rotation = wce_tile::world_transform::world_transform(sc, e).rotation;
+                for (i, pair) in wce_tile::splines::read(sc, e).windows(2).enumerate() {
+                    let (a, b) = (pair[0], pair[1]);
+                    let offsets = [b.position, a.control_out, b.control_in].map(|p| rotation * (p - a.position));
+                    if offsets[0].y.abs() > 1e-6 && offsets.iter().all(|p| p.x.hypot(p.z) < 1e-6) {
+                        out.push(RiverProblem {
+                            elem: Some(e),
+                            message: format!(
+                                "'{name}' has a vertical river segment between points {i} and {}. The exported mesh may miss the \
+                                 intended height. Move one point horizontally or give both points the same height.",
+                                i + 1
+                            ),
+                            fix: None,
+                        });
+                    }
+                }
+            }
+
             let cuts = sc.get(e, super::river_beds::BED_ATTR).as_deref() == Some("1");
             // Per sample: what is wrong there and by how much, and where.
             let mut flags: Vec<Option<(Kind, f64)>> = vec![None; samples.len()];

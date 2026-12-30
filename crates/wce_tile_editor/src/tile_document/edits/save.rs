@@ -39,12 +39,7 @@ impl TileDocument {
         }
 
         let t = self.tile();
-        let mut out = into_project.clone().unwrap_or_else(|| if elsewhere { target.path.clone() } else { t.project.dir.clone() });
-
-        // "Save as..." hands over a file name: the tile goes into its folder.
-        if into_project.is_none() && elsewhere && out.extension().is_some() {
-            out = out.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        }
+        let out = into_project.clone().unwrap_or_else(|| if elsewhere { target.path.clone() } else { t.project.dir.clone() });
 
         // Or marked by what wrote to the maps outside the history (the roads' terrain, `take_road_terrain`; user 2026-11-08: recomputed
         // here from the history alone, the mark was lost and the height map never saved after the roads were made again).

@@ -748,6 +748,10 @@ impl Tile {
     }
 
     fn river_factors(&self, elem: usize) -> wce_tile::river_files::Factors {
+        if let Some(factors) = wce_tile::river_files::Factors::three_kingdoms_battle(&self.project.dir) {
+            return factors;
+        }
+
         let sc = self.tscene();
         let file = wce_tile::river_files::rivers(sc)
             .iter()
@@ -779,7 +783,8 @@ impl Tile {
             }
 
             let file = self.project.dir.join(format!("river_spline{river_index}.xml"));
-            let vertical = self.river_height_factor(e);
+            let factors = (!campaign).then(|| self.river_factors(e));
+            let vertical = factors.map_or(1.0, |f| f.height);
             river_index += 1;
             // Its file while the river is as it was loaded or saved (an edit is drawn from TEd's points until the save writes its file).
             // (Asked of a campaign tile alone: writing the element out again is no small thing, and this runs often.)
@@ -789,7 +794,7 @@ impl Tile {
                 text.as_deref().and_then(|t| file_river_points(t, wce_tile::river_files::Factors::of(sc, e, Some(t)).height, u));
             // A battle river's ribbon is its file's width (the game's: BOB's river block has the file's widths), the point's times the
             // file's factor (today's TEd 0.5: the kit's points are 90 for the game's 45).
-            let wide = if campaign { 1.0 / across } else { self.river_width_factor(e) };
+            let wide = factors.map_or(1.0 / across, |f| f.width);
             let w = world_transform(sc, e);
             let marked = wce_tile::river_files::SHADER_RIVER_ATTRS.iter().any(|a| sc.get(e, a).is_some());
             // Flow speeds that follow the widths, as the export writes them.

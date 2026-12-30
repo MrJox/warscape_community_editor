@@ -654,6 +654,59 @@ fn model_parts(model: &[u8]) -> Option<Vec<ModelPart<'_>>> {
     Some(parts)
 }
 
+/// Keep the original vertices and triangles of unedited battle rivers. Fitting a model's centre lines and sampling them
+/// again need not give the same geometry, even where the project file is untouched. All the parts share bounds and a
+/// pivot. Rebase the coordinates to that pivot, checking that the vertex positions in the tile stay exactly the same.
+pub(crate) fn keep_river_parts(original: &[u8], rebuilt: &[u8], keep: &[Option<usize>]) -> Option<Vec<u8>> {
+    let old = model_parts(original)?;
+    let made = model_parts(rebuilt)?;
+    if made.len() != keep.len() || made.is_empty() {
+        return None;
+    }
+
+    let mut parts = Vec::with_capacity(keep.len());
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for (new, source) in made.iter().zip(keep) {
+        let part = match source {
+            Some(n) => old.get(*n)?,
+            None => new,
+        };
+        if part.stride != VERTEX || part.indices.is_empty() || !part.vertices.len().is_multiple_of(VERTEX) {
+            return None;
+        }
+        // The bounds use the river's frame, the positions the file's (half the horizontal units).
+        for v in part.vertices.chunks_exact(VERTEX) {
+            let [x, y, z] = part.position(v);
+            for (k, f) in [x * 2.0, y, z * 2.0].into_iter().enumerate() {
+                if !f.is_finite() {
+                    return None;
+                }
+                lo[k] = lo[k].min(f);
+                hi[k] = hi[k].max(f);
+            }
+        }
+        parts.push(part);
+    }
+
+    let pivot = std::array::from_fn(|k| (lo[k] + hi[k]) * 0.5);
+    let mut joined = Vec::with_capacity(parts.len());
+    for part in parts {
+        let mut vertices = part.vertices.to_vec();
+        for vertex in vertices.chunks_exact_mut(VERTEX) {
+            for (k, p) in part.position(vertex).into_iter().enumerate() {
+                let relative = p - pivot[k];
+                if relative + pivot[k] != p {
+                    return None;
+                }
+                vertex[k * 4..k * 4 + 4].copy_from_slice(&relative.to_le_bytes());
+            }
+        }
+        let indices = part.indices.iter().map(|&i| i as u16).collect();
+        joined.push(RiverPart { vertices, indices, pivot, bounds: (lo, hi) });
+    }
+    Some(model_bytes(&joined))
+}
+
 /// `hf_water_map.compressed_map`: a field of -1000 with the river model (+ pivot, model units = pixels) rasterised in, normalised to
 /// its range. None without a river (BOB writes no water map).
 pub fn hf_water_map(river_model: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
@@ -766,6 +819,40 @@ pub fn splines_of(rivers: &[Vec<RiverSegment>], unit_scale: f32) -> Vec<RiverSpl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_renumbered_river_keeps_its_geometry_after_the_shared_pivot_moves() {
+        let river = |z: f64| RiverSpline {
+            position: [0.0; 3],
+            yaw_degrees: 0.0,
+            reverse: false,
+            material: String::new(),
+            points: [32.0, 224.0]
+                .map(|x| RiverPoint { position: [x, -2.0, z], tangent_in: [0.0; 3], tangent_out: [0.0; 3], width: 20.0 })
+                .to_vec(),
+        };
+        let model = |a, b| battle_river_files(&[river(a), river(b)], (1, 1), "m", "d").remove(0).1;
+        let old = model(40.0, 120.0);
+        let made = model(124.0, 216.0);
+        let joined = keep_river_parts(&old, &made, &[Some(1), None]).unwrap();
+        let kept = model_parts(&joined).unwrap();
+        let previous = model_parts(&old).unwrap();
+        let fresh = model_parts(&made).unwrap();
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].pivot, kept[1].pivot);
+        assert_ne!(kept[0].pivot, previous[1].pivot);
+        for (a, b) in [(&kept[0], &previous[1]), (&kept[1], &fresh[1])] {
+            assert_eq!(a.indices, b.indices);
+            assert_eq!(a.vertices.len(), b.vertices.len());
+            assert!(!a.vertices.is_empty());
+            for (v, w) in a.vertices.chunks_exact(VERTEX).zip(b.vertices.chunks_exact(VERTEX)) {
+                assert_eq!(a.position(v), b.position(w));
+                assert_eq!(v[12..], w[12..]);
+            }
+        }
+        assert!(keep_river_parts(&old, &made, &[Some(2), None]).is_none());
+        assert!(keep_river_parts(&old, &made, &[Some(1)]).is_none());
+    }
 
     #[test]
     fn river_sampling_skips_repeated_endpoints() {

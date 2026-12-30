@@ -1706,7 +1706,8 @@ impl Document for TileDocument {
             return Ok(());
         }
 
-        self.save_tile(target).map(|message| {
+        let target = SaveTarget { path: kit::save_folder(&target.path).to_path_buf() };
+        self.save_tile(&target).map(|message| {
             let t = self.tile_mut();
             t.last_message = message;
             t.converted_on_open = false;

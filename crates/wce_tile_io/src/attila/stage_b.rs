@@ -328,7 +328,7 @@ fn types_painted(map: &wce_tile_model::Raster) -> bool {
 ///
 /// A campaign tile (its river model's scale is unknown), a missing or unreadable river model, a rebuilt model that loses
 /// rivers, or no tile size in the entry.
-fn three_kingdoms_rivers(raw: &Tile, carried: &[(&str, &wce_tile_model::Blob)]) -> Result<(Files, &'static str), String> {
+fn three_kingdoms_rivers(raw: &Tile, carried: &[(&str, &wce_tile_model::Blob)]) -> Result<(Files, String), String> {
     use crate::three_kingdoms::river as tk;
     use wce_formats::compressed_map::CompressedMap;
     use wce_formats::wsmodel::WsModel;
@@ -352,22 +352,45 @@ fn three_kingdoms_rivers(raw: &Tile, carried: &[(&str, &wce_tile_model::Blob)]) 
     let splines: Vec<_> = super::river::river_splines(raw, None).into_iter().filter(|segments| !segments.is_empty()).collect();
     let mut rivers = tk::splines_of(&splines, UNIT_SCALE);
 
-    // The materials by the parts' numbers; with a river more or less, by the carried river whose ends are nearest.
+    // A deletion followed by a new river can renumber the survivors even when the count is the same. Compare both ends
+    // in the project's number format before falling back to part number (a moved river) or distance (a different count).
     let source = get("river_mesh.wsmodel").and_then(|b| WsModel::parse(b.to_vec()).ok());
     let material = |part| source.as_ref()?.materials.iter().find(|m| m.lod == 0 && m.part == part);
+    let (_, fitted) = super::decompile::river_nodes_of(&before, None, f64::from(UNIT_SCALE), tk::FIT_TOLERANCE);
+    let original = super::river::river_splines(&Tile { rivers: fitted, ..Default::default() }, None);
+    if original.len() != before.len() || original.iter().any(Vec::is_empty) {
+        return Err("the carried river parts could not all be fitted".into());
+    }
+    let ends = |s: &[super::river::RiverSegment]| {
+        let xz = |p: [f32; 3]| [p[0], p[2]];
+        (xz(s[0].points[0]), xz(s[s.len() - 1].points[3]))
+    };
+    let mut keep = Vec::with_capacity(rivers.len());
     for (i, (river, segments)) in rivers.iter_mut().zip(&splines).enumerate() {
         let (start, end) = (segments[0].points[0], segments[segments.len() - 1].points[3]);
         let apart = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).hypot(a[2] - b[2]);
         let off = |rows: &[super::river::RiverRow]| apart(start, rows[0].centre) + apart(end, rows[rows.len() - 1].centre);
-        let part = if before.len() == splines.len() {
-            Some(i)
-        } else {
-            (0..before.len()).min_by(|&a, &b| off(&before[a]).total_cmp(&off(&before[b])))
+        let mut matching = (0..original.len()).filter(|&n| ends(&original[n]) == ends(segments));
+        let part = match (matching.next(), matching.next()) {
+            (Some(n), None) => Some(n),
+            _ if before.len() == splines.len() => Some(i),
+            _ => (0..before.len()).min_by(|&a, &b| off(&before[a]).total_cmp(&off(&before[b]))),
         };
+        // Endpoints can identify a material. Only equality of the whole fitted spline permits reusing a mesh.
+        keep.push(part.filter(|&n| &original[n] == segments));
         river.material = part.and_then(material).map_or(tk::DEFAULT_MATERIAL, |m| &m.path).to_owned();
     }
 
     let mut out = tk::battle_river_files(&rivers, cells, "", &folder);
+    if keep.iter().any(Option::is_some) {
+        let made = out.iter().find(|(name, _)| name == MODEL).map(|(_, b)| b).ok_or("no rebuilt river model")?;
+        let joined = tk::keep_river_parts(&model, made, &keep).ok_or("could not preserve the unedited river geometry")?;
+        for (name, bytes) in &mut out {
+            if name.ends_with(".rigid_model_v2") {
+                bytes.clone_from(&joined);
+            }
+        }
+    }
     // A change of course alone leaves both XML files intact, including the packs' attribute order and spacing.
     for (name, bytes) in &mut out {
         if name.ends_with(".wsmodel")
@@ -387,22 +410,43 @@ fn three_kingdoms_rivers(raw: &Tile, carried: &[(&str, &wce_tile_model::Blob)]) 
         return Err("the rebuilt model does not contain a readable part for each river".into());
     }
 
+    // A vertical centreline has no horizontal tangent for the banks. The sampled strip may skip the edited height.
+    // Keep the authored spline and warn only for parts that were actually rebuilt.
+    let note = |water: &str| {
+        let mut text = water.to_owned();
+        for (i, (segments, saved)) in splines.iter().zip(&keep).enumerate() {
+            if saved.is_some() {
+                continue;
+            }
+            if let Some(k) = segments.iter().position(|s| {
+                let [x, y, z] = s.points[0];
+                y != s.points[3][1] && s.points.iter().all(|p| p[0] == x && p[2] == z)
+            }) {
+                text.push_str(&format!(
+                    ". Warning: river_spline{i}.xml points {k} and {} form a vertical segment. The exported mesh may miss the requested height. Move one point horizontally or give both the same height",
+                    k + 1
+                ));
+            }
+        }
+        text
+    };
+
     let water = get(WATER_MAP);
     if let Some(water) = &water
         && tk::holds_other_water(water, &model)
     {
         out.push((WATER_MAP.to_owned(), water.to_vec()));
-        return Ok((out, "hf_water_map exported as decompiled, it holds other water than the rivers"));
+        return Ok((out, note("hf_water_map exported as decompiled, it holds other water than the rivers")));
     }
 
     let map = water.or_else(|| get("hf_height_map.compressed_map")).ok_or("no carried height map")?;
     let map = CompressedMap::parse(&map).map_err(|e| e.0)?;
     let made = tk::hf_water_map(rebuilt, map.width as usize, map.height as usize);
-    let Some(made) = made else { return Ok((out, "no hf_water_map, as the tile has no river")) };
+    let Some(made) = made else { return Ok((out, note("no hf_water_map, as the tile has no river"))) };
     let mut made = CompressedMap::parse(&made).map_err(|e| e.0)?;
     made.version = map.version;
     out.push((WATER_MAP.to_owned(), made.write()));
-    Ok((out, "hf_water_map made from them"))
+    Ok((out, note("hf_water_map made from them")))
 }
 
 /// Three Kingdoms' terrain made from a changed project: the meshes the tile has, its height map file, `normal.dds` and the no-go
@@ -831,6 +875,27 @@ mod tests {
     }
 
     #[test]
+    fn rebuilt_vertical_river_segment_warns_without_dropping_the_export() {
+        use wce_tile_model::Value;
+        let ctx = StageB { roots: &[], models: &|_| None, height_meshes: None };
+        let mut tile = river_project(&[30.0]);
+        let segments = &mut tile.rivers[0].root.children;
+        let mut first = segments[0].clone();
+        for point in &mut first.children {
+            point.set("x", Value::Float(16.0));
+        }
+        first.children[0].set("y", Value::Float(3.0));
+        first.children[1].set("y", Value::Float(3.0));
+        segments.insert(0, first);
+        let (_, notes) = stage_b_files(&tile, &ctx, &TileConventions::THREE_KINGDOMS).unwrap();
+        assert!(notes.notes.iter().any(|n| n.contains("river_spline0.xml points 0 and 1 form a vertical segment")), "{:?}", notes.notes);
+        tile.rivers[0].root.children[0].children[1].set("x", Value::Float(17.0));
+        let (_, notes) = stage_b_files(&tile, &ctx, &TileConventions::THREE_KINGDOMS).unwrap();
+        assert!(notes.notes.iter().any(|n| n.contains("river models made")));
+        assert!(!notes.notes.iter().any(|n| n.contains("vertical segment")));
+    }
+
+    #[test]
     fn a_collapsed_three_kingdoms_river_keeps_the_carried_files() {
         let ctx = StageB { roots: &[], models: &|_| None, height_meshes: None };
         let made = |tile: &Tile| stage_b_files(tile, &ctx, &TileConventions::THREE_KINGDOMS).expect("stage B");
@@ -843,6 +908,54 @@ mod tests {
         let (after, notes) = made(&tile);
         assert!(before == after);
         assert!(notes.notes.iter().any(|n| n.contains("rivers") && n.contains("NOT in the export")), "{:?}", notes.notes);
+    }
+
+    #[test]
+    fn changing_one_river_does_not_resample_the_other_parts() {
+        use crate::three_kingdoms::river as tk;
+        let ctx = StageB { roots: &[], models: &|_| None, height_meshes: None };
+        let mut tile = river_project(&[30.0, 90.0]);
+        let name = "river_mesh.wsmodel.rigid_model_v2";
+        let file = tile.files.iter_mut().find(|f| f.path == format!("{CARRIED_DIR}/{name}")).unwrap();
+        let mut original = file.data.bytes().unwrap().to_vec();
+        let rows = tk::model_rows(&original, 2.0).unwrap();
+        let (_, fitted) = super::super::decompile::river_nodes_of(&rows, None, 2.0, tk::FIT_TOLERANCE);
+        // A normal byte on the first river that no spline records. A full rebuild would discard it.
+        let normal = |bytes: &[u8]| {
+            let word = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+            let first = word(0x98);
+            first + word(first + 8) + 32
+        };
+        let marker = normal(&original);
+        original[marker] ^= 0x3f;
+        let expected = original[marker];
+        file.data = Blob::Bytes(original.into());
+        tile.rivers = fitted;
+        tile.rivers[1] = river(1, 72.0);
+        let (after, notes) = stage_b_files(&tile, &ctx, &TileConventions::THREE_KINGDOMS).unwrap();
+        assert!(notes.notes.iter().any(|n| n.contains("river models made")), "{:?}", notes.notes);
+        let made = &after.iter().find(|(n, _)| n == name).unwrap().1;
+        let now = tk::model_rows(made, 2.0).unwrap();
+        assert_eq!(now[0], rows[0]);
+        assert_ne!(now[1], rows[1]);
+        assert_eq!(made[normal(made)], expected);
+    }
+
+    #[test]
+    fn replacing_a_river_keeps_the_materials_of_renumbered_survivors() {
+        let ctx = StageB { roots: &[], models: &|_| None, height_meshes: None };
+        let mut tile = river_project(&[30.0, 60.0, 90.0]);
+        tile.rivers = vec![river(0, 60.0), river(1, 90.0), river(2, 20.0)];
+        let (after, notes) = stage_b_files(&tile, &ctx, &TileConventions::THREE_KINGDOMS).unwrap();
+        assert!(notes.notes.iter().any(|n| n.contains("river models made")), "{:?}", notes.notes);
+        for name in ["river_mesh.wsmodel", "outfield_river_mesh.wsmodel"] {
+            let xml = after.iter().find(|(n, _)| n == name).unwrap();
+            let model = wce_formats::wsmodel::WsModel::parse(xml.1.clone()).unwrap();
+            for part in 0..2 {
+                let m = model.materials.iter().find(|m| m.lod == 0 && m.part == part).unwrap();
+                assert_eq!(m.path, format!("materials/{}.xml.material", part + 1));
+            }
+        }
     }
 
     #[test]

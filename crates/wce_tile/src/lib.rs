@@ -34,6 +34,7 @@ pub mod prefab_stage;
 pub mod prefab_terrain;
 pub mod prefabs;
 pub mod project_files;
+pub mod project_replace;
 pub mod properties;
 pub mod property_enums;
 pub mod resize;

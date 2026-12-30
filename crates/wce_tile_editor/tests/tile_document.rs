@@ -299,6 +299,32 @@ fn open_with_three_kingdoms_ground() -> (tempfile::TempDir, TileDocument) {
 }
 
 #[test]
+fn a_save_to_a_dotted_folder_leaves_the_tile_in_its_parent_alone() {
+    use wce_editor_core::document::SaveTarget;
+    let (source, mut d) = open_with_three_kingdoms_ground();
+    let out = tempfile::tempdir().unwrap();
+    let parent = out.path();
+    let map = "decompiled_terrain/blend0.dds";
+    let original = std::fs::read(source.path().join(map)).unwrap();
+    std::fs::create_dir(parent.join("decompiled_terrain")).unwrap();
+    std::fs::write(parent.join(map), "parent").unwrap();
+    std::fs::write(parent.join("tile.wce"), "parent").unwrap();
+    std::fs::create_dir(parent.join("existing.wce")).unwrap();
+    std::fs::write(parent.join("occupied.v1"), "unrelated file").unwrap();
+    assert!(Document::save(&mut d, &SaveTarget { path: parent.join("occupied.v1") }).is_err());
+    assert_eq!(std::fs::read(parent.join("occupied.v1")).unwrap(), b"unrelated file");
+    for (target, folder) in
+        [("copy.v1", "copy.v1"), ("existing.wce", "existing.wce"), ("copy.wce", "copy.wce"), ("a/tile.ted", "a"), ("b/tile.WCE", "b")]
+    {
+        Document::save(&mut d, &SaveTarget { path: parent.join(target) }).unwrap();
+        assert!(parent.join(folder).join("tile.wce").is_file());
+        assert_eq!(std::fs::read(parent.join(folder).join(map)).unwrap(), original);
+        assert_eq!(std::fs::read(parent.join("tile.wce")).unwrap(), b"parent");
+        assert_eq!(std::fs::read(parent.join(map)).unwrap(), b"parent");
+    }
+}
+
+#[test]
 fn a_painted_three_kingdoms_ground_is_saved_into_the_map_it_changed_or_the_save_says_no() {
     use wce_editor_core::document::SaveTarget;
     let (dir, mut d) = open_with_three_kingdoms_ground();
@@ -4219,6 +4245,53 @@ fn a_rivers_bed_is_painted_with_its_texture_where_it_was_cut() {
     let bf = d.project().blend.as_ref().unwrap();
     let (u, v) = (((a.x + b.x) * 0.5 + border) / (ex + 2.0 * border) * bw as f32, (a.z + border) / (ez + 2.0 * border) * bh as f32);
     assert_eq!(bf.pixel(u as u32, v as u32)[6], 0);
+}
+
+#[test]
+fn only_a_three_kingdoms_battle_river_warns_about_a_vertical_segment() {
+    let scene = TED.replace(
+        "<AI_HINT_POLYGON_INSTANCE",
+        r#"<SplineRiverInstance name="Waterfall" position="vector(20,0,20)" orientation="euler(0,0,0)">
+                <points>
+                    <point position="0,0,0" width="10"/>
+                    <point position="20,0,0" controlIn="16,0,0" controlOut="20,0,0" width="10"/>
+                    <point position="20,0,0" controlIn="20,0,0" controlOut="24,0,0" width="12"/>
+                    <point position="40,0,0" width="12"/>
+                </points>
+            </SplineRiverInstance>
+            <AI_HINT_POLYGON_INSTANCE"#,
+    );
+    let warnings = |d: &TileDocument| {
+        d.river_water_problems().into_iter().filter(|p| p.message.contains("vertical river segment")).collect::<Vec<_>>()
+    };
+    for (kind, tk) in [("battle", true), ("battle", false), ("campaign", true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("terrain/tiles").join(kind).join("river/aa");
+        std::fs::create_dir_all(&dir).unwrap();
+        if tk {
+            std::fs::create_dir(dir.join(wce_tile::project_files::TK_OBJECTS_DIR)).unwrap();
+        }
+        std::fs::write(dir.join("tile.ted"), &scene).unwrap();
+        let mut d = checked(TileProject::open(&dir).unwrap(), None);
+        let r = d.tile().tscene().find_all("SplineRiverInstance")[0];
+        assert!(warnings(&d).is_empty(), "same height with different widths");
+        d.set_river_heights(r, &[(2, 3.0)], "Raise point", 1).unwrap();
+        let problems = warnings(&d);
+        if !tk || kind == "campaign" {
+            assert!(problems.is_empty(), "{problems:?}");
+            continue;
+        }
+
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].elem, Some(r));
+        assert!(problems[0].message.contains("points 1 and 2") && problems[0].fix.is_none());
+        d.history_mut().undo();
+        assert!(warnings(&d).is_empty());
+        d.history_mut().redo();
+        assert_eq!(warnings(&d).len(), 1);
+        assert!(d.set_point_attribute(r, 2, "controlIn", "20,6,4"));
+        assert!(warnings(&d).is_empty(), "the handle takes the curve away from the shared X and Z");
+    }
 }
 
 #[test]

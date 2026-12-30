@@ -2119,66 +2119,83 @@ impl TileTool {
         let workspace = workspace.map_or_else(|| Self::workspace_dir(e), Path::to_path_buf);
         self.workspaces.insert(source_of(&workspace.join("raw_data")));
         let folder = Self::exported_folder(target)?;
-        let dir = workspace.join("raw_data").join(&folder);
+        let raw = workspace.join("raw_data");
+        let dir = wce_foundation::publication::resource_path(&raw, &folder)?;
         let replaced = wce_tile::tile_project::has_tile(&dir);
         if replaced && !fresh {
             let msg = self.open_folder(e, &dir.display().to_string())?;
             return Ok(format!("{msg}  (the projects' copy; open_exported {folder} --fresh extracts the tile over it)"));
         }
 
-        let game = self.exported_game(e)?;
         let p = Path::new(target);
+        if p.is_dir() {
+            crate::extract::distinct(p, &dir)?;
+        }
+        let game = self.exported_game(e)?;
         let files = if p.is_dir() { game.exported_from_dir(p)? } else { game.exported_from_packs(&folder)? };
 
-        if replaced {
-            // Now that the exported tile is read: the document of the project goes first (not with unsaved changes), then its folder.
-            let open =
-                e.docs.order().iter().copied().find(|&id| e.docs.find(id).is_some_and(|d| d.opened_from(&dir.display().to_string())));
-            if let Some(id) = open {
-                if e.docs.find(id).is_some_and(|d| d.modified()) {
-                    return Err(format!("{folder} is open with unsaved changes: save or undo them before extracting the tile over it"));
-                }
-
-                e.close_document(id);
-            }
-
-            wce_tile::tile_project::remove_project(&dir)?;
+        let previous = e
+            .docs
+            .order()
+            .iter()
+            .copied()
+            .find(|&id| replaced && e.docs.find(id).is_some_and(|d| d.opened_from(&dir.display().to_string())));
+        if previous.is_some_and(|id| e.docs.find(id).is_some_and(|d| d.modified())) {
+            return Err(format!("{folder} is open with unsaved changes: save or undo them before extracting the tile over it"));
         }
 
         // The decompile writes the whole entry: a project's entry keeps the other variations' numbers.
         let tile_location = folder.rsplit_once('/').map_or(folder.as_str(), |(t, _)| t).to_owned();
         let variation = folder.rsplit('/').next().unwrap_or_default().to_owned();
-        let before = project_entries(&workspace.join("raw_data"), &tile_location);
+        let before = project_entries(&raw, &tile_location);
         // Three Kingdoms' settlements: their objects in the chosen variant (`tk_variant_ui`).
         let variant = crate::tk_variant_ui::current(e);
-        let (dir, losses) = wce_tile_io::attila::workflow::open_exported_variant(&game, &files, &folder, &workspace, Some(&variant))?;
-        for n in &losses.notes {
-            log::info(format!("{folder}: {n}"));
-        }
-
-        for (file, old) in before {
-            if let (Ok(mut old), Ok(new)) = (TileEntry::parse(old), TileEntry::load(&file))
-                && let (Some(o), Some(n)) = (old.find_variation(&variation), new.find_variation(&variation))
-            {
-                let v = &new.variations()[n];
-                old.set_height_range(o, v.min_height, v.scale);
-                wce_foundation::files::write_replacing(&file, old.save()).map_err(|err| format!("{}: {err}", file.display()))?;
+        let prepare = |into: &Path| -> Result<usize, String> {
+            // A fresh extraction has a private raw_data tree until it is ready to open. Seed its shared database files.
+            let local = |p: &Path| p.strip_prefix(&workspace).map(|rel| into.join(rel)).map_err(|e| e.to_string());
+            if replaced {
+                let kind = folder.split('/').nth(2).ok_or("the tile folder has no kind")?.to_lowercase();
+                let settings = raw.join("terrain/tiles").join(kind).join("_tile_database/_settings.xml");
+                for file in before.iter().map(|(f, _)| f).chain(Some(&settings).filter(|p| p.is_file())) {
+                    let copy = local(file)?;
+                    std::fs::create_dir_all(copy.parent().ok_or("missing database folder")?).map_err(|e| e.to_string())?;
+                    std::fs::copy(file, &copy).map_err(|e| format!("{}: {e}", file.display()))?;
+                }
             }
-        }
+            let (project, losses) = wce_tile_io::attila::workflow::open_exported_variant(&game, &files, &folder, into, Some(&variant))?;
+            for n in &losses.notes {
+                log::info(format!("{folder}: {n}"));
+            }
+            for (file, old) in before {
+                let file = local(&file)?;
+                if let (Ok(mut old), Ok(new)) = (TileEntry::parse(old), TileEntry::load(&file))
+                    && let (Some(o), Some(n)) = (old.find_variation(&variation), new.find_variation(&variation))
+                {
+                    let v = &new.variations()[n];
+                    old.set_height_range(o, v.min_height, v.scale);
+                    wce_foundation::files::write_replacing(&file, old.save()).map_err(|err| format!("{}: {err}", file.display()))?;
+                }
+            }
 
-        TileIndex::forget_shared();
-
-        // The decompile writes TEd's tile.ted: the project keeps tile.wce, marked as an extracted tile.
-        let ted = dir.join(TED_FILE);
-        if ted.is_file() {
-            let text = std::fs::read(&ted).map_err(|err| format!("{}: {err}", ted.display()))?;
-            wce_foundation::files::write_replacing(dir.join(WCE_FILE), mark_extracted_text(to_wce(text)?))
-                .map_err(|err| err.to_string())?;
-            std::fs::remove_file(&ted).map_err(|err| err.to_string())?;
-        }
-
-        let msg = self.open_folder(e, &dir.display().to_string())?;
-        Ok(format!("{msg}  (extracted into {}; {} notes in the log)", dir.display(), losses.notes.len()))
+            // Convert before replacing anything. A lazy input can still fail to read at this point.
+            let ted = project.join(TED_FILE);
+            if ted.is_file() {
+                let text = std::fs::read(&ted).map_err(|err| format!("{}: {err}", ted.display()))?;
+                wce_foundation::files::write_replacing(project.join(WCE_FILE), mark_extracted_text(to_wce(text)?))
+                    .map_err(|err| err.to_string())?;
+                std::fs::remove_file(&ted).map_err(|err| err.to_string())?;
+            }
+            TileIndex::forget_shared();
+            Ok(losses.notes.len())
+        };
+        let mut open = |count: usize| {
+            if let Some(id) = previous {
+                e.close_document(id);
+            }
+            let msg = self.open_folder(e, &dir.display().to_string())?;
+            Ok(format!("{msg}  (extracted into {}; {count} notes in the log)", dir.display()))
+        };
+        if replaced { crate::extract::replace(&workspace, &folder, prepare, open) } else { open(prepare(&workspace)?) }
     }
 
     /// Moves the projects of tiles extracted by older versions (`<tile>_extracted`) to their own names (`project_files::migrate_extracted`);

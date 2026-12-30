@@ -20,6 +20,7 @@ pub mod commands;
 pub mod context_panel;
 pub mod create_panel;
 pub mod entity_types;
+mod extract;
 pub mod extract_prompt;
 mod eyedropper;
 pub mod flip_tool;

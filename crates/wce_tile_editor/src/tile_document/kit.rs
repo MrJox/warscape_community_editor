@@ -7,6 +7,17 @@ use std::path::{Path, PathBuf};
 
 use super::TileDocument;
 
+/// Save To takes a folder. Only the two scene file names callers use explicitly stand for their parent.
+pub(super) fn save_folder(target: &Path) -> &Path {
+    use wce_tile::project_files::{TED_FILE, WCE_FILE};
+    let scene = target.file_name().is_some_and(|name| name.eq_ignore_ascii_case(TED_FILE) || name.eq_ignore_ascii_case(WCE_FILE));
+    if scene && !target.is_dir() {
+        return target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    }
+
+    target
+}
+
 /// The tile folder of a path (`terrain/tiles/<kind>/.../<variation>`, `/` separated), if it has one.
 pub fn tile_folder(path: &Path) -> Option<String> {
     let g = path.to_string_lossy().replace('\\', "/");
@@ -114,8 +125,8 @@ impl TileDocument {
     /// open tile having a database entry to make the new one's from. Saved there as is, the folder would hold a tile no entry points to:
     /// it would open again without its height range, size and colour.
     pub fn save_as_new_tile(&self, target: &Path) -> Option<(String, String, String)> {
-        let folder = if target.extension().is_some() { target.parent()? } else { target };
         let raw = self.projects_root()?.join("raw_data");
+        let folder = save_folder(target);
         let rel = folder.strip_prefix(&raw).ok()?.to_string_lossy().replace('\\', "/");
         let parts = rel.trim_matches('/').split('/').collect::<Vec<_>>();
         let [terrain, tiles, kind, set, name, variation] = parts[..] else { return None };
