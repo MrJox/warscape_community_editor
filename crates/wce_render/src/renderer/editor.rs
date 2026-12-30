@@ -15,6 +15,13 @@ use super::*;
 use crate::draw_set::{Frustum, View as DrawView, Visible};
 use crate::render_target::RenderTarget;
 
+/// What [`Renderer::pass_outline`] goes around: its place in the arrays that keep each one's overlays between frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outlined {
+    Selection = 0,
+    Linked = 1,
+}
+
 const EDITOR_HLSL: &str = r#"
 cbuffer Frame : register(b0) { row_major float4x4 vp; uint id; };
 
@@ -370,8 +377,8 @@ pub(crate) struct EditorGpu {
 
     /// The selected overlays' triangles and lines in the mask's vertex buffer (`mask_vb`), as of a key (the scene, its overlay revision
     /// and the selection), and how many there are: made again only when that changes (copied every frame, a selected layer of a few
-    /// hundred polygons cost 60 ms a frame).
-    outline_geometry: Option<(u64, u32, u32)>,
+    /// hundred polygons cost 60 ms a frame). One of each [`Outlined`], as its buffer.
+    outline_geometry: [Option<(u64, u32, u32)>; 2],
 
     /// The scene and its overlay revision the overlay cache (`ovl_gpu_cache`) is of.
     ovl_cache_scene: usize,
@@ -443,8 +450,8 @@ pub(crate) struct EditorGpu {
     mask_h: u32,
     mask_inst_vb: Option<ID3D11Buffer>,
     mask_inst_capacity: usize,
-    mask_vb: Option<ID3D11Buffer>,
-    mask_vb_capacity: usize,
+    mask_vb: [Option<ID3D11Buffer>; 2],
+    mask_vb_capacity: [usize; 2],
 }
 
 fn overlay_bytes(v: &[OverlayVertex]) -> Vec<u8> {
@@ -725,7 +732,7 @@ impl Renderer {
         }
 
         if !self.settings.selection.is_empty() {
-            // The outline (`pass_selection_outline`) shows the rest of the selection.
+            // The outline (`pass_outline`) shows the rest of the selection.
             let mut sel = Overlay::default();
             let [r, g, b, a] = self.settings.selection_colour;
             let yellow = overlay_colour(r, g, b, a);
@@ -1088,7 +1095,23 @@ impl Renderer {
         self.ctx.set_render_targets(&[], None);
     }
 
-    pub(crate) fn pass_selection_outline(&mut self, scene: &RenderScene, target: &RenderTarget) {
+    /// The outline of the selection, or of what belongs with it (`settings.linked`), each with its own colour.
+    pub(crate) fn pass_outline(&mut self, scene: &RenderScene, target: &RenderTarget, of: Outlined) {
+        let (ids, colour) = match of {
+            Outlined::Selection => (&self.settings.selection, self.settings.selection_colour),
+            Outlined::Linked => (&self.settings.linked, self.settings.linked_colour),
+        };
+        if of == Outlined::Linked && ids.is_empty() {
+            return;
+        }
+
+        let prof_select = {
+            static SLOT: std::sync::OnceLock<&'static wce_foundation::profile::Slot> = std::sync::OnceLock::new();
+            wce_foundation::profile::Scope::new(SLOT.get_or_init(|| wce_foundation::profile::slot("outline.select")))
+        };
+        let selected =
+            ids.iter().copied().filter(|&id| scene.find(id).is_some_and(|e| scene.drawable(e))).collect::<std::collections::HashSet<_>>();
+        drop(prof_select);
         if let Err(error) = self.create_editor_resources() {
             self.error(error.0);
             return;
@@ -1096,24 +1119,13 @@ impl Renderer {
 
         // What goes into the mask: the selected entities (meshes and terrain through their draw sets, overlays as triangles and lines) and the
         // overlays that stand for selected items.
-        let prof_select = {
-            static SLOT: std::sync::OnceLock<&'static wce_foundation::profile::Slot> = std::sync::OnceLock::new();
-            wce_foundation::profile::Scope::new(SLOT.get_or_init(|| wce_foundation::profile::slot("outline.select")))
-        };
-        let selected = self
-            .settings
-            .selection
-            .iter()
-            .copied()
-            .filter(|&id| scene.find(id).is_some_and(|e| scene.drawable(e)))
-            .collect::<std::collections::HashSet<_>>();
-        drop(prof_select);
         let key = (scene.uid(), scene.overlay_revision());
         if self.editor.outline_overlays.0 != key {
             self.editor.outline_overlays =
                 (key, scene.entities().iter().filter(|e| matches!(e.payload, Payload::Overlay(_))).map(|e| e.id).collect());
         }
 
+        let slot = of as usize;
         // The overlays' part of the mask, made again only when the scene's overlays or the selection changed.
         let geometry_key = {
             use std::hash::{Hash, Hasher};
@@ -1124,7 +1136,7 @@ impl Renderer {
             h.finish()
         };
 
-        let cached = self.editor.outline_geometry.filter(|g| g.0 == geometry_key && self.editor.mask_vb.is_some());
+        let cached = self.editor.outline_geometry[slot].filter(|g| g.0 == geometry_key && self.editor.mask_vb[slot].is_some());
         let mut ovl_bytes = vec![];
         let (n_tris, n_lines) = match cached {
             Some((_, t, l)) => (t, l),
@@ -1132,7 +1144,7 @@ impl Renderer {
                 let (mut tris, mut lines) = (vec![], vec![]);
                 for e in self.editor.outline_overlays.1.iter().filter_map(|&id| scene.find(id)) {
                     let Payload::Overlay(o) = &e.payload else { continue };
-                    if (o.selection_mask || selected.contains(&e.id)) && scene.drawable(e) {
+                    if (o.selection_mask && of == Outlined::Selection || selected.contains(&e.id)) && scene.drawable(e) {
                         tris.extend(o.triangles.iter().map(|v| OverlayVertex { p: e.world.transform_point(v.p), rgba: v.rgba }));
                         lines.extend(o.lines.iter().map(|v| OverlayVertex { p: e.world.transform_point(v.p), rgba: v.rgba }));
                     }
@@ -1146,7 +1158,7 @@ impl Renderer {
         let meshes =
             selected.iter().any(|&id| scene.find(id).is_some_and(|e| matches!(e.payload, Payload::MeshInstance(_) | Payload::Terrain(_))));
         if !meshes && n_tris == 0 && n_lines == 0 {
-            self.editor.outline_geometry = Some((geometry_key, 0, 0));
+            self.editor.outline_geometry[slot] = Some((geometry_key, 0, 0));
             return;
         }
 
@@ -1239,16 +1251,17 @@ impl Renderer {
                 dynamic_buffer(&self.dev, self.editor.mask_inst_capacity * size_of::<RigidInstance>(), D3D11_BIND_VERTEX_BUFFER);
         }
 
-        if self.editor.mask_vb_capacity < ovl_bytes.len() {
-            self.editor.mask_vb_capacity = (ovl_bytes.len() * 2).max(4096 * OVERLAY_VERTEX);
-            self.editor.mask_vb = dynamic_buffer(&self.dev, self.editor.mask_vb_capacity, D3D11_BIND_VERTEX_BUFFER);
+        if self.editor.mask_vb_capacity[slot] < ovl_bytes.len() {
+            self.editor.mask_vb_capacity[slot] = (ovl_bytes.len() * 2).max(4096 * OVERLAY_VERTEX);
+            self.editor.mask_vb[slot] = dynamic_buffer(&self.dev, self.editor.mask_vb_capacity[slot], D3D11_BIND_VERTEX_BUFFER);
         }
 
         let inst_vb = self.editor.mask_inst_vb.clone().filter(|vb| instances.is_empty() || write_dynamic(&self.ctx, vb, &instances));
-        let ovl_vb =
-            self.editor.mask_vb.clone().filter(|vb| cached.is_some() || ovl_bytes.is_empty() || write_dynamic(&self.ctx, vb, &ovl_bytes));
+        let ovl_vb = self.editor.mask_vb[slot]
+            .clone()
+            .filter(|vb| cached.is_some() || ovl_bytes.is_empty() || write_dynamic(&self.ctx, vb, &ovl_bytes));
         if cached.is_none() {
-            self.editor.outline_geometry = ovl_vb.as_ref().map(|_| (geometry_key, n_tris, n_lines));
+            self.editor.outline_geometry[slot] = ovl_vb.as_ref().map(|_| (geometry_key, n_tris, n_lines));
         }
 
         write_dynamic(&self.ctx, &cb, &frame_cb(&vp_m));
@@ -1313,7 +1326,7 @@ impl Renderer {
 
         // The edge over the target.
         let mut consts = [0f32; OUTLINE_CB / 4];
-        consts[..4].copy_from_slice(&self.settings.selection_colour);
+        consts[..4].copy_from_slice(&colour);
         consts[4] = self.settings.selection_outline_px.max(1.0);
         consts[5] = HIDDEN_ALPHA;
         write_dynamic(&self.ctx, &ocb, &consts);

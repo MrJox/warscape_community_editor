@@ -532,6 +532,7 @@ fn render(e: &mut Editor, w: u32, h: u32) {
     let outline_style = e.selection_outline_style();
     let selection = e.selection_entities();
     let tint = e.tint_entities();
+    let linked = e.linked_entities();
     let go = e.scene.environment.active.is_none().then(|| e.graphics_options());
     let Some(r) = e.renderer.as_mut() else { return };
     if let Some(go) = go {
@@ -546,6 +547,7 @@ fn render(e: &mut Editor, w: u32, h: u32) {
     r.settings.fog_amount = vp.fog;
     r.settings.selection = selection;
     (r.settings.tinted, r.settings.tint_colour) = tint;
+    (r.settings.linked, r.settings.linked_colour) = linked;
     (r.settings.selection_colour, r.settings.selection_outline_px) = outline_style;
     e.clock.tick();
     if vp.held {
@@ -667,6 +669,7 @@ pub fn capture(e: &mut Editor, w: u32, h: u32, frames: u32, start: f64, path: &P
     let outline_style = e.selection_outline_style();
     let selection = e.selection_entities();
     let tint = e.tint_entities();
+    let linked = e.linked_entities();
     let Some(r) = e.renderer.as_mut() else { return false };
     if w < 16 || h < 16 {
         return false;
@@ -691,6 +694,7 @@ pub fn capture(e: &mut Editor, w: u32, h: u32, frames: u32, start: f64, path: &P
     r.settings.fog_amount = e.viewport.fog;
     r.settings.selection = selection;
     (r.settings.tinted, r.settings.tint_colour) = tint;
+    (r.settings.linked, r.settings.linked_colour) = linked;
     (r.settings.selection_colour, r.settings.selection_outline_px) = outline_style;
     for _ in 0..frames {
         clock.tick();
@@ -733,6 +737,7 @@ pub fn render_offscreen(
         r.settings.game_view,
         std::mem::take(&mut r.settings.selection),
         std::mem::take(&mut r.settings.tinted),
+        std::mem::take(&mut r.settings.linked),
     );
     r.settings.deterministic = true;
     r.settings.show_grid = false;
@@ -749,7 +754,8 @@ pub fn render_offscreen(
     }
 
     r.render(&e.scene, &ViewParams { camera, time_s }, out);
-    (r.settings.deterministic, r.settings.show_grid, r.settings.game_view, r.settings.selection, r.settings.tinted) = kept;
+    let s = &mut r.settings;
+    (s.deterministic, s.show_grid, s.game_view, s.selection, s.tinted, s.linked) = kept;
     out.read_rgba8(&e.dev, &e.ctx)
 }
 

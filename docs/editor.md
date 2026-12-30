@@ -432,7 +432,7 @@ so a whole drag is one undo entry. Scale is accepted by the gizmo but a document
 
 ## Selection outline
 
-The selection is drawn as an outline around its silhouette (`Renderer::pass_selection_outline`, an editor pass like picking, not a game
+The selection is drawn as an outline around its silhouette (`Renderer::pass_outline`, an editor pass like picking, not a game
 shader): the selected meshes and terrain (through the draw sets, as the id pass draws them) and the selected overlays go into a mask at
 the viewport's size, once whole and once against the scene's depth; a full-screen pass colours the pixels within `selection_outline_px`
 of the mask, solid next to the visible parts and faint (35 %) next to the hidden ones. Colour and width come from the editor
@@ -441,6 +441,11 @@ mesh of its own is outlined from an overlay that is drawn only into the mask (`O
 selected markers' shapes there (`set_highlight`), and keeps only a selected polygon's point handles in its visible highlight. A
 selected light keeps its reach box. With 672 wall pieces of the Ravenna tile selected a frame takes about 0.3 ms more (it took 7.6 ms
 more when the selection's entities were looked up item by item).
+
+What belongs with the selection is outlined the same way in a colour of its own, under the selection's (`Document::linked_items`): the Tile
+document's capture locations with their buildings (`capture_links.rs`). Selecting a capture location, its boundary or one of its buildings
+outlines the others in light blue, with a line along the ground from the location to each building. Hidden ones are left out: a hidden
+location's buildings still show each other, without its boundary and lines.
 
 ## Gates
 
