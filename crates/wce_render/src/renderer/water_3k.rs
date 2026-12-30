@@ -47,6 +47,11 @@ pub(crate) struct TkWaterGpu {
 impl Renderer {
     /// The visible models' water, the rivers and the flat surfaces', over the lit scene.
     pub(crate) fn pass_tk_water_models(&mut self, scene: &RenderScene) {
+        // The other games' rivers have no `.xml.material` to look for (`pass_water` draws them); no surfaces found, no pits either.
+        if self.game != game::RenderGame::ThreeKingdoms {
+            return;
+        }
+
         self.find_tk_surfaces(scene);
         let lists = &self.draw_lists;
         let water = |(set, vis): (&DrawSet, &Visible)| vis.active.iter().any(|&b| set.batch_mesh(b).own_water());
