@@ -272,11 +272,7 @@ pub fn masks(db: &TileDatabase, map: &TileMap, inputs: &MaskInputs) -> (Vec<u16>
             }
 
             if let Some(px) = inputs.nogo.as_ref().and_then(|g| g.at(x, y)) {
-                if px[..3] == [0, 139, 185] {
-                    m0[i] |= 4;
-                } else if px[..3] == [0, 174, 0] {
-                    m0[i] |= 2;
-                }
+                m0[i] |= crate::nogo::Allowed::of(px).bit();
             }
         }
     }

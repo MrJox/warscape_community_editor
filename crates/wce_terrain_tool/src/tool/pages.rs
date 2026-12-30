@@ -340,6 +340,12 @@ impl TerrainTool {
                 {
                     e.status(&format!("Terrain: {err}"), true);
                 }
+                if std::mem::take(&mut self.cells.new_nogo) {
+                    match self.new_nogo(e) {
+                        Ok(said) => e.status(&format!("Terrain: {said}"), false),
+                        Err(err) => e.status(&format!("Terrain: {err}"), true),
+                    }
+                }
                 let told = crate::big_tiles::text(&self.big_tiles).unwrap_or_else(|| self.fill_told.clone());
                 if !told.is_empty() && self.pointed_cell(e).is_some() {
                     // At the cursor, over the map.

@@ -65,6 +65,26 @@ many). One that is only in a kit is used, and *Check the map* warns about it: ex
 
 The mouse is the Tile tool's on every page: the left button selects and works, the right one turns the camera, the middle one moves it.
 
+## Where battles may be fought: the no-go map
+
+A battle map's `nogo.dds` is a layer of the Tiles page (*Paint*, *No-go map*), a colour a cell: **land battles** (green), **sea
+battles** (blue), **no battles** (red, and any other colour). It is painted like the climates, and seen over the ground meanwhile.
+
+- An open field or sea battle is fought at the nearest place where all the 8 x 8 cells about it allow it; an ambush at the nearest
+  ambush area whose 8 x 8 cells all allow land battles ([../re/terry.md](../re/terry.md), "The no-go map"). Battle areas of the other
+  types don't look at it.
+- *Check the map* counts the ambush areas the game never uses for it (10,762 of `main_attila_map`'s 23,578; 5,304 of TDD's 21,315),
+  and warns of a campaign's battle map without a no-go map.
+- *Generate* leaves those ambushes out, by the no-go map as it is painted then (`Plan::on`), and removes the ones it made before. The
+  ones with only some of their cells blocked come first in their list, with how many, as painting those green (and generating again)
+  brings them back. Protected areas stay, and a map made from the packs has them all protected. *Rules...* > *Whole map* > *Leave out
+  unused ambushes* turns it off, for the areas the kit's Terry makes (`wce_keep_unused_ambushes` of the rules' `<global>`).
+- **A map without one** has *New no-go map* under the layers' list: made from its tiles' sets (`wce_terrain::nogo::of_set`), as one undo
+  step. On `main_attila_map` it agrees with 95 % of the land battles' cells and nearly all the sea's, and allows land battles on many
+  cells CA kept free of them, most of them off the campaign's map: to be painted over.
+- A map made from the packs has it from the built map's masks, exactly.
+- **From a script:** `terrain_cells nogo ...`, `terrain_nogo_new`. Example: `nogo_check` (`wce_terrain_io`).
+
 ## The ground under a battle map's tiles
 
 *Bed the tiles...* (the Export page; `beds.rs`, the rules in `wce_terrain_io::attila::bedding`) looks for ground that doesn't suit the

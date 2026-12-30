@@ -27,7 +27,8 @@ docs/re/battle_maps.md.
 | the folder's `*.xml` (`config.xml`, `masks.xml`, `map_info.xml`, a TEd map's battle XML) | `XmlDoc` | only the edited spans |
 | `wce_placements.tile_list` (the editor's; a `terrain.tile_list`) | carried; a kit map's own placements (`attila::kept_placements`) | the map's placements once they are not BOB's fill, empty when they are again (a battle map the packs have too opens with the game's placements without the file) |
 | `wce_source.xml` (the editor's; a map made from the packs' files) | carried; the pack, its files' digest and the colours made for its tile sets and climates (`attila::from_packs::Source`) | never |
-| anything else (`normal.dds`, `nogo.dds`, `.psd`, `rules.bob`, sub folders) and a file that does not read as its kind | carried | never |
+| a battle map's `nogo.dds` (uncompressed, 32-bit B, G, R, A) | `CellLayer` (`attila::nogo`) | the cells that changed, and their texels in the mips |
+| anything else (`normal.dds`, `.psd`, `rules.bob`, sub folders) and a file that does not read as its kind | carried | never |
 
 A file not edited is written back as its original blob (a file on disk is copied, not read into memory).
 

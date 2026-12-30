@@ -5,7 +5,8 @@
 //! - the LF fields: `lf_heights.tif`, `lf_sea_heights.tif` (16-bit grey, uncompressed, one strip; TEd's 242-byte layout or Photoshop's:
 //!   an edit rewrites the samples in place, the header and any bytes after the strip stay);
 //! - `explicit_tiles.txt`, the `.terry` project, the folder's XML files (lossless);
-//! - everything else carried (`normal.dds`, `nogo.dds`, `.psd`, `rules.bob`, ...).
+//! - a battle map's `nogo.dds` ([`nogo`]);
+//! - everything else carried (`normal.dds`, `.psd`, `rules.bob`, ...).
 //!
 //! A file that does not read as its kind is carried as it is.
 
@@ -29,6 +30,7 @@ pub mod lands;
 pub mod lore;
 pub mod map_source;
 pub mod movement;
+pub mod nogo;
 pub mod normals;
 pub mod overlay;
 pub mod pathfinding;
@@ -92,7 +94,7 @@ pub fn is_source(path: &str) -> bool {
     layer_role(&lower).is_some()
         || lf_role(&lower).is_some()
         || (!lower.contains('/') && lower.ends_with(".terry"))
-        || ["explicit_tiles.txt", "nogo.dds", "normal.dds", PLACEMENTS, from_packs::SOURCE].contains(&lower.as_str())
+        || ["explicit_tiles.txt", nogo::FILE, "normal.dds", PLACEMENTS, from_packs::SOURCE].contains(&lower.as_str())
 }
 
 /// A cell layer of an 8-bit RGB or RGBA PNG.
@@ -187,6 +189,11 @@ pub fn read(name: &str, kind: MapKind, files: &MapFiles) -> Result<MapModel> {
             let bytes = blob.bytes()?;
             match read_layer(&bytes) {
                 Ok(l) => m.layers.push((role, Item::new(path.clone(), l, blob.clone()))),
+                Err(_) => carried(&mut m),
+            }
+        } else if lower == nogo::FILE && kind == MapKind::Battle {
+            match nogo::read(&blob.bytes()?) {
+                Ok(l) => m.layers.push((LayerRole::NoGo, Item::new(path.clone(), l, blob.clone()))),
                 Err(_) => carried(&mut m),
             }
         } else if let Some(role) = lf_role(&lower) {
@@ -309,8 +316,9 @@ fn bytes_blob(b: Vec<u8>) -> Blob {
 pub fn write(m: &MapModel) -> Result<MapFiles> {
     let mut folder: BTreeMap<String, Blob> = m.carried.clone();
     // (The trees' image is saved with the trees.)
-    for (_, l) in m.layers.iter().filter(|(r, _)| *r != LayerRole::Trees) {
-        let blob = if l.edited() { bytes_blob(layer_bytes(l)?) } else { l.origin.clone() };
+    for (r, l) in m.layers.iter().filter(|(r, _)| *r != LayerRole::Trees) {
+        let made = |l| if *r == LayerRole::NoGo { nogo::bytes(l) } else { layer_bytes(l) };
+        let blob = if l.edited() { bytes_blob(made(l)?) } else { l.origin.clone() };
         folder.insert(l.path.clone(), blob);
     }
 

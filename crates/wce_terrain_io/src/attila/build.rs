@@ -221,12 +221,7 @@ pub fn build(m: &MapModel, inputs: &BuildInputs) -> crate::Result<Built> {
         let snow = layer(LayerRole::Snow(String::new()));
         let seasons: Vec<_> = ["sp", "su", "au", "wi"].iter().map(|s| layer(LayerRole::Snow((*s).to_owned()))).collect();
         let culture = layer(LayerRole::Culture);
-        let nogo = m
-            .carried
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("nogo.dds"))
-            .and_then(|(_, b)| b.bytes().ok())
-            .and_then(|b| wce_formats::dds_decode::rgba32(&b));
+        let nogo = layer(LayerRole::NoGo);
         fn img(i: &Option<(u32, u32, Vec<[u8; 4]>)>) -> Option<Image<'_>> {
             i.as_ref().map(|(w, h, px)| Image { width: *w, height: *h, pixels: px })
         }

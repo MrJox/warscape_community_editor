@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use wce_formats::image_containers::TiffFile;
 use wce_formats::png_file::PngFile;
 use wce_terrain::locations::hash_order;
+use wce_terrain::nogo::Allowed;
 use wce_tile::battle_map::locations::BattleLocations;
 use wce_tile::battle_map::placed_cells::{PlacedCells, cells_of};
 use wce_tile::battle_map::tile_db::TileDatabase;
@@ -187,28 +188,6 @@ pub fn lf_source(dds: &[u8]) -> Option<(u32, u32, Vec<u16>, usize)> {
     Some((w, h, samples, lost))
 }
 
-/// An uncompressed RGBA DDS laid out as the kit's `nogo.dds` (B, G, R, A), without mips.
-fn nogo_dds(w: u32, h: u32, cells: impl Iterator<Item = [u8; 4]>) -> Vec<u8> {
-    let mut v = [0u32; 31];
-    v[0] = 124;
-    v[1] = 0x100f;
-    v[2] = h;
-    v[3] = w;
-    v[4] = w * 4;
-    v[18] = 32;
-    v[19] = 0x41;
-    v[21] = 32;
-    v[22] = 0xff_0000;
-    v[23] = 0xff00;
-    v[24] = 0xff;
-    v[25] = 0xff00_0000;
-    v[26] = 0x1000;
-    let mut o = b"DDS ".to_vec();
-    o.extend(v.iter().flat_map(|x| x.to_le_bytes()));
-    o.extend(cells.flatten());
-    o
-}
-
 /// An order to meet a file's battle types in that BOB's hash map gives the file's order for, the types with deployment files as their
 /// numbers come. None: no order does.
 fn type_order(blm: &BattleLocations) -> Option<Vec<usize>> {
@@ -346,13 +325,20 @@ pub fn sources(name: &str, packs: &MapFiles, db: &TileDatabase, cultures: &[[u8;
         }
 
         if m0.iter().any(|v| v & 6 != 0) {
-            // B, G, R, A of (0, 139, 185) and (0, 174, 0).
-            let cell = |v: &u16| match v & 6 {
-                0 => [255, 255, 255, 255],
-                v if v & 4 != 0 => [185, 139, 0, 255],
-                _ => [0, 174, 0, 255],
+            let of = |v: &u16| {
+                if v & 4 != 0 {
+                    Allowed::Sea
+                } else if v & 2 != 0 {
+                    Allowed::Land
+                } else {
+                    Allowed::Nothing
+                }
             };
-            out.insert("nogo.dds".to_owned(), nogo_dds(w, h, m0.iter().map(cell)));
+            let pixel = |v: &u16| {
+                let [r, g, b, a] = of(v).colour();
+                [b, g, r, a]
+            };
+            out.insert(super::nogo::FILE.to_owned(), super::nogo::file(w, h, m0.iter().map(pixel)));
         }
     }
 

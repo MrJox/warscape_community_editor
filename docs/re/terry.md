@@ -211,6 +211,22 @@ Thrones' `vik_attila_map`.
 - The engine reads them back as `get_available_enviroment_mask` (the climate's flags, 0x200, mask1 << 16), `get_culture_id`, the snow
   attrition queries and `point_contains_mask` (`AM_BARBARIAN_*`).
 
+## The no-go map (2026-12-30)
+
+`nogo.dds`, a pixel a cell, becomes mask0's bits 2 and 4, the engine's `AM_LAND` and `AM_SEA` (its enum `AREA_MASK`; 1 is `AM_FLAT`).
+Read in the Linux build, `WARSCAPE::BATTLE_LOCATIONS_MAP`:
+
+- **`land_normal` and `naval_normal`**, and any type the map has no area of, unless an area of the two is centred on the battle's own
+  cell (`find_area`): the nearest cell whose 8 x 8 cells, -4 .. +3 each way, are all on the map and have the bit (`find_standard`):
+  `AM_SEA` for a type with `naval` in its name, else `AM_LAND`. None: no place is found.
+- **`land_ambush`**: the nearest area whose 8 x 8 cells all have `AM_LAND`; the others are passed over.
+- **An encampment** (`find_encampment`): 8 x 8 cells with `AM_LAND` that are `AM_FLAT` where the camp's tile covers them.
+- The other types take the nearest area, whatever the cells.
+
+The kit's file (`main_attila_map`): 2032 x 1437, B, G, R, A, 11 mips that nothing reads (Terry's guide asks for none); 8,622 pixels
+have alpha 0 and the usual colours. Its bits are the shipped mask0's on every cell. (The shipped mask0 has no culture bits at all,
+though the kit's `culture_map.png` gives every cell one: it was built from other files.)
+
 ## The heights under the tiles (2026-12-30)
 
 Creative Assembly's guide to Terry ("Low Frequency Map", the Total War wiki) says what ground each tile needs: settlements, bridges,

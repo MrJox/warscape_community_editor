@@ -194,3 +194,32 @@ fn errors_and_twins() {
     p.insert_entities(&xml).expect("inserted");
     assert_eq!(counts(&p, &m, &Scope::All), [0, 0, 2, 1, 0, 2]);
 }
+
+#[test]
+fn ambushes_the_game_never_uses_are_left_out() {
+    use crate::cells::CellLayer;
+    use crate::nogo::Allowed;
+    let mut m = made();
+    m.bcas.push(bca("BCA 00003", "land_ambush", (50, 50), 204));
+    let p = project(&m);
+    let mut l = CellLayer::filled(64, 64, true, Allowed::Land.colour());
+    let counts = |m: &Made, l: &CellLayer| {
+        let plan = Plan::on(&p, m, &Scope::All, Some(l));
+        let gone: Vec<_> = plan.of(Fate::Gone).iter().map(|r| (r.at, r.blocked, r.partly())).collect();
+        (plan.count(Fate::Same), gone)
+    };
+    assert_eq!(counts(&m, &l), (4, vec![]));
+    // All of one's cells, which the bridge at its place has too; two of the other's.
+    (0..20).flat_map(|y| (0..20).map(move |x| (x, y))).for_each(|(x, y)| assert!(l.paint(x, y, Allowed::Nothing.colour())));
+    (l.paint(53, 53, Allowed::Sea.colour()), l.paint(46, 46, Allowed::Nothing.colour()));
+    assert_eq!(counts(&m, &l), (2, vec![((50.0, 50.0), 2, true), ((10.0, 10.0), 64, false)]));
+    let empty = TerryProject::parse(EMPTY.as_bytes().to_vec()).expect("xml");
+    let plan = Plan::on(&empty, &m, &Scope::All, Some(&l));
+    assert_eq!((plan.count(Fate::New), plan.count(Fate::LeftOut)), (2, 2));
+    let mut kept = p.clone();
+    kept.set_generated(&[id_of(&kept, "BCA 00003")], false).expect("protected");
+    let plan = Plan::on(&kept, &m, &Scope::All, Some(&l));
+    assert_eq!((plan.of(Fate::Protected)[0].blocked, plan.count(Fate::Gone)), (2, 1), "a protected one stays");
+    m.spec.keep_unused = true;
+    assert_eq!(counts(&m, &l), (4, vec![]));
+}

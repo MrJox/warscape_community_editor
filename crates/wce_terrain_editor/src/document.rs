@@ -556,6 +556,27 @@ impl MapDocument {
         self.history.break_merge();
     }
 
+    /// A no-go map made from the tiles of a battle map that has none, on the history. Its layer.
+    ///
+    /// # Errors
+    ///
+    /// The map has one, or takes none.
+    pub fn make_nogo(&mut self) -> Result<usize, String> {
+        use wce_terrain::{LayerRole, MapKind, nogo};
+        use wce_terrain_io::attila::nogo::FILE;
+        let m = self.model().filter(|m| !m.built && m.kind == MapKind::Battle).ok_or("only a battle map's project takes a no-go map")?;
+        // (One that doesn't read as its kind is kept as it is.)
+        if m.layer(&LayerRole::NoGo).is_some() || m.carried.keys().any(|k| k.eq_ignore_ascii_case(FILE)) {
+            return Err(format!("the map has a {FILE} already"));
+        }
+
+        let origin = wce_tile_model::Blob::Bytes(Arc::from(&[][..]));
+        let mut item = wce_terrain::Item::new(FILE, nogo::from_tiles(&self.placed), origin);
+        item.edit();
+        self.push_command(Box::new(crate::cells::NewLayerCommand { role: LayerRole::NoGo, item }));
+        Ok(self.model().map_or(0, |m| m.layers.len() - 1))
+    }
+
     /// Finished edits onto the history as one step (they are in the model already).
     pub fn push_steps(&mut self, cmd: crate::cells::StepsCommand) {
         self.push_command(Box::new(cmd));

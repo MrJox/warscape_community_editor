@@ -29,6 +29,12 @@ pub struct CellRecord {
     chunks: Vec<(u32, ChunkCells, ChunkCells)>,
 }
 
+/// Which of the palette's colours look like one of them: the same but for the alpha, which no map shows or uses.
+fn same_colour(l: &CellLayer, i: u16) -> Vec<bool> {
+    let c = l.palette()[usize::from(i)];
+    l.palette().iter().map(|p| p[..3] == c[..3]).collect()
+}
+
 fn chunks_a_row(l: &CellLayer) -> u32 {
     l.width().div_ceil(CHUNK)
 }
@@ -146,12 +152,12 @@ impl CellStroke {
 
     /// The cells [`Self::flood`] from (x, y) paints, whatever the colour; none when they are more than `most`.
     pub fn flooded(l: &CellLayer, x: u32, y: u32, most: usize) -> Option<std::collections::HashSet<(i64, i64)>> {
-        let from = (x < l.width() && y < l.height()).then(|| l.index(x, y))?;
+        let same = (x < l.width() && y < l.height()).then(|| same_colour(l, l.index(x, y)))?;
         let mut out = std::collections::HashSet::from([(i64::from(x), i64::from(y))]);
         let mut todo = vec![(x, y)];
         while let Some((x, y)) = todo.pop() {
             for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
-                if nx < l.width() && ny < l.height() && l.index(nx, ny) == from && out.insert((i64::from(nx), i64::from(ny))) {
+                if nx < l.width() && ny < l.height() && same[usize::from(l.index(nx, ny))] && out.insert((i64::from(nx), i64::from(ny))) {
                     todo.push((nx, ny));
                 }
             }
@@ -169,27 +175,28 @@ impl CellStroke {
             return None;
         }
 
-        let from = l.index(x, y);
         let to = l.index_of(colour)?;
-        if from == to {
+        let same = same_colour(l, l.index(x, y));
+        if same[usize::from(to)] {
             return None;
         }
+        let from = |l: &CellLayer, x: u32, y: u32| same[usize::from(l.index(x, y))];
 
         let (w, h) = (l.width(), l.height());
         let mut changed: Option<[u32; 4]> = None;
         let mut todo = vec![(x, y)];
         while let Some((x, y)) = todo.pop() {
             // A run along the row, then the rows above and below it.
-            if l.index(x, y) != from {
+            if !from(l, x, y) {
                 continue;
             }
 
             let (mut a, mut b) = (x, x);
-            while a > 0 && l.index(a - 1, y) == from {
+            while a > 0 && from(l, a - 1, y) {
                 a -= 1;
             }
 
-            while b + 1 < w && l.index(b + 1, y) == from {
+            while b + 1 < w && from(l, b + 1, y) {
                 b += 1;
             }
 
@@ -201,9 +208,9 @@ impl CellStroke {
             for ny in [y.checked_sub(1), (y + 1 < h).then_some(y + 1)].into_iter().flatten() {
                 let mut k = a;
                 while k <= b {
-                    if l.index(k, ny) == from {
+                    if from(l, k, ny) {
                         todo.push((k, ny));
-                        while k <= b && l.index(k, ny) == from {
+                        while k <= b && from(l, k, ny) {
                             k += 1;
                         }
                     } else {

@@ -665,6 +665,10 @@ impl TerrainTool {
         if !touched.is_empty() {
             self.cells.cells_changed();
         }
+        let nogo = d.model().and_then(|m| m.layers.iter().position(|(r, _)| *r == wce_terrain::LayerRole::NoGo));
+        if nogo.is_some_and(|k| touched.iter().any(|t| t.0 == k)) {
+            self.areas.nogo_painted();
+        }
         let drape = !self.cells.painting();
         let layout = d.model().and_then(|m| m.layers.iter().position(|(r, _)| *r == wce_terrain::LayerRole::Layout));
         for (k, rect) in touched {
@@ -685,6 +689,16 @@ impl TerrainTool {
                 e.status("Terrain: choosing the tiles at the edit...", false);
             }
         }
+    }
+
+    /// Gives a battle map without a no-go map one made from its tiles, and paints on it.
+    pub(crate) fn new_nogo(&mut self, e: &mut Editor) -> Result<String, String> {
+        let d = e.docs.find_as_mut::<MapDocument>(self.shown).ok_or("no map shown")?;
+        self.cells.layer = d.make_nogo()?;
+        let l = d.cell_layer(self.cells.layer).expect("just made");
+        let count = |what| l.cells().iter().filter(|&&i| wce_terrain::nogo::Allowed::of(l.palette()[usize::from(i)]) == what).count();
+        let (land, sea) = (count(wce_terrain::nogo::Allowed::Land), count(wce_terrain::nogo::Allowed::Sea));
+        Ok(format!("a no-go map made: {land} cells for land battles, {sea} for sea battles, {} for none", l.cells().len() - land - sea))
     }
 
     /// The whole kit map filled again as BOB fills it (`terrain_refill_bob`, the Cells section's button): every tile chosen again, the

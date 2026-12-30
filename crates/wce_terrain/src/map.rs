@@ -40,6 +40,9 @@ pub enum LayerRole {
     /// The campaign layout guide (`layout_map.png`).
     Layout,
 
+    /// Where a battle map's open field battles may be fought (`nogo.dds`, [`nogo`](crate::nogo)).
+    NoGo,
+
     /// What a campaign map's trees are planted from (`trees.png`, [`trees_image`](crate::trees_image)): a file beside the map's folder,
     /// read and written with its trees.
     Trees,

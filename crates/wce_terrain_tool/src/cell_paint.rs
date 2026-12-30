@@ -10,10 +10,11 @@ use std::sync::Arc;
 use wce_editor::editor::Editor;
 use wce_editor::{gui, icons, styled};
 use wce_scene::render_scene::DocumentId;
-use wce_terrain::LayerRole;
 use wce_terrain::cell_edit::CellStroke;
 use wce_terrain::cells::{CellLayer, Rgba};
+use wce_terrain::nogo::Allowed;
 use wce_terrain::trees_image::{HexCells, TreeColour, bare_colour};
+use wce_terrain::{LayerRole, MapKind};
 use wce_terrain_editor::MapDocument;
 use wce_terrain_editor::cells::CellStrokeCommand;
 use wce_tile::battle_map::tile_db::TileDatabase;
@@ -119,6 +120,9 @@ pub struct CellPaint {
     /// Another kind of tree is asked for (`tree_kinds`).
     pub new_kind: bool,
 
+    /// A no-go map for a map without one was asked for.
+    pub new_nogo: bool,
+
     /// The kind of tree painted with is in the Inspector, until closed there.
     pub kind_shown: bool,
 
@@ -145,6 +149,7 @@ impl Default for CellPaint {
             fill: None,
             seen: None,
             new_kind: false,
+            new_nogo: false,
             kind_shown: true,
             dragging: None,
         }
@@ -177,6 +182,7 @@ fn palette(db: &TileDatabase, role: &LayerRole, used: &[Rgba], trees: &[TreeColo
         }
 
         LayerRole::Climate => db.climates.iter().map(|c| entry(0, c.name.clone(), rgba(c.colour))).collect(),
+        LayerRole::NoGo => Allowed::ALL.iter().map(|a| entry(0, capital(a.told()), a.colour())).collect(),
         LayerRole::Trees => {
             let mut kinds: Vec<Entry> = trees.iter().map(|t| entry(0, t.name(), [t.colour[0], t.colour[1], t.colour[2], 255])).collect();
             kinds.sort_by(|a, b| a.name.cmp(&b.name));
@@ -241,6 +247,14 @@ impl CellPaint {
         if rows::choice("Layer", &tip, &mut k, &refs) {
             self.layer = k.max(0) as usize;
         }
+        // (The settlements' own maps, 64 cells wide, are fought on whole.)
+        if m.kind == MapKind::Battle && !m.built && d.placed.width > 64 && m.layer(&LayerRole::NoGo).is_none() {
+            let tip = "This map says nowhere that land or sea battles may be fought off its battle areas. This makes the picture that does \
+                       (nogo.dds) from its tiles, to paint on: the sea for sea battles, none on settlements, mountains, lakes and \
+                       rivers, land battles on the rest";
+            let width = gui::content_region_avail().x;
+            self.new_nogo |= styled::wide_button(&format!("{}  New no-go map", icons::PLUS), width, true, tip);
+        }
 
         let width = gui::content_region_avail().x;
         let tools = [
@@ -285,8 +299,9 @@ impl CellPaint {
             let bare = if *role == LayerRole::Trees { bare_colour(layer, trees) } else { [0, 0, 0, 255] };
             let entries = palette(&d.db, role, &used, trees, bare);
             // (Another layer's colour would plant nothing here, and look as if it should.)
-            if *role == LayerRole::Trees && !entries.iter().any(|e| e.colour[..3] == self.colour[..3]) {
-                self.colour = entries.get(1).map_or(bare, |e| e.colour);
+            if matches!(role, LayerRole::Trees | LayerRole::NoGo) && !entries.iter().any(|e| e.colour[..3] == self.colour[..3]) {
+                let first = if *role == LayerRole::Trees { 1 } else { 0 };
+                self.colour = entries.get(first).map_or(bare, |e| e.colour);
             }
             self.entries = Some((doc, self.layer, kinds, entries));
         }
@@ -296,7 +311,11 @@ impl CellPaint {
         let colour = self.colour;
         let current = entries.iter().find(|e| e.colour[..3] == colour[..3]);
         crate::picker::swatch(colour);
-        let other = if *role == LayerRole::Trees { "no trees (another colour)" } else { "a colour this map gives no meaning" };
+        let other = match role {
+            LayerRole::Trees => "no trees (another colour)",
+            LayerRole::NoGo => "No battles (another colour)",
+            _ => "a colour this map gives no meaning",
+        };
         gui::text_wrapped(current.map_or(other, |e| &e.name));
         if entries.iter().any(|e| e.kind > 0)
             && let Some(i) = styled::segmented_tips("cell_kind", &KINDS, &KIND_TIPS, Some(self.kind), width)
@@ -317,7 +336,13 @@ impl CellPaint {
             self.new_kind |= styled::wide_button(&format!("{}  New kind", icons::PLUS), width, true, tip);
             gui::text_wrapped("A hex painted gets one tree of the kind, in place of those on it. Trees planted by hand show here too.");
         }
-        if m.built || *role == LayerRole::Trees {
+        if *role == LayerRole::NoGo {
+            gui::text_wrapped(
+                "A battle off the battle areas is fought at the nearest place where all the 8 x 8 cells about it allow it. Ambushes need land \
+                 battles there too.",
+            );
+        }
+        if m.built || matches!(role, LayerRole::Trees | LayerRole::NoGo) {
             self.picker.end();
             return false;
         }
