@@ -172,14 +172,17 @@ impl TerrainTool {
                 let ids: HashSet<u64> = picked.filter(|&id| d.is_battle_area(id)).collect();
                 if ids.is_empty() { Err("select battle catchment areas first".to_owned()) } else { Ok(Scope::These(ids)) }
             }
-            Ask::Near => {
-                let t = e.viewport.camera().target;
-                let (x, z) = d.terry_frame.from_frame(f64::from(t.x), f64::from(t.z));
-                let (cx, cy) = d.terry_frame.cell_of(x, z, d.placed.width, d.placed.height);
-                let r = f64::from(self.terry.radius_m) / d.terry_frame.cell;
-                Ok(Scope::Cells(vec![[cx - r, cy - r, cx + r, cy + r]]))
-            }
+            Ask::Near => Ok(Scope::Cells(vec![self.cells_near(e, d)])),
         }
+    }
+
+    /// The cells around the camera whose entities the view draws (x0, y0, x1, y1).
+    pub(crate) fn cells_near(&self, e: &Editor, d: &MapDocument) -> [f64; 4] {
+        let t = e.viewport.camera().target;
+        let (x, z) = d.terry_frame.from_frame(f64::from(t.x), f64::from(t.z));
+        let (cx, cy) = d.terry_frame.cell_of(x, z, d.placed.width, d.placed.height);
+        let r = f64::from(self.terry.radius_m) / d.terry_frame.cell;
+        [cx - r, cy - r, cx + r, cy + r]
     }
 
     /// Has the preview made of the shown map's BCAs: at once when its tiles are those the generator last read, else on a worker.

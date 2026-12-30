@@ -70,6 +70,8 @@ mod tree_kinds;
 
 #[path = "areas.rs"]
 mod areas;
+#[path = "beds.rs"]
+pub(crate) mod beds;
 
 #[path = "battle_towns.rs"]
 mod battle_towns;
@@ -205,6 +207,9 @@ pub struct TerrainTool {
 
     /// The battle catchment areas' generator and its preview.
     areas: areas::Areas,
+
+    /// The ground that doesn't suit its tiles.
+    beds: beds::BedsPanel,
     refill_wanted: bool,
     painting: Option<Painting>,
 
@@ -315,6 +320,7 @@ impl Default for TerrainTool {
             battle_towns: battle_towns::BattleTowns::default(),
             refill: Default::default(),
             areas: Default::default(),
+            beds: Default::default(),
             refill_wanted: false,
             painting: None,
             said: None,
@@ -1327,6 +1333,7 @@ impl Tool for TerrainTool {
         self.follow_cell_edits(e);
         self.follow_refill(e);
         self.follow_areas(e);
+        self.follow_beds(e);
         self.follow_checks(e);
         self.follow_battle_towns(e);
         self.follow_put_town(e);

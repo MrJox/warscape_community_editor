@@ -313,6 +313,28 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    c.add(
+        "terrain_beds",
+        "terrain_beds [all|selected|near] | apply [<kind>...]",
+        "the Terrain tool: the ground of a battle map that doesn't suit its tiles, listed; or put right for the kinds named (settlement, \
+         port, beach, mouth, ford, crossing, lake, swamp; none: all), as one step",
+        |e, a| {
+            use crate::tool::areas::Ask;
+            with_terrain(e, |t, e| {
+                let r = match (a.first().map(String::as_str), a.len()) {
+                    (None | Some("all"), 0 | 1) => t.plan_beds_now(e, Ask::All),
+                    (Some("selected"), 1) => t.plan_beds_now(e, Ask::Selected),
+                    (Some("near"), 1) => t.plan_beds_now(e, Ask::Near),
+                    (Some("apply"), _) => t.beds_kinds(&a[1..]).and_then(|()| t.apply_beds(e)),
+                    _ => Err("usage: terrain_beds [all|selected|near] | apply [<kind>...]".to_owned()),
+                };
+                match r {
+                    Ok(m) => CommandResult::success(m),
+                    Err(err) => CommandResult::fail(err),
+                }
+            })
+        },
+    );
     c.add("terrain_terry", "terrain_terry count | bca <x> <z> [type] | zones <id>... | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | plan [selected|near] | protect <id>... | unprotect <id>... | points <id> <x> <z> ... | edit <id> | zone <x> <z> <x> <z> <x> <z> ... | delete <id> | duplicate <id> | look <id> | ground <id> | turn <id> <degrees> | scale <id> <by> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>", "the Terrain tool: the shown kit map's .terry entities (metres from the map's centre, ids in hex; one step on the history each)", |e, a| {
         let usage = "usage: terrain_terry count | bca <x> <z> [type] | zones <id>... | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | plan [selected|near] | protect <id>... | unprotect <id>... | points <id> <x> <z> ... | edit <id> | zone <x> <z> ... | delete <id> | duplicate <id> | look <id> | ground <id> | turn <id> <degrees> | scale <id> <by> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>";
         let hex = |v: &String| u64::from_str_radix(v, 16).ok();

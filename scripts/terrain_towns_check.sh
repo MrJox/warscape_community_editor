@@ -87,6 +87,8 @@ has battle "_new_settlement -> .*: nordic_city_[ab], minor at cell 584, 310; .* 
 has battle "palteskja -> .*: nordic_city_a, small at cell 1092, 207; .* new, " "the moved town's tile is not moved to it"
 has battle "neapolis -> .*'s tile taken away.* 0 new, 0 changed, [1-9][0-9]* removed" "the deleted town's tile is not taken away"
 [ "$(grep -c "terrain_validate -> 1 error, 2 warnings (" "$dir/battle.log")" = 2 ] || fail "battle: undone, not as it was"
-has battle "terrain_validate -> 0 errors, 0 warnings (" "something is left to find once the tiles are put"
+# (The shore painted where Neapolis's port was is still at the ports' height: the one thing left, for Bed the tiles.)
+has battle "terrain_validate -> 0 errors, 1 warning (" "something is left to find once the tiles are put"
+has battle "^Warning: 4 coast tiles aren't at the beaches' height (the worst by 1.7 m at 651, 710)" "the taken port's shore is not found"
 [ $bad = 0 ] && echo "passed: a town made, one moved and one deleted on the campaign map told on the battle map, and their tiles put"
 exit $bad
