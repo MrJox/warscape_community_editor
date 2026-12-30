@@ -358,6 +358,11 @@ Asked for before the in-game tests: the heights and the placing had a UI of thei
 - **Done (2026-12-30, branch `feature/terrain-ui`): the Tiles page taken apart** (the user: bring it in line with the other editors). A
   chip a layer in the mode strip, one for the snow's seasons and one for the season masks', one for placing tiles; the settings in the
   Inspector. The panel keeps what is about the whole map. Not looked at by the user yet; more of the interface is to follow.
+- **Done (2026-12-30, same branch): one way to make woods**, the Trees layer. The Create panel's "forest: ..." entries and its tree
+  brush (paint, thin out, clear) are gone, and a tree placed from it is a prop that leaves the layer alone (the user: a tree put there
+  as decoration changed the hex's kind). *Thin* is the layer's fifth tool. The painted trees are out of the Scene panel and no longer
+  selected, moved or edited one by one (the user: as the forests of tiles). Lost with the brush: its spacing, and thinning out only
+  some kinds. Not in game yet: a tree model as a prop, though CA has them.
 - **Next:** more adjustments, once the user has looked at these. The Tiles page and the placing of armies and settlements are as before.
 
 ### 6g. In-game tests (user, 2026-12-28)

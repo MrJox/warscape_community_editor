@@ -1,7 +1,5 @@
 //! The Scene and Create panels.
 
-use wce_terrain_editor::forest::item_tree;
-
 use super::*;
 use crate::outline::{At, KINDS, heading_key};
 
@@ -22,7 +20,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         |e, a| {
             with_terrain(e, |t, e| {
                 if a.first().is_some_and(|v| v == "stop") {
-                    t.stop_making(e);
+                    t.stop_making();
                     return CommandResult::success("");
                 }
                 t.give_rules(e);
@@ -49,10 +47,7 @@ fn scene(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, St
     match a {
         [] => Ok(format!("{} rows", o.len())),
         [what] if what == "selected" => {
-            let ids = e.selection.items().iter().map(|s| match item_tree(s.item) {
-                Some(id) => format!("{}:{}", id.kind, id.tree),
-                None => format!("{:x}", s.item),
-            });
+            let ids = e.selection.items().iter().map(|s| format!("{:x}", s.item));
             Ok(format!("{} selected: {}", e.selection.items().len(), ids.take(8).collect::<Vec<_>>().join(" ")))
         }
         [what, rest @ ..] if what == "rows" => {

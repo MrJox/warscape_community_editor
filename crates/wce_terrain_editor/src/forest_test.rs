@@ -1,5 +1,8 @@
 use super::*;
 use wce_editor_core::document::Document;
+use wce_foundation::math::Float4x4;
+use wce_scene::render_scene::SourceRef;
+use wce_terrain::forest::Tree;
 use wce_terrain::terry::TerryProject;
 use wce_terrain::{Item, MapKind};
 use wce_tile::battle_map::context::PlacedMap;
@@ -81,45 +84,23 @@ fn an_item_is_a_tree_or_not() {
     }
 }
 
-#[test]
-fn a_drag_of_trees_is_one_step() {
-    let dir = scratch("drag");
-    let mut d = document(model(10_000));
-    read_into(&mut d, &dir);
-    let items: Vec<SourceRef> = [OAK, OTHER].iter().map(|&t| SourceRef { doc: 1, item: tree_item(t) }).collect();
-    let (_, z) = d.tree_in_view(&d.forest().unwrap().clone(), [2.0, 1.0, 2.0]);
-    assert!((d.item_transform(items[0]).unwrap().m[2][3] - z as f32).abs() < 1e-3);
-
-    // A cell is 128 units of the view and 2 of the world.
-    for _ in 0..4 {
-        d.transform_items(&items, &moved_by(32.0), 5);
-    }
-    assert!(near(at(&d, OAK), [4.0, 1.0, 2.0]) && near(at(&d, OTHER), [6.0, 1.0, 2.0]), "{:?}", at(&d, OAK));
-    d.end_forest_stroke();
-    d.history_mut().undo();
-    assert_eq!((at(&d, OAK), at(&d, OTHER)), ([2.0, 1.0, 2.0], [4.0, 1.0, 2.0]));
-    assert!(d.own_forest().is_none(), "all undone, the trees are the game's again");
-
-    // Not off the map.
-    d.transform_items(&items[..1], &moved_by(-1000.0), 6);
-    assert_eq!(at(&d, OAK), [2.0, 1.0, 2.0]);
+fn delete(d: &mut MapDocument, id: TreeId) {
+    assert!(d.edit_forest("delete", 0, |f| Ok(f.delete(id))).unwrap());
 }
 
 #[test]
-fn trees_are_copied_deleted_and_made_others() {
-    let dir = scratch("edit");
+fn trees_are_put_on_the_ground_that_is_known() {
+    let dir = scratch("ground");
     let mut d = document(model(10_000));
     read_into(&mut d, &dir);
-    let copies = d.copy_trees(&[OAK], 2.0).unwrap();
-    assert_eq!((copies.len(), at(&d, copies[0])), (1, [4.0, 1.0, 2.0]));
-    assert_eq!(d.delete_trees(&[OAK, OAK, copies[0]]).unwrap(), 2);
-    let new = d.set_tree_models(&[OTHER], "a/palm.m").unwrap();
-    assert_eq!((new[0].kind, d.moved_trees.clone()), (1, vec![tree_item(new[0])]));
-    assert_eq!(d.forest().unwrap().standing(), 2);
-    for _ in 0..3 {
-        d.history_mut().undo();
-    }
+    let (x, _) = d.tree_in_view(&d.forest().unwrap().clone(), at(&d, OAK));
+    let ground = |gx: f64, _: f64| ((gx - x).abs() < 1.0).then_some(320.0);
+    assert_eq!(d.trees_to_ground(&[OAK, OTHER], &ground).unwrap(), [OAK]);
+    let y = (320.0 * d.terry_frame.unit) as f32;
+    assert!(near(at(&d, OAK), [2.0, y, 2.0]) && at(&d, OTHER) == [4.0, 1.0, 2.0], "{:?}", at(&d, OAK));
+    d.history_mut().undo();
     assert_eq!(d.forest().unwrap().write(|_, _| 0.0), list());
+    assert!(d.own_forest().is_none(), "all undone, the trees are the game's again");
 }
 
 #[test]
@@ -129,7 +110,7 @@ fn trees_are_saved_on_the_land_as_it_is() {
     let mut d = document(model(11_000));
     read_into(&mut d, &dir);
     assert!(!d.save_forest(false).unwrap(), "not edited: nothing to save");
-    d.delete_trees(&[OAK]).unwrap();
+    delete(&mut d, OAK);
     assert!(d.save_forest(false).unwrap());
 
     // 5 / 128 of a cell for a metre, a cell being 2 of the world.
@@ -157,7 +138,7 @@ fn trees_come_back_from_an_autosave() {
     read_into(&mut d, &dir);
     d.autosave_forest(&copy).unwrap();
     assert!(!copy.exists(), "not edited: nothing to keep");
-    d.delete_trees(&[OAK]).unwrap();
+    delete(&mut d, OAK);
     d.autosave_forest(&copy).unwrap();
 
     let mut back = document(model(11_000));
@@ -213,25 +194,6 @@ fn a_drag_of_props_is_one_step_and_a_turn_leaves_them_in_place() {
     assert_eq!((get(&d, 2, "position").as_str(), d.history_mut().undo()), ("6.0 1.0 2", false));
 }
 
-#[test]
-fn a_prop_and_a_tree_are_copied_in_one_step() {
-    let prop = "<entity id=\"1\" name=\"p\">\n<components>\n<ECTransform position=\"2 1 2\"/>\n</components>\n<children/>\n</entity>\n";
-    let xml = format!("<project version=\"3\">\n<scene version=\"10\">\n{prop}</scene>\n</project>\n");
-    let mut m = model(10_000);
-    m.project = Some(Item::new("test.terry", TerryProject::parse(xml.into_bytes()).unwrap(), nothing()));
-    let dir = scratch("copies");
-    let mut d = document(m);
-    read_into(&mut d, &dir);
-    let trees = d.forest().unwrap().standing();
-    let entities = |d: &MapDocument| d.project().unwrap().entities.len();
-
-    let copies = d.copy_items(&[1, tree_item(OAK)], 2.0).unwrap();
-    assert_eq!(copies.iter().filter(|&&i| item_tree(i).is_some()).count(), 1);
-    assert_eq!((copies.len(), entities(&d), d.forest().unwrap().standing()), (2, 2, trees + 1));
-    d.history_mut().undo();
-    assert_eq!((entities(&d), d.forest().unwrap().standing(), d.history_mut().undo()), (1, trees, false));
-}
-
 /// `trees.png` of 4 x 2 hexes, bare but for one cell that is no hex's, and the kinds of its colours.
 fn put_image(raw: &Path) -> (PathBuf, Vec<u8>) {
     use wce_formats::png_file::PngFile;
@@ -285,7 +247,7 @@ fn a_painted_image_plants_its_trees() {
 
     // Hex (0, 0) is the cells 0..2 x 3..5 (its south west one decides); the world's columns are 16 / 3 apart, its rows 8 / 2.5.
     let one = paint_image(&mut d, [0, 3, 2, 5], 100);
-    assert_eq!((one.planted, one.removed, one.guessed, one.without_models), (1, 0, 0, 0));
+    assert_eq!((one.planted, one.removed, one.guessed.len(), one.without_models), (1, 0, 0, 0));
     let forest = d.forest().unwrap().clone();
     let new = *forest.kinds.iter().find(|k| k.model() == "a/oaks/oak.m").unwrap().trees.last().unwrap();
     assert!((new.at[0], new.at[2], new.removable, new.turn, new.seasons) == (0.0, 0.0, 1, 3, 15), "{new:?}");

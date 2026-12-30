@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use crate::trees::{as_prop, is_tree};
 use serde::{Deserialize, Serialize};
 use wce_editor::create_list::{self, Category, CreateList, Footer, Item, Making, Marks, folder_order};
 use wce_editor::editor::Editor;
@@ -13,11 +14,11 @@ use wce_foundation::math::{Float3, Float4x4};
 use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Payload, SourceRef, VfxEmitter};
 use wce_terrain::terry::{EntityKind, TerryEntity, TerryProject};
 use wce_terrain_editor::MapDocument;
-use wce_terrain_editor::forest::{item_tree, model_name};
+use wce_terrain_editor::forest::model_name;
 use wce_tool_ui::placing::{AltChange, AltPlacing, PlaceChip, alt_status, placement_pill};
 use wce_tool_ui::settings::{BrushCurve, BrushTable, ImageBrush, SavedBrush};
 
-use crate::outline::{EFFECTS, LIGHTING, MODELS, folder_of};
+use crate::outline::{EFFECTS, LIGHTING, MODELS, TREES, folder_of};
 use crate::prop_models::{mesh, move_to};
 use crate::rows;
 use crate::terry_view::Mode;
@@ -28,18 +29,12 @@ use crate::tool::{TERRAIN_TOOL_ID, TerrainTool};
 pub const GAME_FIELDS: &[&str] = &["create_favourites", "create_recent"];
 
 /// The Terrain tool's settings: the `[tools.terrain]` table.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TerrainSettings {
     pub create_favourites: Vec<String>,
     pub create_recent: Vec<String>,
     pub create_grid: bool,
-
-    /// Trees are painted by the brush; its radius and the trees' spacing (cells), and how many of a hundred *Thin out* takes away.
-    pub tree_brush: bool,
-    pub tree_radius: f32,
-    pub tree_spacing: f32,
-    pub tree_share: f32,
 
     /// The placement chips: new things stand on whatever is under the mouse, and are tilted to it.
     pub place_on_things: bool,
@@ -67,26 +62,6 @@ impl BrushTable for TerrainSettings {
     }
 }
 
-impl Default for TerrainSettings {
-    fn default() -> Self {
-        let trees = crate::trees::Trees::default();
-        Self {
-            create_favourites: vec![],
-            create_recent: vec![],
-            create_grid: false,
-            tree_brush: trees.by_brush,
-            tree_radius: trees.radius,
-            tree_spacing: trees.spacing,
-            tree_share: trees.share,
-            place_on_things: false,
-            place_tilted: false,
-            brush_curve: BrushCurve::default(),
-            brush_image: ImageBrush::default(),
-            brushes: Default::default(),
-        }
-    }
-}
-
 const RECENT_KEPT: usize = 12;
 
 /// A campaign map's categories.
@@ -104,14 +79,13 @@ const BATTLE: [Category; 1] = [Category { name: "Gameplay", icon: icons::SWORDS,
 const GAME_MODELS: &str = "rigidmodels/campaign/";
 const GAME_EFFECTS: &str = "vfx/";
 
-/// What an entry makes: of a model, an effect, a lighting; a tree, or every tree of a forest.
+/// What an entry makes: of a model, an effect, a lighting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Make {
     Prop(String),
     Effect(String),
     Lighting(String),
-    Tree(String),
-    Forest(String, Vec<String>),
+
     /// Of a type.
     BattleArea(String),
     DeploymentZone,
@@ -138,15 +112,6 @@ impl Entry {
         let search = format!("{label} {folder} {what}").to_lowercase();
         Self { category, label: label.to_owned(), folder: folder.to_owned(), search, make, there }
     }
-
-    /// The tree models it adds to those planted.
-    fn trees(&self) -> Option<Vec<String>> {
-        match &self.make {
-            Make::Tree(m) => Some(vec![m.clone()]),
-            Make::Forest(_, models) => Some(models.clone()),
-            _ => None,
-        }
-    }
 }
 
 impl Item for Entry {
@@ -163,8 +128,6 @@ impl Item for Entry {
             Make::Prop(m) => format!("prop|{}", key(m)),
             Make::Effect(v) => format!("effect|{v}"),
             Make::Lighting(l) => format!("lighting|{l}"),
-            Make::Tree(m) => format!("tree|{m}"),
-            Make::Forest(name, _) => format!("forest|{name}"),
             Make::BattleArea(kind) => format!("battle area|{kind}"),
             Make::DeploymentZone => "deployment zone".to_owned(),
         }
@@ -172,7 +135,6 @@ impl Item for Entry {
 
     fn icon(&self) -> &'static str {
         match &self.make {
-            Make::Forest(..) => icons::TREES,
             Make::DeploymentZone => icons::FLAG,
             Make::BattleArea(_) => icons::SWORDS,
             _ => CAMPAIGN[self.category].icon,
@@ -192,7 +154,7 @@ impl Item for Entry {
     }
 
     fn pictured(&self) -> bool {
-        matches!(self.make, Make::Prop(_) | Make::Tree(_))
+        matches!(self.make, Make::Prop(_))
     }
 }
 
@@ -307,9 +269,10 @@ impl Preview {
     }
 }
 
-/// What can be made on a map. `models`, `effects`: the game's; `trees`: its tree models and the map's.
+/// What can be made on a map. `models`, `effects`: the game's; `trees`: its tree models and the
+/// map's.
 fn entries_of(d: &MapDocument, outline: &crate::outline::Outline, models: &[String], effects: &[String], trees: Vec<String>) -> Vec<Entry> {
-    use std::collections::{BTreeMap, HashSet};
+    use std::collections::HashSet;
     if d.project().is_some() && !d.terry_frame.y_from_lf {
         let mut types = d.area_types();
         if types.is_empty() {
@@ -319,27 +282,19 @@ fn entries_of(d: &MapDocument, outline: &crate::outline::Outline, models: &[Stri
         return std::iter::once(Entry::new(0, "Deployment zone", "", Make::DeploymentZone, false)).chain(areas).collect();
     }
     let mut out = vec![];
-    if let Some(forest) = d.forest() {
-        let there: HashSet<String> = forest.kinds.iter().filter(|k| k.standing() > 0).map(|k| k.model()).collect();
-        let mut forests: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for m in trees {
-            let name = model_name(&m);
-            let (folder, own) = name.split_once(" / ").unwrap_or(("", &name));
-            forests.entry(folder.to_owned()).or_default().push(m.clone());
-            let on = there.contains(&m);
-            out.push(Entry::new(0, own, folder, Make::Tree(m), on));
-        }
-        for (name, models) in forests.into_iter().filter(|f| f.1.len() > 1) {
-            let on = models.iter().any(|m| there.contains(m));
-            out.push(Entry::new(0, &format!("forest: {name}"), "Forests", Make::Forest(name.clone(), models), on));
-        }
-    }
     if d.project().is_some() {
         // As the map writes them, the game's others as its files are named.
-        let own: Vec<&str> = outline.values(MODELS).collect();
+        let own: Vec<&str> = outline.values(MODELS).chain(outline.values(TREES)).collect();
         let known: HashSet<String> = own.iter().map(|m| key(m)).collect();
-        let others = models.iter().filter(|m| !known.contains(&key(m)));
+        let trees: Vec<String> = trees.iter().map(|m| as_prop(m)).collect();
+        let others = models.iter().chain(&trees).filter(|m| !known.contains(&key(m)));
         for (m, on) in own.into_iter().map(|m| (m, true)).chain(others.map(|m| (m.as_str(), false))) {
+            if is_tree(m) {
+                let name = model_name(&key(m));
+                let (folder, own) = name.split_once(" / ").unwrap_or(("", &name));
+                out.push(Entry::new(0, own, folder, Make::Prop(m.to_owned()), on));
+                continue;
+            }
             let (folder, name) = folder_of(m);
             out.push(Entry::new(1, &name, &folder, Make::Prop(m.to_owned()), on));
         }
@@ -372,7 +327,7 @@ impl TerrainTool {
         if let Some(files) = files.filter(|_| self.create.game.as_ref().is_none_or(|g| g.0 != mount)) {
             let effect = |v: &String| v.strip_prefix(GAME_EFFECTS)?.strip_suffix(".xml").map(str::to_owned);
             let effects = files.list(GAME_EFFECTS, "xml").iter().filter_map(effect).collect();
-            // The trees are the forest's.
+            // (The trees are listed apart.)
             let mut models = files.list(GAME_MODELS, "rigid_model_v2");
             models.retain(|m| !m.starts_with(&crate::trees::VEGETATION.to_lowercase()));
             self.create.game = Some((mount, models, effects));
@@ -389,8 +344,6 @@ impl TerrainTool {
     fn settings(&mut self, e: &Editor) -> &mut TerrainSettings {
         if self.create.settings.is_none() {
             let s = e.tool_settings::<TerrainSettings>(TERRAIN_TOOL_ID);
-            (self.trees.by_brush, self.trees.radius, self.trees.spacing) = (s.tree_brush, s.tree_radius, s.tree_spacing);
-            self.trees.share = s.tree_share.clamp(1.0, 100.0);
             self.create.list.grid = s.create_grid;
             // With nothing used yet, the list of every type is empty.
             self.create.list.category = (s.create_recent.is_empty() && s.create_favourites.is_empty()).then_some(0);
@@ -400,10 +353,7 @@ impl TerrainTool {
     }
 
     pub(super) fn keep_settings(&mut self, e: &mut Editor) {
-        let trees = (self.trees.by_brush, self.trees.radius, self.trees.spacing, self.trees.share);
-        let s = self.settings(e);
-        (s.tree_brush, s.tree_radius, s.tree_spacing, s.tree_share) = trees;
-        let s = s.clone();
+        let s = self.settings(e).clone();
         e.update_tool_settings(TERRAIN_TOOL_ID, |kept: &mut TerrainSettings| {
             // The brushes keep theirs themselves.
             let was = std::mem::take(kept);
@@ -413,21 +363,11 @@ impl TerrainTool {
 
     /// What is being placed, by name.
     pub(crate) fn making(&self) -> Option<String> {
-        if self.trees.claims() {
-            let mut models = self.trees.models.iter();
-            return match (models.next(), models.next()) {
-                (Some(m), None) => Some(model_name(m).rsplit(" / ").next().unwrap_or_default().to_owned()),
-                (None, _) => Some("trees".to_owned()),
-                _ => self.create.making.clone().or_else(|| Some(format!("{} kinds of tree", self.trees.models.len()))),
-            };
-        }
         self.create.making.clone().filter(|_| self.terry.claims_left_button() && self.terry.mode != Mode::EditPoints)
     }
 
-    /// Stops placing, painting trees or editing points.
-    pub(crate) fn stop_making(&mut self, e: &mut Editor) {
-        self.trees.end(e, self.shown);
-        self.trees.act = crate::trees::Act::Select;
+    /// Stops placing or editing points.
+    pub(crate) fn stop_making(&mut self) {
         self.terry.mode = Mode::Select;
         self.terry.points.clear();
         (self.terry.picked, self.terry.hover, self.create.making) = (None, None, None);
@@ -437,48 +377,35 @@ impl TerrainTool {
     /// Places what an entry is of from now on. `keep_focus`: the keyboard stays where it is.
     fn start_making(&mut self, e: &mut Editor, en: &Entry, keep_focus: bool) {
         self.settings(e);
-        // Ctrl: one kind of tree more, or less.
-        if let Some(models) = en.trees().filter(|_| gui::io().KeyCtrl && self.trees.claims()) {
-            if !models.iter().all(|m| self.trees.models.contains(m)) {
-                self.trees.models.extend(models);
-            } else if self.trees.models.len() > models.len() {
-                // The last kind stays.
-                self.trees.models.retain(|m| !models.contains(m));
+        self.stop_making();
+        self.leave_brush();
+        self.create.making = Some(en.label.clone());
+        match &en.make {
+            Make::Prop(m) => {
+                // As large as one the map has.
+                if let Some(p) = e.docs.find_as::<MapDocument>(self.shown).and_then(|d| d.project()).filter(|_| en.there)
+                    && let Some(x) = p.entities.iter().find(|x| matches!(p.kind(x), EntityKind::Prop(own) if own == *m))
+                    && let Some(size) = number(p, x, "ECTransform", "scale")
+                {
+                    self.terry.new.scale = size;
+                }
+                self.terry.new.model.clone_from(m);
+                self.terry.mode = Mode::NewProp;
+                self.terry.any_turn();
             }
-            let n = self.trees.models.len();
-            self.create.making = Some(format!("{n} kinds of tree"));
-        } else {
-            self.stop_making(e);
-            self.leave_brush();
-            self.create.making = Some(en.label.clone());
-            match &en.make {
-                Make::Prop(m) => {
-                    // As large as one the map has.
-                    if let Some(p) = e.docs.find_as::<MapDocument>(self.shown).and_then(|d| d.project()).filter(|_| en.there)
-                        && let Some(x) = p.entities.iter().find(|x| matches!(p.kind(x), EntityKind::Prop(own) if own == *m))
-                        && let Some(size) = number(p, x, "ECTransform", "scale")
-                    {
-                        self.terry.new.scale = size;
-                    }
-                    self.terry.new.model.clone_from(m);
-                    self.terry.mode = Mode::NewProp;
-                    self.terry.any_turn();
-                }
-                Make::Effect(v) => {
-                    self.terry.new.vfx.clone_from(v);
-                    self.terry.mode = Mode::NewVfx;
-                }
-                Make::Lighting(l) => {
-                    self.terry.new.lighting.clone_from(l);
-                    self.terry.mode = Mode::NewEnvironmentVolume;
-                }
-                Make::Tree(_) | Make::Forest(..) => self.trees.start(en.trees().unwrap_or_default()),
-                Make::BattleArea(kind) => {
-                    self.terry.area.clone_from(kind);
-                    self.terry.mode = Mode::NewBca;
-                }
-                Make::DeploymentZone => self.terry.mode = Mode::NewDeploymentZone,
+            Make::Effect(v) => {
+                self.terry.new.vfx.clone_from(v);
+                self.terry.mode = Mode::NewVfx;
             }
+            Make::Lighting(l) => {
+                self.terry.new.lighting.clone_from(l);
+                self.terry.mode = Mode::NewEnvironmentVolume;
+            }
+            Make::BattleArea(kind) => {
+                self.terry.area.clone_from(kind);
+                self.terry.mode = Mode::NewBca;
+            }
+            Make::DeploymentZone => self.terry.mode = Mode::NewDeploymentZone,
         }
         create_list::made(&mut self.settings(e).create_recent, en.id(), RECENT_KEPT);
         self.keep_settings(e);
@@ -514,12 +441,8 @@ impl TerrainTool {
         let doc = self.shown;
         let Some(item) = e.selection.items().iter().find(|s| s.doc == doc).map(|s| s.item) else { return };
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
-        let (mut tree, mut size) = (None, None);
-        let make = if let Some(id) = item_tree(item) {
-            let Some((t, kind)) = d.forest().and_then(|f| Some((*f.tree(id)?, f.kinds.get(id.kind as usize)?))) else { return };
-            tree = Some(t);
-            Make::Tree(kind.model())
-        } else {
+        let mut size = None;
+        let make = {
             let Some((p, x)) = d.project().and_then(|p| Some((p, p.entity(item)?))) else { return };
             match p.kind(x) {
                 EntityKind::Prop(m) => {
@@ -536,16 +459,13 @@ impl TerrainTool {
             }
         };
         let label = match &make {
-            Make::Tree(m) => model_name(m),
+            Make::Prop(m) if is_tree(m) => model_name(&key(m)),
             Make::Prop(m) => folder_of(m).1,
             Make::Effect(v) => v.clone(),
             Make::Lighting(l) => l.rsplit(['/', '\\']).next().unwrap_or(l).to_owned(),
             _ => return,
         };
         self.start_making(e, &Entry::new(0, &label, "", make, true), false);
-        if let Some(t) = tree {
-            (self.trees.removable, self.trees.seasons) = (t.removable != 0, t.seasons);
-        }
         if let Some(size) = size {
             self.terry.new.scale = size;
         }
@@ -553,16 +473,14 @@ impl TerrainTool {
 
     /// Turns what is placed by steps.
     pub(crate) fn turn_making(&mut self, steps: i32) {
-        if self.trees.claims() {
-            self.trees.turn_next(steps);
-        } else if let Some((turn, _)) = self.terry.turn_and_size() {
+        if let Some((turn, _)) = self.terry.turn_and_size() {
             *turn = (*turn + f64::from(steps) * f64::from(TURN_STEP)).rem_euclid(360.0);
         }
     }
 
     /// Whether what is placed can stand on other things: a prop or an effect.
     fn places_on_things(&self) -> bool {
-        matches!(self.terry.mode, Mode::NewProp | Mode::NewVfx) && !self.trees.claims()
+        matches!(self.terry.mode, Mode::NewProp | Mode::NewVfx)
     }
 
     /// With Entity: Above: the surface under the mouse, found again when it moved.
@@ -596,7 +514,7 @@ impl TerrainTool {
     fn standing(&self, turn: f64, spot: &Spot) -> Float4x4 {
         use wce_foundation::math::{Double3, Double3x3};
         let mut r = Double3x3::rotation_y(turn.to_radians());
-        if self.terry.mode == Mode::NewProp && self.create.settings.as_ref().is_some_and(|s| s.place_tilted) {
+        if self.terry.mode == Mode::NewProp && !self.terry.makes_tree() && self.create.settings.as_ref().is_some_and(|s| s.place_tilted) {
             let n = spot.normal;
             r = wce_tile_editor::tile_document::tilt_to(Double3::new(f64::from(n.x), f64::from(n.y), f64::from(n.z))) * r;
         }
@@ -618,14 +536,7 @@ impl TerrainTool {
     pub(super) fn alt_making(&mut self, e: &Editor) {
         let io = gui::io();
         let held = io.KeyAlt && (e.viewport.hovered || self.create.alt.is_some());
-        let tree = self.trees.claims() && !self.trees.brush();
-        let now = if tree {
-            self.trees.next_turn().map(|t| (t, 1.0))
-        } else if self.trees.claims() {
-            None
-        } else {
-            self.terry.turn_and_size().map(|(t, s)| (*t as f32, *s))
-        };
+        let now = self.terry.turn_and_size().map(|(t, s)| (*t as f32, *s));
         let Some((turn, size)) = now.filter(|_| held) else {
             self.create.alt = None;
             return;
@@ -640,15 +551,14 @@ impl TerrainTool {
             self.create.alt = Some(AltHeld { spot, by: AltPlacing::new(x, turn, io.KeyCtrl), size });
         }
         let Some(a) = self.create.alt else { return };
-        if tree && a.by.scaling {
-            self.said = Some("the game's trees have no size of their own".to_owned());
+        if self.terry.makes_tree() && a.by.scaling {
+            self.said = Some("the game draws every campaign tree at one size".to_owned());
             return;
         }
 
-        let steps = (if tree { 60.0 } else { TURN_STEP }, e.viewport.snap_scale);
-        let change = a.by.change(x, io.DisplayFramebufferScale.x, io.KeyShift || tree, steps.0, steps.1);
+        let steps = (TURN_STEP, e.viewport.snap_scale);
+        let change = a.by.change(x, io.DisplayFramebufferScale.x, io.KeyShift, steps.0, steps.1);
         match change {
-            AltChange::Turn(deg) if tree => self.trees.set_next_turn(deg),
             AltChange::Turn(deg) => {
                 if let Some((turn, _)) = self.terry.turn_and_size() {
                     *turn = f64::from(deg.round()).rem_euclid(360.0);
@@ -665,29 +575,26 @@ impl TerrainTool {
 
     /// The chips at the top right of the viewport while something is placed.
     pub(super) fn draw_placement_chips(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
-        let (things, trees) = (self.places_on_things(), self.trees.claims());
-        if !things && !trees {
+        if !self.places_on_things() {
             return;
         }
         let s = self.settings(e).clone();
         let mut groups = vec![];
-        if things {
-            groups.push(vec![
-                PlaceChip {
-                    on: !s.place_on_things,
-                    icon: icons::MOUNTAIN,
-                    id: "surfaceLandscape",
-                    tip: "Landscape: Above: stands on the ground",
-                },
-                PlaceChip {
-                    on: s.place_on_things,
-                    icon: icons::BOXES,
-                    id: "surfaceEntity",
-                    tip: "Entity: Above: on whatever is under the mouse (a building, a rock; the ground where nothing is)",
-                },
-            ]);
-        }
-        if self.terry.mode == Mode::NewProp && !trees {
+        groups.push(vec![
+            PlaceChip {
+                on: !s.place_on_things,
+                icon: icons::MOUNTAIN,
+                id: "surfaceLandscape",
+                tip: "Landscape: Above: stands on the ground",
+            },
+            PlaceChip {
+                on: s.place_on_things,
+                icon: icons::BOXES,
+                id: "surfaceEntity",
+                tip: "Entity: Above: on whatever is under the mouse (a building, a rock; the ground where nothing is)",
+            },
+        ]);
+        if self.terry.mode == Mode::NewProp && !self.terry.makes_tree() {
             groups.push(vec![
                 PlaceChip {
                     on: !s.place_tilted,
@@ -703,19 +610,6 @@ impl TerrainTool {
                 },
             ]);
         }
-        if trees {
-            let brush = self.trees.brush();
-            groups.push(vec![
-                PlaceChip { on: !brush, icon: icons::TREE_PINE, id: "vegsingle", tip: "One tree per click" },
-                PlaceChip {
-                    on: brush,
-                    icon: icons::BRUSH,
-                    id: "vegbrush",
-                    tip: "Brush: paint trees (Ctrl + drag takes them away); its settings are in the Inspector",
-                },
-            ]);
-        }
-
         e.viewport.tool_chips_width += 4.0 + self.create.chips_width;
         let top = e.viewport.chips_top;
         let size = gui::v2(size.x - e.viewport.chips_width - 4.0, size.y);
@@ -726,8 +620,7 @@ impl TerrainTool {
             Some("surfaceEntity") => s.place_on_things = true,
             Some("rotationNone") => s.place_tilted = false,
             Some("rotationSurface") => s.place_tilted = true,
-            Some(way) => self.trees.set_brush(way == "vegbrush"),
-            None => return,
+            _ => return,
         }
         self.create.surface = None;
         self.keep_settings(e);
@@ -735,14 +628,13 @@ impl TerrainTool {
 
     fn making_hint(&self) -> String {
         match self.terry.mode {
-            _ if self.trees.brush() => "Drag over the map; Ctrl + drag takes trees away".to_owned(),
             Mode::NewDeploymentZone => format!("{} points: click the first one again to finish", self.terry.points.len()),
             Mode::NewBca => match self.terry.area_tile() {
                 Some(tile) => format!("On {tile}"),
                 None => "Click the map to place".to_owned(),
             },
             Mode::NewEnvironmentVolume => "Click the map to place".to_owned(),
-            _ if self.trees.claims() => "Click to place; Alt turns".to_owned(),
+            _ if self.terry.makes_tree() => "Click to place; Alt turns".to_owned(),
             _ => "Click to place; Alt turns, Ctrl + Alt sizes".to_owned(),
         }
     }
@@ -754,10 +646,10 @@ impl TerrainTool {
         gui::separator();
         let new = &mut self.terry.new;
         match self.terry.mode {
-            _ if self.trees.claims() => {
-                if self.trees.draw_settings() {
-                    self.keep_settings(e);
-                }
+            Mode::NewProp if is_tree(&new.model) => {
+                turn_row(&mut new.turn);
+                rows::switch("The next one turned by chance", "Off: turned as this one", &mut new.any_turn);
+                gui::text_wrapped("A thing of the scene, not of the forest: woods are painted with the Trees chip, left of the view.");
             }
             Mode::NewProp => {
                 rows::float("Size", "Times the model's own (Ctrl + Alt + mouse)", &mut new.scale, SIZES.0, SIZES.1, "%.2f");
@@ -791,7 +683,7 @@ impl TerrainTool {
         gui::separator();
         gui::text_disabled(&self.making_hint());
         if styled::wide_button("Stop", gui::content_region_avail().x, true, "Goes back to selecting (Esc)") {
-            self.stop_making(e);
+            self.stop_making();
         }
         true
     }
@@ -811,12 +703,8 @@ impl TerrainTool {
         let k = (1.0 / tf.unit) as f32;
         // Its payload, turn (degrees) and size.
         let what = match self.terry.mode {
-            _ if at.is_none() || self.trees.brush() => None,
-            _ if self.trees.claims() => self.trees.next().map(|(model, turn)| {
-                let turn = f64::from(turn) * 360.0 / f64::from(wce_terrain::forest::TURNS);
-                (mesh(model, None), turn, tree_size(e))
-            }),
-            Mode::NewProp => Some((mesh(key(&self.terry.new.model), None), self.terry.new.turn, self.terry.new.scale * k)),
+            _ if at.is_none() => None,
+            Mode::NewProp => Some((mesh(key(&self.terry.new.model), None), self.terry.new.turn, self.terry.new.prop_size() * k)),
             Mode::NewVfx => {
                 let k = k * self.terry.new.vfx_scale;
                 let vfx = VfxEmitter { effect: self.terry.new.vfx.clone(), scale: k, mesh: None, started: false };
@@ -837,7 +725,7 @@ impl TerrainTool {
     }
 
     fn thumbnail(&mut self, e: &mut Editor, en: &Entry, first: bool) -> Option<wce_editor::images::ImageRef> {
-        let (Make::Prop(model) | Make::Tree(model)) = &en.make else { return None };
+        let Make::Prop(model) = &en.make else { return None };
         let dir = cache_dir(e);
         let thumbs = &mut self.create.thumbs;
         if thumbs.dir != dir {
@@ -848,7 +736,7 @@ impl TerrainTool {
         let img = thumbs.get(e, &id);
         if img.is_none() && !thumbs.known(&id) {
             // As large as the trees' shader draws it, whatever its matrix says: the camera goes by the matrix.
-            let size = if matches!(en.make, Make::Tree(_)) { tree_size(e) } else { 1.0 };
+            let size = if is_tree(model) { tree_size(e) } else { 1.0 };
             let mut world = Float4x4::IDENTITY;
             (0..3).for_each(|i| world.m[i][i] = size);
             thumbs.request(&id, vec![(world, mesh(key(model), None))], first);
@@ -899,8 +787,7 @@ impl TerrainTool {
         let footer =
             making.clone().map(|label| Footer { label, drawing: self.terry.mode == Mode::NewDeploymentZone, hint: self.making_hint() });
         let tips = (
-            "Searches every type: Enter places the first found (Space in the viewport opens a quick add).\n\
-             Ctrl + click on a tree while trees are placed adds its kind to them.",
+            "Searches every type: Enter places the first found (Space in the viewport opens a quick add).",
             "Renders a picture of every model and tree the list shows (filter it first: there are thousands), kept in the cache folder. \
              Hover an entry to see its picture; one hovered without a picture is made then.",
         );
@@ -934,15 +821,14 @@ impl TerrainTool {
             }
         }
         if asked.stop {
-            self.stop_making(e);
+            self.stop_making();
         }
         if let Some(i) = asked.star {
             create_list::star(&mut self.settings(e).create_favourites, entries[i].id());
             self.keep_settings(e);
         }
         if let Some(i) = asked.start {
-            self.create.list.refocus = asked.entered && gui::io().KeyCtrl && entries[i].trees().is_some();
-            self.start_making(e, &entries[i], self.create.list.refocus);
+            self.start_making(e, &entries[i], false);
         }
     }
 
@@ -952,9 +838,8 @@ impl TerrainTool {
         }
         let entries = self.create_entries(e);
         let recent = self.settings(e).create_recent.clone();
-        let stays = |en: &Entry| gui::io().KeyCtrl && en.trees().is_some();
         let version = self.create.version;
-        if let Some((i, stays)) = self.create.list.draw_quick_add(&entries, version, categories(&entries), &recent, stays) {
+        if let Some((i, stays)) = self.create.list.draw_quick_add(&entries, version, categories(&entries), &recent, |_| false) {
             self.start_making(e, &entries[i], stays);
         }
     }

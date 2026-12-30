@@ -3,7 +3,6 @@
 //! locations. What the map looks like is not published by the document: the Terrain tool streams it around the camera on its own layer
 //! (`wce_map_view::MapView`).
 
-use crate::forest::{item_tree, tree_item, trees_of};
 use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,7 +12,6 @@ use wce_editor_core::command::{CommandStack, History};
 use wce_editor_core::document::{Document, DocumentCore, SaveTarget};
 use wce_scene::render_scene::{LayerId, RenderScene};
 use wce_terrain::MapModel;
-use wce_terrain::forest::TreeId;
 use wce_tile::battle_map::context::PlacedMap;
 use wce_tile::battle_map::locations::BattleLocations;
 use wce_tile::battle_map::tile_db::TileDatabase;
@@ -126,9 +124,6 @@ pub struct MapDocument {
     /// How far the land has been moved under them since they were read, as far as it is known (made on a worker).
     pub forest_lift: Option<Arc<wce_terrain_io::attila::campaign_heights::TreeLift>>,
 
-    /// The items of trees that took the place of the selected ones (another model): the tool selects them.
-    pub moved_trees: Vec<u64>,
-
     /// The project's own copy of the map is what it shows: it was opened from it, or saved into it since. Else saving replaces what the
     /// project has of the map.
     pub from_project: bool,
@@ -217,7 +212,6 @@ struct Gesture {
 
     /// The regions of a moved battle area's deployment zones, which stand on the map by themselves: each with the area it follows.
     followers: std::collections::HashMap<u64, u64>,
-    trees: Vec<(TreeId, wce_terrain::forest::Tree)>,
     moved: [f64; 3],
     delta: wce_foundation::math::Float4x4,
 }
@@ -329,7 +323,6 @@ impl MapDocument {
             forest: Default::default(),
             hexes: Default::default(),
             forest_lift: None,
-            moved_trees: vec![],
             restored_from: None,
             from_project: false,
         }
@@ -794,9 +787,6 @@ impl Document for MapDocument {
     }
 
     fn describe(&self, item: wce_scene::render_scene::SourceRef) -> String {
-        if let Some(id) = item_tree(item.item) {
-            return self.describe_tree(id);
-        }
         let Some(p) = self.project() else { return String::new() };
         p.entity(item.item).map_or_else(String::new, |e| format!("{} ({})", e.name, p.kind(e).name()))
     }
@@ -806,10 +796,6 @@ impl Document for MapDocument {
     /// sets it on all of them, one step on the history. Three-number attributes (positions, rotations) are shown, not edited.
     fn inspect_many(&mut self, items: &[wce_scene::render_scene::SourceRef], ins: &mut dyn wce_editor_core::inspector::Inspector) -> bool {
         use crate::terry::{TerryAttrCommand, TerryAttrsCommand};
-        if let Some(trees) = trees_of(items) {
-            self.inspect_trees(&trees, ins);
-            return true;
-        }
         let Some(p) = self.project() else { return false };
         let ents: Vec<wce_terrain::terry::TerryEntity> = items.iter().filter_map(|s| p.entity(s.item).cloned()).collect();
         if ents.len() < 2 {
@@ -919,9 +905,6 @@ impl Document for MapDocument {
 
     fn inspect(&mut self, item: wce_scene::render_scene::SourceRef, ins: &mut dyn wce_editor_core::inspector::Inspector) {
         use crate::terry::TerryAttrCommand;
-        if let Some(id) = item_tree(item.item) {
-            return self.inspect_trees(&[id], ins);
-        }
         let Some(p) = self.project() else { return };
         let Some(e) = p.entity(item.item).cloned() else { return };
         let revision = self.terry_revision.clone();
@@ -1039,9 +1022,6 @@ impl Document for MapDocument {
     }
 
     fn item_transform(&self, item: wce_scene::render_scene::SourceRef) -> Option<wce_foundation::math::Float4x4> {
-        if let Some(id) = item_tree(item.item) {
-            return self.tree_transform(id);
-        }
         let p = self.frame_position(item.item)?;
         let mut m = wce_foundation::math::Float4x4::IDENTITY;
         if self.terry_frame.y_from_lf
@@ -1071,9 +1051,6 @@ impl Document for MapDocument {
         g.moved = [g.moved[0] + d[0], g.moved[1] + d[1], g.moved[2] + d[2]];
         g.delta = *delta * g.delta;
         let g = g.clone();
-        if !g.trees.is_empty() {
-            self.transform_trees(&g.trees, &g.delta, gesture);
-        }
         let turned = g.delta.m.iter().take(3).enumerate().any(|(i, r)| (0..3).any(|j| (r[j] - f32::from(u8::from(i == j))).abs() > TURNED));
         let Some(p) = self.project() else { return };
         let (acc, campaign) = (g.moved, self.terry_frame.y_from_lf);
@@ -1140,7 +1117,7 @@ impl Document for MapDocument {
     /// Copies of the entities where they are.
     fn duplicate_items(&mut self, items: &[wce_scene::render_scene::SourceRef]) -> Vec<wce_scene::render_scene::SourceRef> {
         let doc = items.first().map_or(0, |i| i.doc);
-        let copies = self.copy_items(&items.iter().map(|i| i.item).collect::<Vec<_>>(), 0.0).unwrap_or_default();
+        let copies = self.copy_entities(&items.iter().map(|i| i.item).collect::<Vec<_>>(), 0.0).unwrap_or_default();
         copies.into_iter().map(|item| wce_scene::render_scene::SourceRef { doc, item }).collect()
     }
 
@@ -1203,10 +1180,7 @@ impl MapDocument {
         }
         let (ids, followers) = self.moved_with(items.iter().map(|i| i.item));
         let starts = ids.into_iter().filter_map(|i| Some((i, self.gesture_start(i)?))).collect();
-        let trees = self
-            .forest()
-            .map_or_else(Vec::new, |f| items.iter().filter_map(|i| item_tree(i.item)).filter_map(|id| Some((id, *f.tree(id)?))).collect());
-        self.gesture = Some(Gesture { id, starts, followers, trees, moved: [0.0; 3], delta: wce_foundation::math::Float4x4::IDENTITY });
+        self.gesture = Some(Gesture { id, starts, followers, moved: [0.0; 3], delta: wce_foundation::math::Float4x4::IDENTITY });
     }
 
     /// The turn a gesture gives an entity, and the place when others turn with it: its new attributes.
@@ -1256,7 +1230,7 @@ impl MapDocument {
     }
 
     /// Stands the scene's entities on the ground of the view (a campaign map's: they have no parents). How many.
-    pub(crate) fn stand_entities(&mut self, ids: &[u64], ground: &dyn Fn(f64, f64) -> f32) -> usize {
+    pub fn stand_entities(&mut self, ids: &[u64], ground: &dyn Fn(f64, f64) -> f32) -> usize {
         let t = self.terry_frame;
         let sets: Vec<_> = ids
             .iter()
@@ -1270,27 +1244,6 @@ impl MapDocument {
         self.set_transforms(sets, 0);
         wce_editor_core::document::Document::history_mut(self).break_merge();
         n
-    }
-
-    /// Copies of entities and trees, `east` frame units to the east of them: one undo step.
-    ///
-    /// # Errors
-    ///
-    /// They can't be copied.
-    pub fn copy_items(&mut self, items: &[u64], east: f64) -> Result<Vec<u64>, String> {
-        let trees: Vec<_> = items.iter().filter_map(|&i| item_tree(i)).collect();
-        let ids: Vec<u64> = items.iter().copied().filter(|&i| item_tree(i).is_none()).collect();
-        let mut copies = vec![];
-        if !trees.is_empty() {
-            copies.extend(self.copy_trees(&trees, east as f32)?.into_iter().map(tree_item));
-        }
-        if !ids.is_empty() {
-            copies.extend(self.copy_entities(&ids, east)?);
-            if !trees.is_empty() {
-                wce_editor_core::document::Document::history_mut(self).join_last(2, "Duplicate");
-            }
-        }
-        Ok(copies)
     }
 
     /// Copies entities with their descendants (new ids, the references among them renamed), `east` further east: one step on the history.

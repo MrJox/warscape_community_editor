@@ -160,11 +160,7 @@ impl TerrainTool {
 
     /// What is made or placed that is no tile.
     pub(super) fn others_take_the_button(&self) -> bool {
-        self.armies.placing
-            || self.settlements.borders.on
-            || self.settlements.making.placing
-            || self.terry.claims_left_button()
-            || self.trees.claims()
+        self.armies.placing || self.settlements.borders.on || self.settlements.making.placing || self.terry.claims_left_button()
     }
 
     /// The mode strip's chips of the layers and of the tiles placed one by one.
@@ -256,12 +252,15 @@ impl TerrainTool {
 
         match by {
             TilesBy::Layer(role) => {
+                if role == LayerRole::Trees {
+                    self.draw_guessed_trees(e);
+                }
                 if self.cells.draw_section(e, self.shown)
                     && let Err(err) = self.refill_whole(e)
                 {
                     e.status(&format!("Terrain: {err}"), true);
                 }
-                if role == LayerRole::Trees {
+                if role == LayerRole::Trees && self.cells.paints_kinds() {
                     self.draw_tree_kind(e);
                 }
             }

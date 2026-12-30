@@ -45,7 +45,6 @@ impl TerrainTool {
         self.armies.on = true;
         self.paint.on = false;
         self.terry.mode = crate::terry_view::Mode::Select;
-        self.trees.act = crate::trees::Act::Select;
         self.stop_tiles();
     }
 
@@ -86,8 +85,8 @@ impl TerrainTool {
             self.settlements.making.stop();
         } else if self.explicit.placing {
             self.explicit.placing = false;
-        } else if self.trees.claims() || self.terry.claims_left_button() {
-            self.stop_making(e);
+        } else if self.terry.claims_left_button() {
+            self.stop_making();
         } else if self.in_mode() {
             self.leave_brush();
         } else {

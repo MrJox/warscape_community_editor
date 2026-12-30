@@ -2,12 +2,10 @@
 
 use wce_terrain::forest::TreeId;
 use wce_terrain::trees_image::{KindEdit, TreeColour};
-use wce_terrain_editor::forest::{item_tree, tree_item};
 
 use super::*;
-use crate::trees::{Act, Land};
 
-const USAGE: &str = "usage: terrain_trees [refused] [count | near <cell x> <y> <radius> | kinds [words] | choose <words, every kind that has them>|none | set <radius|spacing> <cells> | set share <of a hundred> | set <removable|chosen_only> <0|1> | set seasons <bits> | plant <cell x> <y> | paint|thin|clear <cell x> <y> [<x> <y> ...] | select <id> ... | delete <id> ... | move <id> <east> <north> | turn <id> <sixths> | model <id> <words> | ground <id> ... | look <id> | get <id> | act <select|plant|paint|thin|clear> | wait]";
+const USAGE: &str = "usage: terrain_trees [refused] [count | near <cell x> <y> <radius> | kinds [words] | get <id> | ground | wait]";
 
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
@@ -115,7 +113,6 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
     let number = |v: &str| v.parse::<f64>().map_err(|_| USAGE.to_owned());
     let document = |e: &Editor| e.docs.find_as::<MapDocument>(doc).and_then(|d| d.forest()).cloned();
     let forest = document(e).ok_or("this map has no trees that can be edited")?;
-    let known = if let ["model", _, words @ ..] = &args[..] { kinds(t, e, words)? } else { vec![] };
     let line = |e: &Editor, id: TreeId| -> Result<String, String> {
         let forest = document(e).ok_or("no trees")?;
         let tr = *forest.tree(id).ok_or_else(|| format!("no tree {}:{}", id.kind, id.tree))?;
@@ -151,134 +148,8 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
             let found = kinds(t, e, words)?;
             Ok(format!("{} kinds\n{}", found.len(), found.iter().take(100).cloned().collect::<Vec<_>>().join("\n")))
         }
-        ["choose", "none"] => {
-            t.trees.models.clear();
-            Ok("no kinds chosen".to_owned())
-        }
-        ["choose", ref words @ ..] => {
-            let found = kinds(t, e, words)?;
-            let n = found.len();
-            t.trees.models.extend(found);
-            if n == 0 { Err("no kind has these words".to_owned()) } else { Ok(format!("{} kinds chosen", t.trees.models.len())) }
-        }
-        ["set", what, value] => {
-            let v = number(value)?;
-            match what {
-                "radius" => t.trees.radius = v as f32,
-                "spacing" => t.trees.spacing = (v as f32).max(0.1),
-                "share" => t.trees.share = (v as f32).clamp(1.0, 100.0),
-                "removable" => t.trees.removable = v != 0.0,
-                "chosen_only" => t.trees.chosen_only = v != 0.0,
-                "seasons" => t.trees.seasons = v as u8,
-                _ => return Err(USAGE.to_owned()),
-            }
-            Ok(format!("{what} {value}"))
-        }
-        ["act", act] => {
-            t.stop_making(e);
-            t.leave_brush();
-            t.trees.act = match act {
-                "select" => Act::Select,
-                "plant" => Act::Plant,
-                "paint" => Act::Paint,
-                "thin" => Act::Thin,
-                "clear" => Act::Clear,
-                _ => return Err(USAGE.to_owned()),
-            };
-            t.trees.by_brush = t.trees.brush();
-            Ok(format!("a click: {act}"))
-        }
-        [act @ ("plant" | "paint" | "thin" | "clear"), ref at @ ..] if at.len() >= 2 && at.len() % 2 == 0 => {
-            let at: Vec<f64> = at.iter().map(|v| number(v)).collect::<Result<_, _>>()?;
-            let (frame, view) = (t.view.frame().ok_or("no map shown")?, &t.view);
-            let ground = |x: f64, z: f64| view.ground_at(x, z);
-            let trees = t.props.trees(doc).ok_or("the trees are not drawn yet")?;
-            let land = Land { frame: &frame, trees, ground: &ground };
-            if act == "plant" {
-                let id = t.trees.plant(e, doc, &land, (at[0], at[1]))?;
-                return line(e, id);
-            }
-            t.trees.begin(match act {
-                "paint" => Act::Paint,
-                "thin" => Act::Thin,
-                _ => Act::Clear,
-            });
-            let done = at.chunks(2).try_for_each(|c| t.trees.dab_to(e, doc, &land, (c[0], c[1])));
-            t.trees.end(e, doc);
-            done?;
-            Ok(format!("{} trees, {} before", document(e).map_or(0, |f| f.standing()), forest.standing()))
-        }
-        ["select", ref ids @ ..] => {
-            let ids: Vec<u64> = ids.iter().map(|v| id_of(v).map(tree_item)).collect::<Result<_, _>>()?;
-            crate::picked::select(e, doc, &ids);
-            Ok(format!("{} selected", ids.len()))
-        }
-        ["selected"] => {
-            let ids: Vec<TreeId> = e.selection.items().iter().filter_map(|s| item_tree(s.item)).collect();
-            Ok(ids.iter().map(|&id| line(e, id)).collect::<Result<Vec<_>, _>>()?.join("\n"))
-        }
-        ["delete", ref ids @ ..] => {
-            let ids: Vec<TreeId> = ids.iter().map(|v| id_of(v)).collect::<Result<_, _>>()?;
-            let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
-            d.delete_trees(&ids).map(|n| format!("{n} deleted"))
-        }
-        ["ground", ref ids @ ..] => {
-            let ids: Vec<u64> = ids.iter().map(|v| id_of(v).map(tree_item)).collect::<Result<_, _>>()?;
-            let (view, d) = (&t.view, e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?);
-            d.put_down(&ids, &|x, z| view.ground_at(x, z)).map(|n| format!("{n} on the ground"))
-        }
-        ["model", id, ..] => {
-            let [model] = &known[..] else { return Err(format!("{} kinds have these words", known.len())) };
-            let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
-            let new = d.set_tree_models(&[id_of(id)?], model)?;
-            line(e, new[0])
-        }
-        ["move", id, east, north] => {
-            let (id, u) = (id_of(id)?, e.docs.find_as::<MapDocument>(doc).ok_or("no map shown")?.terry_frame);
-            let mut m = wce_foundation::math::Float4x4::IDENTITY;
-            (m.m[0][3], m.m[2][3]) = ((number(east)? / u.unit) as f32, (number(north)? / u.unit * u.z_stretch) as f32);
-            transform(e, doc, id, &m)?;
-            line(e, id)
-        }
-        ["turn", id, sixths] => {
-            let id = id_of(id)?;
-            let item = wce_scene::render_scene::SourceRef { doc, item: tree_item(id) };
-            let at = e.docs.find(doc).and_then(|d| d.item_transform(item)).ok_or("no such tree")?;
-            let (s, c) = (number(sixths)? * std::f64::consts::FRAC_PI_3).sin_cos();
-            // About the tree itself, as the gizmo turns it.
-            let place = |x: f32, y: f32, z: f32| {
-                let mut m = wce_foundation::math::Float4x4::IDENTITY;
-                (m.m[0][3], m.m[1][3], m.m[2][3]) = (x, y, z);
-                m
-            };
-            let (x, y, z) = (at.m[0][3], at.m[1][3], at.m[2][3]);
-            let mut turn = wce_foundation::math::Float4x4::IDENTITY;
-            (turn.m[0][0], turn.m[0][2], turn.m[2][0], turn.m[2][2]) = (c as f32, s as f32, -s as f32, c as f32);
-            transform(e, doc, id, &(place(x, y, z) * turn * place(-x, -y, -z)))?;
-            line(e, id)
-        }
-        ["look", id] => {
-            let item = tree_item(id_of(id)?);
-            crate::picked::select(e, doc, &[item]);
-            t.look_at = Some(item);
-            Ok("selected, the camera on it".to_owned())
-        }
+        ["ground"] => t.trees_to_ground(e),
         ["get", id] => line(e, id_of(id)?),
         _ => Err(USAGE.to_owned()),
     }
-}
-
-/// One whole drag of the gizmo.
-fn transform(
-    e: &mut Editor,
-    doc: wce_scene::render_scene::DocumentId,
-    id: TreeId,
-    m: &wce_foundation::math::Float4x4,
-) -> Result<(), String> {
-    static DRAGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x7e57_0001_0000);
-    let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
-    let drag = DRAGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    wce_editor_core::document::Document::transform_items(d, &[wce_scene::render_scene::SourceRef { doc, item: tree_item(id) }], m, drag);
-    d.end_forest_stroke();
-    Ok(())
 }

@@ -24,7 +24,6 @@ use wce_terrain::MapKind;
 use wce_terrain::lf_edit::{LfBrush, LfOp, LfStroke};
 use wce_terrain::lf_patch;
 use wce_terrain::pyramid::HeightPyramid;
-use wce_terrain_editor::forest::item_tree;
 use wce_terrain_editor::lf::{LfMirror, LfStrokeCommand};
 use wce_terrain_editor::{MapDocument, MapSource};
 use wce_terrain_io::attila::start::CampaignSource;
@@ -653,7 +652,7 @@ impl TerrainTool {
         Some(h.finish())
     }
 
-    /// Selects what a box took in: trees, props, effects and the rest.
+    /// Selects what a box took in: props, effects and the rest.
     fn select_boxed(&mut self, e: &mut Editor, area: wce_editor::box_select::Area) {
         let doc = self.shown;
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
@@ -663,11 +662,7 @@ impl TerrainTool {
             .filter(|x| x.source.doc == doc && ![0, u64::MAX].contains(&x.source.item) && e.scene.pickable(x))
             .filter(|x| seen.insert(x.source.item))
             .filter(|x| {
-                let m = if item_tree(x.source.item).is_some() {
-                    Some(x.world)
-                } else {
-                    wce_editor_core::document::Document::item_transform(d, x.source)
-                };
+                let m = wce_editor_core::document::Document::item_transform(d, x.source);
                 let at = m.and_then(|m| e.viewport.project(Float3::new(m.m[0][3], m.m[1][3], m.m[2][3])));
                 at.is_some_and(|at| area.contains(at))
             })
@@ -691,16 +686,10 @@ impl TerrainTool {
         let view = &self.view;
         if std::mem::take(&mut self.put_down) {
             let items: Vec<u64> = e.selection.items().iter().filter(|s| s.doc == self.shown).map(|s| s.item).collect();
-            let done = e.docs.find_as_mut::<MapDocument>(self.shown).map(|d| d.put_down(&items, &|x, z| view.ground_at(x, z)));
+            let done = e.docs.find_as_mut::<MapDocument>(self.shown).map(|d| d.stand_entities(&items, &|x, z| view.ground_at(x, z)));
             if let Some(done) = done {
-                crate::armies::Armies::say(e, done.map(|n| format!("{n} put on the ground")));
+                crate::armies::Armies::say(e, Ok(format!("{done} put on the ground")));
             }
-        }
-        // Trees of another model are other trees.
-        if let Some(moved) =
-            e.docs.find_as_mut::<MapDocument>(self.shown).map(|d| std::mem::take(&mut d.moved_trees)).filter(|m| !m.is_empty())
-        {
-            crate::picked::select(e, self.shown, &moved);
         }
         let Some(item) = self.look_at.take() else { return };
         let item = wce_scene::render_scene::SourceRef { doc: self.shown, item };
@@ -710,20 +699,6 @@ impl TerrainTool {
         let cam = e.viewport.camera();
         let eye = target + Float3::new(0.0, 16.0 * cell, -20.0 * cell);
         e.viewport.controller().set_camera(&wce_scene::camera::Camera { eye, target, ..cam });
-    }
-
-    /// The left button while trees are planted or painted.
-    fn trees_input(&mut self, e: &mut Editor, ev: &wce_editor::tool::ViewportEvent) -> bool {
-        let at = self.spot().map(|s| (f64::from(s.at.x), f64::from(s.at.z)));
-        let (frame, view) = (self.view.frame(), &self.view);
-        let ground = |x: f64, z: f64| view.ground_at(x, z);
-        let land = frame.as_deref().zip(self.props.trees(self.shown));
-        let land = land.map(|(frame, trees)| crate::trees::Land { frame, trees, ground: &ground });
-        let (taken, said) = self.trees.input(e, self.shown, ev, at, land);
-        if let Some(said) = said {
-            crate::armies::Armies::say(e, said);
-        }
-        taken
     }
 
     /// The left button while something of the `.terry`'s is made, or a line's points are edited.
@@ -911,12 +886,8 @@ impl Tool for TerrainTool {
             .map(|d| [self.explicit.marks(d), self.placements.marks(d)].concat())
             .unwrap_or_default();
         // The tiles are seen as they are painted; the other layers (the climates, the cultures) only as a picture over the ground.
-        // While trees are planted or brushed: their image.
         let painted = e.docs.find_as::<MapDocument>(self.shown).and_then(|d| d.model()).and_then(|m| {
             use wce_terrain::LayerRole;
-            if self.trees.claims() {
-                return m.layers.iter().position(|(r, _)| *r == LayerRole::Trees);
-            }
             let k = self.cells.layer;
             (self.cells.on && m.layers.get(k).is_some_and(|(r, _)| *r != LayerRole::TileMap)).then_some(k)
         });
@@ -1013,9 +984,6 @@ impl Tool for TerrainTool {
         self.cursor = self.pick_at(e, ev.x, ev.y);
         self.hover_surface(e, ev);
         // What is being made has the button first.
-        if self.trees.claims() || self.trees.painting() {
-            return self.trees_input(e, ev);
-        }
         if self.terry.claims_left_button() && ev.button == 0 {
             return self.terry_input(e, ev);
         }
@@ -1165,7 +1133,7 @@ impl Tool for TerrainTool {
         if self.settlements.borders.painting() {
             return Some("the brush stroke");
         }
-        (self.painting.is_some() || self.cells.stroke_open() || self.trees.painting()).then_some("the brush stroke")
+        (self.painting.is_some() || self.cells.stroke_open()).then_some("the brush stroke")
     }
 
     /// The gizmo's buttons: back to what they work on.
@@ -1277,7 +1245,6 @@ impl Tool for TerrainTool {
             || self.cells.on
             || self.explicit.placing
             || self.terry.claims_left_button()
-            || self.trees.claims()
             || self.placements.claims()
             || self.armies.on && (self.armies.claims() || self.settlements.borders.on || self.settlements.making.placing)
     }
@@ -1291,7 +1258,7 @@ impl Tool for TerrainTool {
         self.follow_selection(e);
         // The start's figures are placed instead.
         if self.armies.placing && self.making().is_some() {
-            self.stop_making(e);
+            self.stop_making();
         }
         self.read_game_start(e);
         self.read_hexes(e);
@@ -1433,7 +1400,6 @@ impl Tool for TerrainTool {
         self.props.update(e, self.shown, frame.clone(), &|x, z| view.ground_so_far(x, z), view.tiles_loaded(), &self.outline);
         self.props.pose_animated(e, self.shown, &self.outline);
         self.outline.touched.clear();
-        self.outline.touched_trees.clear();
         wce_foundation::wce_prof!("terrain_tool.figures");
         // The player: the faction the lines are for (the panel's pick, else the map's default).
         self.figures.player = self.lines.shown.as_ref().filter(|(d, f)| *d == self.shown && !f.is_empty()).map(|(_, f)| f.clone());

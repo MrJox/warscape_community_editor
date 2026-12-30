@@ -10,7 +10,7 @@ use std::sync::Arc;
 use wce_editor_core::command::Command;
 use wce_foundation::files::write_replacing;
 use wce_terrain::cells::CellLayer;
-use wce_terrain::forest::{Forest, TURNS, Tree};
+use wce_terrain::forest::{Forest, TURNS, Tree, TreeId};
 use wce_terrain::trees_image::{
     BARE, CellChange, Hex, HexCells, JITTER, KindEdit, TreeColour, database_with, edit_kind, follow_trees, hexes_changed, kind_use,
     known_kinds, new_kind, read_database,
@@ -164,13 +164,13 @@ pub(crate) struct ImageChange {
 }
 
 /// What a stroke on the image did to the trees.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Planted {
     pub planted: usize,
     pub removed: usize,
 
     /// Of the planted, those whose ground is not all read yet: they have the land's height without its tiles'.
-    pub guessed: usize,
+    pub guessed: Vec<TreeId>,
 
     /// Hexes of a colour whose folder has no models.
     pub without_models: usize,
@@ -258,9 +258,9 @@ impl MapDocument {
                 let (vx, vz) = self.tree_in_view(before, at);
                 let (y, known) = (by.ground)(vx, vz);
                 tree.at[1] = (f64::from(y) * self.terry_frame.unit - self.lift_at(before, at)) as f32;
-                forest.add(model, tree)?;
+                let new = forest.add(model, tree)?;
                 out.planted += 1;
-                out.guessed += usize::from(!known);
+                out.guessed.extend((!known).then_some(new));
             }
         }
         Ok((forest, out))
