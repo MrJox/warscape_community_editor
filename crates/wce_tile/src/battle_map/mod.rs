@@ -146,7 +146,32 @@ pub fn repair_list(
         fill.calculate_lf_min_maxs_u16(&f.values.read(), f.w, f.h);
     }
 
-    (tile_list(db, &fill, images.campaign), fill.messages)
+    let mut out = tile_list(db, &fill, images.campaign);
+    let numbers = in_order_of(&mut out.names, &list.names);
+    for p in &mut out.placements {
+        p.name = numbers[p.name];
+    }
+
+    (out, fill.messages)
+}
+
+/// Puts the names `made` in the order (and the spelling) `before` has them in, those it has not after; where each went.
+fn in_order_of(made: &mut Vec<String>, before: &[String]) -> Vec<usize> {
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (i, n) in before.iter().enumerate() {
+        at.entry(n.to_ascii_lowercase()).or_insert(i);
+    }
+
+    let was: Vec<Option<usize>> = made.iter().map(|n| at.get(&n.to_ascii_lowercase()).copied()).collect();
+    let mut order: Vec<usize> = (0..made.len()).collect();
+    order.sort_by_key(|&k| (was[k].is_none(), was[k]));
+    let mut numbers = vec![0; made.len()];
+    for (new, &old) in order.iter().enumerate() {
+        numbers[old] = new;
+    }
+
+    *made = order.into_iter().map(|k| was[k].map_or_else(|| made[k].clone(), |b| before[b].clone())).collect();
+    numbers
 }
 
 /// The shipped list of a map without kit images, repaired at the cells painted (`images`: its own, `placed_cells::cells_of`, painted):
@@ -341,7 +366,7 @@ pub fn bare_cells(db: &TileDatabase, images: &MapImages, list: &TileList) -> Vec
     placed_cells::uncovered(db, list, |c| images.tile_map.get(c).is_some_and(|&p| p != [0; 3] && db.id_of_colour(p) != 0))
 }
 
-/// [`build_images`] of a map that has placements already (`fill::local`).
+/// [`build_images`] of a map that has placements already (`fill::local`). The tile map's names stay in the list's order.
 pub fn repair_images(db: &TileDatabase, images: &MapImages, list: &TileList) -> (TileMap, TileList, Vec<String>) {
     let mut fill = fill::local::repair(db, images, list, &[], false);
     if let Some((field, fw, fh)) = images.lf {
@@ -350,8 +375,14 @@ pub fn repair_images(db: &TileDatabase, images: &MapImages, list: &TileList) -> 
         fill.calculate_lf_min_maxs_u16(field, fw, fh);
     }
 
-    let list = tile_list(db, &fill, images.campaign);
-    (fill.tile_map(), list, fill.messages)
+    let made = tile_list(db, &fill, images.campaign);
+    let mut map = fill.tile_map();
+    let numbers = in_order_of(&mut map.names, &list.names);
+    for c in map.layers.iter_mut().flatten().filter(|c| c.index > 0) {
+        c.index = numbers[c.index as usize - 1] as i32 + 1;
+    }
+
+    (map, made, fill.messages)
 }
 
 /// The battle field of a fill as BOB writes it (`terrain.tile_list`); a campaign map's (`TILE_MAP::build_battle_field`, 0x102e3640) has
