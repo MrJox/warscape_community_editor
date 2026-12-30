@@ -18,7 +18,7 @@ use wce_tile::height_field::HeightField;
 use wce_tile::ted_scene::parse_vec3;
 use wce_tile::world_transform::{WorldTransform, euler_matrix, world_transform};
 
-use super::cover::Solid;
+use super::areas::{EDGE_HALF, EdgeColours, edge_strip};
 use super::index::{matrix_of, polygon_colour, style_of};
 use super::{
     GroundInfo, LinkCell, MATERIAL_IDS, NORMAL_IDS, PieceProps, SKIN_IDS, TERRAIN, Tile, elem_of, item_of, next_id, piece_of, scene_key,
@@ -1445,8 +1445,7 @@ impl Tile {
 
     fn rebuild_polygon(&mut self, scene: &mut RenderScene, layer: LayerId, elem: usize) {
         wce_prof!("tile.publish_polygon");
-        let solids = self.cover_solids(scene);
-        self.rebuild_polygon_over(scene, layer, elem, &solids);
+        self.rebuild_polygon_alone(scene, layer, elem);
 
         // A deployment zone's other polygons: one of them may be the hole of another's fill.
         let sc = self.tscene();
@@ -1455,7 +1454,7 @@ impl Tile {
             let others = els[elem].parent.and_then(|w| els[w].parent).map(|g| sc.children(g)).unwrap_or_default();
             let others = others.into_iter().filter(|&e| e != elem && self.is_polygon(e) && self.shown(e)).collect::<Vec<_>>();
             for e in others {
-                self.rebuild_polygon_over(scene, layer, e, &solids);
+                self.rebuild_polygon_alone(scene, layer, e);
             }
         }
     }
@@ -1573,73 +1572,27 @@ impl Tile {
         )
     }
 
-    /// The polygon (or line) on its cover: filled when it is a closed polygon, its edges as ribbons, in its type's colour.
-    fn rebuild_polygon_over(&mut self, scene: &mut RenderScene, layer: LayerId, elem: usize, solids: &[Solid]) {
+    /// The polygon's (or line's) shapes, painted on the surfaces: filled when it is a closed polygon, its edges as ribbons, in its type's
+    /// colour. The colours are entries of the overlay colour table: a change of the look does not come here.
+    fn rebuild_polygon_alone(&mut self, scene: &mut RenderScene, layer: LayerId, elem: usize) {
+        self.polygons_touched.remove(&elem);
         let mut o = Overlay { pickable: false, ..Default::default() };
-        let ty = self.tscene().type_of(elem).to_owned();
-        let spline = wce_tile::splines::is_spline(&ty);
-        let closed = !spline && self.tscene().get(elem, "polygon_closed").is_none_or(|v| v != "0") && !self.is_building_spline(elem);
-        let points = if spline {
-            self.spline_world_curve(elem)
-        } else if self.is_road(elem) {
-            self.road_world_curve(elem)
-        } else if self.is_building_spline(elem) {
-            self.building_spline_world_curve(elem)
-        } else if self.is_wall(elem) {
-            self.wall_world_curve(elem)
-        } else {
-            self.polygon_world_points(elem)
-        };
-        self.covers_dirty.remove(&elem);
-        if points.is_empty() {
-            self.covers.remove(&elem);
-        } else {
-            let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
-            for p in &points {
-                lo = [lo[0].min(p.x), lo[1].min(p.z)];
-                hi = [hi[0].max(p.x), hi[1].max(p.z)];
-            }
-
-            // A wall's line stays on the ground (its own pieces would lift it onto the wall).
-            let over = if self.is_wall(elem) { &[][..] } else { solids };
-            let own = self.covers.remove(&elem);
-            let mut cover = self.cover_for(lo, hi, over, own);
-            let ([r, g, b], (fill, outline, line)) = self.polygon_paint(elem);
-            let holes = self.zone_holes(elem);
-            let filled = holes.is_some();
-            let holes = holes.unwrap_or_default();
-
-            // The colours are entries of the overlay colour table: a change of the look does not come here.
-            let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(0x0100_0000_01b3);
-            let look = [r, g, b, f32::from(u8::from(filled))]
-                .iter()
-                .fold(mix(u64::from(closed) << 1 | u64::from(spline), points.len() as u64), |h, v| mix(h, u64::from(v.to_bits())));
-            let look = points
-                .iter()
-                .chain(holes.iter().flatten())
-                .fold(look, |h, p| mix(mix(mix(h, u64::from(p.x.to_bits())), u64::from(p.y.to_bits())), u64::from(p.z.to_bits())));
-            match &cover.drawn {
-                Some((k, drawn)) if *k == look => o.clone_from(drawn),
-                _ => {
-                    if closed && points.len() > 2 && filled {
-                        cover.fill(&points, &holes, overlay_slot(fill), &mut o);
-                    }
-
-                    // Corners on a polygon's own points only (not on a spline's, a road's or a wall's curve samples).
-                    let corners = !spline && !self.is_road(elem) && !self.is_wall(elem) && !self.is_building_spline(elem);
-                    cover.edges(
-                        &points,
-                        closed,
-                        corners,
-                        super::cover::EdgeColours::new(overlay_slot(outline), overlay_slot(line), [r, g, b]),
-                        &mut o,
-                    );
-                    cover.drawn = Some((look, o.clone()));
-                }
-            }
-
-            self.covers.insert(elem, cover);
+        let (points, closed) = self.polygon_outline(elem);
+        let (_, (fill, outline, line)) = self.polygon_paint(elem);
+        if closed
+            && points.len() > 2
+            && let Some(holes) = self.zone_holes(elem)
+        {
+            super::areas::fill(&points, &holes, overlay_slot(fill), &mut o);
         }
+
+        // Corners on a polygon's own points only (not on a spline's, a road's or a wall's curve samples).
+        let curve = wce_tile::splines::is_spline(self.tscene().type_of(elem))
+            || self.is_road(elem)
+            || self.is_wall(elem)
+            || self.is_building_spline(elem);
+        let colours = EdgeColours { middle: overlay_slot(outline), line: overlay_slot(line) };
+        edge_strip(&points, closed, !curve, EDGE_HALF, colours, &mut o);
 
         if self.is_wall(elem) {
             self.wall_overlay(elem, &mut o);
@@ -1777,8 +1730,7 @@ impl Tile {
         self.first_entity = vec![0; n];
         self.entity_count = vec![0; n];
         self.outline_entity.clear();
-        self.spare_covers();
-        self.covers_dirty.clear();
+        self.polygons_touched.clear();
         self.wall_preview_cleared();
         self.road_entities.clear();
         self.road_items_shown = false;
@@ -1795,8 +1747,7 @@ impl Tile {
                 self.add_item_entities(scene, layer, e);
             }
 
-            self.end_spare_covers();
-            self.polygons_published = self.display.show_polygons && !self.display.polygon_over_buildings;
+            self.polygons_published = self.display.show_polygons;
         }
 
         {
@@ -1995,15 +1946,10 @@ impl Tile {
             self.water_dirty = true;
         }
 
-        // A moved building can be what a wall's end is attached to (the walls near it are laid again), and under polygons' covers (those
-        // over it are built again: not every polygon of the tile, at each frame of a drag).
-        if self.tscene().type_of(elem) == "BUILDING_INSTANCE" {
-            if self.has_walls() {
-                let p = self.world_position(elem);
-                self.walls_near_changed([p.x, p.z], [p.x, p.z]);
-            }
-
-            self.building_moved(elem);
+        // A moved building can be what a wall's end is attached to: the walls near it are laid again.
+        if self.tscene().type_of(elem) == "BUILDING_INSTANCE" && self.has_walls() {
+            let p = self.world_position(elem);
+            self.walls_near_changed([p.x, p.z], [p.x, p.z]);
         }
 
         if self.is_wall(elem) {
@@ -2103,7 +2049,7 @@ impl Tile {
         self.polygons_dirty = true;
     }
 
-    /// Show polygons changed: they are drawn (from the covers kept while hidden) or hidden at the next update, and nothing else is rebuilt.
+    /// Show polygons changed: they are drawn or hidden at the next update, and nothing else is rebuilt.
     pub fn polygons_shown_changed(&mut self) {
         self.polygons_toggled = true;
     }
@@ -2192,7 +2138,6 @@ impl Tile {
         }
 
         // What the layers wrote is no edit of the history's, which is what the terrain follows otherwise.
-        // The polygons lie on it too (a kit wall's own layer raised the ground over its line, which was left under it).
         let painted = std::mem::take(&mut self.layers_painted);
         if std::mem::take(&mut self.layers_shown) {
             self.layers_rect = None;
@@ -2350,20 +2295,16 @@ impl Tile {
 
         if self.polygons_dirty || self.polygons_toggled {
             wce_prof!("tile.polygons");
-            // Something they lie on changed, not just whether they are shown: the walls' previews follow too.
+            // Not just whether they are shown: the walls' previews follow too.
             let changed = std::mem::take(&mut self.polygons_dirty);
             self.polygons_toggled = false;
 
-            // The publish just built them all (on the terrain: no building it had not placed yet raises them). Hidden, the covers are
-            // kept: showing them again reuses those still standing on the same ground (their keys), rather than building every one.
+            // The publish just built them all.
             let published = std::mem::take(&mut self.polygons_published);
-            let respare = self.display.show_polygons && !published;
-            if respare {
-                self.spare_covers();
-                self.covers_dirty.clear();
+            if self.display.show_polygons && !published {
+                self.polygons_touched.clear();
             }
 
-            let solids = if respare { self.cover_solids(scene) } else { vec![] };
             for e in self.instances.clone() {
                 if changed && self.is_wall(e) {
                     self.wall_changed(e);
@@ -2374,22 +2315,16 @@ impl Tile {
                 }
 
                 if self.display.show_polygons {
-                    self.rebuild_polygon_over(scene, layer, e, &solids);
+                    self.rebuild_polygon_alone(scene, layer, e);
                 } else if let Some(&id) = self.outline_entity.get(&e) {
                     // Hide: an empty outline.
                     scene.update_payload(id, empty_overlay());
                 }
             }
-
-            if respare {
-                self.end_spare_covers();
-            }
-        } else if !self.covers_dirty.is_empty() {
-            // Covers a moved building is (or was) under.
-            let solids = self.cover_solids(scene);
-            for e in std::mem::take(&mut self.covers_dirty) {
+        } else if !self.polygons_touched.is_empty() {
+            for e in std::mem::take(&mut self.polygons_touched) {
                 if self.display.show_polygons && e < self.idx.kind.len() && self.is_polygon(e) && self.shown(e) {
-                    self.rebuild_polygon_over(scene, layer, e, &solids);
+                    self.rebuild_polygon_alone(scene, layer, e);
                 }
             }
         }
@@ -2635,6 +2570,7 @@ impl Tile {
         h.lines.extend(links);
         h.lines.extend_from_slice(&tool_overlay.lines);
         h.triangles.extend_from_slice(&tool_overlay.triangles);
+        h.surface.extend_from_slice(&tool_overlay.surface);
 
         // Only what changed goes to the scene; the structure revision this moves does not make the meshed elements be looked up again.
         let current = self.meshed_for.1 == scene.structure_revision();
@@ -2643,7 +2579,8 @@ impl Tile {
             scene.update_payload(self.mask_entity, Payload::Overlay(mask));
         }
 
-        if !self.last_highlight.as_ref().is_some_and(|l| bits_equal(&l.lines, &h.lines) && bits_equal(&l.triangles, &h.triangles)) {
+        let same = |l: &Overlay| bits_equal(&l.lines, &h.lines) && bits_equal(&l.triangles, &h.triangles) && l.surface == h.surface;
+        if !self.last_highlight.as_ref().is_some_and(same) {
             self.last_highlight = Some(h.clone());
             scene.update_payload(self.overlay_entity, Payload::Overlay(h));
         }

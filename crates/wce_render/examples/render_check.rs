@@ -18,7 +18,7 @@ use wce_render::render_target::RenderTarget;
 use wce_render::renderer::{Renderer, ViewParams};
 use wce_scene::camera::Camera;
 use wce_scene::environment::read_environment;
-use wce_scene::render_scene::{Overlay, Payload, RenderScene, SourceRef, Terrain, overlay_colour};
+use wce_scene::render_scene::{Overlay, Payload, RenderScene, SourceRef, SurfaceShape, Terrain, overlay_colour};
 use wce_vfs::{Config, GameProfile, Vfs};
 use wce_weather::sample_map::publish_sample_map;
 
@@ -355,14 +355,12 @@ fn run(g: &mut Gate, env_path: &str) -> Result<(), String> {
         let marks = scene.add_layer(2, "Overlays");
 
         // Above the peak: always visible.
-        let mut up =
-            Overlay { lines: vec![], triangles: vec![], depth_test: true, pickable: true, selection_mask: false, own_buffer: false };
+        let mut up = Overlay::default();
         up.line(Float3::new(0.0, 41.0, 0.0), Float3::new(0.0, 110.0, 0.0), overlay_colour(1.0, 0.0, 1.0, 1.0));
         let up_id = scene.add(marks, Float4x4::IDENTITY, Payload::Overlay(up), SourceRef { doc: 2, item: 1 });
 
         // Inside the hill: hidden by the depth test, visible without it.
-        let mut buried =
-            Overlay { lines: vec![], triangles: vec![], depth_test: true, pickable: true, selection_mask: false, own_buffer: false };
+        let mut buried = Overlay::default();
         buried.line(Float3::new(0.0, 2.0, 0.0), Float3::new(0.0, 30.0, 0.0), overlay_colour(0.0, 1.0, 0.0, 1.0));
         let buried_id = scene.add(marks, Float4x4::IDENTITY, Payload::Overlay(buried), SourceRef { doc: 2, item: 2 });
         scene.environment.active = Some(env.clone());
@@ -402,6 +400,46 @@ fn run(g: &mut Gate, env_path: &str) -> Result<(), String> {
         scene.touch();
         render_frames(&mut r, &scene, &cam, &mut t, 1);
         g.check(read(&gpu, &t).count_near(bx, by, 3, [0, 255, 0], 2) > 0, "without the depth test the buried line shows");
+
+        // Painted shapes: on the hill's surface at their place whatever its height, two that share an edge meeting without a seam, and the
+        // selection outline round them.
+        let before = read(&gpu, &t);
+        let half =
+            |a: [f32; 2], b: [f32; 2], c: [f32; 2]| SurfaceShape::Fill { corners: [a, b, c, c], rgba: overlay_colour(0.0, 0.0, 1.0, 0.5) };
+        let (sw, se, ne, nw) = ([-70.0, -40.0], [-30.0, -40.0], [-30.0, -5.0], [-70.0, -5.0]);
+        let painted = Overlay { surface: vec![half(sw, se, ne), half(ne, nw, sw)], ..Default::default() };
+        let painted_id = scene.add(marks, Float4x4::IDENTITY, Payload::Overlay(painted), SourceRef { doc: 2, item: 3 });
+        render_frames(&mut r, &scene, &cam, &mut t, 1);
+        let after = read(&gpu, &t);
+        let height = |x: f32, z: f32| 40.0 * (-(x * x + z * z) / (2.0 * 80.0 * 80.0)).exp();
+        let at = |x: f32, z: f32| {
+            let (px, py) = Renderer::project(&cam, W, H, Float3::new(x, height(x, z), z)).map_or((0, 0), |(x, y)| (x as usize, y as usize));
+            (py * W as usize + px) * 4
+        };
+        // Half of the ground's colour and half blue, once: also on the diagonal the two halves share.
+        let blended = |i: usize| {
+            let want = [f32::from(before.rgba[i]) * 0.5, f32::from(before.rgba[i + 1]) * 0.5, f32::from(before.rgba[i + 2]) * 0.5 + 127.5];
+            want.iter().zip(&after.rgba[i..i + 3]).all(|(w, &g)| (w - f32::from(g)).abs() <= 3.0)
+        };
+        let inside = (1..20).flat_map(|i| (1..20).map(move |j| (i as f32 / 20.0, j as f32 / 20.0)));
+        g.check(
+            inside.map(|(u, v)| at(-70.0 + 40.0 * u, -40.0 + 35.0 * v)).all(blended),
+            "a painted area lies on the surface, blended once everywhere (its shared diagonal too)",
+        );
+        g.check(
+            [(-75.0, -20.0), (-25.0, -20.0), (-50.0, -45.0), (-50.0, 0.0)].iter().all(|&(x, z)| {
+                let i = at(x, z);
+                before.rgba[i..i + 3] == after.rgba[i..i + 3]
+            }),
+            "nothing is painted outside the area",
+        );
+        r.settings.selection = vec![painted_id];
+        render_frames(&mut r, &scene, &cam, &mut t, 1);
+        g.check(read(&gpu, &t).count_near_all([gold[0], gold[1], gold[2]], 4) > 20, "a selected painted area is outlined");
+        r.settings.selection.clear();
+        scene.remove(painted_id);
+        render_frames(&mut r, &scene, &cam, &mut t, 1);
+        g.check(read(&gpu, &t).rgba == before.rgba, "removed, nothing of it is left");
 
         // Capture: the PNG decodes to what the target holds.
         let png = std::env::temp_dir().join("wce_render_check.png");

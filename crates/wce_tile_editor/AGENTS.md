@@ -25,7 +25,7 @@ published into the render scene, plus everything the document answers (index, ch
   placed growing to their size.
 - Features in the document: `walls.rs`, `kit_walls.rs`, `columns.rs`, `collapse.rs`, `roads.rs`, `river_*.rs`, `lakes.rs`,
   `shores.rs`, `coast.rs`, `biomes.rs`, `biome_paint.rs`, `texture_rules.rs`, `tile_gen.rs` (the tile generator's layers and record),
-  `height_patches.rs`, `vegetation.rs`, `grass.rs`, `siege.rs`, `sight.rs`, `tech.rs`, `cover.rs`.
+  `height_patches.rs`, `vegetation.rs`, `grass.rs`, `siege.rs`, `sight.rs`, `tech.rs`, `areas.rs` (the areas' flat shapes).
 - `terrain_material.rs` — the ground for the game's terrain shaders; `terrain_bake.rs` — baked ground colour and debug views.
 - `radar.rs` — battle minimap generator; `climate_db.rs` — climates from the tile database; `building_effects.rs` — wall torches fix.
 

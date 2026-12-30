@@ -841,7 +841,7 @@ impl Tile {
         self.saved_diff.drawn = key;
         let Some(r) = report else { return };
         let o = self.change_marks(r, self.saved_diff.picked);
-        if !o.lines.is_empty() || !o.triangles.is_empty() {
+        if !o.is_empty() {
             self.saved_diff.entity = scene.add(self.layer, Float4x4::IDENTITY, Payload::Overlay(o), self.source(TERRAIN));
         }
     }

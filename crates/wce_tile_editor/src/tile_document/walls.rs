@@ -185,6 +185,10 @@ impl WallPreview {
     }
 }
 
+/// How far from a wall's line the ground and buildings it is laid on reach (metres): its pieces' depth (the 8 m banks: 6), its height
+/// layer's feather (4) and an attached end's building, with room to spare.
+const WALL_GROUND_REACH: f64 = 30.0;
+
 impl Tile {
     /// The walls' preview pieces: how many times they were made, and how many sets are kept (`WallPreview::stats`).
     pub fn wall_preview_stats(&self) -> (u64, usize) {
@@ -416,6 +420,40 @@ impl Tile {
         let key = wce_walls::scene::wall_key(self.tscene(), elem).unwrap_or_else(|| format!("e{elem}"));
         let read = |k: &str| self.files.as_deref().and_then(|f| f.read(&format!("{}{k}_tech.cs2.parsed", folder(k))).ok());
         wce_walls::towers::tower_captures(&key, &placed, &read)
+    }
+
+    /// The ground changed over a rectangle of the height map's samples (`HeightField::touched_rect`: a stroke): the walls near it are laid
+    /// again, as near a moved building, instead of every wall of the tile at each frame of a stroke.
+    pub(crate) fn ground_changed(&mut self, rect: (u32, u32, u32, u32)) {
+        let p = &self.project;
+        let world = |x: u32, y: u32| [(f64::from(x) * p.mpp_x() - p.border_m()) as f32, (f64::from(y) * p.mpp_z() - p.border_m()) as f32];
+        let (lo, hi) = (world(rect.0.saturating_sub(1), rect.1.saturating_sub(1)), world(rect.2 + 1, rect.3 + 1));
+        self.walls_near_changed(lo, hi);
+    }
+
+    /// A wall's height layer wrote the height map over a rectangle of samples ([`Tile::layers_rect`]).
+    pub(crate) fn layers_written(&mut self, r: (u32, u32, u32, u32)) {
+        self.layers_rect = Some(self.layers_rect.map_or(r, |c| (c.0.min(r.0), c.1.min(r.1), c.2.max(r.2), c.3.max(r.3))));
+    }
+
+    /// The walls whose points come within [`WALL_GROUND_REACH`] of a rectangle (world x, z) are laid again (their height layers and
+    /// ends follow the ground and the buildings there).
+    pub(crate) fn walls_near_changed(&mut self, lo: [f32; 2], hi: [f32; 2]) {
+        let u = self.unit();
+        let r = WALL_GROUND_REACH as f32;
+        let near = wce_walls::scene::all_walls(self.tscene())
+            .into_iter()
+            .filter(|&e| {
+                let (pts, _) = wce_walls::scene::wall_points(self.tscene(), e);
+                let w = pts.iter().map(|q| [(q[0] / u) as f32, (q[1] / u) as f32]).collect::<Vec<_>>();
+                let a = w.iter().fold([f32::MAX; 2], |m, q| [m[0].min(q[0]), m[1].min(q[1])]);
+                let b = w.iter().fold([f32::MIN; 2], |m, q| [m[0].max(q[0]), m[1].max(q[1])]);
+                !w.is_empty() && a[0] - r <= hi[0] && b[0] + r >= lo[0] && a[1] - r <= hi[1] && b[1] + r >= lo[1]
+            })
+            .collect::<Vec<_>>();
+        for e in near {
+            self.wall_changed(e);
+        }
     }
 
     /// The lines of a wall's layout (the document's world): the outer foot on the ground (orange), the walkway (yellow), the step sections

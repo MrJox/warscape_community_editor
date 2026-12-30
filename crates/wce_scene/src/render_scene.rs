@@ -1052,11 +1052,29 @@ pub fn overlay_colour(r: f32, g: f32, b: f32, a: f32) -> u32 {
     q(r) | (q(g) << 8) | (q(b) << 16) | (q(a) << 24)
 }
 
+/// A flat shape (x, z in the world) painted on whatever surface the view shows at its place: the ground, a wall, a roof, a tree.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SurfaceShape {
+    /// A convex four-sided area in either direction (a triangle: its last corner twice).
+    Fill { corners: [[f32; 2]; 4], rgba: u32 },
+
+    /// A straight stretch of an edge, `half` metres to each side: `middle` along its middle, fading to nothing at its sides, and a line at
+    /// least a pixel wide along it. It is cut at each end along `across` (from the end to its left: the normal, or a turn's mitre), so
+    /// that stretches sharing an end and its `across` meet without a gap or an overlap.
+    Ribbon { ends: [[f32; 2]; 2], across: [[f32; 2]; 2], half: f32, middle: u32, line: u32 },
+
+    /// At least a pixel wide.
+    Disc { centre: [f32; 2], radius: f32, rgba: u32 },
+}
+
 /// An immediate-style batch: `lines` are vertex pairs (1 px wide), `triangles` vertex triples (alpha blended).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Overlay {
     pub lines: Vec<OverlayVertex>,
     pub triangles: Vec<OverlayVertex>,
+
+    /// Painted on the visible surfaces, under the overlays' lines and triangles (the entity's transform does not move them; never picked).
+    pub surface: Vec<SurfaceShape>,
 
     /// Against the scene depth; false draws on top.
     pub depth_test: bool,
@@ -1075,11 +1093,24 @@ pub struct Overlay {
 
 impl Default for Overlay {
     fn default() -> Self {
-        Self { lines: vec![], triangles: vec![], depth_test: true, pickable: true, selection_mask: false, own_buffer: false }
+        Self {
+            lines: vec![],
+            triangles: vec![],
+            surface: vec![],
+            depth_test: true,
+            pickable: true,
+            selection_mask: false,
+            own_buffer: false,
+        }
     }
 }
 
 impl Overlay {
+    /// Whether nothing of it is drawn.
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty() && self.triangles.is_empty() && self.surface.is_empty()
+    }
+
     pub fn line(&mut self, a: Float3, b: Float3, rgba: u32) {
         self.lines.push(OverlayVertex { p: a, rgba });
         self.lines.push(OverlayVertex { p: b, rgba });

@@ -44,6 +44,7 @@ mod nis;
 mod nis_coef;
 mod ocean;
 mod oit;
+mod painted;
 mod passes;
 mod post;
 mod post_3k;
@@ -1227,6 +1228,7 @@ pub struct Renderer {
     /// `RenderSettings::vfx_revision` the placed effects were read at.
     pub(crate) vfx_world_revision: u64,
     pub(crate) editor: editor::EditorGpu,
+    pub(crate) painted: painted::PaintedGpu,
     pub(crate) water: water::WaterGpu,
     pub(crate) terrain: terrain::TerrainGpuState,
     pub(crate) ground_cuts: ground_cuts_3k::GroundCutsGpu,
@@ -1466,6 +1468,7 @@ impl Renderer {
             vfx_carried: 0,
             vfx_world_revision: 0,
             editor: editor::EditorGpu::default(),
+            painted: painted::PaintedGpu::default(),
             water: water::WaterGpu::default(),
             terrain: terrain::TerrainGpuState::default(),
             ground_cuts: ground_cuts_3k::GroundCutsGpu::default(),
@@ -2670,6 +2673,12 @@ impl Renderer {
                 wce_prof!("render.ground_overlay");
                 self.gpu_timer.mark("editor ground overlay");
                 self.pass_ground_overlay(scene, display);
+            }
+
+            {
+                wce_prof!("render.painted");
+                self.gpu_timer.mark("editor painted areas");
+                self.pass_painted(scene, display);
             }
 
             {

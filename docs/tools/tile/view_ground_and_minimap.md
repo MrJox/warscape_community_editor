@@ -6,19 +6,27 @@ a small marker batched per type with distance culling (vegetation 450 m, decals 
 polygons (each type in its colour, `polygon_colour`: closed ones filled, as the Areas chip says, their edges as soft ribbons (full
 colour along the middle, fading to nothing at their sides) with a line along them, each point of a polygon a disc in the line's colour,
 a little wider than the ribbon, and nothing drawn twice (the ribbons run from disc to disc, a curve's ribbon is one mitred strip:
-overlapping, the blending made joins and corners darker; `cover::edge_strip`, also the line being drawn, half as wide); drawn on a
-smooth cover over the terrain and the buildings (the Areas chip's Over buildings, off by default: the terrain only),
-`tile_document/cover.rs`, made from the models' tops seen from above, `ModelTop`: display only, the points keep their stored heights;
-their handles stand on it), the tile's rectangle, and highlights for the selection (box, axes, polygon point handles) and the brush
-ring. Where the height map sits is in `docs/formats/tile_ted.md`.
+overlapping, the blending made joins and corners darker; `areas::edge_strip`, also the line being drawn, narrower); painted on
+whatever surface is seen there, the ground, walls, roofs, props and trees alike (see *Painted areas*); their handles stand on the
+ground), the tile's rectangle, and highlights for the selection (box, axes, polygon point handles) and the brush ring. Where the height
+map sits is in `docs/formats/tile_ted.md`.
+
+## Painted areas
+
+The polygons, their edges, the line being drawn and the sight views are flat shapes (x, z: `Overlay::surface`, made by
+`tile_document/areas.rs`), which the renderer paints on the picture (`wce_render`'s `renderer/painted.rs`): one full-screen draw that
+takes each pixel's world point from the depth and blends the shapes over it. So nothing hovers, an edge climbs a wall and crosses its
+top, and neither a stroke on the ground nor a moved building makes a shape again. A line is at least a pixel wide however far it is. A
+selected area's outline goes round what is painted. Water is not in the depth: an area over a river goes by
+its bed's place, not its surface's. The points keep their stored heights (display only).
 
 ## Viewport settings per tile
 
 (`view_memory.rs`): what the ground views, Areas and building technology chips show is kept for each tile (`[tools.tile] views`, by the
 tile's folder, per game, as its weather is) and comes back when the tile is opened again: the ground's view and blend, the rivers, the
-sea and its state, the trees and grass, the no-go areas, line of sight, the contour lines and their step, the polygons (shown, over
-buildings, their outlines and fills) and the technology overlays. A change is kept once the mouse is up (a slider's drag once); a tile
-never seen opens as the last one was left. Scripted (fixed-step) runs neither read nor write them.
+sea and its state, the trees and grass, the no-go areas, line of sight, the contour lines and their step, the polygons (shown, their
+outlines and fills) and the technology overlays. A change is kept once the mouse is up (a slider's drag once); a tile never seen opens
+as the last one was left. Scripted (fixed-step) runs neither read nor write them.
 
 ## Units
 
