@@ -15,10 +15,13 @@ use wce_foundation::math::Float4x4;
 use wce_scene::render_scene::SourceRef;
 use wce_terrain::forest::{Forest, TURNS, Tree, TreeId};
 use wce_terrain::paged::PagedU16;
+use wce_terrain::trees_image::{CellChange, HexCells, usual_bounds};
 use wce_terrain::{LfRole, MapModel};
 use wce_terrain_io::attila::campaign_heights::{LandLevel, TreeLift, tree_list};
 
 use crate::MapDocument;
+use crate::cells::CellWatch;
+use crate::trees_image::{ImageRead, ImageState};
 
 /// The top 16 bits of a scene item's id that say it is a tree; under them its model's place in the list, then its own among the model's.
 const TREE: u64 = 0xf0e5;
@@ -56,10 +59,16 @@ pub struct ForestState {
 
     /// Moves with every change of the trees, undo and redo included.
     revision: Arc<AtomicU64>,
+
+    /// The image they are planted from (`trees_image`), when the map has one.
+    pub(crate) image: Option<ImageState>,
 }
 
 /// A map's trees read, on a worker.
 pub struct ForestRead {
+    /// The image they are planted from, or why the one there is can't be used.
+    pub image: Result<Option<ImageRead>, String>,
+
     forest: Arc<Forest>,
     path: String,
     file: PathBuf,
@@ -70,7 +79,8 @@ pub struct ForestRead {
 
 impl ForestRead {
     /// The trees of the campaign map `map`: the restored copy's (`copy`), else the project's (`working`: its `working_data`), else the
-    /// game's. None: the map has none.
+    /// game's, else none yet, in the `world` of its `map_data.esf` (west, south, east, north). None: no map that has trees (Rome 2's
+    /// without a list). Their image is looked for in the project's `raw_data` (`raw`), then in the kits' (`kits`).
     ///
     /// # Errors
     ///
@@ -78,8 +88,9 @@ impl ForestRead {
     pub fn new(
         map: &str,
         model: &MapModel,
-        working: &Path,
+        (working, raw, kits): (&Path, &Path, &[PathBuf]),
         copy: Option<&Path>,
+        world: Option<[f64; 4]>,
         game: &dyn Fn(&str) -> Option<Vec<u8>>,
     ) -> Result<Option<Self>, String> {
         let path = tree_list(map);
@@ -87,15 +98,23 @@ impl ForestRead {
         let on_disk = read(&file)?;
         let restored = copy.map_or(Ok(None), |c| read(&c.join(AUTOSAVE_TREES).join(&path)))?;
         let own = restored.is_some() || on_disk.is_some();
-        let Some(bytes) = restored.or_else(|| on_disk.clone()).or_else(|| game(&path)) else { return Ok(None) };
-        let forest = Forest::parse(&bytes).map(Arc::new).map_err(|e| format!("{path}: {e}"))?;
+        let forest = match restored.or_else(|| on_disk.clone()).or_else(|| game(&path)) {
+            Some(bytes) => Forest::parse(&bytes).map(Arc::new).map_err(|e| format!("{path}: {e}"))?,
+            None => {
+                let tiles = model.layer(&wce_terrain::LayerRole::TileMap).map(|l| l.get());
+                let Some(hexes) = tiles.and_then(|l| HexCells::new(l.width(), l.height())) else { return Ok(None) };
+                let bounds = world.map_or_else(|| usual_bounds(&hexes), |w| w.map(|v| v as f32));
+                Arc::new(Forest { bounds, kinds: vec![] })
+            }
+        };
         // The project's trees stand on the project's land, the game's on the game's.
         let land = if own {
             model.lf(LfRole::Land).map(|l| LandLevel::of(l.get(), model.built))
         } else {
             game(&format!("terrain/campaigns/{map}/lf_height_map.dds")).and_then(|b| LandLevel::shipped(&b))
         };
-        Ok(Some(Self { forest, path, file, on_disk, own, land: land.map(Arc::new) }))
+        let image = ImageRead::new(map, (model, &forest, own), raw, kits, copy.map(|c| c.join(AUTOSAVE_TREES)).as_deref());
+        Ok(Some(Self { image, forest, path, file, on_disk, own, land: land.map(Arc::new) }))
     }
 }
 
@@ -106,14 +125,28 @@ struct ForestCommand {
     after: Arc<Forest>,
     key: u64,
     revision: Arc<AtomicU64>,
+
+    /// What it changes in the trees' image: the layer and its cells, in order.
+    cells: Option<(usize, Vec<CellChange>)>,
+    watch: Arc<CellWatch>,
 }
 
 impl ForestCommand {
-    fn put(&self, model: &mut Option<MapModel>, forest: &Arc<Forest>) {
-        if let Some(m) = model.as_mut() {
-            m.forest = Some(forest.clone());
-            self.revision.fetch_add(1, Ordering::Relaxed);
+    fn put(&self, model: &mut Option<MapModel>, forest: &Arc<Forest>, undo: bool) {
+        let Some(m) = model.as_mut() else { return };
+        m.forest = Some(forest.clone());
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        let Some((k, cells)) = &self.cells else { return };
+        let Some((_, item)) = m.layers.get_mut(*k) else { return };
+        let layer = item.edit();
+        if undo {
+            cells.iter().rev().for_each(|((x, y), was, _)| _ = layer.paint(*x, *y, *was));
+        } else {
+            cells.iter().for_each(|((x, y), _, to)| _ = layer.paint(*x, *y, *to));
         }
+        let rect =
+            cells.iter().fold([u32::MAX, u32::MAX, 0, 0], |r, ((x, y), ..)| [r[0].min(*x), r[1].min(*y), r[2].max(x + 1), r[3].max(y + 1)]);
+        self.watch.note(*k, rect);
     }
 }
 
@@ -123,11 +156,11 @@ impl Command<Option<MapModel>> for ForestCommand {
     }
 
     fn apply(&mut self, model: &mut Option<MapModel>) {
-        self.put(model, &self.after);
+        self.put(model, &self.after, false);
     }
 
     fn revert(&mut self, model: &mut Option<MapModel>) {
-        self.put(model, &self.before);
+        self.put(model, &self.before, true);
     }
 
     fn merge_key(&self) -> u64 {
@@ -137,6 +170,11 @@ impl Command<Option<MapModel>> for ForestCommand {
     fn merge_from(&mut self, next: &dyn Command<Option<MapModel>>) -> bool {
         let Some(n) = next.as_any().downcast_ref::<Self>() else { return false };
         self.after = n.after.clone();
+        match (&mut self.cells, &n.cells) {
+            (Some((_, cells)), Some((_, more))) => cells.extend_from_slice(more),
+            (none @ None, more) => none.clone_from(more),
+            _ => {}
+        }
         true
     }
 
@@ -173,13 +211,14 @@ impl MapDocument {
     }
 
     pub fn take_forest(&mut self, read: ForestRead) {
-        let ForestRead { forest, path, file, on_disk, own, land } = read;
-        if let Some(m) = self.model_mut() {
+        let ForestRead { image, forest, path, file, on_disk, own, land } = read;
+        let image = self.model_mut().and_then(|m| {
             m.forest = Some(forest.clone());
-        }
+            image.ok().flatten().map(|i| i.give(m))
+        });
         let revision = self.forest.revision.clone();
         revision.fetch_add(1, Ordering::Relaxed);
-        self.forest = ForestState { path, file: Some(file), on_disk, read: Some(forest), own, land, revision };
+        self.forest = ForestState { path, file: Some(file), on_disk, read: Some(forest), own, land, revision, image };
     }
 
     /// Which state of the trees the document holds: another number after any change of them.
@@ -212,10 +251,21 @@ impl MapDocument {
             && after.kinds.iter().zip(&before.kinds).all(|(a, b)| Arc::ptr_eq(&a.trees, &b.trees) || a.trees == b.trees);
         if !same {
             let revision = self.forest.revision.clone();
-            let after = Arc::new(after);
-            self.push_forest(Box::new(ForestCommand { name: name.to_owned(), before, after, key, revision }));
+            let cells = self.image_follows(&before, &after);
+            let (after, watch) = (Arc::new(after), self.cells.clone());
+            self.push_forest(Box::new(ForestCommand { name: name.to_owned(), before, after, key, revision, cells, watch }));
         }
         Ok(out)
+    }
+
+    /// The step from the trees as they are to `after`, to go on the history with others; none when they are the same.
+    pub(crate) fn forest_step(&self, name: &str, after: Forest) -> Option<Box<dyn Command<Option<MapModel>>>> {
+        let before = self.forest()?.clone();
+        let revision = self.forest.revision.clone();
+        // (The stroke that comes with it is on the image already.)
+        let (cells, watch) = (None, self.cells.clone());
+        (*before != after)
+            .then(|| Box::new(ForestCommand { name: name.to_owned(), before, after: Arc::new(after), key: 0, revision, cells, watch }) as _)
     }
 
     /// The steps of the gesture before are one step of the history from now on.
@@ -451,6 +501,7 @@ impl MapDocument {
 
     /// The trees into an autosave copy's folder.
     pub(crate) fn autosave_forest(&self, dir: &Path) -> Result<(), String> {
+        self.autosave_image(&dir.join(AUTOSAVE_TREES))?;
         let Some((made, model)) = self.own_forest().zip(self.model()) else { return Ok(()) };
         let file = dir.join(AUTOSAVE_TREES).join(&self.forest.path);
         let folder = file.parent().unwrap_or(dir);
@@ -475,7 +526,7 @@ pub fn model_name(model: &str) -> String {
     }
 }
 
-fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
     match std::fs::read(path) {
         Ok(b) => Ok(Some(b)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),

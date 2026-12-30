@@ -159,6 +159,11 @@ fn colour_name(d: &MapDocument, role: Option<&LayerRole>, c: [u8; 4]) -> String 
         return db.climates.iter().find(|k| eq(k.colour)).map_or_else(|| "no climate of the database".to_owned(), |k| k.name.clone());
     }
 
+    if role == Some(&LayerRole::Trees) {
+        let kind = d.tree_colours().and_then(|t| t.iter().find(|t| t.colour[..] == c[..3]));
+        return kind.map_or_else(|| "no trees".to_owned(), |t| t.name());
+    }
+
     if role == Some(&LayerRole::TileMap) {
         if c[..3] == [0, 0, 0] {
             return "nothing (black)".to_owned();

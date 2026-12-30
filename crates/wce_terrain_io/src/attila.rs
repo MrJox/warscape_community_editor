@@ -94,7 +94,12 @@ pub fn is_source(path: &str) -> bool {
         || ["explicit_tiles.txt", "nogo.dds", "normal.dds", PLACEMENTS, from_packs::SOURCE].contains(&lower.as_str())
 }
 
-fn read_layer(bytes: &[u8]) -> std::result::Result<CellLayer, String> {
+/// A cell layer of an 8-bit RGB or RGBA PNG.
+///
+/// # Errors
+///
+/// Another kind of image, or one that doesn't read.
+pub fn read_layer(bytes: &[u8]) -> std::result::Result<CellLayer, String> {
     let p = PngFile::parse(bytes).map_err(|e| e.0)?;
     let channels = match (p.color_type, p.bit_depth) {
         (2, 8) => 3,
@@ -246,7 +251,15 @@ pub fn keep_placements(m: &mut MapModel, list: Option<&wce_tile::battle_map::til
     }
 }
 
-fn write_layer(item: &Item<CellLayer>) -> Result<Vec<u8>> {
+/// A layer's file: as it was read while its cells are those.
+///
+/// # Errors
+///
+/// The image could not be made.
+pub fn layer_bytes(item: &Item<CellLayer>) -> Result<Vec<u8>> {
+    if !item.edited() {
+        return Ok(item.origin.bytes()?.to_vec());
+    }
     let l = item.get();
     let mut p = item
         .origin
@@ -260,7 +273,11 @@ fn write_layer(item: &Item<CellLayer>) -> Result<Vec<u8>> {
         p = PngFile { width: l.width(), height: l.height(), bit_depth: 8, color_type: if l.alpha { 6 } else { 2 }, ..Default::default() };
     }
 
-    p.pixels = l.to_pixels();
+    let pixels = l.to_pixels();
+    if keep && p.pixels == pixels {
+        return Ok(item.origin.bytes()?.to_vec());
+    }
+    p.pixels = pixels;
     p.pixels_edited = true;
     let out = if keep && p.has_ancillary { p.encode_keeping_chunks() } else { p.encode() };
     out.map_err(|e| file_error(&item.path, e.0))
@@ -290,8 +307,9 @@ fn bytes_blob(b: Vec<u8>) -> Blob {
 /// An edited file could not be made (its original no longer reads).
 pub fn write(m: &MapModel) -> Result<MapFiles> {
     let mut folder: BTreeMap<String, Blob> = m.carried.clone();
-    for (_, l) in &m.layers {
-        let blob = if l.edited() { bytes_blob(write_layer(l)?) } else { l.origin.clone() };
+    // (The trees' image is saved with the trees.)
+    for (_, l) in m.layers.iter().filter(|(r, _)| *r != LayerRole::Trees) {
+        let blob = if l.edited() { bytes_blob(layer_bytes(l)?) } else { l.origin.clone() };
         folder.insert(l.path.clone(), blob);
     }
 

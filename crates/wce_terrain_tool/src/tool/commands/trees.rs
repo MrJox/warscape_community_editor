@@ -6,7 +6,7 @@ use wce_terrain_editor::forest::{item_tree, tree_item};
 use super::*;
 use crate::trees::{Act, Land};
 
-const USAGE: &str = "usage: terrain_trees [refused] [count | near <cell x> <y> <radius> | kinds [words] | choose <words, every kind that has them>|none | set <radius|spacing> <cells> | set <removable|chosen_only> <0|1> | set seasons <bits> | plant <cell x> <y> | paint|thin|clear <cell x> <y> [<x> <y> ...] | select <id> ... | delete <id> ... | move <id> <east> <north> | turn <id> <sixths> | model <id> <words> | ground <id> ... | look <id> | get <id> | act <select|plant|paint|thin|clear> | wait]";
+const USAGE: &str = "usage: terrain_trees [refused] [count | near <cell x> <y> <radius> | kinds [words] | choose <words, every kind that has them>|none | set <radius|spacing> <cells> | set share <of a hundred> | set <removable|chosen_only> <0|1> | set seasons <bits> | plant <cell x> <y> | paint|thin|clear <cell x> <y> [<x> <y> ...] | select <id> ... | delete <id> ... | move <id> <east> <north> | turn <id> <sixths> | model <id> <words> | ground <id> ... | look <id> | get <id> | act <select|plant|paint|thin|clear> | wait]";
 
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
@@ -96,6 +96,7 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
             match what {
                 "radius" => t.trees.radius = v as f32,
                 "spacing" => t.trees.spacing = (v as f32).max(0.1),
+                "share" => t.trees.share = (v as f32).clamp(1.0, 100.0),
                 "removable" => t.trees.removable = v != 0.0,
                 "chosen_only" => t.trees.chosen_only = v != 0.0,
                 "seasons" => t.trees.seasons = v as u8,

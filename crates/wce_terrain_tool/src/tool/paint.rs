@@ -578,6 +578,50 @@ impl TerrainTool {
         Some((x.floor() as i64, y.floor() as i64))
     }
 
+    /// The cell stroke done and on the history: one of the trees' image with the trees it plants and takes away. What happened, for the
+    /// status line.
+    pub(super) fn release_cells(&mut self, e: &mut Editor) -> Option<String> {
+        let stroke = self.cells.release(e)?;
+        if stroke.role != wce_terrain::LayerRole::Trees {
+            e.docs.find_as_mut::<MapDocument>(stroke.doc)?.push_cells(stroke.command);
+            return Some(stroke.said);
+        }
+
+        let forest = e.docs.find_as::<MapDocument>(stroke.doc)?.forest().cloned();
+        let known = forest.map(|f| self.trees.known_models(e, &f)).unwrap_or_default();
+        let (view, trees) = (&self.view, &mut self.trees);
+        let mut by = wce_terrain_editor::trees_image::Planting {
+            ground: &|x, z| view.ground_so_far(x, z),
+            models: &|folder| crate::trees::models_in(&known, folder),
+            chance: &mut || trees.chance.next(),
+        };
+        let done = e.docs.find_as_mut::<MapDocument>(stroke.doc)?.plant_cells(stroke.command, &mut by);
+        match done {
+            Ok(p) => {
+                let mut said = format!("trees: {} planted, {} taken away", p.planted, p.removed);
+                if p.guessed > 0 {
+                    said += &format!("; {} stand on ground not loaded yet: go there, select them and put them To the ground", p.guessed);
+                }
+                if p.without_models > 0 {
+                    said += &format!("; {} hexes without a tree: the game has no models for their kind", p.without_models);
+                }
+                Some(said)
+            }
+            Err(err) => {
+                e.status(&format!("Terrain: the image is painted, but no trees planted: {err}"), true);
+                None
+            }
+        }
+    }
+
+    /// What the cell brush asks of the ground, once the view has it.
+    pub(super) fn ready_cells(&mut self) {
+        if self.cells.steepness.is_none() {
+            self.cells.steepness = self.steepness();
+            self.cells.dry = self.dry();
+        }
+    }
+
     /// The cell paint on the 3D view's ground.
     pub(super) fn cell_input(&mut self, e: &mut Editor, kind: wce_editor::tool::ViewportEventKind) -> bool {
         use wce_editor::tool::ViewportEventKind as K;
@@ -594,7 +638,7 @@ impl TerrainTool {
             }
 
             K::Release => {
-                if let Some(m) = self.cells.release(e) {
+                if let Some(m) = self.release_cells(e) {
                     e.status(&m, false);
                 }
 
@@ -768,8 +812,8 @@ impl TerrainTool {
         self.fill_told.clear();
         if self.page == Page::Tiles && self.shown != 0 {
             let at = self.pointed_cell(e);
-            if self.cells.on && self.cells.steepness.is_none() {
-                self.cells.steepness = self.steepness();
+            if self.cells.on {
+                self.ready_cells();
             }
             if let Some(d) = e.docs.find_as::<MapDocument>(self.shown) {
                 if let Some(t) = at.filter(|_| self.cells.on).and_then(|at| self.cells.taken(d, at)) {
@@ -784,6 +828,15 @@ impl TerrainTool {
         }
         let frame = self.view.frame();
         self.cell_marks.show(e, self.shown, marks, frame.as_deref(), &|x, z| self.view.ground_at(x, z));
+    }
+
+    /// Which cells' corners are over the sea on the shown map's land.
+    fn dry(&self) -> Option<crate::cell_paint::Dry> {
+        let (lf, frame) = (self.pick.as_ref()?.lf.clone(), self.view.frame()?);
+        Some(Arc::new(move |(x, y)| {
+            let (x, z) = frame.from_map.apply(x as f64, y as f64 + 1.0);
+            lf.height_in(&lf.values.read(), x as f32, z as f32) > frame.sea_y()
+        }))
     }
 
     /// How steep the cells of the shown map are: the land's heights across each, as the view has them.

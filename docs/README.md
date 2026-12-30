@@ -62,7 +62,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_terrain` — game-neutral battle/campaign map model: paged LF heights, cell layers, explicit tiles, .terry, BCA, a campaign's
   start as tables, its characters, settlements and factions, its trees; `src/map.rs`, `src/terry.rs`, `src/cells.rs`,
   `src/campaign_characters.rs`, `src/campaign_settlements.rs`, `src/campaign_founding.rs`, `src/campaign_provinces.rs`,
-  `src/campaign_factions.rs`, `src/campaign_families.rs`, `src/forest.rs`
+  `src/campaign_factions.rs`, `src/campaign_families.rs`, `src/forest.rs`, `src/trees_image.rs`
 - `wce_terrain_io` — maps in/out of wce_terrain per game format (Attila battle/campaign folders, built maps), byte for byte;
   `src/lib.rs`, `src/attila/`, `src/built/`
 - `wce_audio_format` — Wwise .bnk/.wem, event_data.dat, .snd.meta triggers, campaign .amb; read/written byte for byte; `src/bank.rs`,
@@ -95,7 +95,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_siege` — siege AI layout from walls/no-go/buildings: street graph, wall edges, perimeter, deployment zones; pure geometry;
   `src/generate.rs`, `src/check.rs`
 - `wce_terrain_editor` — Terrain tool's document: a battle map open in the editor, its model, placements, locations, trees;
-  `src/document.rs`, `src/terry.rs`, `src/forest.rs`
+  `src/document.rs`, `src/terry.rs`, `src/forest.rs`, `src/trees_image.rs`
 - `wce_map_view` — streams a battle map onto the scene around the camera for Tile/Terrain tools; lists the battle maps; `src/view.rs`,
   `src/maps.rs`
 

@@ -46,8 +46,9 @@ fn keys<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<BTreeMap<String,
 
 fn inputs(m: &MapModel) -> Vec<(&str, &Blob)> {
     let mut out: Vec<_> = m.carried.iter().map(|(n, b)| (n.as_str(), b)).collect();
-    // A built map's layers are made from its list, no files.
-    out.extend(m.layers.iter().filter(|_| !m.built).map(|(_, i)| (i.path.as_str(), &i.origin)));
+    // A built map's layers are made from its list, no files; the trees' image is a file beside the map's folder.
+    let files = m.layers.iter().filter(|(r, _)| !m.built && *r != wce_terrain::LayerRole::Trees);
+    out.extend(files.map(|(_, i)| (i.path.as_str(), &i.origin)));
     out.extend(m.lf.iter().map(|(_, i)| (i.path.as_str(), &i.origin)));
     out.extend(m.xml.iter().map(|i| (i.path.as_str(), &i.origin)));
     if let Some(i) = &m.explicit {

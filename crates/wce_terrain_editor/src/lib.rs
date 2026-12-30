@@ -10,6 +10,7 @@ pub mod lf_region;
 mod save_validation;
 pub mod start;
 pub mod terry;
+pub mod trees_image;
 
 pub use document::{MapDocument, MapSource};
 

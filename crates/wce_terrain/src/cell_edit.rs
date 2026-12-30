@@ -57,6 +57,16 @@ fn write_chunk(l: &mut CellLayer, c: u32, cells: &ChunkCells) {
 }
 
 impl CellRecord {
+    /// The cells the stroke changed.
+    pub fn changed<'a>(&'a self, l: &CellLayer) -> impl Iterator<Item = (u32, u32)> + 'a {
+        let n = chunks_a_row(l);
+        self.chunks.iter().flat_map(move |(c, before, after)| {
+            let (cx, cy) = (c % n * CHUNK, c / n * CHUNK);
+            let cells = (0..CHUNK * CHUNK).filter(|&k| before[k as usize] != after[k as usize]);
+            cells.map(move |k| (cx + k % CHUNK, cy + k / CHUNK))
+        })
+    }
+
     /// The layer as the stroke left it.
     pub fn apply(&self, l: &mut CellLayer) {
         for (c, _, after) in &self.chunks {

@@ -165,8 +165,9 @@ out of `prop_marker.markers` (`built::markers`). Armies, settlements and faction
   mouse) and, for a model, whether it is tilted to that. A model that is on the map starts at its size there. Space over the map opens
   the search at the mouse. *Place more like it* is in a thing's right-click menu.
 - **Trees with the brush:** a chip there chooses between one tree a click and the brush, which paints the kinds chosen (Ctrl+click in
-  the list adds one), spaced as asked and never in the sea; Ctrl+drag clears under it, and the Inspector has its radius, spacing and
-  *Thin*.
+  the list adds one), spaced as asked and never in the sea; Ctrl+drag clears under it, and the Inspector has its radius and spacing.
+  *Thin out* takes a share of the trees it goes over (30 % unless changed; at least one a stroke, each tree judged once a stroke),
+  whoever planted them.
 
 On the map, on every page but Tiles, and with no brush on (theirs is the left button): a click selects whatever is under it, tree or
 prop, a drag that starts on one moves it, a drag that starts on nothing (or one after B) draws a box; Shift adds, Ctrl takes away.
@@ -180,6 +181,29 @@ next bursts come up to a minute later. One deleted stops, and what it has in the
 Moved things keep their height over the ground, and trees follow the land when its heights are edited. The trees are the game's until
 the first edit, then the project's: `working_data/campaign_maps/<map>/display/trees/trees.campaign_tree_list`. Export writes the props'
 and the trees' files when they are edited (the trees' also when the land is).
+
+### The trees' image
+
+BOB plants a campaign map's trees from an image, `trees.png`, a colour a kind (the rule: *Forests* in
+[../re/terry.md](../re/terry.md)). Every campaign map has it here, as the layer **Trees**: in the Map panel, and in the Tiles page's
+*Layer* list. It always says which trees stand where, whichever way they are edited.
+
+- **Painted** (Tiles page; Brush, Area, Fill and Pick, by whole hexes): a hex painted with a kind gets one tree of it, in place of
+  whatever trees stand there; painted with *no trees*, it is cleared. Kinds aren't painted in the sea. Trees painted far from the view
+  stand on the land without its tiles' relief when those aren't loaded; the status line says how many, *To the ground* puts them
+  right.
+- **Followed:** trees planted, brushed, thinned out, moved, deleted or made another kind change their hexes' colours. The image lies
+  over the ground while trees are planted or brushed. A hex with trees of several kinds keeps its colour if one of them is of it, else
+  has the most common one's; BOB would plant one tree there, the map's own list keeps them all.
+- The cells and the trees are one undo step.
+
+It is read from `raw_data/EmpireDesignData/campaign_maps/<map>/trees.png` of the projects, then of the Assembly Kits. Without one it
+is made from the map's trees, which gives the image back exactly for a map BOB planted (TDD's too). Its colours are those of the
+`tree_database.xml` there, else those of Attila's own maps; a kind that has none (TDD's mallorns) gets a new one. *Save* always writes
+both files into the projects; a database that is there only has the new kinds added at its end. An image of another size than the
+map's `tile_map.png` is left alone: the map then has no such layer, and the log says why. A map without a tree list starts with no
+trees. From a script: `terrain_cells trees brush|rect|fill ...`. Code: `wce_terrain::trees_image` (the rule, both ways),
+`wce_terrain_editor::trees_image` (reading, planting, saving), `cell_paint.rs`.
 
 A settlement's own buildings are not props: they come with its tiles and its start. Commands:
 `terrain_scene`, `terrain_make`, `terrain_terry` and `terrain_trees`.

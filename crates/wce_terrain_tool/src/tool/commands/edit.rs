@@ -150,7 +150,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("terrain_cells", "terrain_cells <layer index | tile_map | climate> brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>", "the Terrain tool: one cell stroke on a kit map's layer (its index in the Cell layers list; rect corners inclusive), onto the history", |e, a| {
+    c.add("terrain_cells", "terrain_cells <layer index | tile_map | climate | trees> brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>", "the Terrain tool: one cell stroke on a kit map's layer (its index in the Cell layers list; rect corners inclusive), onto the history", |e, a| {
         let usage = "usage: terrain_cells <layer> brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>";
         let (Some(layer), Some(mode)) = (a.first().cloned(), a.get(1)) else { return CommandResult::fail(usage) };
         let n: Vec<i64> = a[2..].iter().filter_map(|v| v.parse().ok()).collect();
@@ -162,10 +162,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         };
 
         with_terrain(e, |t, e| {
-            // A layer by index or role (tile_map, climate).
+            // A layer by index or role (tile_map, climate, trees).
             let role = match layer.as_str() {
                 "tile_map" => Some(wce_terrain::LayerRole::TileMap),
                 "climate" => Some(wce_terrain::LayerRole::Climate),
+                "trees" => Some(wce_terrain::LayerRole::Trees),
                 _ => None,
             };
 
@@ -177,10 +178,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             let saved = (t.cells.layer, t.cells.mode, t.cells.radius, t.cells.colour);
             (t.cells.layer, t.cells.mode, t.cells.radius) = (layer, mode, radius as i32);
             t.cells.colour = [colour[0] as u8, colour[1] as u8, colour[2] as u8, 255];
+            t.ready_cells();
             let shown = t.shown;
             let r = if t.cells.press(e, shown, from) {
                 t.cells.drag(e, to);
-                t.cells.release(e)
+                t.release_cells(e)
             } else {
                 None
             };

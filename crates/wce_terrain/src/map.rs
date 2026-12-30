@@ -39,6 +39,10 @@ pub enum LayerRole {
 
     /// The campaign layout guide (`layout_map.png`).
     Layout,
+
+    /// What a campaign map's trees are planted from (`trees.png`, [`trees_image`](crate::trees_image)): a file beside the map's folder,
+    /// read and written with its trees.
+    Trees,
 }
 
 /// What an LF field holds.

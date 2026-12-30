@@ -432,7 +432,7 @@ impl TerrainTool {
         self.pick = frame.lf_edit.clone().or_else(|| frame.lf.clone()).map(LfPick::new);
         self.cursor = None;
         self.painting = None;
-        self.cells.steepness = None;
+        (self.cells.steepness, self.cells.dry) = (None, None);
         self.sea_lf = frame.sea_lf_edit.clone().or_else(|| frame.sea_lf.clone());
         let doc = e.docs.find_as::<MapDocument>(id);
         let mirror = |role: LfRole,
@@ -868,8 +868,14 @@ impl Tool for TerrainTool {
             .map(|d| [self.explicit.marks(d), self.placements.marks(d)].concat())
             .unwrap_or_default();
         // The tiles are seen as they are painted; the other layers (the climates, the cultures) only as a picture over the ground.
-        let painted = e.docs.find_as::<MapDocument>(self.shown).filter(|_| self.cells.on).and_then(|d| d.model()).and_then(|m| {
-            m.layers.get(self.cells.layer).is_some_and(|(r, _)| *r != wce_terrain::LayerRole::TileMap).then_some(self.cells.layer)
+        // While trees are planted or brushed: their image.
+        let painted = e.docs.find_as::<MapDocument>(self.shown).and_then(|d| d.model()).and_then(|m| {
+            use wce_terrain::LayerRole;
+            if self.trees.claims() {
+                return m.layers.iter().position(|(r, _)| *r == LayerRole::Trees);
+            }
+            let k = self.cells.layer;
+            (self.cells.on && m.layers.get(k).is_some_and(|(r, _)| *r != LayerRole::TileMap)).then_some(k)
         });
         self.map_panel.follow_paint(painted);
         self.left_dock = self.map_panel.draw(e, self.shown, &self.view);
@@ -925,7 +931,7 @@ impl Tool for TerrainTool {
             } else if i.down && self.cells.painting() {
                 self.cells.drag(e, i.cell);
             } else if i.released
-                && let Some(m) = self.cells.release(e)
+                && let Some(m) = self.release_cells(e)
             {
                 e.status(&m, false);
             }

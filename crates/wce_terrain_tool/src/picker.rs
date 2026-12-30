@@ -88,6 +88,7 @@ pub fn role_name(role: &LayerRole) -> String {
         LayerRole::Snow(s) => format!("snow ({s})"),
         LayerRole::SeasonMask(s) => format!("season mask ({s})"),
         LayerRole::Layout => "layout".to_owned(),
+        LayerRole::Trees => "trees".to_owned(),
     }
 }
 
