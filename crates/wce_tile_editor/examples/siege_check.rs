@@ -6,6 +6,7 @@
 //! A tile folder is a variation's (holding tile.ted, or tile.wce: a project's, Rome 2's extracted tiles) or any folder above: every one
 //! under it is taken. `$WCE_GAME_KEY` picks the game. `$SIEGE_NOTES` lists every note of the checks (with the SVGs' origin, to find a
 //! place in them), `$SIEGE_SNAP` how far our Boundaries' points are from the no-go regions' and fort pieces' outlines.
+//! `$SIEGE_NO_CAPTURES` only compares the perimeter found without the capture points with the normal one (`=full`: draws that layout).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -72,6 +73,38 @@ fn main() -> Result<(), String> {
         let sc = doc.tile().tscene();
         for (e, msg) in doc.tile().capture_reference_errors() {
             println!("  capture reference: {} '{}' ({}): {msg}", sc.type_of(e), sc.name(e), sc.get(e, "key").unwrap_or_default());
+        }
+
+        // `$SIEGE_NO_CAPTURES`: how well the settlement is found without its capture points (a decompiled tile has none): the share of
+        // ground the two perimeters have in common.
+        if std::env::var_os("SIEGE_NO_CAPTURES").is_some() {
+            let bare = wce_siege::Input { captures: vec![], ..input.clone() };
+            // `=full` draws what is generated without them too.
+            let full = std::env::var("SIEGE_NO_CAPTURES").is_ok_and(|v| v == "full");
+            let (with, without) = (wce_siege::generate::perimeter(&input), wce_siege::generate::perimeter(&bare));
+            let g = wce_siege::raster::Grid::new(input.bounds.0, input.bounds.1, 4.0);
+            let (mut a, mut b) = (g.mask(), g.mask());
+            g.fill_polygon(&mut a, &with);
+            g.fill_polygon(&mut b, &without);
+            let both = a.iter().zip(&b).filter(|(x, y)| **x && **y).count();
+            let either = a.iter().zip(&b).filter(|(x, y)| **x || **y).count();
+            println!(
+                "{name}: perimeter shared {:.2} ({} fort pieces, {} gates)",
+                both as f64 / either.max(1) as f64,
+                input.walls.len(),
+                input.walls.iter().filter(|w| w.gate).count(),
+            );
+            let without =
+                if full { wce_siege::generate::generate(&bare) } else { wce_siege::Layout { perimeter: without, ..Default::default() } };
+            let title = format!("{name}: no captures. {}", without.summary());
+            // The normal one over it, dashed (the drawing starts 60 units out of the found one).
+            let pts: Vec<[f64; 2]> = without.perimeter.iter().chain(without.approaches.iter().flatten()).copied().collect();
+            let lo = pts.iter().fold([f64::MAX; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+            let line: String = with.iter().map(|p| format!("{:.1},{:.1} ", p[0] - lo[0] + 60.0, p[1] - lo[1] + 60.0)).collect();
+            let extra = format!("<polygon points=\"{line}\" style=\"fill:none;stroke:#0a0;stroke-width:4;stroke-dasharray:12 8\"/></svg>");
+            let svg = wce_siege::svg::svg(&bare, &without, 1.0, &title).replace("</svg>", &extra);
+            std::fs::write(Path::new(out).join(format!("{name}_bare.svg")), svg).map_err(|e| e.to_string())?;
+            continue;
         }
 
         let t1 = Instant::now();
@@ -224,7 +257,7 @@ fn main() -> Result<(), String> {
         write(format!("{name}_ca.svg"), &ca, "CA")?;
 
         // Into the document: what it then exports is what was generated (the old layout out of the export), and it survives a save.
-        if ours.perimeter.len() >= 3 {
+        if ours.perimeter.len() >= 3 && !ours.nodes.is_empty() {
             let made = doc.generate_siege_ai()?;
             let back = doc.tile().current_siege_layout();
             let same = back.nodes.len() == made.nodes.len()
