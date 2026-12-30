@@ -61,7 +61,7 @@ use output::{EXPORT_KEY, EXPORT_TIP};
 use pages::{Page, TilesBy};
 pub(crate) use paint::TURN_STEP;
 use paint::{LfPaint, LfPick, Painting};
-pub(crate) use town_upgrades::own_file as own_upgrades_file;
+pub(crate) use town_upgrades::{custom_colours, own_file as own_upgrades_file};
 
 #[path = "lf_region.rs"]
 mod lf_region;

@@ -55,6 +55,9 @@ pub struct Group {
 
     /// Its `id`: a custom battle's, by the colour of `culture_map.png`.
     pub id: Option<i32>,
+
+    /// That colour (`red`, `green`, `blue`).
+    pub colour: Option<[u8; 3]>,
     pub upgrades: Vec<Upgrade>,
 }
 
@@ -79,7 +82,9 @@ pub fn read(xml: &str) -> Vec<Group> {
             // (What is before the first tag.)
         } else if let Some(t) = tag.strip_prefix("UPGRADE_GROUP") {
             let id = attribute(t, "id").and_then(|v| v.trim().parse().ok());
-            groups.push(Group { name: attribute(t, "name").unwrap_or_default(), line, id, upgrades: vec![] });
+            let part = |name| attribute(t, name).and_then(|v| v.trim().parse::<f64>().ok()).map(|v| v as u8);
+            let colour = part("red").zip(part("green")).zip(part("blue")).map(|((r, g), b)| [r, g, b]);
+            groups.push(Group { name: attribute(t, "name").unwrap_or_default(), line, id, colour, upgrades: vec![] });
         } else if let (Some(t), Some(g)) = (tag.strip_prefix("UPGRADE").filter(|t| t.starts_with(char::is_whitespace)), groups.last_mut()) {
             let path = |name| attribute(t, name).unwrap_or_default();
             g.upgrades.push(Upgrade { src: path("src"), dst: path("dst"), line });

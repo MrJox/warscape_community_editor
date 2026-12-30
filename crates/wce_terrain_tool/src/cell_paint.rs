@@ -162,7 +162,14 @@ fn rgba(c: [f32; 3]) -> Rgba {
 
 /// What can be painted on a layer: the tile database's tile sets, tiles and variations (the tile map), its climates, else the colours the
 /// layer has. The trees' image: what its colours plant, and `bare`, which plants nothing.
-fn palette(db: &TileDatabase, role: &LayerRole, used: &[Rgba], trees: &[TreeColour], bare: Rgba) -> Vec<Entry> {
+fn palette(
+    db: &TileDatabase,
+    role: &LayerRole,
+    used: &[Rgba],
+    trees: &[TreeColour],
+    bare: Rgba,
+    customs: &[(String, [u8; 3])],
+) -> Vec<Entry> {
     let entry = |kind: usize, name: String, colour: Rgba| Entry { name, colour, kind };
     match role {
         LayerRole::TileMap => {
@@ -188,6 +195,14 @@ fn palette(db: &TileDatabase, role: &LayerRole, used: &[Rgba], trees: &[TreeColo
             kinds.sort_by(|a, b| a.name.cmp(&b.name));
             kinds.insert(0, entry(0, "no trees".to_owned(), bare));
             kinds
+        }
+
+        // The custom battles' groups of `tile_upgrades.xml` give the colours their meaning.
+        LayerRole::Culture => {
+            let mut out: Vec<Entry> = customs.iter().map(|(n, c)| entry(0, n.clone(), [c[0], c[1], c[2], 255])).collect();
+            let others = used.iter().filter(|c| customs.iter().all(|x| x.1[..] != c[..3]));
+            out.extend(others.map(|c| entry(0, format!("{}, {}, {}", c[0], c[1], c[2]), *c)));
+            out
         }
 
         _ => used.iter().map(|c| entry(0, format!("{}, {}, {}", c[0], c[1], c[2]), *c)).collect(),
@@ -297,7 +312,8 @@ impl CellPaint {
             let used: Vec<Rgba> = layer.histogram().into_iter().map(|(i, _)| layer.palette()[usize::from(i)]).collect();
             let trees = d.tree_colours().map_or(&[][..], |c| c.as_slice());
             let bare = if *role == LayerRole::Trees { bare_colour(layer, trees) } else { [0, 0, 0, 255] };
-            let entries = palette(&d.db, role, &used, trees, bare);
+            let customs = if *role == LayerRole::Culture { crate::tool::custom_colours(e) } else { vec![] };
+            let entries = palette(&d.db, role, &used, trees, bare, &customs);
             // (Another layer's colour would plant nothing here, and look as if it should.)
             if matches!(role, LayerRole::Trees | LayerRole::NoGo) && !entries.iter().any(|e| e.colour[..3] == self.colour[..3]) {
                 let first = if *role == LayerRole::Trees { 1 } else { 0 };
@@ -404,6 +420,11 @@ impl CellPaint {
             takes(l, i64::from(x), i64::from(y))
         });
         Some(on.flat_map(|h| hexes.cells(h)).map(|(x, y)| (i64::from(x), i64::from(y))).collect())
+    }
+
+    /// The colours a layer's list has are read again.
+    pub fn forget_palette(&mut self) {
+        self.entries = None;
     }
 
     /// The cells of a layer changed: what a fill takes is looked for again.

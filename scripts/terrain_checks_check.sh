@@ -3,7 +3,8 @@
 # minute): unedited it has nothing but the game's own findings; a settlement's battle area deleted (a custom battle stands on it too),
 # an ambush area moved off its tile and a settlement's tile painted away are found, each alone, and are found again, the game's own
 # still apart, when the saved map is opened. The settlements' tiles by owner and level (tile_upgrades.xml) are the game's; one changed is
-# in the project's own copy, the other lines byte for byte the packs', and is exported with the map.
+# in the project's own copy, the other lines byte for byte the packs' (a line added and taken out, a culture copied and undone), and is
+# exported with the map.
 #   scripts/terrain_checks_check.sh [out dir]        Environment: WCE_BIN (default target/release, or $CARGO_TARGET_DIR/release), WCE_GAME
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -50,6 +51,10 @@ terrain_validate
 terrain_upgrades
 terrain_upgrades missing
 terrain_upgrades change att_reg_italia_fiorentia att_sub_cult_roman_west 4 people $TILE
+terrain_upgrades line road add roads_stone roads
+terrain_upgrades line road 2 drop
+terrain_upgrades culture att_cult_roman att_cult_nomadic add
+terrain_upgrades undo
 terrain_upgrades save
 terrain_export $(winpath "$dir/out") --wait
 terrain_upgrades game
@@ -57,7 +62,7 @@ terrain_upgrades save
 quit
 S
 
-grep -q "terrain_upgrades -> .*: 185 settlements, 9 peoples, 6660 cases on 68 tiles; 0 errors, 12 warnings; \[\]" "$dir/reopen.log" \
+grep -q "terrain_upgrades -> .*: 185 settlements, 9 peoples, 6660 cases on 68 tiles; 0 errors, 13 warnings; \[\]" "$dir/reopen.log" \
     || fail "the settlements' tiles by owner and level: $(grep -o "terrain_upgrades -> .*" "$dir/reopen.log")"
 grep -q "terrain_upgrades missing -> nothing is missing" "$dir/reopen.log" || fail "lines missing in the game's own file"
 edited="$dir/out/terrain/tiles/battle/tile_upgrades.xml"

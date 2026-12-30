@@ -14,8 +14,9 @@ use std::time::Instant;
 
 use wce_terrain_io::attila::battle_checks::Battles;
 use wce_terrain_io::attila::start::CampaignSource;
-use wce_terrain_io::attila::town_upgrades::{Doubt, Kind, Table, Upgrades, group_level, told};
+use wce_terrain_io::attila::town_upgrades::{At, Doubt, Kind, Table, Upgrades, group_level, told};
 use wce_terrain_io::attila::upgrades_file::{Case, UpgradesFile, Whom};
+use wce_terrain_io::attila::upgrades_lines::{Purpose, Swaps, purpose};
 use wce_tile::battle_map::context::PlacedMap;
 use wce_tile::battle_map::tile_db::TileDatabase;
 use wce_tile::battle_map::tile_map::TileMap;
@@ -80,9 +81,96 @@ fn main() {
         }
     }
 
-    let wrong = edits(&upgrades, &table, &battles, &placed, &xml);
+    let mut wrong = edits(&upgrades, &table, &battles, &placed, &xml);
+    wrong.extend(by_lines(&upgrades, &battles, &xml));
     wrong.iter().take(most).for_each(|w| println!("    {w}"));
     std::process::exit(i32::from(!wrong.is_empty() || problems.iter().any(|p| p.kind.is_error())));
+}
+
+/// Every group: a line added to it, moved and taken out again, the group copied, moved and taken out; each has to leave the file as it was.
+/// Then every culture's groups made for a people that has none: they have to do the same.
+fn by_lines(upgrades: &Upgrades, battles: &Battles, xml: &[u8]) -> Vec<String> {
+    let file = UpgradesFile::parse(xml.to_vec()).expect("the file, to edit");
+    let peoples = &battles.peoples;
+    let t0 = Instant::now();
+    let tile = |k: usize| upgrades.fitting("", "").get(k).cloned().unwrap_or_default();
+    let (a, camp) = (tile(0), upgrades.camps()[0].clone());
+    let mut wrong = vec![];
+    let mut count: BTreeMap<Purpose, usize> = BTreeMap::new();
+    for (g, group) in upgrades.groups.iter().enumerate() {
+        *count.entry(purpose(group, peoples)).or_default() += 1;
+        let line = || -> Result<(), String> {
+            let camps = group.name.starts_with("encampment_");
+            let (src, dst) = if camps { ("", camp.as_str()) } else { (a.as_str(), a.as_str()) };
+            if camps && !group.upgrades.is_empty() {
+                let first = At { group: g, upgrade: 0 };
+                let bare = upgrades.lines_removed(&file, &[first])?;
+                let now = upgrades.with(&bare.text());
+                let back = now.line_added(&bare, g, None, src, &group.upgrades[0].dst)?;
+                return (upgrades.with(&back.text()).groups[g].upgrades.len() == 1).then_some(()).ok_or("the camp isn't back".to_owned());
+            }
+
+            let out = upgrades.line_added(&file, g, None, src, dst)?;
+            let now = upgrades.with(&out.text());
+            let last = At { group: g, upgrade: group.upgrades.len() };
+            if now.groups[g].upgrades.len() != group.upgrades.len() + 1 {
+                return Err("not one line more".to_owned());
+            }
+            if last.upgrade > 0 {
+                let moved = now.line_moved(&out, last, false)?;
+                let up = At { upgrade: last.upgrade - 1, ..last };
+                if upgrades.with(&moved.text()).line_moved(&moved, up, true)?.save() != out.save() {
+                    return Err("moved there and back it is another file".to_owned());
+                }
+            }
+            // (The first line of a group without any has a line of the file more.)
+            (now.lines_removed(&out, &[last])?.save() == xml)
+                .then_some(())
+                .ok_or_else(|| "a line taken out again leaves something".to_owned())
+        };
+        let whole = || -> Result<(), String> {
+            let copy = upgrades.group_copied(&file, g, "a_copy")?;
+            let now = upgrades.with(&copy.text());
+            if now.groups[g + 1].upgrades.len() != group.upgrades.len() || now.group_removed(&copy, g + 1)?.save() != xml {
+                return Err("the copy taken out again leaves something".to_owned());
+            }
+            let Some(to) = upgrades.beside(g, true, peoples) else { return Ok(()) };
+            let moved = upgrades.group_moved(&file, g, true, peoples)?;
+            let back = upgrades.with(&moved.text()).group_moved(&moved, to, false, peoples)?;
+            (back.save() == xml).then_some(()).ok_or_else(|| "moved there and back it is another file".to_owned())
+        };
+        let told = |e| format!("{} (line {}): {e}", group.name, group.line);
+        wrong.extend(line().map_err(told).err());
+        wrong.extend(whole().map_err(told).err());
+    }
+
+    let cultures: BTreeSet<&str> = peoples.iter().map(|p| p.culture.as_str()).filter(|c| !upgrades.groups_for(c).is_empty()).collect();
+    for from in &cultures {
+        let made = upgrades.copied(from, "a_new_culture", &Swaps::default());
+        let now = match upgrades.with_copied(&file, &made) {
+            Ok(f) => upgrades.with(&f.text()),
+            Err(e) => {
+                wrong.push(format!("{from} copied: {e}"));
+                continue;
+            }
+        };
+        println!(
+            "{from} copied whole: {} lines, {} without a target, {} layouts",
+            made.lines.len(),
+            made.lines.len() - made.ready(),
+            made.layouts.len()
+        );
+        for l in made.lines.iter().filter(|l| !l.src.is_empty()) {
+            let theirs = l.group.replace("a_new_culture", from);
+            let to = |u: &Upgrades, g: String| u.resolve(&l.src, &[g]).hits.into_iter().map(|h| h.tile).collect::<Vec<_>>();
+            if to(&now, l.group.clone()) != to(upgrades, theirs) {
+                wrong.push(format!("{} {}: not what {from} has", l.group, l.src));
+            }
+        }
+    }
+
+    println!("{} groups edited by line and whole, in {:.1?}: {count:?}", upgrades.groups.len(), t0.elapsed());
+    wrong
 }
 
 /// Changes a case of each painted tile, people and group to another tile, for the people and for the culture; what went wrong.
