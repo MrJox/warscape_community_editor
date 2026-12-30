@@ -48,6 +48,7 @@ terrain_start $MAP
 terrain_wait 90
 terrain_validate
 terrain_upgrades
+terrain_upgrades missing
 terrain_upgrades change att_reg_italia_fiorentia att_sub_cult_roman_west 4 people $TILE
 terrain_upgrades save
 terrain_export $(winpath "$dir/out") --wait
@@ -58,6 +59,7 @@ S
 
 grep -q "terrain_upgrades -> .*: 185 settlements, 9 peoples, 6660 cases on 68 tiles; 0 errors, 12 warnings; \[\]" "$dir/reopen.log" \
     || fail "the settlements' tiles by owner and level: $(grep -o "terrain_upgrades -> .*" "$dir/reopen.log")"
+grep -q "terrain_upgrades missing -> nothing is missing" "$dir/reopen.log" || fail "lines missing in the game's own file"
 edited="$dir/out/terrain/tiles/battle/tile_upgrades.xml"
 packs="$(find "$dir/projects" -name tile_upgrades.xml)"
 { [ -f "$edited" ] && [ -f "$packs" ]; } || fail "the project's tile_upgrades.xml is not saved or not exported"

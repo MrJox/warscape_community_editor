@@ -1,6 +1,6 @@
 //! The window of the battle `tile_upgrades.xml` (`wce_terrain_io::attila::town_upgrades`): which tile each settlement of the campaign is
 //! fought on, by who built it and its main building's level, with the line of the file that says so; the tiles they are all fought on;
-//! and what is wrong with the file. Edited as a draft: another tile for a case, a line taken away, a problem put right. *Save* writes the
+//! what is wrong with the file; and the lines it lacks, proposed where its others agree. Edited as a draft: another tile for a case, a line taken away, a problem put right. *Save* writes the
 //! projects' own copy, whichever file it came from.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,6 +14,7 @@ use wce_terrain_editor::MapDocument;
 use wce_terrain_io::attila::battle_checks::Battles;
 use wce_terrain_io::attila::town_upgrades::{At, Doubt, Kind, Outcome, Problem, Table, Upgrades, group_level, split, told};
 use wce_terrain_io::attila::upgrades_file::{Case as Fought, UpgradesFile, Whom};
+use wce_terrain_io::attila::upgrades_fill::{Gap, Sizes};
 use wce_tile::battle_map::context::PlacedMap;
 
 use super::TerrainTool;
@@ -33,6 +34,7 @@ enum View {
     Settlements,
     Tiles,
     Problems,
+    Missing,
 }
 
 /// A case: the settlement and the owner (their places in the table), the main building's level.
@@ -59,6 +61,15 @@ struct Shown {
     table: Table,
     problems: Vec<Problem>,
 
+    /// What no line is about, and the layouts chosen for them (none: it is left as it is), by [`gap_key`].
+    gaps: Vec<Gap>,
+    sizes: Sizes,
+    chosen: BTreeMap<(usize, String), Option<String>>,
+
+    /// The peoples whose gaps are shown (none: all), and the gap.
+    lacking: Option<Vec<usize>>,
+    gap: Option<(usize, String)>,
+
     /// The file as it is edited, or why it can't be; as it was before each edit; as it was saved last.
     file: Result<UpgradesFile, String>,
     was: Vec<UpgradesFile>,
@@ -75,6 +86,8 @@ struct Shown {
     /// Whom a case is changed for, once chosen: until then, whom its line is for.
     whom: Option<Whom>,
     picker: Picker,
+
+    copy_filter: String,
 
     /// The pickers of the problems' targets, by the source.
     pickers: BTreeMap<String, Picker>,
@@ -130,6 +143,11 @@ fn plural(n: usize, one: &str, more: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { more })
 }
 
+/// A gap whatever else is edited: its (first) people and its layout.
+fn gap_key(g: &Gap) -> (usize, String) {
+    (g.owners[0], g.layout.clone())
+}
+
 /// Settlements, peoples and cases, told.
 fn told_cases(cases: &[Case]) -> String {
     let count = |of: BTreeSet<usize>| of.len();
@@ -144,6 +162,8 @@ impl Shown {
         self.upgrades = self.upgrades.with(&file.text());
         let old = std::mem::replace(&mut self.table, self.upgrades.table(&self.battles, &self.placed));
         self.problems = self.upgrades.problems(&self.battles);
+        self.gaps = self.upgrades.gaps(&self.table);
+        self.sizes = self.upgrades.sizes();
         self.doubts = doubts(&self.table);
         self.edited = self.table.changes(&self.before).into_iter().collect();
         self.tiles = self.table.tiles(self.all);
@@ -174,6 +194,48 @@ impl Shown {
             if cases.is_empty() { "Changed: no settlement's tile does".to_owned() } else { format!("Changed: {}", told_cases(&cases)) }
         });
         self.said.clone()
+    }
+
+    /// The layout a gap is filled with: the chosen one, else the offered one.
+    fn filling<'a>(&'a self, g: &'a Gap) -> Option<&'a str> {
+        let offered = || g.offer.as_ref().map(|o| o.layout.as_str());
+        self.chosen.get(&gap_key(g)).map_or_else(offered, |c| c.as_deref())
+    }
+
+    /// The gaps of the owners shown, in the table or of the peoples chosen (`lacking`).
+    fn gaps_of(&self, owners: Option<&[usize]>) -> Vec<&Gap> {
+        let shown = |g: &&Gap| g.owners.iter().any(|&o| self.all || self.table.peoples[o].starts);
+        self.gaps.iter().filter(shown).filter(|g| owners.is_none_or(|o| g.owners == o)).collect()
+    }
+
+    /// Writes the lines of the gaps shown that have a layout.
+    fn fill(&mut self) -> Result<String, String> {
+        let of = self.gaps_of(self.lacking.as_deref());
+        let of: Vec<(Gap, String)> = of.into_iter().filter_map(|g| Some((g.clone(), self.filling(g)?.to_owned()))).collect();
+        if of.is_empty() {
+            return Err("no layout is chosen for any of them".to_owned());
+        }
+
+        let lines: usize = of.iter().map(|(g, _)| g.missing.len()).sum();
+        let of: Vec<(&Gap, &str)> = of.iter().map(|(g, l)| (g, l.as_str())).collect();
+        let made = self.file.as_ref().map_err(Clone::clone).and_then(|f| self.upgrades.filled(f, &self.table, &of));
+        let said = self.edit(|_, _| made)?;
+        self.said = Ok(format!("{} added. {said}", plural(lines, "line", "lines")));
+        self.said.clone()
+    }
+
+    /// The gaps shown without a layout take what theirs is for another people; how many.
+    fn copy_from(&mut self, people: usize) -> usize {
+        let from = &self.table.peoples[people].people;
+        let of = self.gaps_of(self.lacking.as_deref());
+        let found: Vec<_> = of
+            .into_iter()
+            .filter(|g| self.filling(g).is_none())
+            .filter_map(|g| Some((gap_key(g), self.upgrades.becomes(from, &g.layout)?)))
+            .collect();
+        let n = found.len();
+        self.chosen.extend(found.into_iter().map(|(k, l)| (k, Some(l))));
+        n
     }
 
     fn undo(&mut self) -> bool {
@@ -275,6 +337,10 @@ impl Shown {
         self.table.towns.get(c.0)?.cells.get(c.1)?.get(c.2.checked_sub(1)? as usize)
     }
 
+    fn names(&self, owners: &[usize]) -> String {
+        owners.iter().map(|&o| self.table.peoples[o].people.name.as_str()).collect::<Vec<_>>().join(", ")
+    }
+
     /// The lines a case goes by, told.
     fn why(&self, c: Case) -> Vec<String> {
         let Some(o) = self.outcome(c) else { return vec![] };
@@ -374,6 +440,11 @@ impl TerrainTool {
         let file = UpgradesFile::parse(bytes.clone());
         let mut out = Shown {
             problems: upgrades.problems(&battles),
+            gaps: upgrades.gaps(&table),
+            sizes: upgrades.sizes(),
+            chosen: BTreeMap::new(),
+            lacking: None,
+            gap: None,
             before: upgrades.table(&battles, &d.placed),
             doubts: doubts(&table),
             said: file.as_ref().map(|_| String::new()).map_err(|e| format!("It can't be edited: {e}")),
@@ -385,6 +456,7 @@ impl TerrainTool {
             edited: BTreeSet::new(),
             whom: None,
             picker: Picker::default(),
+            copy_filter: String::new(),
             pickers: BTreeMap::new(),
             top: battles.settlements.iter().map(|s| s.top).max().unwrap_or(1),
             battles,
@@ -458,6 +530,10 @@ impl TerrainTool {
                 gui::same_line();
                 if gui::begin_child("##upgrades_towns", gui::v2(middle - OWNERS - gui::item_spacing().x, height), 0, 0) {
                     draw_towns(s);
+                }
+            } else if s.view == View::Missing {
+                if gui::begin_child("##upgrades_gaps", gui::v2(middle, height), 0, 0) {
+                    draw_missing(s);
                 }
             } else if gui::begin_child("##upgrades_tiles", gui::v2(middle, height), 0, 0) {
                 draw_tiles(s);
@@ -547,7 +623,8 @@ impl TerrainTool {
 
     /// The window from a script.
     pub(crate) fn upgrades_command(&mut self, e: &mut Editor, a: &[String]) -> Result<String, String> {
-        const USAGE: &str = "usage: terrain_upgrades [show [all] | window [settlements|tiles|problems] | town <region> [<subculture>] | problems | \
+        const USAGE: &str = "usage: terrain_upgrades [show [all] | window [settlements|tiles|problems|missing] | town <region> [<subculture>] | problems | \
+             missing | choose <layout> <subculture> <layout|none> | copy <subculture> | fill | \
              change <region> <subculture> <level> <people|culture> <tile> | drop <region> <subculture> <level> | \
              fix [<line>] | target <line> <tile> | undo | game | save | close]";
         let words: Vec<&str> = a.iter().map(String::as_str).collect();
@@ -573,6 +650,7 @@ impl TerrainTool {
                     None | Some(&"settlements") => View::Settlements,
                     Some(&"tiles") => View::Tiles,
                     Some(&"problems") => View::Problems,
+                    Some(&"missing") => View::Missing,
                     _ => return Err(USAGE.to_owned()),
                 };
                 self.upgrades.opens = true;
@@ -615,6 +693,27 @@ impl TerrainTool {
                 let at = p.at.clone();
                 s.edit(|u, f| u.retargeted(f, &at, tile))
             }
+            ["missing"] => {
+                let of = s.gaps_of(None).into_iter().map(|g| {
+                    let to = s.filling(g).map_or("to be chosen".to_owned(), |l| told(l).to_owned());
+                    format!("{} for {}: {to}", told(&g.layout), s.names(&g.owners))
+                });
+                let of: Vec<String> = of.collect();
+                Ok(if of.is_empty() { "nothing is missing".to_owned() } else { of.join("\n") })
+            }
+            ["choose", layout, people, to] => {
+                let layout = s.upgrades.whole_layout(layout);
+                let of = |g: &&Gap| g.layout == layout && g.owners.iter().any(|&o| s.table.peoples[o].people.key == people);
+                let key = gap_key(s.gaps.iter().find(of).ok_or("nothing is missing for them")?);
+                let to = (to != "none").then(|| s.upgrades.whole_layout(to));
+                s.chosen.insert(key, to);
+                Ok("chosen".to_owned())
+            }
+            ["copy", people] => {
+                let o = s.table.peoples.iter().position(|p| p.people.key == people).ok_or("no such subculture")?;
+                Ok(format!("{} chosen", s.copy_from(o)))
+            }
+            ["fill"] => s.fill(),
             ["undo"] => s.undo().then(|| "undone".to_owned()).ok_or_else(|| "nothing to undo".to_owned()),
             ["game"] => {
                 let of = game_file(e).and_then(|f| UpgradesFile::parse(f.0));
@@ -640,6 +739,11 @@ fn draw_top(s: &mut Shown) {
             View::Problems,
             format!("Problems ({})", s.problems.len() + doubts),
             "What is wrong with the file, and the settlements to look at",
+        ),
+        (
+            View::Missing,
+            format!("Missing ({})", s.gaps_of(None).len()),
+            "The painted tiles no line is about for a people: the lines a new tile or a new people needs",
         ),
     ];
     let labels: Vec<&str> = views.iter().map(|v| v.1.as_str()).collect();
@@ -858,6 +962,171 @@ fn draw_change(s: &mut Shown, case: Case) {
     }
 }
 
+/// The painted layouts no line is about: for whom, what they are to become, and why that.
+fn draw_missing(s: &mut Shown) {
+    // The peoples that lack any, those of a culture together.
+    let mut lists: Vec<(Vec<usize>, usize)> = vec![];
+    for g in s.gaps_of(None) {
+        match lists.iter_mut().find(|l| l.0 == g.owners) {
+            Some(l) => l.1 += 1,
+            None => lists.push((g.owners.clone(), 1)),
+        }
+    }
+    if s.lacking.as_ref().is_some_and(|o| lists.iter().all(|l| l.0 != *o)) {
+        s.lacking = None;
+    }
+
+    if lists.is_empty() {
+        gui::text_wrapped("Nothing is missing: every settlement's painted tile has its lines for these peoples.");
+        gui::text_wrapped("Paint a new tile on the map, or add a people to the campaign, and what it needs is listed here.");
+        if !s.all && !s.gaps.is_empty() {
+            gui::text_wrapped("Peoples with no settlement at the campaign's start lack some: All peoples shows them.");
+        }
+        return;
+    }
+
+    let every = format!("All of them ({})", lists.iter().map(|l| l.1).sum::<usize>());
+    let labels: Vec<String> = std::iter::once(every).chain(lists.iter().map(|(o, n)| format!("{} ({n})", s.names(o)))).collect();
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let mut at = s.lacking.as_ref().and_then(|o| lists.iter().position(|l| l.0 == *o)).map_or(0, |i| i as i32 + 1);
+    let width = (gui::content_region_avail().x - gui::item_spacing().x * 2.0) / 3.0;
+    gui::set_next_item_width(width);
+    if gui::combo("##upgrades_lacking", &mut at, &labels) {
+        s.lacking = (at as usize).checked_sub(1).map(|i| lists[i].0.clone());
+    }
+
+    gui::same_line();
+    gui::set_next_item_width(width);
+    let peoples: Vec<usize> = (0..s.table.peoples.len()).filter(|&o| s.all || s.table.peoples[o].starts).collect();
+    let names: Vec<String> = peoples.iter().map(|&o| s.table.peoples[o].people.name.clone()).collect();
+    let tip = "Those still to be chosen become what they are for another people";
+    let copied = pickers::search_combo("##upgrades_copy", tip, &mut s.copy_filter, "Choose as for...", &names);
+
+    let (shown, ready, lines, any) = {
+        let of = s.gaps_of(s.lacking.as_deref());
+        let ready: Vec<&&Gap> = of.iter().filter(|g| s.filling(g).is_some()).collect();
+        (of.len(), ready.len(), ready.iter().map(|g| g.missing.len()).sum::<usize>(), s.file.is_ok())
+    };
+    gui::same_line();
+    let tip = "Adds the lines of those below that have a layout; the others stay as they are. Nothing is saved yet: Undo takes them back";
+    let text = format!("Add {}", plural(lines, "line", "lines"));
+    let add = styled::primary_button(&text, gui::content_region_avail().x, ready > 0 && any, tip);
+    gui::text_disabled(&format!("{ready} of {shown} have a layout; {} to be chosen", shown - ready));
+
+    let mut picked = None;
+    let flags = gui::TABLE_ROW_BG | gui::TABLE_BORDERS_INNER_V | gui::TABLE_SCROLL_Y | gui::TABLE_RESIZABLE;
+    if gui::begin_table("upgrades_gaps_table", 4, flags, gui::v2(0.0, 0.0)) {
+        gui::table_setup_scroll_freeze(0, 1);
+        for (name, weight) in [("Painted", 1.0), ("Built by", 0.9), ("Becomes", 1.0), ("Because", 1.0)] {
+            gui::table_setup_column(name, gui::COLUMN_WIDTH_STRETCH, weight);
+        }
+        gui::table_headers_row();
+        let rows = s.gaps_of(s.lacking.as_deref());
+        let name = |l: &str| split(l).1.to_owned();
+        gui::clipped(rows.len(), |i| {
+            let g = rows[i];
+            let key = gap_key(g);
+            gui::table_next_row();
+            gui::table_next_column();
+            gui::push_id_int(i as i32);
+            if gui::selectable(&name(&g.layout), s.gap.as_ref() == Some(&key), gui::SELECTABLE_SPAN_ALL_COLUMNS) {
+                picked = Some(key.clone());
+            }
+            if gui::is_item_hovered() {
+                let towns: Vec<&str> = g.towns.iter().map(|&t| s.name(t)).collect();
+                let towns = towns.chunks(6).map(|c| c.join(", ")).collect::<Vec<_>>().join(",\n");
+                let why = g.offer.as_ref().map_or(String::new(), |o| format!("\n{}: {}", split(&o.layout).1, o.why.told().1));
+                gui::set_tooltip(&format!("{}\nBuilt by {}\n{towns}{why}", told(&g.layout), s.names(&g.owners)));
+            }
+            gui::table_next_column();
+            gui::text(&s.names(&g.owners));
+            gui::table_next_column();
+            let to = s.filling(g);
+            match (to, s.chosen.get(&key)) {
+                (Some(l), _) if *l == g.layout => gui::text("itself"),
+                (Some(l), _) => gui::text(&name(l)),
+                (None, Some(None)) => gui::text_disabled("left as it is"),
+                (None, _) => gui::text_colored(theme::warning(), "to be chosen"),
+            }
+            gui::table_next_column();
+            let why = if s.chosen.contains_key(&key) { "chosen" } else { g.offer.as_ref().map_or("", |o| o.why.told().0) };
+            gui::text_disabled(why);
+            gui::pop_id();
+        });
+        gui::end_table();
+    }
+
+    if picked.is_some() {
+        s.gap = picked;
+    }
+    if let Some(o) = copied.and_then(|n| names.iter().position(|x| *x == n)).map(|i| peoples[i]) {
+        let n = s.copy_from(o);
+        s.said = Ok(format!("{} chosen as for {}", plural(n, "layout", "layouts"), s.table.peoples[o].people.name));
+    } else if add && let Err(e) = s.fill() {
+        s.said = Err(e);
+    }
+}
+
+/// The gap chosen: what each painted size becomes at each level, and its layout to choose.
+fn draw_gap(e: &mut Editor, s: &mut Shown) {
+    let found = s.gap.as_ref().and_then(|k| s.gaps_of(None).into_iter().find(|g| gap_key(g) == *k)).cloned();
+    let Some(g) = found else {
+        gui::text_wrapped("Choose a line of the list to see what it becomes, and to choose another layout for it.");
+        return;
+    };
+    let key = gap_key(&g);
+    let to = s.filling(&g).map(str::to_owned);
+    let layout = to.clone().unwrap_or_else(|| g.layout.clone());
+    let tile = |s: &Shown, (painted, n): &(String, u32)| s.upgrades.sized(&s.sizes, &layout, painted, *n);
+    let shown = if to.is_some() { g.missing.last().and_then(|m| tile(s, m)) } else { g.missing.first().map(|m| m.0.clone()) };
+    if let Some(t) = shown {
+        draw_picture(e, s, &t);
+    }
+    if to.is_none() {
+        gui::text_disabled("As it is painted, and as it stays without a line.");
+    }
+
+    gui::separator();
+    gui::text_wrapped(&format!("{}, built by {}", split(&g.layout).1, s.names(&g.owners)));
+    gui::text_disabled(&plural(g.towns.len(), "settlement", "settlements"));
+    if to.is_some() {
+        for m in &g.missing {
+            let made = tile(s, m).map_or("no tile of a size for it".to_owned(), |t| split(&t).1.to_owned());
+            gui::text(&format!("Painted {}, groups' level {}: {made}", split(&m.0).1, m.1));
+        }
+    }
+
+    if s.picker.of != g.layout {
+        s.picker = Picker {
+            tiles: s.upgrades.layouts(&g).iter().map(|l| told(l).to_owned()).collect(),
+            of: g.layout.clone(),
+            filter: String::new(),
+        };
+    }
+
+    gui::separator();
+    gui::text("It becomes");
+    gui::set_next_item_width(-1.0);
+    let tip = "The layouts of the painted one's size: each painted size and level gets its own of the layout's";
+    let picked = pickers::search_combo("##upgrades_layout", tip, &mut s.picker.filter, "Choose a layout...", &s.picker.tiles);
+    let width = gui::content_region_avail().x;
+    if let Some(l) = picked {
+        s.chosen.insert(key, Some(s.upgrades.whole_layout(&l)));
+    } else if styled::wide_button("Keep its own tile", width, true, "It stays itself, growing with its level, for these peoples") {
+        s.chosen.insert(key, Some(g.layout.clone()));
+    } else if styled::wide_button(
+        "Its own tile, whoever has it",
+        width,
+        true,
+        "The same for every people that lacks it: a town with a name",
+    ) {
+        let of: Vec<_> = s.gaps.iter().filter(|x| x.layout == g.layout).map(gap_key).collect();
+        s.chosen.extend(of.into_iter().map(|k| (k, Some(g.layout.clone()))));
+    } else if styled::wide_button("Leave it as it is", width, to.is_some(), "No line is added for it") {
+        s.chosen.insert(key, None);
+    }
+}
+
 fn draw_tiles(s: &mut Shown) {
     gui::set_next_item_width(-1.0);
     gui::input_text("##upgrades_tiles_filter", Some(&format!("{}  a tile", icons::SEARCH)), &mut s.filter, 128, 0);
@@ -913,6 +1182,11 @@ fn draw_picture(e: &mut Editor, s: &mut Shown, tile: &str) {
 
 /// The case or the tile chosen; where to go.
 fn draw_detail(e: &mut Editor, s: &mut Shown) -> Option<[i32; 4]> {
+    if s.view == View::Missing {
+        draw_gap(e, s);
+        return None;
+    }
+
     if s.view == View::Tiles {
         let Some(tile) = s.tile.clone() else {
             gui::text_wrapped("Choose a tile to see it, and who is fought on it.");

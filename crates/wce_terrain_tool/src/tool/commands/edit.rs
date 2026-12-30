@@ -341,7 +341,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
     c.add(
         "terrain_upgrades",
-        "terrain_upgrades [show [all] | window [settlements|tiles|problems] | town <region> [<subculture>] | problems | change <region> \
+        "terrain_upgrades [show [all] | window [settlements|tiles|problems|missing] | town <region> [<subculture>] | problems | missing | \
+         choose <layout> <subculture> <layout|none> | copy <subculture> | fill | change <region> \
          <subculture> <level> <people|culture> <tile> | drop <region> <subculture> <level> | fix [<line>] | target <line> <tile> | undo | \
          game | save | close]",
         "the Terrain tool: the tile each settlement of the shown battle map's campaign is fought on, by who built it and its level \
