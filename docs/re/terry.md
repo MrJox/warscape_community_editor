@@ -148,6 +148,12 @@ their 780 zones, 1 088 regions and 8 317 polyline points (to 5 cm) agrees (gate 
   that type is there or it is within `map_border_for_outfield` of the edge; named `BCA %05d` by the count so far. Another instance of
   `infield_restriction` in the 8 x 8 cells around it (-4 .. 3; a cell's instance is the first whose unmasked subtiles cover it): "Infield
   contains restricted tiles".
+- **What shipped areas stand on** (`locations.blm` against the tiles, 2026-12-30; CA's `main_attila_map` and TDD's
+  `rom_third_age_map` the same, but for a few of TDD's): every settlement tile has a `settlement_standard`, a `minor` one a
+  `settlement_unfortified` too; every port's a `port_assault`, a `minor` one an `unfortified_port`; `sea_coast_landing` a
+  `coastal_battle`; fords a `land_bridge`; ambushes 4x4 and 8x8 land tiles whose `deployment_areas.xml` has `DAC_AMBUSH`. The kit's
+  spec names none of a mod's settlement sets. The rules of our own are made from this (`bca::rules`); the example `bca_rules_check`
+  compares both with a map's areas.
 - **What it removes first** (Attila's own DLL, fn 0x10062b40, 2026-12-29): the BCAs whose entity `is_procedural` (QtToolUtility: it has an
   `ECProcedural` and that component is active), and what is under them. One without the component, or with `active="false"`, stays.
 - **Deployment zones** (types with a `<deployment category>`), per configuration (one, 0; `dual_config` two):

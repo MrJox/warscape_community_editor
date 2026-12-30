@@ -188,7 +188,7 @@ impl MapDocument {
     ///
     /// None of them can have zones, or the ground there gives none: they keep what they have.
     pub fn remake_zones(&mut self, ids: &[u64]) -> Result<String, String> {
-        let rules = self.area_rules.clone().ok_or("no Assembly Kit has the generator's rules (bca_generation_spec.xml)")?;
+        let rules = self.area_rules.clone().ok_or("the battle area rules can't be read (see the log)")?;
         let p = self.project().ok_or("this map has no .terry project")?;
         let (size, mut made, mut wrong) = ((self.placed.width, self.placed.height), vec![], vec![]);
         for e in ids.iter().filter(|&&id| self.is_battle_area(id)).filter_map(|&id| p.entity(id)) {
@@ -331,7 +331,7 @@ impl MapDocument {
     pub(crate) fn inspect_zones_button(&self, n: usize, can: bool, ins: &mut dyn Inspector) -> bool {
         let label = if n == 1 { "Make its zones" } else { "Make their zones" };
         let tip = match (can, self.area_rules.is_some()) {
-            (_, false) => "No Assembly Kit has the generator's rules (bca_generation_spec.xml)",
+            (_, false) => "The battle area rules can't be read (see the log)",
             (false, _) => "The generator gives this type none",
             _ => "By the generator's rules, from the tiles there, in the place of those it has",
         };

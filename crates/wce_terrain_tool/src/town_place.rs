@@ -185,7 +185,8 @@ impl TerrainTool {
             return Err("the map's tiles are being chosen again: wait for them".to_owned());
         }
 
-        let border = self.areas.border(e).unwrap_or(32);
+        let d = e.docs.find_as::<MapDocument>(self.shown).ok_or("no map shown")?;
+        let border = self.areas.border(e, d).unwrap_or(32);
         let pick = pick.or_else(|| self.town_pick(e, region));
         // The port's height, of the land LF whichever the brush paints.
         let sea = std::mem::replace(&mut self.paint.sea, false);
