@@ -126,6 +126,36 @@ fn read(g: &Gpu, t: &RenderTarget) -> Pixels {
     Pixels { rgba: t.read_rgba8(&g.dev, &g.ctx).unwrap_or_default(), w: t.width() as i32, h: t.height() as i32 }
 }
 
+/// Compare the final image after four fixed steps on a cold device with the same frame on a warmed device.
+/// On an RTX 4070 Super the first use of the rigid shaders can change normals and a few final colours. Report every
+/// non-identical run. Allow at most two RGB levels on one pixel in a thousand, with identical alpha. The two warm
+/// renderers still have to match exactly, both in the final image and in the raw normal and gloss target.
+fn check_cold_image(g: &mut Gate, cold: &Pixels, warm: &Pixels) {
+    let pixels = (W * H) as usize;
+    if cold.rgba.len() != pixels * 4 || warm.rgba.len() != pixels * 4 {
+        g.check(false, "both 3K images have a full RGBA readback");
+        return;
+    }
+
+    let mut changed = 0;
+    let mut max_delta = [0u8; 4];
+    for (a, b) in cold.rgba.chunks_exact(4).zip(warm.rgba.chunks_exact(4)) {
+        if a != b {
+            changed += 1;
+            for (i, d) in max_delta.iter_mut().enumerate() {
+                *d = (*d).max(a[i].abs_diff(b[i]));
+            }
+        }
+    }
+    if changed > 0 {
+        println!("3K cold and warm frame 4 differ at {changed} of {pixels} pixels, largest RGBA deltas {max_delta:?}");
+    }
+    g.check(
+        changed <= pixels / 1000 && max_delta[..3].iter().all(|&d| d <= 2) && max_delta[3] == 0,
+        "the cold 3K image stays within the first-use colour limits",
+    );
+}
+
 fn run(g: &mut Gate, env_path: &str) -> Result<(), String> {
     let gpu = make_device().ok_or("no Direct3D 11 device")?;
     let game = Settings::load_default().game_dir().ok_or("the game folder is not set (in the settings or WCE_GAME)")?;
@@ -143,14 +173,15 @@ fn run(g: &mut Gate, env_path: &str) -> Result<(), String> {
         scene.environment.active = Some(env.clone());
         g.check(sm.buildings > 0, "the sample map placed buildings");
         let cam = orbit(0.6, 0.35, 120.0, Float3::new(0.0, 5.0, 0.0));
-        if env.three_kingdoms.is_some() {
-            // On an RTX 4070 Super the first use of the game's rigid shaders can give different G-buffer normals.
-            // Exercise the cold draw separately. Compare two fresh renderers on the same warmed device below.
+        let cold = if env.three_kingdoms.is_some() {
             let mut first = renderer()?;
             let mut target = RenderTarget::new(&gpu.dev, W, H);
             render_frames(&mut first, &scene, &cam, &mut target, 4);
-            g.check(first.draw_count() == scene.entities().len() && !read(&gpu, &target).rgba.is_empty(), "the first 3K draw completes");
-        }
+            g.check(first.draw_count() == scene.entities().len(), "the cold 3K renderer draws every entity");
+            Some(read(&gpu, &target))
+        } else {
+            None
+        };
 
         let (mut r1, mut r2) = (renderer()?, renderer()?);
         let (mut t1, mut t2) = (RenderTarget::new(&gpu.dev, W, H), RenderTarget::new(&gpu.dev, W, H));
@@ -158,15 +189,20 @@ fn run(g: &mut Gate, env_path: &str) -> Result<(), String> {
         render_frames(&mut r2, &scene, &cam, &mut t2, 4);
         let (a, b) = (read(&gpu, &t1), read(&gpu, &t2));
         g.check(!a.rgba.is_empty() && a.rgba == b.rgba, "two renderers give the same pixels for the same fixed-step frames");
-        if env.three_kingdoms.is_some() {
+        if let Some(cold) = cold {
+            check_cold_image(g, &cold, &a);
             let normals = r1.read_target("g0");
             g.check(normals.is_some() && normals == r2.read_target("g0"), "the normal and gloss targets also match byte for byte");
         }
         g.check(r1.draw_count() == scene.entities().len(), "every mesh and terrain entity has a draw");
 
         // The houses' shadows: some of the picture is much darker than with the shadows off, and not all of it.
-        r2.settings.shadows = false;
-        render_frames(&mut r2, &scene, &cam, &mut t2, 4);
+        // Start at the same frame so the exposure and the environment probe have had the same time to settle.
+        {
+            let mut no_shadows = renderer()?;
+            no_shadows.settings.shadows = false;
+            render_frames(&mut no_shadows, &scene, &cam, &mut t2, 4);
+        }
         let light = |p: &[u8]| p[..3].iter().map(|&c| i32::from(c)).sum::<i32>();
         let unshadowed = read(&gpu, &t2);
         let pixels = a.rgba.chunks_exact(4).zip(unshadowed.rgba.chunks_exact(4));
@@ -285,8 +321,16 @@ fn run(g: &mut Gate, env_path: &str) -> Result<(), String> {
             let mut implicit = renderer()?;
             scene.environment.active = None;
             render_frames(&mut implicit, &scene, &cam, &mut t2, 4);
-            let a = read(&gpu, &t1);
-            g.check(!a.rgba.is_empty() && a.rgba == read(&gpu, &t2).rgba, "the sample scene uses the game's editor environment");
+            let editor = read(&gpu, &t1);
+            g.check(!editor.rgba.is_empty() && editor.rgba == read(&gpu, &t2).rgba, "the sample scene uses the game's editor environment");
+
+            // Finish the editor preset's probe (six faces) and harmonics (25 cells and a readback). Restart with the
+            // requested weather and compare frame four to the fresh renderer above, before the next probe is ready.
+            render_frames(&mut implicit, &scene, &cam, &mut t2, 28);
+            implicit.restart_temporal();
+            scene.environment.active = Some(env.clone());
+            render_frames(&mut implicit, &scene, &cam, &mut t2, 4);
+            g.check(!a.rgba.is_empty() && a.rgba == read(&gpu, &t2).rgba, "a restarted 3K renderer has the light of a fresh one");
         }
     }
 

@@ -72,6 +72,14 @@ pub(crate) struct TkWorldSh {
     baking: bool,
 }
 
+impl TkWorldSh {
+    /// Discard the previous scene's light before the first draw. Keep the face targets for the next probe's bake.
+    pub(super) fn forget(&mut self) {
+        self.grid = None;
+        self.centre = [0.0; 2];
+    }
+}
+
 /// The polynomials P_k of a unit direction, in the shaders' order.
 fn sh_poly(d: Float3) -> [f32; 9] {
     [1.0, d.x, d.y, d.z, d.z * d.x, d.y * d.z, d.x * d.y, 3.0 * d.z * d.z - 1.0, d.x * d.x - d.y * d.y]

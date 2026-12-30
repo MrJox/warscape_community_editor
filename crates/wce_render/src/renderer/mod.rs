@@ -1624,19 +1624,25 @@ impl Renderer {
         self.env.ambient_faces.iter().map(|f| format!("({:.6} {:.6} {:.6}) ", f[0], f[1], f[2])).collect()
     }
 
-    /// Forgets what earlier frames left behind (auto exposure, tone mapper limits, frame counter, clock), so the next frames depend on the scene only.
     /// Forgets what it keeps of the scene it drew last (its decals): the next scene may be another one at the same address, which it would
     /// take for that one (the thumbnails make each preview's scene in the same place, and showed the decals of the one before).
     pub fn forget_scene(&mut self) {
         self.decals.built = false;
     }
 
+    /// Starts the clock, exposure and lighting over for a capture or a thumbnail.
     pub fn restart_temporal(&mut self) {
         self.clock.frame = 0;
         self.clock.last_time = -1.0;
         self.tonemap.luma_black = ToneMap::BLACK;
         self.tonemap.luma_white = ToneMap::WHITE;
         self.env.valid = false;
+        // Live edits keep the old probe and harmonics until the new bake is ready. A capture must start without either:
+        // its first light pass runs before the first face of the new probe is drawn.
+        if self.game == game::RenderGame::ThreeKingdoms {
+            self.tk_probe.forget();
+            self.tk_sh.forget();
+        }
         // What moves with every frame drawn: from the start too (a movie's first frame came after however many frames its loading took,
         // and its clouds' shade had drifted that far: movies differed between runs).
         self.cloud_shade = self.cloud_shade_start;
