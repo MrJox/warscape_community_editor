@@ -28,7 +28,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 type Run = fn(&mut TerrainTool, &mut Editor, &[&str]) -> Result<String, String>;
 
 /// Runs a command; after `refused`, one that must fail.
-fn refusable(t: &mut TerrainTool, e: &mut Editor, a: &[String], run: Run) -> Result<String, String> {
+pub(super) fn refusable(t: &mut TerrainTool, e: &mut Editor, a: &[String], run: Run) -> Result<String, String> {
     t.armies.poll_lists(e, true);
     let args: Vec<&str> = a.iter().map(String::as_str).collect();
     match args[..] {

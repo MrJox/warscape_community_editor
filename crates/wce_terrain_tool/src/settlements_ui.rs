@@ -6,6 +6,7 @@ use wce_editor::editor::Editor;
 use wce_editor::pickers::{Item, matches};
 use wce_editor::{gui, icons, styled, theme};
 use wce_scene::render_scene::DocumentId;
+use wce_terrain::campaign_lords::Estate;
 use wce_terrain::campaign_settlements::{Number, Slot, TableSettlement};
 use wce_terrain_io::attila::lands::Lands;
 use wce_terrain_io::attila::places::Places;
@@ -49,6 +50,9 @@ enum Act {
     Rename(Named, String),
     Province(String),
     NewProvince,
+
+    /// To whom (empty: its owner's leader).
+    Estate(Estate, String),
 
     /// Its land to this region.
     Delete(String),
@@ -166,6 +170,12 @@ impl Settlements {
         } else if let Some(places) = places {
             self.building_rows(&table, shown, &s, places, &mut acts);
         }
+        let land = if shown.lords { self.land(e, doc) } else { None };
+        if let Some(land) = &land
+            && let Some((estate, to)) = Self::estate_rows(&mut self.filters, e, doc, land, shown, lists, &s)
+        {
+            acts.push(Act::Estate(estate, to));
+        }
         self.religion_rows(&s, &mut acts);
         acts.extend(self.delete_rows(e, doc, &lands, &s.region).map(Act::Delete));
 
@@ -182,6 +192,9 @@ impl Settlements {
                 Act::Rename(what, name) => self.rename(e, doc, region, what, &name),
                 Act::Province(p) => self.move_to_province(e, doc, region, &p),
                 Act::Delete(heir) => places.ok_or_else(wait).and_then(|p| self.delete(e, doc, p, region, &heir)),
+                Act::Estate(estate, to) => {
+                    land.as_ref().ok_or_else(wait).and_then(|land| crate::lords::give_estate(e, doc, land, &estate, &to))
+                }
                 Act::NewProvince => self.make_province(e, doc, region, ""),
             };
             if said.as_ref().map_or(true, |m| !m.is_empty()) {
@@ -248,7 +261,8 @@ impl Settlements {
 
         let now = lands.province_of(&s.region).unwrap_or_default();
         let name = |key: &str| format!("{}  {key}", lands.province(key));
-        let row = styled::inspector_row("Province", "The one its region is in: of 1 to 4 regions, one of them its main town");
+        let tip = format!("The one its region is in: of 1 to {} regions, one of them its main town", lands.most_regions());
+        let row = styled::inspector_row("Province", &tip);
         let button = gui::button_width(icons::PLUS) + gui::item_spacing().x;
         let provinces = provinces_of(table, lands);
         let items = || {

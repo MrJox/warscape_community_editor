@@ -19,6 +19,7 @@ mod launch_weather;
 mod layout_view;
 mod lighting;
 mod lines;
+mod lords;
 mod map_panel;
 mod new_window;
 mod outline;

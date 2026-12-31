@@ -318,6 +318,7 @@ impl Armies {
             if !self.lists.lore.is_read() {
                 continue;
             }
+            out.extend(self.check_skills(tables, shown, c));
             for level in tables.traits(&c.id) {
                 if self.lists.lore.trait_level(&level).is_none() {
                     out.push((true, format!("{}: the game has no trait {level}", self.name(c)), None));

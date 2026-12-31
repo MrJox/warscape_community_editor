@@ -6,6 +6,7 @@ mod armies;
 mod campaign;
 mod edit;
 mod factions;
+mod lords;
 mod probe;
 mod scene;
 mod settlements;
@@ -27,4 +28,5 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     scene::register(c);
     settlements::register(c);
     factions::register(c);
+    lords::register(c);
 }

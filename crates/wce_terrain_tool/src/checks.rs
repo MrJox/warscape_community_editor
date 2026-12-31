@@ -221,7 +221,8 @@ impl TerrainTool {
             self.settlements.check(e, self.shown, shown.as_deref(), places.as_deref()),
             self.factions.check(e, self.shown, shown.as_deref(), &self.armies.lists.clone()),
         ];
-        for (error, text, hex) in found.into_iter().flatten() {
+        let lords = shown.as_deref().map(|s| self.settlements.check_lords(e, self.shown, s, &self.armies.lists.clone()));
+        for (error, text, hex) in found.into_iter().flatten().chain(lords.into_iter().flatten()) {
             let cell = hex.zip(self.view.frame()).zip(places.as_ref()).map(|((hex, f), p)| {
                 let (grid, at) = (p.grid(), p.grid().centre(hex));
                 let (w, h) = (f64::from(f.map.width), f64::from(f.map.height));

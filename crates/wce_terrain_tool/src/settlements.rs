@@ -10,6 +10,7 @@ use wce_foundation::worker::{Poll, Worker};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::campaign_characters::{Place, TableCharacter};
 use wce_terrain::campaign_settlements::{Number, SETTLEMENT_TABLES, Slot, TableSettlement};
+use wce_terrain::campaign_start::CampaignTables;
 use wce_terrain_editor::MapDocument;
 use wce_terrain_io::attila::estates::{Builder, Estates};
 use wce_terrain_io::attila::lands::Lands;
@@ -232,7 +233,10 @@ impl Settlements {
         }
         let name = if building.is_empty() { "nothing".to_owned() } else { self.estates.name(building) };
         let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
-        d.edit_start(&format!("build {name}"), |t| t.set_building(region, slot, building))?;
+        d.edit_start(&format!("build {name}"), |t| {
+            t.set_building(region, slot, building)?;
+            keep_estates(t, &self.estates, region)
+        })?;
         Ok(format!("{name} in {}", self.lands(e, doc).region(region)))
     }
 
@@ -266,7 +270,10 @@ impl Settlements {
             .collect();
         let n = changes.len();
         let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
-        d.edit_start("its owner's buildings", |t| changes.iter().try_for_each(|(slot, key)| t.set_building(region, *slot, key)))?;
+        d.edit_start("its owner's buildings", |t| {
+            changes.iter().try_for_each(|(slot, key)| t.set_building(region, *slot, key))?;
+            keep_estates(t, &estates, region)
+        })?;
         Ok(format!("{n} buildings of {} are its owner's own now", self.lands(e, doc).region(region)))
     }
 
@@ -381,6 +388,13 @@ impl Settlements {
         );
         out
     }
+}
+
+/// Drops who holds the estates that the buildings of a region give no more.
+fn keep_estates(t: &mut CampaignTables, estates: &Estates, region: &str) -> Result<(), String> {
+    let left = estates.estates_of(&t.table_settlement(region)?);
+    t.drop_estates(region, |e| left.contains(e));
+    Ok(())
 }
 
 /// The factions that own nothing and have nobody on the map, but had someone alive: their keys.

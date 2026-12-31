@@ -394,13 +394,15 @@ borders painted.
   follows it). Those its owner can't have, after a change of owner, are in the warning colour; "Make them its owner's" puts the
   owner's own of the same kind and level in their place, or nothing where it has none.
 - **Slots for, Port for:** the slots' template, which is what makes a gold or iron region. Buildings it no longer takes go.
+- **Estates** (Thrones of Britannia): those its buildings give, and who holds each: a man of its owner's faction, its leader unless
+  another is picked. One that a change of buildings takes away goes, and a settlement given away gives its estates to its new leader.
 - **Religion:** shares in percent; the game scales them to 100.
 - **Names:** the settlement's, its region's and its province's; a region called as its settlement is renamed with it. Empty gives the
   game's own back. A name is one for every language. Only names change: the keys everything refers to stay.
 - **Province:** another one of the campaign's, or a new one (`+`), called as the settlement until it is renamed. A province takes 1 to
-  4 regions. A new one gets the mercenaries and seasons of the one the region was in, and goes when its last region leaves. Its main
-  town is the settlement whose main building is a provincial capital's; "Check the map" tells of a changed province with none or
-  several, and of one left empty that a victory condition asks for.
+  4 regions (5 in Thrones of Britannia). A new one gets the mercenaries and seasons of the one the region was in, and goes when its
+  last region leaves. Its main town is the settlement whose main building is a provincial capital's; "Check the map" tells of a changed
+  province with none or several, and of one left empty that a victory condition asks for.
 - **Where names and provinces are kept:** beside the start's tables, only what differs from the game: `region_to_province_junctions`,
   `provinces`, `province_to_mercenary_set_junctions`, `season_province_effect_bundles` and `wce_texts` (`campaign_provinces`), and
   those of the regions made and gone: `regions`, `campaign_map_regions`, `campaign_map_settlements`, `region_religions` and
@@ -431,4 +433,19 @@ The Campaign page's third list, over the same tables: those the campaign starts 
 - **Characters:** all of the faction's, the dead and those off the map too. A click opens one in the Inspector.
 - Starting prestige isn't offered: the generator doesn't write it.
 - **Commands:** `terrain_start_faction` and, for ages, families and traits, `terrain_kin` (their usage lists the forms), for scripts.
+
+## Characters of Thrones of Britannia
+
+What only that game's characters start with, on a living character's page (`lords.rs`, over `wce_terrain::campaign_lords`):
+
+- **Experience,** and in its tooltip the rank it gives and the next one's.
+- **Skills:** a background and followers, of those the characters of its faction (and sex) can have. Another background takes the
+  place of the one it has. A follower has levels. Two skills at most for now: the exporter writes no more (the game has no such limit).
+- **Governs:** the province it governs, one its faction has a settlement in; it takes the place of the faction's governor there.
+  Governors are men who lead no force and aren't their faction's leader.
+- **Estates** it holds; the X gives one back to its leader, and a click opens the settlement's page. The leader holds all those of the
+  faction that nobody else does.
+- **Check the map** tells of skills the game or the faction doesn't have, governors of provinces where their faction has nothing or who
+  lead a force, and estates that no building gives or that are held by another faction's.
+- **Command:** `terrain_lords` (its usage lists the forms), for scripts.
 
