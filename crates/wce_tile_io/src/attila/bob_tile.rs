@@ -634,7 +634,8 @@ impl HeightNumbers {
 }
 
 /// The stage-B textures of a project (BOB's Tile processor), as files: `blend.dds`, `index.dds` (DXT5) and `ground_types.dds` (battle
-/// tiles), from `blend_map.tif`, the entry's texture groups and `ground_type_map.png`.
+/// tiles), from `blend_map.tif`, the entry's texture groups and `ground_type_map.png`. A map smaller than the tile's border is a common
+/// texture the variation names in place of its own (the sea and lake tiles' 32 x 32): no `ground_types.dds`, as those tiles ship none.
 pub fn textures(raw: &Tile) -> Result<Vec<(String, Vec<u8>)>, String> {
     let blend_map = raw.map(MapKind::Blend, 0).ok_or("the project has no blend map")?;
     let Samples::U16(weights) = &blend_map.raster.samples else { return Err("the blend map is not 16 bit".into()) };
@@ -674,8 +675,11 @@ pub fn textures(raw: &Tile) -> Result<Vec<(String, Vec<u8>)>, String> {
                 GROUND_COLOURS.iter().position(|c| *c == rgb).map(|t| t as u8)
             }
         });
-        let gt = ground_types(&blend, w, h, types, lookup.as_ref().map(|f| f as &dyn Fn(usize, usize) -> Option<u8>));
-        out.push(("ground_types.dds".to_owned(), dds_l8(&gt, w - 256, h - 256)));
+        if w >= 256 && h >= 256 {
+            let gt = ground_types(&blend, w, h, types, lookup.as_ref().map(|f| f as &dyn Fn(usize, usize) -> Option<u8>));
+            out.push(("ground_types.dds".to_owned(), dds_l8(&gt, w - 256, h - 256)));
+        }
+
         out.extend(tile_agf(raw).map(|a| ("tile.agf".to_owned(), a)));
     }
 
@@ -715,6 +719,22 @@ mod tests {
         let (h, w, hh) = half(&[1, 0, 0, 0, 2, 1, 1, 1, 9, 9, 9, 9], 3, 1);
         assert_eq!((w, hh), (1, 1));
         assert_eq!(h, [2, 1, 1, 1]);
+    }
+
+    #[test]
+    fn a_common_blend_map_gives_no_ground_types() {
+        use wce_tile_model::{Entry, Raster, TileMap, Value};
+        // The shipped sea and lake tiles: a common blend map of 32 x 32, smaller than the border the ground types leave out.
+        let names = |side: u32| {
+            let samples = Samples::U16([65535u16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0].repeat((side * side) as usize));
+            let mut entry = Node::new("TILE");
+            entry.set("location", Value::Str("terrain/tiles/battle/sea/1x1/".into()));
+            let mut tile = Tile { entry: Some(Entry { file_name: "1x1.xml".to_owned(), root: entry }), ..Default::default() };
+            tile.maps.push(TileMap { kind: MapKind::Blend, index: 0, raster: Raster { width: side, height: side, channels: 16, samples } });
+            textures(&tile).expect("textures").into_iter().map(|(n, _)| n).collect::<Vec<_>>()
+        };
+        assert!(!names(32).iter().any(|n| n == "ground_types.dds"));
+        assert!(names(384).iter().any(|n| n == "ground_types.dds"));
     }
 
     #[test]
