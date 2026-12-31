@@ -32,6 +32,7 @@ Texture2D<float> scene_depth : register(t0);
 StructuredBuffer<Shape> shapes : register(t1);
 StructuredBuffer<uint> cells : register(t2);
 StructuredBuffer<uint> members : register(t3);
+Texture2D<float4> picture : register(t4); // the target before anything is painted on it
 
 float4 full_screen_vs(uint v : SV_VertexID) : SV_Position {
     float2 uv = float2((v << 1) & 2, v & 2);
@@ -62,6 +63,13 @@ float pixel_line(float2 q, float height, float2 pixel) {
     return saturate(1.25 - length(s - pixel));
 }
 
+float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+
+// An area's colour at the brightness the picture has at the pixel, so that shadows and the models' detail stay in it. A colour too dark
+// to be brought there without losing its hue (a pure blue) is brought as far as `FILL_DARKEST` allows.
+static const float FILL_DARKEST = 0.3;
+float3 lit(float3 c, float light) { return saturate(c * (light / max(luminance(c), FILL_DARKEST))); }
+
 // The shapes over a pixel, premultiplied; `hit`: whether there is any, however transparent.
 float4 paint(float2 pixel, out bool hit) {
     hit = false;
@@ -74,6 +82,7 @@ float4 paint(float2 pixel, out bool hit) {
     float4 n = mul(inv_view_proj, float4(ndc, 0, 1));
     float3 ray = normalize(world - n.xyz / n.w);
     float2 p = world.xz;
+    float light = luminance(picture.Load(int3(int2(pixel), 0)).rgb);
 
     // A pixel's size there, and how much ground it covers seen this flat.
     float size = mul(view_proj, float4(world, 1)).w * target_size.z;
@@ -94,7 +103,10 @@ float4 paint(float2 pixel, out bool hit) {
                 bool three = s.b.x == s.b.z && s.b.y == s.b.w;
                 in_shape = (three || left_of(s.b.xy, s.b.zw, p)) && left_of(s.b.zw, s.a.xy, p);
             }
-            if (in_shape) c = colour_of(s.rgba);
+            if (in_shape) {
+                c = colour_of(s.rgba);
+                c.rgb = lit(c.rgb, light);
+            }
         } else if (s.kind == 1) {
             // Between the lines across its ends (the next piece's start is this one's end, the same numbers: again only one has it).
             float2 from = p - s.a.xy;
@@ -391,6 +403,9 @@ impl PaintedSet {
 /// The painted pass's GPU objects, made on first use: what is shown, and the outlined shapes of each `Outlined`.
 #[derive(Default)]
 pub(crate) struct PaintedGpu {
+    /// The target as it was before the areas ([`Renderer::pass_painted`]).
+    picture: RenderTarget,
+
     vs: Option<ID3D11VertexShader>,
     ps: Option<ID3D11PixelShader>,
     mask_ps: Option<ID3D11PixelShader>,
@@ -425,6 +440,16 @@ impl Renderer {
         if let Err(error) = self.create_editor_resources() {
             self.error(error.0);
             return;
+        }
+
+        // The fills take their brightness from the picture under them, and a target can't be read while drawn to.
+        if !self.painted.picture.resize(&self.dev, target.width(), target.height()) {
+            return;
+        }
+
+        if let (Some(dst), Some(src)) = (self.painted.picture.texture(), target.texture()) {
+            self.ctx.set_render_targets(&[], None);
+            self.ctx.copy_resource(dst, src);
         }
 
         self.ctx.set_render_targets(&[target.rtv().cloned()], None);
@@ -521,9 +546,9 @@ impl Renderer {
         self.ctx.ps_set_shader(Some(ps));
         self.ctx.ps_set_constant_buffers(1, &[Some(slots.clone()), Some(cb.clone())]);
         let [a, b, c] = &set.buffers;
-        self.ctx.ps_set_shader_resources(0, &[Some(depth), a.srv.clone(), b.srv.clone(), c.srv.clone()]);
+        self.ctx.ps_set_shader_resources(0, &[Some(depth), a.srv.clone(), b.srv.clone(), c.srv.clone(), p.picture.srv().cloned()]);
         self.ctx.draw(3, 0);
-        self.ctx.ps_set_shader_resources(0, &[None, None, None, None]);
+        self.ctx.ps_set_shader_resources(0, &[None, None, None, None, None]);
     }
 }
 

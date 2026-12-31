@@ -1055,7 +1055,8 @@ pub fn overlay_colour(r: f32, g: f32, b: f32, a: f32) -> u32 {
 /// A flat shape (x, z in the world) painted on whatever surface the view shows at its place: the ground, a wall, a roof, a tree.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SurfaceShape {
-    /// A convex four-sided area in either direction (a triangle: its last corner twice).
+    /// A convex four-sided area in either direction (a triangle: its last corner twice). It tints the surface: the colour at the brightness
+    /// the picture has there, shadows and detail kept (the other shapes keep their own colour).
     Fill { corners: [[f32; 2]; 4], rgba: u32 },
 
     /// A straight stretch of an edge, `half` metres to each side: `middle` along its middle, fading to nothing at its sides, and a line at

@@ -416,15 +416,17 @@ fn run(g: &mut Gate, env_path: &str) -> Result<(), String> {
             let (px, py) = Renderer::project(&cam, W, H, Float3::new(x, height(x, z), z)).map_or((0, 0), |(x, y)| (x as usize, y as usize));
             (py * W as usize + px) * 4
         };
-        // Half of the ground's colour and half blue, once: also on the diagonal the two halves share.
+        // Half of the ground's colour and half blue at the ground's brightness, once: also on the diagonal the two halves share.
         let blended = |i: usize| {
-            let want = [f32::from(before.rgba[i]) * 0.5, f32::from(before.rgba[i + 1]) * 0.5, f32::from(before.rgba[i + 2]) * 0.5 + 127.5];
+            let [r, g, b] = [0, 1, 2].map(|k| f32::from(before.rgba[i + k]));
+            let blue = (r.mul_add(0.2126, g.mul_add(0.7152, b * 0.0722)) / 0.3).min(255.0);
+            let want = [r * 0.5, g * 0.5, (b + blue) * 0.5];
             want.iter().zip(&after.rgba[i..i + 3]).all(|(w, &g)| (w - f32::from(g)).abs() <= 3.0)
         };
         let inside = (1..20).flat_map(|i| (1..20).map(move |j| (i as f32 / 20.0, j as f32 / 20.0)));
         g.check(
             inside.map(|(u, v)| at(-70.0 + 40.0 * u, -40.0 + 35.0 * v)).all(blended),
-            "a painted area lies on the surface, blended once everywhere (its shared diagonal too)",
+            "a painted area tints the surface at its brightness, blended once everywhere (its shared diagonal too)",
         );
         g.check(
             [(-75.0, -20.0), (-25.0, -20.0), (-50.0, -45.0), (-50.0, 0.0)].iter().all(|&(x, z)| {
