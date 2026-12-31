@@ -3,8 +3,8 @@
 **Status (2026-12-31, branch `feature/thrones-terrain`; rpfm branch `startpos-thrones-extract`):** `vik_attila_map` opens from the
 packs, its start is read out of the startpos as tables, edited, saved, opened again, checked and exported with a new `startpos.esf`,
 all unattended. Estates, governors, skills and experience are edited in the Inspector. An edited start loads in the game (Wessex). The
-rpfm side must reach rpfm's `develop`, and `cargo update -p rpfm_startpos` be run, before the editor has it. **Next:** settlements
-created and moved, in the game.
+rpfm side must reach rpfm's `develop`, and `cargo update -p rpfm_startpos` be run, before the editor has it. **Next:** one
+look in the game at the towns with moved ports, their zones being by the game's own rule now.
 Harness: `~/wce_re/scratch/tob_checks` (`build.sh`, `all.sh`: cargo against the local rpfm; `sp.sh`: `startpos_check` on Thrones and
 Attila; `app/`: the scripts of the editor's runs, by `run2.sh`), over the installed Windows version.
 
@@ -49,12 +49,25 @@ Gates: `thrones_*` of `scripts/gates.sh` (with `WCE_THRONES`).
   (`empire.retail.dll`, `0x107e40c0`); the governor's id in `FACTION_PROVINCE_MANAGER` is 0 in a start. Only the player's order and
   a routine of the AI's appoint one otherwise (callers of `0x10b72970`).
   Confirmed in the game: Aelfric, who lost Wiltscir in the edited start, governs nothing.
+- **All kinds of edits at once** (`test_packs/thrones_startpos_full.pack`, Wessex, 2026-12-31): the campaign loads, and what was made,
+  moved and given is as edited, but for the cards of Suthhamtun.
+- **Ports and the province panel** (2026-12-31): the cards of a town stay blank when the game can't give it the hexes of its main slot
+  and port ([re/settlement_zones.md](../re/settlement_zones.md)). Played on what was exported, the rule fails for the moved ports of
+  Dofere, Gipeswic (a way one hex wide left beside the town) and Gyruum, and passes for Din Prys, as in the game; Suthhamtun's first
+  place cuts its region in two. The editor widens the town's sprawl where that is enough and refuses the place otherwise, and "Check
+  the map" reports towns that break the rule. Not yet seen in the game with the fix.
 - **The fog of war:** a player's shroud lacks what the game's sees along the trade routes and in its ports' sea (Wessex sees 2.0 % of
   the map, the game's 10.7 %); all of ours is in the game's. The game works sight out again as it runs.
 - What the generator still writes differently from the game's start is in
   [startpos_editing.md](startpos_editing.md): trade routes, the AI's analysis, orders and hashes.
-- **The kit:** not on this machine. The kit's own tables, and the battle map's settlements (`settlement_battles_check` needs the kit's
-  tile database), are not checked.
+- **The kit** (2026-12-31): Steam installs it beside the game (`Total War Saga Thrones of Britannia 817480`), where the settings now find
+  it. Its two maps read and write back byte for byte, and its area rules make the shipped areas. It has the campaign map's Terry sources,
+  no `map.hex`.
+- **The start's tables against the kit's own:** the same units, governors, slots, relationships and living characters' skills and traits.
+  The rest is what the shipped startpos doesn't hold: estates of a region's own leader, skills, traits and homes of the dead, ambition, a
+  granary at Dun Cailden, a wife's name in Connacht, a second capital of Tuadmuma, each province's fertility but its sum.
+- **Settlement battles:** by the game's rule ([re/battle_maps.md](../re/battle_maps.md)) 8 of the shipped villages have no area of their
+  own (Axanbrycg, Cluain Mor, Dofere, Dun Eachainn, Herutford, Imblech Ibair, Linns, Oxnaforda): the game's own, not the editor's.
 - **The native Linux port** has another folder layout (`share/data/data`) and isn't supported: the editor says to use the Windows
   version through Proton.
 - `startpos_check` fails on Attila's `cha_attila_map` by one value (`turns_died_before_start` of one character), before this work too.

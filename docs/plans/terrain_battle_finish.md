@@ -239,9 +239,10 @@ Each finding with its place, whole messages, and those of the unedited map set a
 
 - **Where a settlement's battle is fought** (M, all 186 of Attila's and TDD's 157): its share of the campaign world is its share of the
   battle map. A town with a port has one tile, at the port. Phase 5's step 1 starts from here.
-- **What a settlement needs** (M: every one of the 186 has just these): `settlement_standard`; `settlement_unfortified` too on a
-  `minor` variation; `port_assault`, and `unfortified_port` on a `minor`, where the region has a port. A missing one is named, with the
-  32-cell border when that is why. That the battle then goes to the nearest other settlement is from the modding notes (D).
+- **What a settlement needs** (the game's rule, [battle_maps.md](../re/battle_maps.md)): `settlement_standard` if its buildings ever give
+  it walls, `settlement_unfortified` if they ever don't; with a port, `port_assault` and `unfortified_port` the same way, for custom
+  battles only. Its own is the one nearest to it that is nearer to no other settlement. A missing one is named, with the
+  32-cell border when that is why. The battle then goes to the nearest other settlement's.
 - **The game's own findings**: those the Assembly Kit's own copy of the map gives, in a section of their own, closed. The unedited
   `main_attila_map` has 576 there and nothing else: 574 `land_ambush` areas on a tile that no longer makes one, Thermopylae and
   MP_between_lakes. A map no kit has (a mod's) has none set apart.
