@@ -17,7 +17,8 @@ pub const KIN_TABLES: [&str; 2] = [FAMILY, TRAITS];
 const CHILD: &str = "child";
 const SPOUSE: &str = "spouse";
 
-/// The age a character is grown up at. The game crashes when one flagged as its family's `progenitor` adopts a younger one.
+/// The age a character is grown up at. Attila crashes when one flagged as its family's `progenitor` adopts a younger one
+/// ([`CampaignTables::adopts_young`]).
 pub const GROWN_UP: u32 = 16;
 
 /// How a child is its parent's.
@@ -112,6 +113,13 @@ impl CampaignTables {
         ]);
     }
 
+    /// Whether the founder of a family can adopt a child under [`GROWN_UP`]. Attila gives the child the founder's family name before
+    /// the young have a character, and crashes; in Thrones of Britannia they all have one (its own start has such an adoption).
+    #[must_use]
+    pub fn adopts_young(&self) -> bool {
+        self.has_lords()
+    }
+
     /// Gives a character a parent, in place of the father or mother it has.
     ///
     /// # Errors
@@ -129,7 +137,7 @@ impl CampaignTables {
         if self.is_descendant(parent, child) {
             return Err("it descends from its child".to_owned());
         }
-        if p.progenitor && birth == Birth::Adopted && c.age < GROWN_UP {
+        if p.progenitor && birth == Birth::Adopted && c.age < GROWN_UP && !self.adopts_young() {
             return Err(format!("the founder of a family can't adopt a child under {GROWN_UP}: the game crashes"));
         }
 

@@ -310,7 +310,7 @@ impl Armies {
             let family = if young { tables.family(&c.id, &shown.characters) } else { Family::default() };
             for p in [&family.father, &family.mother].into_iter().flatten() {
                 let Some(parent) = shown.character(&p.id) else { continue };
-                if parent.progenitor && p.birth == Birth::Adopted && c.age < GROWN_UP {
+                if parent.progenitor && p.birth == Birth::Adopted && !tables.adopts_young() {
                     let text = "founds its family and adopts a child under";
                     out.push((true, format!("{} {text} {GROWN_UP}, {}: the game crashes", self.name(parent), self.name(c)), None));
                 }

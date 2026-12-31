@@ -343,8 +343,8 @@ step on the `start_pos_*` tables; the figures are drawn from the tables, so they
 - **Age, family and traits** (`kin.rs`), of agents too but for the family. A general's father, mother, wife or husband and children
   are others of the faction, or new ones made there (son, daughter, spouse), who start off the map. One father, one mother and one
   spouse, all of one faction. A child joins as the parents' own, adopted or a bastard. Nobody is a parent of someone older. A faction's
-  first ruler under 16 with an adopted child crashes the game: "Check the map" gives an error. A trait is given at one of its levels
-  and takes the place of its other levels and of those it excludes; only those the kind of character can have are listed.
+  first ruler with an adopted child under 16 crashes Attila (not Thrones): "Check the map" gives an error. A trait is given at one of
+  its levels and takes the place of its other levels and of those it excludes; only those the kind of character can have are listed.
 - **Disband** takes the force away and the general off the map; **Delete** the character with it. A faction's leader can't be deleted
   or given to another faction.
 - **Command:** `terrain_army` (its usage lists the forms), for scripts.
