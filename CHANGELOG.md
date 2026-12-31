@@ -2,6 +2,51 @@
 
 What changed in each version of Warscape Community Editor. The editor shows it in Help > Changelog, and once after an update.
 
+## [0.2.0] - 2026-12-31
+
+### Unit editor
+
+- **Added**: a new editor for how soldiers, animals and ships look. Change their parts, tints and decals on the moving unit, edit the
+  sounds and effects of their animations, and make unit cards and portraits.
+
+### Tile editor
+
+- **Added**: Tile > Generate tile (experimental, Attila only) makes variations of land, road and river tiles, with hills, cliffs,
+  woods, roads and rivers. Tile > Generate variations does it for whole tile sets.
+- **Added**: Stable vegetation: an edit changes only the trees near it, not the whole tile's.
+- **Added**: random rotation, scale and depth for the buildings you place.
+- **Added**: hold Shift and move the mouse up or down to place a building above or below the ground.
+- **Added**: selecting a capture location highlights its buildings, and selecting a building highlights its location.
+- **Added**: Disable leaf culling, for mods that hide the leaves of trees near the camera.
+- **Changed**: the biome brush sprays plants for as long as you hold it, and shows them as you paint.
+- **Changed**: biomes have bushes of their own, denser woods, rocks of varied sizes and plants gathered around them.
+- **Changed**: new biomes keep out of water, buildings and exclusion areas.
+- **Changed**: areas are painted on the ground and buildings instead of floating over them.
+- **Changed**: painting biomes on big woods no longer freezes the editor for seconds.
+- **Fixed**: Generate SiegeAI taking a small yard for the town on tiles without capture points.
+- **Fixed**: a crash when undoing a paste near a capture point.
+- **Fixed**: a crash when exporting an edited sea or lake tile, and these tiles losing their vegetation.
+- **Fixed**: a second tile exported to a mod pack removing the first one's database entry.
+- **Fixed**: Launch in game leaving walled towns of some mods without gates, which could crash the battle.
+- **Fixed**: exporting an Assembly Kit tile writing a minimap into the kit's own folder.
+- **Fixed**: buildings, props and trees missing from the top-down view of a whole tile.
+
+### All editors
+
+- **Added**: File > Import, or drag and drop, turns your own textures (TGA), buildings, unit parts, weapons and animations (CS2) into
+  game files without the Assembly Kit's BOB. Attila only.
+- **Added**: View > Imported assets lists what you imported, and offers to import a file again when it changes.
+- **Added**: File > Export > Project to mod pack puts your tiles, imports and other files in one pack, with everything they use.
+- **Added**: Generate LODs makes a model's lower levels of detail, in the Unit and Tile editors.
+- **Added**: Settings > Integrations installs and updates the Total War add-on for Blender.
+- **Added**: mods from the Steam Workshop, and the launcher's mod list and order.
+- **Changed**: smoother editing and playback, most of all with large armies and big tiles.
+- **Fixed**: work restored after a crash being lost if the editor closed again before the next autosave.
+- **Fixed**: a file showing as saved when undoing past its last save, so closing didn't ask to save it.
+- **Fixed**: two open editors overwriting each other's settings.
+- **Fixed**: the Assembly Kit of Thrones of Britannia not being found where Steam installs it.
+- **Fixed**: the ground's fine detail sliding as the camera moves.
+
 ## [0.1.8] - 2026-12-25
 
 ### Cinematic editor
