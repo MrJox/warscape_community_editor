@@ -588,6 +588,11 @@ impl GameProfile {
     /// Why `dir` is not this game's folder (no data folder, or another game's: no executable of this game); None when it is.
     pub fn folder_problem(&self, dir: &std::path::Path) -> Option<String> {
         if !dir.join(self.data_dir).is_dir() {
+            // Feral's ports keep the packs there.
+            if dir.join("share").join("data").is_dir() {
+                let what = "is the game's native Linux version: the editor needs the Windows one";
+                return Some(format!("{} {what} (in Steam, Properties > Compatibility, force a Proton version)", dir.display()));
+            }
             return Some(format!("{} has no {} folder", dir.display(), self.data_dir));
         }
 

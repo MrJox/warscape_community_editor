@@ -13,7 +13,7 @@
 #   WCE_BIN    folder with the built wce binary for the scripted app gates (default target/release, or $CARGO_TARGET_DIR/release)
 #   WCE_CBS    a dump_cbs.py output for env_vs_dump (skipped when not set)
 #   WCE_ROME2  Rome 2's folder: its gates run too (skipped when not set)
-#   WCE_THRONES  Thrones of Britannia's folder: its audio gates run too (skipped when not set)
+#   WCE_THRONES  Thrones of Britannia's folder: its audio and campaign gates run too (skipped when not set)
 #   WCE_THREE_KINGDOMS  Three Kingdoms' folder: its audio gates run too (skipped when not set)
 #   WCE_ROME2_DB  Rome 2's tile database in the kit's format (the Terrain tool's packs tree: <cache>/neighbours/rome_2_*/raw_data/terrain/tiles/battle/_tile_database)
 #   WCE_TREE_IMAGES  a folder with <map>/trees.png and <map>/tree_database.xml of Attila's campaign maps: their trees are compared with them (skipped when not set)
@@ -273,6 +273,14 @@ if [ -n "${WCE_THRONES:-}" ]; then
     run thrones_audio_edit ex_thrones wce_audio audio_edit_check "$WCE_THRONES"
     run thrones_audio_music ex_thrones wce_audio audio_music_check "$WCE_THRONES"
     run thrones_audio_recipes ex_thrones wce_audio audio_recipes_check "$WCE_THRONES"
+
+    # Its campaign in the Terrain tool (docs/plans/terrain_thrones.md): the readers, the start to tables and back and edited, the
+    # battles' tile upgrades, the heights, and the armies' map (5 of its shipped small areas disagree with the tiles)
+    run thrones_campaign ex_thrones wce_terrain_io campaign_check "$WCE_THRONES" vik_attila_map
+    run thrones_startpos env WCE_STARTPOS_LAYOUTS="${TMPDIR:-/tmp}/wce_startpos_layouts_thrones" bash -c "$(declare -f ex ex_thrones); ROOT='$ROOT'; ex_thrones wce_terrain_io startpos_check '$WCE_THRONES' vik_attila_map"
+    run thrones_tile_upgrades ex_thrones wce_terrain_io tile_upgrades_check "$WCE_THRONES" vik_attila_map
+    run thrones_heights ex_thrones wce_terrain_io campaign_heights_check "$WCE_THRONES" vik_attila_map
+    run thrones_movement ex_thrones wce_terrain_io movement_check "$WCE_THRONES" vik_attila_map 5
 fi
 
 # ---- Three Kingdoms gates (docs/plans/three_kingdoms.md): its v129 banks typed and written back byte for byte, every bank loaded, the

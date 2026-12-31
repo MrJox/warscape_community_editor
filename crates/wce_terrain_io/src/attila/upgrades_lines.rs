@@ -386,11 +386,14 @@ impl Upgrades {
         (id != at as i32).then(|| format!("its id is {id}, and it is number {at} of those with a colour: the two have to be the same"))
     }
 
-    /// The custom battle groups' ids by their places, as the game counts them.
+    /// The custom battle groups' ids by their places, as the game counts them: those whose place `f` changed. The others keep the id
+    /// they came with, whatever it is (Thrones of Britannia's only one has 4).
     fn numbered(&self, mut f: UpgradesFile) -> Result<UpgradesFile, String> {
         let now = self.with(&f.text());
+        let were: Vec<&str> = self.customs().into_iter().map(|g| self.groups[g].name.as_str()).collect();
         for (k, g) in now.customs().into_iter().enumerate() {
-            if now.groups[g].id != Some(k as i32) {
+            let moved = were.get(k) != Some(&now.groups[g].name.as_str());
+            if moved && now.groups[g].id != Some(k as i32) {
                 f.set_group(g, "id", &k.to_string())?;
             }
         }

@@ -13,7 +13,7 @@ use rpfm_lib::files::loc::Loc;
 use rpfm_lib::files::table::DecodedData;
 use rpfm_lib::files::{Encodeable, EncodeableExtraData};
 use wce_terrain::campaign_provinces::{
-    GONE, JUNCTIONS, LAND_TABLES, MAP_REGIONS, PROVINCE_ROWS, PROVINCES, ProvinceRows, REGION_ROWS, REGIONS, TEXTS,
+    GONE, JUNCTIONS, LAND_TABLES, MAP_REGIONS, MOST_REGIONS, PROVINCE_ROWS, PROVINCES, ProvinceRows, REGION_ROWS, REGIONS, TEXTS,
 };
 use wce_terrain::campaign_start::CampaignTables;
 use wce_vfs::db::{Row, decode_table, loc_texts};
@@ -204,6 +204,14 @@ impl Lands {
     #[must_use]
     pub fn game_province_of(&self, region: &str) -> Option<&str> {
         self.game.province_of.get(region).map(String::as_str)
+    }
+
+    /// The most regions a province can have: [`MOST_REGIONS`], or as many as the game's largest has (5 in Thrones of Britannia).
+    #[must_use]
+    pub fn most_regions(&self) -> usize {
+        let mut regions: HashMap<&str, usize> = HashMap::new();
+        self.game.province_of.values().for_each(|p| *regions.entry(p).or_default() += 1);
+        regions.into_values().max().unwrap_or(0).max(MOST_REGIONS)
     }
 
     /// A province's name.

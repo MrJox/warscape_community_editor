@@ -348,6 +348,8 @@ step on the `start_pos_*` tables; the figures are drawn from the tables, so they
 - **Disband** takes the force away and the general off the map; **Delete** the character with it. A faction's leader can't be deleted
   or given to another faction.
 - **Command:** `terrain_army` (its usage lists the forms), for scripts.
+- **Thrones of Britannia** has no navies and no starting technologies: neither is offered there
+  ([plans/terrain_thrones.md](../plans/terrain_thrones.md)).
 
 ## Settlements
 
@@ -382,9 +384,9 @@ borders painted.
   land regions and sea to seas; a town keeps the hexes it stands on, and no region loses its last. Esc or another page leaves the
   brush.
 - **Owner:** a faction or nobody. Those of the old owner's who start in it start on the nearest free hexes instead. If it was a
-  capital, another settlement of the old owner's becomes it. Nobody's settlement is in ruins: its main building and port become the
-  campaign's ruins and the rest go, as in every abandoned settlement of the game's and TDD's starts. Given to a faction, ruins become
-  the first town (and port) of that faction's people.
+  capital, another settlement of the old owner's becomes it. (Thrones of Britannia has no ruins: a settlement can't be nobody's.)
+  Nobody's settlement is in ruins: its main building and port become the campaign's ruins and the rest go, as in every abandoned
+  settlement of the game's and TDD's starts. Given to a faction, ruins become the first town (and port) of that faction's people.
 - **Public order, growth, fertility, wealth, slaves.** The game adds the first three up over a province, for each owner. Population
   isn't offered: the tables have it, the same everywhere, and the game shows none of it.
 - **Buildings:** the main one, the port if the map has it, and as many slots as the map has. A slot takes a building when its

@@ -7,21 +7,22 @@
 
 use std::collections::HashMap;
 
-use crate::campaign_start::CampaignTables;
+use crate::campaign_settlements::ESTATES;
+use crate::campaign_start::{CampaignTables, NAVAL_UNITS};
 use crate::table_xml::TableXml;
 
 const CHARACTERS: &str = "start_pos_characters";
 const TO_SETTLEMENTS: &str = "start_pos_character_to_settlements";
 const LAND_UNITS: &str = "start_pos_land_units";
-const NAVAL_UNITS: &str = "start_pos_naval_units";
 const HORDES: &str = "start_pos_horde_details";
+const GOVERNORS: &str = "start_pos_governors";
 const FAMILY: &str = "start_pos_family_relationships";
 pub const FACTIONS: &str = "start_pos_factions";
 const REGIONS: &str = "start_pos_regions";
 const SETTLEMENTS: &str = "start_pos_settlements";
 
 /// The columns that name a character, by table (the schema's references to `start_pos_characters.ID`).
-const REFERENCES: [(&str, &str); 8] = [
+const REFERENCES: [(&str, &str); 11] = [
     (TO_SETTLEMENTS, "character"),
     (LAND_UNITS, "general"),
     (NAVAL_UNITS, "admiral"),
@@ -30,6 +31,9 @@ const REFERENCES: [(&str, &str); 8] = [
     (FAMILY, "related_to"),
     ("start_pos_character_ancillaries", "character_id"),
     ("start_pos_character_traits", "character_id"),
+    ("start_pos_character_skills", "id"),
+    (GOVERNORS, "character"),
+    (ESTATES, "character"),
 ];
 
 /// New rows' ids start here: over the kit's and under a table's largest number. A character's id is also part of the text key its
@@ -362,6 +366,9 @@ impl CampaignTables {
     ///
     /// It is no living general, leads a force of the other kind, or the force would be too large.
     pub fn add_units(&mut self, id: &str, kind: ForceKind, units: &[String]) -> Result<(), String> {
+        if kind == ForceKind::Navy {
+            self.has_table(NAVAL_UNITS, "navies")?;
+        }
         let c = self.character(id)?;
         if c.kind != GENERAL || !c.alive {
             return Err("only a living general leads an army or a navy".to_owned());
@@ -519,7 +526,9 @@ impl CampaignTables {
         for companion in self.companions(id)? {
             self.place_one(&companion, &Place::OffMap)?;
         }
-        for (table, column) in [(FAMILY, "character"), (FAMILY, "related_to"), (HORDES, "general")] {
+        for (table, column) in
+            [(FAMILY, "character"), (FAMILY, "related_to"), (HORDES, "general"), (GOVERNORS, "character"), (ESTATES, "character")]
+        {
             self.drop_rows(table, column, id);
         }
         self.set_character(
@@ -565,7 +574,7 @@ mod tests {
                 table(FAMILY, &["character", "related_to"], &[&["101", "100"]]),
             ]
             .into(),
-            victory_objectives: vec![],
+            ..Default::default()
         }
     }
 
@@ -665,6 +674,33 @@ mod tests {
         assert!(t.add_units("100", ForceKind::Army, &vec!["legion".to_owned(); MAX_UNITS - 1]).is_err());
         t.add_units("100", ForceKind::Army, &vec!["legion".to_owned(); MAX_UNITS - 2]).unwrap();
         assert_eq!(t.character("100").unwrap().units.len(), MAX_UNITS - 1);
+    }
+
+    /// Thrones of Britannia's own tables, and one it doesn't have.
+    #[test]
+    fn skills_estates_and_provinces_go_with_their_character() {
+        let mut t = tables();
+        let rows = [
+            table("start_pos_character_skills", &["id", "level", "skill"], &[&["100", "0", "zeal"], &["101", "0", "zeal"]]),
+            table(GOVERNORS, &["character", "province"], &[&["101", "wessex"]]),
+            table(ESTATES, &["character", "region"], &[&["101", "latium"]]),
+        ];
+        t.tables.extend(rows);
+        let left = |t: &CampaignTables| ["start_pos_character_skills", GOVERNORS, ESTATES].map(|n| t.tables[n].len());
+        let mut given = t.clone();
+        given.give_to_faction("101", "2", "").unwrap();
+        assert_eq!(left(&given), [2, 0, 0]);
+        t.remove_character("101").unwrap();
+        assert_eq!(left(&t), [1, 0, 0]);
+    }
+
+    #[test]
+    fn a_game_without_navies_takes_none() {
+        let mut t = tables();
+        t.lacking.insert(NAVAL_UNITS);
+        let before = t.clone();
+        assert!(t.add_units("102", ForceKind::Navy, &["ship".to_owned()]).unwrap_err().contains("navies"));
+        assert_eq!(t, before);
     }
 
     #[test]

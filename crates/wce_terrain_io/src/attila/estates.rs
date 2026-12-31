@@ -93,7 +93,9 @@ impl Estates {
                 let chain = text(r, "chain");
                 let level = text(r, "level").parse().unwrap_or(0);
                 let superchain = superchain.get(&chain).cloned().unwrap_or_default();
-                let ruin = level == 0 && matches!(text(r, "destruction_terminator").as_str(), "1" | "true");
+                // Nobody pays for ruins. Thrones of Britannia has none: the first level of its chains is a building.
+                let ends = matches!(text(r, "destruction_terminator").as_str(), "1" | "true");
+                let ruin = level == 0 && ends && text(r, "create_cost").parse().unwrap_or(0) == 0;
                 let major = MAJOR.contains(&text(r, "building_instance_key").as_str());
                 Building { key: text(r, "level_name"), superchain, chain, level, ruin, major }
             })

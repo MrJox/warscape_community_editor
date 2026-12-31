@@ -1,6 +1,7 @@
 //! A campaign's startpos to tables and back: the tables read out of it, the startpos made of them, and the tables read out of that one,
 //! which must be the same (and the files of the first ones, read back). Fails when a value of the first tables is not in the second.
-//! What the view draws of both startposes must be the same too.
+//! What the view draws of both startposes must be the same too. Then the start is edited (a war, an army made and one that changes
+//! faction, a settlement given), and what a startpos of it has must be those edits.
 //!
 //!   cargo run --release -p wce_terrain_io --example startpos_check -- <game dir> <map, e.g. main_attila_map> [out.esf]
 //!
@@ -16,6 +17,9 @@ use rpfm_lib::files::esf::ESF;
 use rpfm_lib::files::table::DecodedData;
 use rpfm_startpos::extract::compare::compare_tables;
 use rpfm_startpos::extract::script_values;
+use wce_terrain::campaign_characters::{ForceKind, GENERAL, NewCharacter};
+use wce_terrain::campaign_factions::{Relation, Tie};
+use wce_terrain::campaign_start::CampaignTables;
 use wce_terrain_io::attila::start::{CampaignSource, CampaignStart};
 use wce_terrain_io::attila::tables::{Startpos, from_extracted, read_folder};
 use wce_vfs::{Config, GameProfile, Vfs};
@@ -91,12 +95,65 @@ fn main() -> Result<(), String> {
         println!("the victory objectives differ");
     }
 
+    edited(&source, &start, &startpos, &tables, &cache)?;
+
     if lost == 0 {
         println!("ok");
         Ok(())
     } else {
         Err(format!("{lost} tables differ"))
     }
+}
+
+/// The start with edits of each kind that the generator writes records for, built and read back.
+///
+/// # Errors
+///
+/// No startpos can be made of it, or an edit is not in it.
+fn edited(
+    source: &CampaignSource,
+    start: &CampaignStart,
+    startpos: &Startpos,
+    tables: &CampaignTables,
+    cache: &Path,
+) -> Result<(), String> {
+    let mut t = tables.clone();
+    let characters = t.characters();
+    let mut armies = characters.iter().filter(|c| c.force == Some(ForceKind::Army) && !c.units.is_empty());
+    let first = armies.next().ok_or("no army in the start")?;
+    let moved =
+        characters.iter().find(|c| c.faction != first.faction && !c.leader && c.force == Some(ForceKind::Army) && !c.units.is_empty());
+    let moved = moved.ok_or("no army of another faction, without its leader")?;
+    let (one, other) = (first.faction.clone(), moved.faction.clone());
+
+    t.set_relation(&one, &Relation { with: other.clone(), tie: Tie::War, ..Default::default() })?;
+    let new = t.add_character(&NewCharacter { faction: one.clone(), kind: GENERAL.to_owned(), age: 30, ..Default::default() })?;
+    t.add_units(&new, ForceKind::Army, &[first.units[0].key.clone()])?;
+    t.give_to_faction(&moved.id, &one, "")?;
+    let given = t.table_settlements().into_iter().find(|s| s.owner == other).ok_or("the other faction has no settlement")?.region;
+    t.give_settlement(&given, &one)?;
+
+    let bytes = startpos.generate(source, &t).map_err(|e| format!("the start edited: {e}"))?;
+    let again = Startpos::read(source, &CampaignStart { startpos: bytes, ..start.clone() }, cache)?;
+    let read = from_extracted(source, &again.extract(source, &start.campaign)?)?;
+    let count = |t: &CampaignTables, faction: &str| {
+        let forces = t.characters().iter().filter(|c| c.faction == faction && c.force.is_some()).count();
+        (forces, t.table_settlements().iter().filter(|s| s.owner == faction).count())
+    };
+    // The ids are the startpos's own when it is read: the factions are found by their keys.
+    let key = |id: &str| t.factions().into_iter().find(|(i, _)| i == id).map(|(_, k)| k).unwrap_or_default();
+    let theirs = |id: &str| read.factions().into_iter().find(|(_, k)| *k == key(id)).map(|(i, _)| i).unwrap_or_default();
+    for faction in [&one, &other] {
+        let (wanted, got) = (count(&t, faction), count(&read, &theirs(faction)));
+        if wanted != got {
+            return Err(format!("the start edited: {} has {got:?} forces and settlements, not {wanted:?}", key(faction)));
+        }
+    }
+    if !read.relations(&theirs(&one)).iter().any(|r| r.with == theirs(&other) && r.tie == Tie::War) {
+        return Err(format!("the start edited: {} is not at war with {}", key(&one), key(&other)));
+    }
+    println!("the start edited: {} at war with {}, {given} given, as edited", key(&one), key(&other));
+    Ok(())
 }
 
 /// What the view draws of a start, a line a thing: the characters on the map with their forces, the slots with their buildings and the

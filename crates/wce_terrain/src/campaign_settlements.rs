@@ -11,6 +11,8 @@ use crate::campaign_start::CampaignTables;
 
 const REGIONS: &str = "start_pos_regions";
 const SETTLEMENTS: &str = "start_pos_settlements";
+/// Thrones of Britannia's: who starts with a settlement's estates, where it isn't its owner's leader.
+pub(crate) const ESTATES: &str = "start_pos_character_estates";
 const RELIGIONS: &str = "start_pos_region_religions";
 const TEMPLATES: &str = "start_pos_region_slot_templates";
 const FACTIONS: &str = "start_pos_factions";
@@ -191,7 +193,8 @@ impl CampaignTables {
     }
 
     /// Gives a settlement to a faction (empty: to nobody), which takes its capital there when it has none; the faction that loses its
-    /// capital takes the next of its settlements. The ones of its old owner's who started in it start off the map: their ids.
+    /// capital takes the next of its settlements. The ones of its old owner's who started in it start off the map: their ids. Its estates
+    /// go back to whom the game gives them, the new owner's leader.
     ///
     /// # Errors
     ///
@@ -219,6 +222,7 @@ impl CampaignTables {
         let there: Vec<String> =
             self.rows(TO_SETTLEMENTS).filter(|(t, i)| text(t, *i, "settlement") == s.id).map(|(t, i)| text(t, i, "character")).collect();
         self.drop_rows(TO_SETTLEMENTS, "settlement", &s.id);
+        self.drop_rows(ESTATES, "region", region);
         Ok(there)
     }
 
@@ -351,7 +355,7 @@ mod tests {
                 table(RELIGIONS, &[&[("percentage", "33.4"), ("region", "1"), ("religion", "catholic")]]),
             ]
             .into(),
-            victory_objectives: vec![],
+            ..Default::default()
         }
     }
 

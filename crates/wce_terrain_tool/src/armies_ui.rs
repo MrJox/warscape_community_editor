@@ -223,17 +223,13 @@ impl Armies {
 
         let agents = lists.roster.faction(&key).map(|f| f.agents.clone()).unwrap_or_default();
         let row = styled::row("Kind", "");
-        let at = match &new.what {
-            What::Force(ForceKind::Army) => 0,
-            What::Force(ForceKind::Navy) => 1,
-            What::Agent(_) => 2,
-        };
-        if let Some(i) = styled::segmented("new_kind", &["Army", "Navy", "Agent"], Some(at), row.width) {
-            new.what = match i {
-                0 => What::Force(ForceKind::Army),
-                1 => What::Force(ForceKind::Navy),
-                _ => What::Agent(agents.first().cloned().unwrap_or_else(|| "spy".to_owned())),
-            };
+        let agent = || What::Agent(agents.first().cloned().unwrap_or_else(|| "spy".to_owned()));
+        let mut kinds = vec![("Army", What::Force(ForceKind::Army)), ("Navy", What::Force(ForceKind::Navy)), ("Agent", agent())];
+        kinds.retain(|(_, what)| shown.navies || *what != What::Force(ForceKind::Navy));
+        let names: Vec<&str> = kinds.iter().map(|(name, _)| *name).collect();
+        let at = kinds.iter().position(|(_, what)| *what == new.what || matches!((what, &new.what), (What::Agent(_), What::Agent(_))));
+        if let Some(i) = styled::segmented("new_kind", &names, at, row.width) {
+            new.what = kinds.swap_remove(i).1;
         }
 
         if let What::Agent(kind) = &new.what {
@@ -358,7 +354,7 @@ impl Armies {
             gui::text_disabled(&format!("{}, hex {}, {}", lists.game.faction_name(key), menu.cell.0, menu.cell.1));
             let agents = lists.roster.faction(key).map(|f| f.agents.clone()).unwrap_or_default();
             let forces = [(ForceKind::Army, icons::SWORDS), (ForceKind::Navy, icons::FLAG)];
-            let kinds = forces.into_iter().map(|(k, i)| (What::Force(k), i));
+            let kinds = forces.into_iter().filter(|(k, _)| shown.navies || *k != ForceKind::Navy).map(|(k, i)| (What::Force(k), i));
             for (what, icon) in kinds.chain(agents.into_iter().map(|a| (What::Agent(a), icons::USER))) {
                 let force = if let What::Force(k) = &what { Some(*k) } else { None };
                 let why = places.at(menu.cell, "", &faction, force, &shown.standing).err();
