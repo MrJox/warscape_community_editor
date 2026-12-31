@@ -65,17 +65,8 @@ impl Places {
     #[must_use]
     pub fn new(movement: Arc<Movement>, cities: &Cities) -> Self {
         let cell = |s: &super::cities::CitySlot| (u32::from(s.cell.0), u32::from(s.cell.1));
-        let mut counts: HashMap<String, (bool, usize)> = HashMap::new();
-        for s in &cities.slots {
-            let n = counts.entry(s.region.clone()).or_default();
-            match s.kind.as_str() {
-                "port" => n.0 = true,
-                "secondary" => n.1 += 1,
-                _ => {}
-            }
-        }
         Self {
-            counts,
+            counts: cities.slot_counts.clone(),
             movement,
             slots: cities.slots.iter().map(|s| (cell(s), s.region.clone())).collect(),
             main: cities.slots.iter().filter(|s| s.index == 0).map(|s| (s.region.clone(), cell(s))).collect(),

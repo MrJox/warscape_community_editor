@@ -113,6 +113,7 @@ fn findings_before(i: &OpenInputs, of: &Subject, from: &Sources) -> Result<HashS
         fill_messages: l.messages,
         movement: l.movement,
         rules: of.rules.clone(),
+        hexes: None,
         battle: of.battle,
     };
     Ok(keys_of(&check(&kit, from)))

@@ -32,5 +32,6 @@ pub mod road_segments;
 pub mod settlements;
 pub mod trade_curves;
 pub mod trade_network;
+pub mod zone;
 
 pub use wce_terrain::{hex_grid as grid, map_hex};

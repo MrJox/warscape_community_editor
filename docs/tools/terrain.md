@@ -373,11 +373,14 @@ borders painted.
 - **Moving:** "Move" in the Inspector says what the gizmo takes: the town, its port or one of its slots (the one that was clicked). It
   goes from hex to hex, the hexes it would take in green, or its hex in red and the reason in the Inspector. A building needs its hex
   and the six around it in its region, inland, walkable, with no river and no other slot; a port stands on the shore, two of the six at
-  sea. A town takes its slots along, not its port; a slot without room beside it goes to the nearest place that has it. Sprawl joins
-  them, and a town without a road (a port without a sea route) gets one to the nearest there is. That road is the armies' map's: "Check
-  the map" says where to paint it. Those of the start who stand where a building goes start beside it. TDD's slots all stand in the
-  town itself: only the town and the port move. A landmark placed as a prop (TDD's Edoras) is a thing of the scene, and is moved as
-  one.
+  sea, next to each other. A town takes its slots along, not its port; a slot without room beside it goes to the nearest place that has
+  it. Sprawl joins them, and the hexes of a port or slot that would touch none of the town's reach to it. A town may not leave a way one
+  hex wide beside it nor cut its region in two, or the game leaves its cards blank
+  ([re/settlement_zones.md](../re/settlement_zones.md)): its sprawl is widened by up to 24 hexes where that helps, and the place is
+  refused otherwise; "Check the map" reports towns that do. A town without a road (a port without a sea route) gets one to the nearest
+  there is. That road is the armies' map's: "Check the map" says where to paint it. Those of the start who stand where a building goes
+  start beside it. TDD's slots all stand in the town itself: only the town and the port move. A landmark placed as a prop (TDD's Edoras)
+  is a thing of the scene, and is moved as one.
 - **Borders** (`borders.rs`): "Paint its borders" in the Inspector turns the left button into a brush, its radius in hexes. The
   region's outline is shown on the ground, and that of what a stroke would give in green; the hexes are the region's when the button is
   let go, one step of the history. "Give to" is the settlement's region or a sea (seas have nothing to select on the map). Land goes to

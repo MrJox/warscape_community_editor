@@ -9,11 +9,13 @@ use std::sync::Arc;
 
 use wce_terrain::bca::one::Rules;
 use wce_terrain::bca::plan::centre;
+use wce_terrain::map_hex::MapHex;
 use wce_terrain::terry::EntityKind;
 use wce_terrain::{LayerRole, LfRole, MapModel};
 use wce_terrain_editor::MapDocument;
 use wce_terrain_io::attila::battle_checks::{Area, Battles, Field, Found};
 use wce_terrain_io::attila::bedding::{Beds, Kind};
+use wce_terrain_io::attila::map_source::zone;
 use wce_terrain_io::attila::movement::Movement;
 use wce_tile::battle_map::context::PlacedMap;
 use wce_tile::battle_map::tile_db::TileDatabase;
@@ -72,6 +74,9 @@ pub(crate) struct Subject {
     pub movement: Option<Arc<Movement>>,
     pub rules: Option<Arc<Rules>>,
 
+    /// A campaign map's hexes.
+    pub hexes: Option<Arc<MapHex>>,
+
     /// A battle map: the campaign's battles are fought on it.
     pub battle: bool,
 }
@@ -85,6 +90,7 @@ impl Subject {
             fill_messages: d.fill_messages.clone(),
             movement: d.movement.clone(),
             rules: d.area_rules.clone(),
+            hexes: d.hexes().cloned(),
             battle: !d.terry_frame.y_from_lf,
         }
     }
@@ -222,6 +228,10 @@ pub(crate) fn check(d: &Subject, from: &Sources) -> Vec<Finding> {
     }
 
     movement(d, &mut out);
+    for (region, fault) in d.hexes.iter().flat_map(|h| zone::faults(h)) {
+        let text = format!("the town of {region}: {}. In the game the cards of its buildings stay blank", fault.reason());
+        out.push(Finding::new(Severity::Error, text, None));
+    }
 
     // (A pack map's empty cells have none.)
     if let Some(l) = m.layer(&LayerRole::Climate) {

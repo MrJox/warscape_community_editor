@@ -95,16 +95,26 @@ impl<'a> Ground<'a> {
 
     #[must_use]
     pub fn kind(&self, h: usize) -> Kind {
-        let c = &self.cells[h];
-        match c.terrain() {
-            _ if !c.is_passable() => Kind::Impassable,
-            _ if self.bridge_cliff[h] => Kind::BridgeCliff,
-            _ if c.rivers() != 0 => Kind::River,
-            Terrain::Cliff => Kind::Impassable,
-            Terrain::Beach => Kind::Beach,
-            Terrain::Sea => Kind::Sea,
-            Terrain::Land => Kind::Land,
-        }
+        kind_of(&self.cells[h], || self.bridge_cliff[h])
+    }
+}
+
+/// A hex's kind, of a map without its [`Ground`].
+#[must_use]
+pub fn kind(cells: &[Cell], grid: Grid, h: usize) -> Kind {
+    let bridge = |n: usize| cells[n].is_sea() && cells[n].is_bridge();
+    kind_of(&cells[h], || !cells[h].is_sea() && grid.around(h).into_iter().flatten().any(bridge))
+}
+
+fn kind_of(c: &Cell, beside_bridge: impl FnOnce() -> bool) -> Kind {
+    match c.terrain() {
+        _ if !c.is_passable() => Kind::Impassable,
+        _ if beside_bridge() => Kind::BridgeCliff,
+        _ if c.rivers() != 0 => Kind::River,
+        Terrain::Cliff => Kind::Impassable,
+        Terrain::Beach => Kind::Beach,
+        Terrain::Sea => Kind::Sea,
+        Terrain::Land => Kind::Land,
     }
 }
 
