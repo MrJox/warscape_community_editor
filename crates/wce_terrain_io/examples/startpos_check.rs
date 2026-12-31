@@ -162,15 +162,19 @@ fn edited(
     Ok(())
 }
 
-/// Edits what only Thrones of Britannia's characters have: a governor is replaced by one with a skill more, who gets an estate, and
-/// another estate goes back to its leader.
+/// Edits what only Thrones of Britannia's characters have: a governor is replaced by one with five skills (more than any of the game's
+/// start), who gets an estate, and another estate goes back to its leader.
 fn edit_lords(t: &mut CampaignTables) -> Result<(), String> {
     let (governor, province) = t.governors().into_iter().next().ok_or("no governor in the start")?;
     let faction = t.character(&governor)?.faction;
     let new = t.add_character(&NewCharacter { faction: faction.clone(), kind: GENERAL.to_owned(), age: 30, ..Default::default() })?;
     t.set_governor(&new, &province)?;
-    let skill = t.skills(&governor).into_iter().next().ok_or("its first governor has no skill")?.0;
-    t.give_skill(&new, &skill, 1, &[])?;
+    let mut skills: Vec<String> = t.characters().iter().flat_map(|c| t.skills(&c.id)).map(|(skill, _)| skill).collect();
+    skills.sort();
+    skills.dedup();
+    for (skill, level) in skills.iter().take(5).zip(1..) {
+        t.give_skill(&new, skill, level, &[])?;
+    }
     t.set_experience(&new, 45)?;
     let held = t.held_estates();
     let theirs = |id: &str| t.character(id).is_ok_and(|c| c.faction == faction);

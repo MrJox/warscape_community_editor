@@ -23,6 +23,8 @@ Gates: `thrones_*` of `scripts/gates.sh` (with `WCE_THRONES`).
   living men who lead no force, one a faction and province, where their faction has a region; estates come from the buildings' effects
   (`effect_bonus_value_estate_junctions`), numbered among their kind over the region's slots, and are held by men of its owner's;
   ranks are the thresholds of `character_experience_skill_tiers`.
+- **Any number of skills:** the shipped start gives two at most, but the game saves and loads as many as the count before them says
+  (`empire.retail.dll`, `0x10789cef` and `0x107785a2`). rpfm's layouts keep them out of the record's fields, as a counted list.
 - **Characters:** the ministerial posts are read as they are (any post was a faction leader's); the dead and widowed keep their party;
   a character's trait category is the active one with the most trait levels; heirs have the loyalty of `became_heir`.
 - **Wars:** the shipped start has none, so its layout knows only the empty `CAI_DIPLOMACY_MANAGER`. That record is version 6 (Attila's
@@ -37,9 +39,6 @@ Gates: `thrones_*` of `scripts/gates.sh` (with `WCE_THRONES`).
 
 - **In the game:** nothing tried. What the generator still writes differently from the game's start is in
   [startpos_editing.md](startpos_editing.md): trade routes, the AI's analysis, orders and hashes.
-- **More than two skills:** the game saves and loads any number (a count and a loop over a map, `empire.retail.dll` `0x10789cef` and
-  `0x107785a2`); two is the most its shipped start has, and what rpfm's layout, made from that start, has room for. The editor refuses
-  a third; rpfm warns of it and leaves it out. To lift it, rpfm's layouts need a repeated part in a record.
 - **The kit:** not on this machine. The kit's own tables, and the battle map's settlements (`settlement_battles_check` needs the kit's
   tile database), are not checked.
 - **The native Linux port** has another folder layout (`share/data/data`) and isn't supported: the editor says to use the Windows

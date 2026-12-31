@@ -440,7 +440,7 @@ What only that game's characters start with, on a living character's page (`lord
 
 - **Experience,** and in its tooltip the rank it gives and the next one's.
 - **Skills:** a background and followers, of those the characters of its faction (and sex) can have. Another background takes the
-  place of the one it has. A follower has levels. Two skills at most for now: the exporter writes no more (the game has no such limit).
+  place of the one it has. A follower has levels.
 - **Governs:** the province it governs, one its faction has a settlement in; it takes the place of the faction's governor there.
   Governors are men who lead no force and aren't their faction's leader.
 - **Estates** it holds; the X gives one back to its leader, and a click opens the settlement's page. The leader holds all those of the

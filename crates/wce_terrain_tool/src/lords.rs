@@ -9,7 +9,7 @@ use wce_editor::pickers::{Filters, Item};
 use wce_editor::{gui, icons, styled, theme};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::campaign_characters::{GENERAL, TableCharacter};
-use wce_terrain::campaign_lords::{Estate, MAX_SKILLS};
+use wce_terrain::campaign_lords::Estate;
 use wce_terrain::campaign_settlements::TableSettlement;
 use wce_terrain::campaign_start::CampaignTables;
 use wce_terrain_editor::MapDocument;
@@ -331,17 +331,11 @@ impl Armies {
             }
         }
 
-        // With no room left, a background can still take the other's place.
-        let has_background = has.iter().any(|(k, _)| lists.lore.skill(k).is_some_and(|s| s.background));
-        let full = has.len() >= MAX_SKILLS;
-        if full && !has_background {
-            return;
-        }
         let items = || {
-            let others = of.iter().filter(|s| !has.iter().any(|(k, _)| *k == s.key) && (!full || s.background));
+            let others = of.iter().filter(|s| !has.iter().any(|(k, _)| *k == s.key));
             others.map(|s| Item { key: s.key.clone(), name: format!("{}, {}  {}", s.name, what(s.background), s.key) }).collect()
         };
-        let title = if full { "Change its background" } else { "Add a background or a follower" };
+        let title = "Add a background or a follower";
         if let Some(s) = picker(&mut self.filters, "character_skill", title, items, gui::content_region_avail().x) {
             acts.push(LordAct::Skill(s, 1));
         }
@@ -394,9 +388,6 @@ impl Armies {
         let lore = &self.lists.lore;
         let has = if shown.lords { t.skills(&c.id) } else { vec![] };
         let mut out = vec![];
-        if has.len() > MAX_SKILLS {
-            out.push((false, format!("{} starts with {} skills: only {MAX_SKILLS} can be exported yet", self.name(c), has.len()), None));
-        }
         let of = if has.is_empty() { vec![] } else { lore.skills_of(&c.kind, shown.faction(c), c.male) };
         for (key, _) in &has {
             if lore.skill(key).is_none() {
