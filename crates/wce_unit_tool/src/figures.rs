@@ -200,7 +200,7 @@ impl Maker {
             self.geometry.clear();
         }
 
-        let g = self.vfs.read(model).ok().and_then(|b| PartGeometry::decode(&b)).map(Arc::new);
+        let g = PartGeometry::read(&|p| self.vfs.read(p).ok(), model).map(Arc::new);
         self.geometry.insert(model.to_owned(), g.clone());
         g
     }

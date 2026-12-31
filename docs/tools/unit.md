@@ -8,6 +8,9 @@ In Three Kingdoms a unit's `unit_variants` rows stand under it, with how many me
 a hero. Save writes `loose/<its path in the packs>`. A
 file that isn't XML (TDD has 11) opens as the game most likely reads it, with a warning, and Save writes that repaired text.
 
+Three Kingdoms is a viewer so far: its animations' events (`.anm.meta`) can't be read yet, and its units' database rows can't be
+edited; the controls that would write either are off. It has no Ships.
+
 - **Units** (`panel.rs`; its lists are made by `library.rs` from the unit tables and from what every definition names, on a thread):
   everything there is to open, in six scopes:
   - *Units*: a unit once for each definition it wears, by its name on the screen. One whose definition no pack has is marked.

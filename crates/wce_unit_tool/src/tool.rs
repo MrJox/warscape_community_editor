@@ -1477,7 +1477,7 @@ impl UnitTool {
 
     fn geometry_of(&mut self, e: &Editor, model: &str) -> Option<Arc<PartGeometry>> {
         if !self.geometry.contains_key(model) {
-            let g = e.vfs().and_then(|v| v.read(model).ok()).and_then(|b| PartGeometry::decode(&b)).map(Arc::new);
+            let g = e.vfs().and_then(|v| PartGeometry::read(&|p| v.read(p).ok(), model)).map(Arc::new);
             self.geometry.insert(model.to_owned(), g);
         }
 

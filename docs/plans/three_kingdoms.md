@@ -1,7 +1,7 @@
 # Three Kingdoms support
 
 **Status** (2026-12-31): development builds list the game; its packs, loose folders and preferences are read. The tools that don't read
-its files yet are hidden, and the others (UI, Audio, VFX) are `Unfinished` (`GameProfile::THREE_KINGDOMS`, `tools`), so releases and
+its files yet are hidden, and the others (UI, Audio, VFX, Unit) are `Unfinished` (`GameProfile::THREE_KINGDOMS`, `tools`), so releases and
 nightlies don't offer the game until one is `Finished` (docs/editor.md). The table below has the state of each. Next: a pull request per
 area.
 

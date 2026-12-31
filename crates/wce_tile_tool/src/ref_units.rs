@@ -21,7 +21,7 @@ use wce_render::cloth_sim::{ClothSim, FLAG_CLIP_DISTANCE, ship_wind};
 use wce_render::ship_flags::FlagCloth;
 use wce_render::ship_model::ShipModel;
 use wce_render::unit_animation::{UnitInstance, UnitModel, Who};
-use wce_render::unit_catalog::{LandUnit, UnitCatalog, colour_group, formation, men_at_size, men_in_ranks, stands};
+use wce_render::unit_catalog::{LandUnit, UnitCatalog, colour_group, men_at_size, men_in_ranks, stands};
 use wce_scene::environment::read_game_graphics_values;
 use wce_scene::render_scene::{
     ClothFrame, DocumentId, EntityId, FactionColours, LayerId, MODEL_ROPES_SUFFIX, MeshInstance, Payload, RopeLine, Ropes,

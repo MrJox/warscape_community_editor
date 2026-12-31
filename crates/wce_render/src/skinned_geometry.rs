@@ -4,8 +4,10 @@
 //! mesh (weapons, shields, bosses) is carried by its part's bone or its material's matrix index, its part's offset and its material's
 //! pivot. Collision shapes, ropes and the other formats are left out.
 
+use crate::model_cache::wsmodel_mesh;
 use rpfm_lib::files::rigidmodel::materials::MaterialType;
 use rpfm_lib::files::rigidmodel::vertices::VertexFormat;
+use wce_formats::wsmodel::WsModel;
 use wce_foundation::math::{Float3, Float4x4, translation};
 use wce_scene::render_scene::SkinnedPart;
 
@@ -43,6 +45,18 @@ fn matrix_of(rows: &[f32; 12]) -> Float4x4 {
 }
 
 impl PartGeometry {
+    /// A part's file through `read`: a rigid model's, or the one a `.wsmodel` (Three Kingdoms) names.
+    pub fn read(read: &dyn Fn(&str) -> Option<Vec<u8>>, path: &str) -> Option<Self> {
+        let bytes = read(path)?;
+        if !WsModel::is(&bytes) {
+            return Self::decode(&bytes);
+        }
+
+        let geometry = WsModel::parse(bytes).ok()?.geometry;
+        let (_, bytes) = wsmodel_mesh(path, geometry, |p| read(p).ok_or_else(String::new)).ok()?;
+        Self::decode(&bytes)
+    }
+
     /// A model's file read; `None` when it doesn't decode or has no LOD.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let model = wce_formats::rigid_model::decode(bytes).ok()?;

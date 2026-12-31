@@ -76,6 +76,13 @@ mod tests {
     }
 
     #[test]
+    fn the_three_kingdoms_unit_viewer_is_available_in_development_builds_only() {
+        let game = GameProfile::THREE_KINGDOMS;
+        assert!(game.shows_tool("unit", true));
+        assert!(!game.shows_tool("unit", false));
+    }
+
+    #[test]
     fn a_development_build_offers_every_game() {
         let all = features("default");
         assert!(all.contains(&"unfinished"));
