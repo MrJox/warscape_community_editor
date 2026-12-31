@@ -557,7 +557,14 @@ pub fn stage_c_files(raw: &Tile, ctx: &StageC) -> Result<(super::stage_b::Files,
     }
 
     if which != (Outputs { trees: false, procedural: false, grass: false }) {
-        let (generated, more) = stage_c_documents(raw, ctx, which)?;
+        // A tile the generator can't read (a sea or lake tile: its blend map is a small common one) keeps the files it was decompiled with.
+        let (generated, more) = match stage_c_documents(raw, ctx, which) {
+            Err(e) if !carried.is_empty() => {
+                let note = format!("stage C not compiled ({e}): the decompiled tile's vegetation files written as they were");
+                return Ok((carried_files(raw)?, CompileNotes { notes: vec![note] }));
+            }
+            made => made?,
+        };
         notes.notes.extend(more.notes);
         let mut tile = Tile { source_format: Some(super::tile_binary::ID), ..Default::default() };
         for name in &generated.xml {
@@ -657,6 +664,23 @@ mod tests {
         assert_eq!(kind_of("rome_medparticle_emitter_marker.markers"), Some(Kind::Procedural));
         assert_eq!(kind_of("particle_emitter_marker.markers"), None);
         assert_eq!(kind_of("bmd_data_escalation1.bin"), None);
+    }
+
+    #[test]
+    fn a_tile_the_generator_cant_read_keeps_its_files() {
+        // As a sea tile decompiled from the packs: files carried, no fingerprints, maps the generator refuses (here none).
+        let file = wce_tile_model::OpaqueFile {
+            path: format!("{CARRIED_DIR}/default.grass_list"),
+            data: wce_tile_model::Blob::Bytes(vec![1, 2, 3].into()),
+        };
+        let (params, exists) = (GenerationParams::default(), |_: &str| true);
+        let ctx = StageC { params: &params, grass: None, settings: None, model_exists: &exists };
+        let (files, notes) = stage_c_files(&Tile { files: vec![file], ..Default::default() }, &ctx).expect("the carried files");
+        assert_eq!(files, [("default.grass_list".to_owned(), vec![1, 2, 3])]);
+        assert_eq!(notes.notes.len(), 1);
+
+        // Nothing carried: the reason, as before.
+        assert!(stage_c_files(&Tile::default(), &ctx).is_err());
     }
 
     #[test]

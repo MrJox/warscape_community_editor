@@ -537,6 +537,10 @@ carries that no stage makes go out as they are (`compile::carried_into_export`):
 markers, legacy building lists, `sound_emitter_list.xml`, `tree_random_seed.xml`, `loading_screen_radar.jpg`. A decompiled project that
 carries no `definition.xml` came from a binary without one (campaign tiles), and the compile writes none.
 
+The sea and lake tiles have no blend map of their own: their variation names a common 32 x 32 one. Such a tile gets no
+`ground_types.dds` (they ship none), and the vegetation generator can't read it: its carried vegetation files are written as they were,
+noted.
+
 Measured with `tile_decompile_check` (`WCE_COMPILE_STAGE_B=1 WCE_COMPILE_STAGE_C=1 WCE_COMPILE_MISSING=1`) on 34 tiles of farms,
 settlements, rivers, sea coasts, encampments and campaign tiles: every file of the binary is compiled, none is added, and every stage-B
 and stage-C file is byte for byte. `WCE_STAGE_B_REGEN=1` / `WCE_STAGE_C_REGEN=1` drop the fingerprints (as after an edit): the

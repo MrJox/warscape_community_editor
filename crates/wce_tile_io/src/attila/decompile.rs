@@ -2453,7 +2453,9 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
                 });
                 losses.note("vegetation: the tree, grass and procedural files carried along (written back while the trees, terrain and seeds are unchanged)");
             }
-            Err(e) => losses.note(format!("vegetation: the files carried along without fingerprints ({e}): the compile regenerates them")),
+            Err(e) => losses.note(format!(
+                "vegetation: the files carried along without fingerprints ({e}): the compile regenerates them, or keeps them while it can't"
+            )),
         }
     }
 
