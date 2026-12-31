@@ -187,6 +187,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [river_hints.md](re/river_hints.md) (12 KB): River AI hints in the game
 - [rome2_renderer.md](re/rome2_renderer.md) (19 KB): Rome 2's battle renderer: what differs from Attila's
 - [rome2_vfx.md](re/rome2_vfx.md) (8 KB): Rome 2's effects (VFX)
+- [settlement_zones.md](re/settlement_zones.md) (3 KB): Settlement zones: when a town's slots are put to use on the campaign map
 - [siege_ai.md](re/siege_ai.md) (8 KB): Siege AI graph (ATTILA)
 - [ted_camera.md](re/ted_camera.md) (1 KB): TEd's cameras
 - [ted_export.md](re/ted_export.md) (6 KB): TEd's export of the logic (stage A)

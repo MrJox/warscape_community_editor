@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use wce_terrain::campaign_start::CampaignTables;
+use wce_terrain_editor::hexes::HexRead;
 use wce_terrain_editor::start::Taken;
 use wce_terrain_io::attila::roads::CampaignRoads;
 use wce_terrain_io::attila::start::CampaignStart;
@@ -101,6 +102,8 @@ pub(super) fn read_start(i: &OpenInputs, game: bool) -> Result<Option<StartRead>
     }
     let taken = if copy.is_some() { Taken::Keep } else { Taken::Project };
     let made = make_start(&source, &start, &tables, vec![], &i.start.cache).map(|m| Some(Arc::new(m)));
+    // Towns the project's map has and the game's hasn't: the start is made again over the project's once its hexes are read.
+    let made = made.or_else(|e| if HexRead::in_project(&i.start.projects, name) { Ok(None) } else { Err(e) });
     let roads = campaign_roads(i, made.as_ref().ok().cloned().flatten());
     Ok(Some(StartRead { tables, made, from, taken, roads }))
 }

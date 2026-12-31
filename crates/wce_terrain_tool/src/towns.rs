@@ -225,7 +225,7 @@ impl Towns {
         let row = styled::inspector_row(
             "Move",
             "What the gizmo moves, hex by hex. A town takes its slots along, not its port. A building needs its hex and the six around it \
-            in its region, inland and free; a port stands on the shore, two of the six at sea",
+            in its region, inland and free; a port on the shore, two of the six at sea. The town may not leave a way one hex wide beside it, nor cut its region in two",
         );
         let labels: Vec<String> = parts
             .iter()

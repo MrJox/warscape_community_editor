@@ -321,6 +321,7 @@ mod tests {
             campaign: "test".to_owned(),
             tables: [("start_pos_regions".to_owned(), regions)].into(),
             victory_objectives: b"objectives".to_vec(),
+            ..Default::default()
         }
     }
 

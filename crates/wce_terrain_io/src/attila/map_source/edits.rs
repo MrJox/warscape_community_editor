@@ -2,8 +2,8 @@
 //! builders make the game's files of: what one asks for and can't have is refused, with the reason.
 //!
 //! A building stands on a hex whose six neighbours are of its slot too, a port's on the shore with two of them at sea
-//! ([`super::settlements`]). A town's hexes are joined by its sprawl; its roads and trade routes reach the main slot's, a port's sea
-//! routes its hexes at sea ([`super::trade_network`]).
+//! ([`super::settlements`]). A town's hexes are joined by its sprawl, and may not narrow or cut the land around them ([`super::zone`]);
+//! its roads and trade routes reach the main slot's, a port's sea routes its hexes at sea ([`super::trade_network`]).
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -12,9 +12,13 @@ use super::grid::{Grid, HexRect};
 use super::ground::opposite;
 use super::map_hex::{Cell, MAIN_SLOT, MapHex, PORT_SLOT, Terrain};
 use super::settlements::{Hexes, Settlement, Slot};
+use super::zone::{self, Fault};
 
 /// How far from where it would be a slot that doesn't fit is put, in hexes.
 const SLOT_REACH: u32 = 10;
+
+/// How many hexes a town's sprawl is widened by at most, for the game to take its zone.
+const MOST_WIDENED: usize = 24;
 
 /// How far a road or a sea route is looked for.
 const ROUTE_REACH: u32 = 400;
@@ -170,6 +174,8 @@ impl Site<'_> {
         self.clear(land.iter().map(|l| l.0));
         if port.is_empty() {
             self.clear(was.footprint.iter().copied());
+        } else {
+            self.trim_way(&port);
         }
 
         let flower = self.room(to).map_err(|why| format!("a town needs its hex and the six around it: {why}"))?;
@@ -239,12 +245,14 @@ impl Site<'_> {
         Ok((!self.lay_sea_route()).then(|| "no sea route reaches it".to_owned()))
     }
 
-    /// A port's hexes, its building on `to`.
+    /// A port's hexes, its building on `to`. The game turns the building to the two hexes at sea, which are next to each other.
     pub fn put_port(&mut self, to: usize) -> Result<(), String> {
-        const RULE: &str = "a port stands on the shore, two of the six hexes around it at sea";
+        const RULE: &str = "a port stands on the shore, two of the six hexes around it at sea, next to each other";
         let own = |c: &Cell| !c.is_sea() && c.region() == Some(self.region) && c.is_passable();
         let flower = self.flower(to).ok_or(RULE)?;
-        if !own(&self.m.cells[to]) || flower.iter().filter(|&&h| self.m.cells[h].is_open_sea()).count() != 2 {
+        let water: Vec<usize> = (0..6).filter(|&i| self.m.cells[flower[i + 1]].is_open_sea()).collect();
+        let together = matches!(water[..], [a, b] if b - a == 1 || b - a == 5);
+        if !own(&self.m.cells[to]) || !together {
             return Err(RULE.to_owned());
         }
         for &h in &flower {
@@ -330,14 +338,17 @@ impl Site<'_> {
         self.m.cells.iter().enumerate().filter(|(_, c)| mine(c)).map(|(h, _)| h).collect()
     }
 
-    /// Sprawl from every slot, the port too, to the main one.
+    /// Sprawl from every slot, the port too, to the main one. The game leaves out a slot whose hexes touch no other's, so one that would
+    /// be cut off (from the main one for the port, as in all the game's towns, from those joined already for the others) takes the way.
     pub fn join_slots(&mut self, slots: usize, port: bool) -> Result<(), String> {
         let main = self.hexes_of(MAIN_SLOT);
+        let mut joined: HashSet<usize> = main.iter().copied().collect();
         for slot in port.then_some(PORT_SLOT).into_iter().chain((1..slots).map(|i| PORT_SLOT + i as u8)) {
             let theirs: HashSet<usize> = self.hexes_of(slot).into_iter().collect();
             if theirs.is_empty() {
                 continue;
             }
+            let cut_off = !theirs.iter().any(|&h| joined.contains(&h) || self.around(h).any(|n| joined.contains(&n)));
             // To where its building stands: a slot moved in part may be in pieces.
             let stands = |h: &usize| self.flower(*h).is_some_and(|f| f.iter().all(|n| theirs.contains(n)));
             let built: HashSet<usize> = theirs.iter().copied().filter(stands).collect();
@@ -347,11 +358,54 @@ impl Site<'_> {
                 let ok = c.region() == Some(self.region) && !c.is_sea() && c.is_passable();
                 ok.then_some(if c.is_sprawl() { 1 } else { STEP })
             };
-            let path = self.path(&main, &step, &|h| theirs.contains(&h)).ok_or("no way over its region joins its slots")?;
-            path.into_iter().for_each(|h| self.m.cells[h].set_sprawl(true));
+            let end = |h: usize| theirs.contains(&h);
+            let path = if cut_off {
+                let from: Vec<usize> = joined.iter().copied().collect();
+                let clear = |c: &Cell| step(c).filter(|_| c.slot().is_none_or(|s| s == slot));
+                self.path(&from, &clear, &end).or_else(|| self.path(&from, &step, &end))
+            } else {
+                self.path(&main, &step, &end)
+            };
+            for h in path.ok_or("no way over its region joins its slots")? {
+                self.m.cells[h].set_sprawl(true);
+                if cut_off && self.m.cells[h].slot().is_none() {
+                    self.m.cells[h].set_slot(Some(slot));
+                }
+            }
+            joined.extend(self.hexes_of(slot));
         }
         self.drop_loose(&main);
+        self.widen()
+    }
+
+    /// Sprawl where the town's hexes would narrow or cut the land beside them, which the game then has in the town's zone; refused when
+    /// that takes too much, or what isn't the town's to have.
+    fn widen(&mut self) -> Result<(), String> {
+        let mut added = 0;
+        while let Some(fault) = town(self.m, self.region).and_then(|t| zone::fault(self.m, self.region, &t)) {
+            let more = match &fault {
+                Fault::Narrow { outside, .. } => vec![*outside],
+                Fault::Cut(a, b) => if a.len() <= b.len() { a } else { b }.clone(),
+                Fault::Pieces => vec![],
+            };
+            added += more.len();
+            let theirs = |&h: &usize| self.m.cells[h].region() == Some(self.region) && !self.m.cells[h].is_sprawl();
+            if more.is_empty() || added > MOST_WIDENED || !more.iter().all(theirs) {
+                return Err(fault.reason().to_owned());
+            }
+            more.into_iter().for_each(|h| self.m.cells[h].set_sprawl(true));
+        }
         Ok(())
+    }
+
+    /// Leaves of a port's hexes ashore those around where its building stands: the way to where its town stood goes.
+    fn trim_way(&mut self, port: &HashSet<usize>) {
+        let flowers = port.iter().filter_map(|&h| self.flower(h)).filter(|f| f.iter().all(|h| port.contains(h)));
+        let keep: HashSet<usize> = flowers.flatten().collect();
+        if !keep.is_empty() {
+            let way: Vec<usize> = port.difference(&keep).copied().filter(|&h| !self.m.cells[h].is_sea()).collect();
+            self.clear(way.into_iter());
+        }
     }
 
     /// The pieces of slots that the town's sprawl does not reach are no slots' any more: the town is found from any of them.
@@ -465,7 +519,11 @@ mod tests {
         for (h, c) in m.cells.iter_mut().enumerate() {
             let sea = h % 30 >= 24;
             c.set_region(Some(if sea { 2 } else { u32::from(h / 30 >= 20) }));
-            c.set_terrain(if sea { Terrain::Sea } else { Terrain::Land });
+            c.set_terrain(match h % 30 {
+                23 => Terrain::Beach,
+                _ if sea => Terrain::Sea,
+                _ => Terrain::Land,
+            });
         }
         let mut s = Site { grid: grid(&m), m: &mut m, region: 0 };
         for (at, slot) in [((8, 8), MAIN_SLOT), ((11, 8), PORT_SLOT + 1)] {
@@ -481,6 +539,19 @@ mod tests {
         m
     }
 
+    /// Whether the slots' hexes all touch, those of a port the main one's.
+    fn in_one_piece(m: &MapHex) -> bool {
+        let t = town(m, 0).unwrap();
+        let g = grid(m);
+        let touch = |a: &Slot, b: &Slot| a.hexes.iter().any(|&h| g.around(h).into_iter().flatten().any(|n| b.hexes.contains(&n)));
+        let mut joined = vec![&t.slots[0]];
+        let mut left: Vec<&Slot> = t.slots[1..].iter().filter(|s| !s.hexes.is_empty()).collect();
+        while let Some(i) = left.iter().position(|s| joined.iter().any(|j| touch(s, j))) {
+            joined.push(left.remove(i));
+        }
+        left.is_empty() && (t.port.hexes.is_empty() || touch(&t.port, &t.slots[0]))
+    }
+
     #[test]
     fn a_town_goes_with_its_slots_and_gets_a_road() {
         let mut m = map();
@@ -489,6 +560,7 @@ mod tests {
         let t = town(&m, 0).unwrap();
         assert_eq!((t.ui_hex(), t.slots.len()), (to, 2));
         assert!(handle(&t, Part::Slot(0)).is_some());
+        assert!(in_one_piece(&m));
         assert!(t.slots[0].hexes.iter().any(|&h| m.cells[h].roads() != 0 && m.cells[h].trade_routes() != 0));
         assert_eq!(m.cells.iter().filter(|c| c.slot() == Some(MAIN_SLOT)).count(), 7);
 
@@ -507,6 +579,7 @@ mod tests {
         assert_eq!(move_part(&mut m, "a", Part::Slot(0), to, false), Ok(None));
         let t = town(&m, 0).unwrap();
         assert_eq!((handle(&t, Part::Slot(0)), t.ui_hex()), (Some(to), grid(&m).at(8, 8)));
+        assert!(in_one_piece(&m));
         assert!(move_part(&mut m.clone(), "a", Part::Slot(0), t.ui_hex(), false).is_err());
         assert!(move_part(&mut m.clone(), "a", Part::Slot(1), to, false).is_err());
         assert!(move_part(&mut m, "a", Part::Port, to, false).is_err());
@@ -516,8 +589,9 @@ mod tests {
     fn a_port_stands_on_the_shore() {
         let mut m = map();
         let g = grid(&m);
+        assert_eq!(move_part(&mut m, "a", Part::Town, g.at(17, 8), false), Ok(None));
         let mut s = Site { grid: g, m: &mut m, region: 0 };
-        s.put_port(g.at(23, 4)).unwrap();
+        s.put_port(g.at(23, 6)).unwrap();
         s.join_slots(2, true).unwrap();
         let route = g.at(28, 12);
         m.cells[route].set_trade_routes(1);
@@ -526,9 +600,46 @@ mod tests {
         let t = town(&m, 0).unwrap();
         assert_eq!((t.port.positions.clone(), t.dock.is_some()), (vec![to], true));
         assert_ne!(m.cells[route].trade_routes(), 1);
+        assert!(in_one_piece(&m));
+
+        // The way to where the town stood goes.
+        assert_eq!(move_part(&mut m, "a", Part::Town, g.at(17, 11), false), Ok(None));
+        let t = town(&m, 0).unwrap();
+        assert_eq!(t.port.positions, vec![to]);
+        assert!(in_one_piece(&m) && t.port.hexes.iter().all(|h| h % 30 > 16));
+
+        // By a cliff too, as two of The Dawnless Days'.
+        let mut cliff = m.clone();
+        cliff.cells[g.at(23, 8)].set_terrain(Terrain::Cliff);
+        assert!(move_part(&mut cliff, "a", Part::Port, g.at(23, 9), false).is_ok());
         for at in [(20, 11), (24, 11)] {
             assert!(move_part(&mut m.clone(), "a", Part::Port, g.at(at.0, at.1), false).is_err());
         }
+    }
+
+    #[test]
+    fn a_town_leaves_no_narrow_way() {
+        let g = grid(&map());
+        let walls =
+            |m: &mut MapHex, column: u32, rows: std::ops::Range<u32>| rows.for_each(|r| m.cells[g.at(column, r)].set_passable(false));
+        let check = |m: &MapHex| zone::fault(m, 0, &town(m, 0).unwrap());
+
+        // Open land on both sides of the hex between the town and a wall: the town takes it.
+        let mut m = map();
+        assert_eq!(check(&m), None);
+        walls(&mut m, 5, 7..9);
+        assert!(matches!(check(&m), Some(Fault::Narrow { .. })));
+        let before = town(&m, 0).unwrap().footprint.len();
+        Site { grid: g, m: &mut m, region: 0 }.widen().unwrap();
+        assert_eq!(check(&m), None);
+        assert!(town(&m, 0).unwrap().footprint.len() > before);
+
+        // Walls up to the region's ends: it is in two with the town between them, and neither side is small enough to take.
+        let mut m = map();
+        walls(&mut m, 8, 0..7);
+        walls(&mut m, 8, 10..20);
+        assert!(matches!(check(&m), Some(Fault::Cut(..))));
+        assert!(Site { grid: g, m: &mut m, region: 0 }.widen().is_err());
     }
 
     #[test]

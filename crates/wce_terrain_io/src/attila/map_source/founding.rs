@@ -235,8 +235,8 @@ mod tests {
     use super::super::map_hex::Cell;
     use super::*;
 
-    /// 40 by 30: the columns from 34 on are sea, with a route along the column 38; region `a`, all the land, has its town at 5, 15, and a
-    /// road along the row 12.
+    /// 40 by 30: the column 33 is beach, those from 34 on are sea, with a route along the column 38; region `a`, all the land, has its
+    /// town at 5, 15, and a road along the row 12.
     fn map() -> MapHex {
         let mut m = MapHex { width: 40, height: 30, land_regions: vec!["a".into()], ..MapHex::default() };
         m.sea_regions = vec!["sea".into()];
@@ -245,7 +245,11 @@ mod tests {
         for (h, c) in m.cells.iter_mut().enumerate() {
             let sea = h % 40 >= 34;
             c.set_region(Some(u32::from(sea)));
-            c.set_terrain(if sea { Terrain::Sea } else { Terrain::Land });
+            c.set_terrain(match h % 40 {
+                33 => Terrain::Beach,
+                _ if sea => Terrain::Sea,
+                _ => Terrain::Land,
+            });
             c.set_roads(if h / 40 == 12 && !sea { 1 } else { 0 });
             c.set_trade_routes(if h % 40 == 38 { 0b1001 } else { 0 });
         }

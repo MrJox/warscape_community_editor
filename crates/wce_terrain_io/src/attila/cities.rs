@@ -82,6 +82,9 @@ pub struct Cities {
 
     pub slots: Vec<CitySlot>,
 
+    /// Whether each region has a port, and how many slots besides it and the main one: the empty ones too, which stand nowhere yet.
+    pub slot_counts: HashMap<String, (bool, usize)>,
+
     /// The aqueducts of the regions with an aqueduct building.
     pub aqueducts: Vec<Aqueduct>,
 
@@ -804,6 +807,8 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
         let exp_slots = expansion.map(expansion_slots).unwrap_or_default();
         let kinds: Vec<(String, Option<String>, Option<String>)> = slots.iter().map(|s| slot_of(s)).collect();
         let secondary_kind = |k: &str| k != "primary" && k != "port";
+        let secondary = kinds.iter().filter(|(k, ..)| secondary_kind(k)).count();
+        cities.slot_counts.insert(key.to_owned(), (kinds.iter().any(|(k, ..)| k == "port"), secondary));
         let built = kinds.iter().filter(|(k, b, _)| secondary_kind(k) && b.is_some()).count();
         let walled_steps = built;
         let order = expansion_order(&exp_slots, built, key);
