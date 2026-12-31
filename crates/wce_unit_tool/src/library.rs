@@ -424,8 +424,8 @@ mod tests {
             c.land_units.insert(u.into(), LandUnit { mount: mount.into(), ..LandUnit::default() });
         }
 
-        c.mounts.insert("horse".into(), Mount { variant: "horse".into(), animation: "horse".into() });
-        c.mounts.insert("troll".into(), Mount { variant: "troll".into(), animation: "troll".into() });
+        c.mounts.insert("horse".into(), Mount { variant: "horse".into(), animation: "horse".into(), ..Mount::default() });
+        c.mounts.insert("troll".into(), Mount { variant: "troll".into(), animation: "troll".into(), ..Mount::default() });
         let named = |d: &[&str], m: &[&str]| Named {
             definitions: d.iter().map(ToString::to_string).collect(),
             models: m.iter().map(ToString::to_string).collect(),
