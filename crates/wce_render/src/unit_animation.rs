@@ -22,7 +22,8 @@
 //!   `WEAPON_ON` window for it (start and end both 0: the whole clip); outside, when the clip has any for it, hidden; else hidden under an
 //!   active prop on it; else as the fragment line's `weapon_bone_n = on` flags say (none on: hidden). The weapon numbers are the
 //!   skeleton's indices of `bn_weapon_01..05` in the humanoid skeletons. A standard bearer's bone 1, his standard, always shows. Not modelled: the
-//!   battle state the game checks first (a man's equipment visibility), and its torch bearer (bones 1 and 2 hidden).
+//!   battle state the game checks first (a man's equipment visibility), and its torch bearer (bones 1 and 2 hidden). Three Kingdoms' slots
+//!   are `weapon_1` to `weapon_6` on the bones of their numbers, and the slot's `EquipmentDisplay` takes the flags' place.
 //!
 //! - A clip travels (`bn_hips` from its first to its last frame: the battle moves the entity along) and a schedule stays where it is: that travel, on the
 //!   ground plane, is taken out of the clip's root bones as it goes, so a walk loops on the spot. A timeline moving a unit would add it back: [`Clip::travel`].
@@ -39,8 +40,8 @@ use wce_foundation::math::{Float3, Float4x4, rotation_y, translation};
 use wce_scene::render_scene::{KEPT_BONE, SKINNED_NO_OFFSET, SkinnedCut, SkinnedInstance, SkinnedPart, Wounds};
 
 use crate::anim_pose::{inverse_binds, palette, world_pose};
-use crate::unit_assembly::{AssembledUnit, Attach, Reader, Rng, assemble};
-use crate::unit_catalog::{UnitCatalog, variant_path};
+use crate::unit_assembly::{AssembledPart, AssembledUnit, Attach, FIRST_WEAPON, Reader, Rng, assemble};
+use crate::unit_catalog::{Mount, UnitCatalog, variant_path};
 use crate::unit_gore::{self, FigureEffect, Harm, Limb};
 
 /// The hand pose (an index into [`HAND_POSES`]) of a hand the clip gives none: `HAND_POSE_RELAX`, as the game does.
@@ -125,31 +126,42 @@ pub struct AnimationSet {
     /// Whether its man rides (the riders' fragments are his) and whether his unit shoots: what his default weapon goes by.
     pub rides: bool,
     pub shoots: bool,
+
+    /// Three Kingdoms': a later fragment wins over an earlier one and `weapons` is empty, as a unit has a table for its weapons.
+    pub three_kingdoms: bool,
 }
 
 impl AnimationSet {
     pub fn load(read: &Reader, table: &AnimationTable) -> Self {
         let mut fragments = vec![];
         for name in &table.fragments {
-            let Some(bytes) = read(&format!("animations/animation_fragments/{name}.txt")) else { continue };
-            let Some(fragment) = parse_fragment(&String::from_utf8_lossy(&bytes)) else { continue };
+            // Attila's text fragments, else Three Kingdoms' JSON ones
+            let fragment = match read(&format!("animations/animation_fragments/{name}.txt")) {
+                Some(bytes) => parse_fragment(&String::from_utf8_lossy(&bytes)),
+                None => read(&format!("animations/database/battle/fragments/{name}.txt"))
+                    .and_then(|b| wce_formats::anim_tables::parse_fragment_three_kingdoms(&String::from_utf8_lossy(&b))),
+            };
+            let Some(fragment) = fragment else { continue };
             let mut own = FragmentSlots::new();
             for e in fragment.entries.into_iter().filter(|e| !e.filename.is_empty()) {
                 own.entry(e.slot.clone()).or_default().push(e);
             }
 
+            own.extend(fragment.disabled.into_iter().map(|slot| (slot, vec![])));
             fragments.push((name.clone(), own));
         }
 
         let weapons = fragments
             .iter()
             .enumerate()
+            .filter(|_| !table.three_kingdoms)
             .filter_map(|(k, (name, slots))| {
                 let missile = weapon_class(k == 0, slots)?;
                 Some(Weapon { fragment: name.clone(), missile, shoots: shoots(slots), rider: rides(slots) })
             })
             .collect();
-        let mut set = Self { skeleton: table.skeleton.clone(), fragments, weapons, ..Self::default() };
+        let mut set =
+            Self { skeleton: table.skeleton.clone(), fragments, weapons, three_kingdoms: table.three_kingdoms, ..Self::default() };
         set.set_weapon(None);
         set
     }
@@ -186,6 +198,7 @@ impl AnimationSet {
             slots.extend(own.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
 
+        slots.retain(|_, lines: &mut Vec<FragmentEntry>| !lines.is_empty());
         self.slots = slots;
     }
 
@@ -201,9 +214,10 @@ impl AnimationSet {
         self.fragments.iter().rev().find(|(_, own)| own.get(slot) == Some(shown)).map(|(name, _)| name.as_str())
     }
 
-    /// The weapon in hand is a missile weapon.
+    /// The weapon in hand is a missile weapon; in Three Kingdoms, the unit shoots and its table has the slots for it.
     pub fn missile(&self) -> bool {
         self.weapon.is_some_and(|w| self.weapons[w].missile)
+            || (self.three_kingdoms && self.shoots && self.slots.contains_key("SHOOT_STAND"))
     }
 }
 
@@ -600,8 +614,14 @@ impl Rig {
                 .is_some_and(|other| own.starts_with(&other.bones))
     }
 
+    /// A bone by name. Three Kingdoms' skeletons name theirs without Attila's `bn_`, and the weapon bones without the leading zero too:
+    /// `weapon_1` is found as `bn_weapon_1` and as `bn_weapon_01`.
     pub fn bone(&self, name: &str) -> Option<u32> {
-        self.skeleton.bones.iter().position(|b| b == name).map(|i| i as u32)
+        let find = |n: &str| self.skeleton.bones.iter().position(|b| b == n).map(|i| i as u32);
+        find(name).or_else(|| {
+            let bare = name.strip_prefix("bn_")?;
+            find(bare).or_else(|| find(&format!("weapon_{}", bare.strip_prefix("weapon_")?.trim_start_matches('0'))))
+        })
     }
 
     pub fn clip(&self, read: &Reader, entry: &FragmentEntry) -> Option<Clip> {
@@ -802,7 +822,7 @@ pub struct Figure {
 
     /// What he shows with each set of his five weapon bones displayed, once asked for: the men posed from him share one list of parts, so a
     /// pose copies none and the renderer knows them for the same.
-    drawn: [OnceLock<DrawnParts>; 32],
+    drawn: [[OnceLock<DrawnParts>; 32]; 2],
     pub set: AnimationSet,
     pub segments: Vec<Segment>,
 
@@ -875,8 +895,7 @@ impl Clip {
 }
 
 impl Figure {
-    fn load(read: &Reader, catalog: &UnitCatalog, table: &str, variant: &str, seed: u64) -> Result<Self, String> {
-        let table = catalog.tables.get(table).ok_or_else(|| format!("no animation table '{table}'"))?;
+    fn load(read: &Reader, table: &AnimationTable, variant: &str, seed: u64) -> Result<Self, String> {
         let set = AnimationSet::load(read, table);
         let rig = Rig::load(read, &set).ok_or_else(|| format!("skeleton '{}' does not load", set.skeleton))?;
         let parts = assemble(read, &variant_path(variant), seed).ok_or_else(|| format!("variant '{variant}' does not load"))?;
@@ -900,14 +919,14 @@ impl Figure {
 
     /// The parts he shows with the weapon bones of `shown` displayed (bit n: weapon bone n + 1).
     fn drawn_parts(&self, shown: usize) -> &DrawnParts {
-        self.drawn[shown].get_or_init(|| {
+        self.drawn[shown >> 5][shown & 31].get_or_init(|| {
             let (sources, parts) = self
                 .parts
                 .parts
                 .iter()
                 .enumerate()
                 // Its weapon slots, by name: hidden while their bone isn't displayed, whatever it is attached to.
-                .filter(|(_, p)| (0..5).all(|n| p.weapons & (1 << n) == 0 || shown & (1 << n) != 0))
+                .filter(|(_, p)| p.weapon_bones(self.set.three_kingdoms).all(|n| shown & (1 << (n - 1)) != 0))
                 .map(|(k, p)| {
                     let (bone, offset) = match &p.attach {
                         Attach::None => (None, SKINNED_NO_OFFSET),
@@ -1290,7 +1309,7 @@ impl Figure {
 
             !held.iter().any(|h| h.bone == n) && equipment.is_none_or(|mask| mask & (1 << (n - 1)) != 0)
         };
-        let shown = (1..=5).filter(|&n| displayed(n)).fold(0, |mask, n| mask | 1 << (n - 1));
+        let shown = (1..=6).filter(|&n| displayed(n)).fold(0, |mask, n| mask | 1 << (n - 1));
         let DrawnParts { sources, parts } = self.drawn_parts(shown).clone();
         // The limb: his parts with its bones alone, as they were when it was cut, all bloody. No shadow: the game's shadow shaders
         // don't cut, it would be the whole man's.
@@ -1412,7 +1431,12 @@ pub enum Who {
     #[default]
     Soldier,
 
-    /// A `battle_personalities` row (an officer, standard bearer or musician), on his own animations.
+    /// The man of the unit's own `unit_variants` row: in Three Kingdoms a row is one kind of a unit's men, a standard bearer or an officer as
+    /// well. In the other games, a soldier.
+    Row,
+
+    /// A `battle_personalities` row (an officer, standard bearer or musician), on his own animations (Three Kingdoms: a `unit_variants` row,
+    /// on his own mount too).
     Personality(String),
 
     /// A general's battle variant (`agent_uniforms.battle_filename`), on the unit's animations.
@@ -1427,6 +1451,9 @@ pub struct UnitModel {
 
     /// The man's scale over the skeleton's size (`height_scale`, and `height_variation` by the seed).
     pub scale: f32,
+
+    /// His mount's, the same way.
+    pub mount_scale: f32,
     pub faction_colours: [[f32; 3]; 4],
 
     /// The mount's: the faction's, whatever the unit's own are (`empire.retail.dll` fn 0x10422cb0's kind 5; **ASSUMPTION**: that kind is
@@ -1439,6 +1466,12 @@ pub struct UnitModel {
 
     /// A definition no unit wears stands here in the unit's place, on its own skeleton ([`Self::stand_as`]).
     pub alone: bool,
+
+    /// A Three Kingdoms rider's table on foot.
+    on_foot: Option<AnimationTable>,
+
+    /// What a Three Kingdoms standard bearer carries for his faction: its flag, the first weapon, and a sword.
+    standard: Option<AssembledUnit>,
 }
 
 /// The skeleton a definition's models are made for: the one most of their files name (a static model names none), or one that goes on after
@@ -1488,32 +1521,76 @@ impl UnitModel {
     ///
     /// Returns which link of the unit's data is missing.
     pub fn load_as(read: &Reader, catalog: &UnitCatalog, unit: &str, faction: &str, who: &Who, seed: u64) -> Result<Self, String> {
-        let entry = catalog.entry(unit, faction).ok_or_else(|| format!("no unit_variants row for '{unit}'"))?;
-        let land = catalog.land_units.get(unit).ok_or_else(|| format!("no land unit for '{unit}'"))?;
-        let mount = catalog.mounts.get(&land.mount);
-        let (animation, variant, kind) = match who {
-            Who::Soldier => (land.man_animation.as_str(), entry.variant.as_str(), "soldier"),
-            Who::Personality(key) => {
-                let p = catalog.personalities.get(key).ok_or_else(|| format!("no battle_personalities row '{key}'"))?;
-                (p.animation.as_str(), p.variant.as_str(), p.kind.as_str())
-            }
-            Who::Uniform(variant) => (land.man_animation.as_str(), variant.as_str(), "officer"),
+        let of_row = |key: &String| catalog.entry(key, faction).filter(|e| e.man.is_some());
+        let entry = match who {
+            Who::Row => catalog.entry(unit, faction),
+            Who::Personality(key) => of_row(key).or_else(|| catalog.soldier(unit, faction)),
+            _ => catalog.soldier(unit, faction),
         };
-        let mut man = Figure::load(read, catalog, animation, variant, seed)?;
+        let entry = entry.ok_or_else(|| format!("no unit_variants row for '{unit}'"))?;
+        let mount = catalog.mount_of(entry);
+        let (animation, additional, variant, kind, shoots) = if let Some(man) = &entry.man {
+            // His own clips lie over his table's.
+            let variant = if let Who::Uniform(variant) = who { variant } else { &entry.variant };
+            (man.animation.as_str(), man.additional_animation.as_str(), variant.as_str(), man.kind.as_str(), man.shoots)
+        } else {
+            let land = catalog.land_units.get(unit).ok_or_else(|| format!("no land unit for '{unit}'"))?;
+            let (animation, variant, kind) = match who {
+                Who::Soldier | Who::Row => (land.man_animation.as_str(), entry.variant.as_str(), "soldier"),
+                Who::Personality(key) => {
+                    let p = catalog.personalities.get(key).ok_or_else(|| format!("no battle_personalities row '{key}'"))?;
+                    (p.animation.as_str(), p.variant.as_str(), p.kind.as_str())
+                }
+                Who::Uniform(variant) => (land.man_animation.as_str(), variant.as_str(), "officer"),
+            };
+            (animation, "", variant, kind, land.missile.is_some() && !matches!(who, Who::Personality(_)))
+        };
+        let table = |name: &str, additional: &str, on_foot: bool| {
+            catalog.man_table(name, additional, on_foot).ok_or_else(|| format!("no animation table '{name}'"))
+        };
+        let own = table(animation, additional, mount.is_none())?;
+        let on_foot = if own.three_kingdoms && mount.is_some() { Some(table(animation, additional, true)?) } else { None };
+        let mut man = Figure::load(read, &own, variant, seed)?;
         man.bearer = kind == "standard_bearer";
         // His unit's missile weapon is its soldiers'. **ASSUMPTION**: the men of the command group don't shoot.
         man.set.rides = mount.is_some();
-        man.set.shoots = land.missile.is_some() && !matches!(who, Who::Personality(_));
+        man.set.shoots = shoots;
         man.set.set_weapon(None);
-        let figure = mount.map(|m| Figure::load(read, catalog, &m.animation, &m.variant, seed.wrapping_add(1))).transpose()?;
+        let ridden = |m: &Mount| {
+            let own = table(&m.animation, "", false)?;
+            // Two mounts of Three Kingdoms name a rider's table: theirs is the one it names for its mount.
+            let of_rider = own.mount_table.as_ref().filter(|_| own.three_kingdoms).and_then(|t| catalog.tables.get(t));
+            Figure::load(read, of_rider.unwrap_or(&own), &m.variant, seed.wrapping_add(1))
+        };
+        let figure = mount.map(ridden).transpose()?;
 
         // Evenly over the variation, either way. **ASSUMPTION**: the engine's distribution isn't traced.
-        let spread = ((seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f32 / (1u64 << 24) as f32).mul_add(2.0, -1.0);
-        let scale = entry.height_scale.max(0.01) * (1.0 + entry.height_variation * spread);
+        let scaled = |seed: u64, scale: f32, variation: f32| {
+            let spread = ((seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f32 / (1u64 << 24) as f32).mul_add(2.0, -1.0);
+            scale.max(0.01) * (1.0 + variation * spread)
+        };
+        let scale = scaled(seed, entry.height_scale, entry.height_variation);
+        let mount_scale = mount.map_or(1.0, |m| scaled(seed.wrapping_add(1), m.scale, m.scale_variation));
+        let flag = catalog.battle_flags.get(faction).filter(|_| kind == "standard_bearer" && entry.man.is_some());
+        let standard = flag.and_then(|f| assemble(read, &variant_path(f), seed));
         let white = [[1.0; 3], [1.0; 3], [1.0; 3], [0.0; 3]];
         let colours = catalog.colours_as(entry, faction, kind).unwrap_or(white);
         let mount_colours = catalog.colours.get(faction).copied().unwrap_or(white);
-        let mut model = Self { man, mount: figure, scale, faction_colours: colours, mount_colours, phase: 0.0, seed, alone: false };
+        let mut model = Self {
+            man,
+            mount: figure,
+            scale,
+            mount_scale,
+            faction_colours: colours,
+            mount_colours,
+            phase: 0.0,
+            seed,
+            alone: false,
+            on_foot,
+            standard,
+        };
+        let own = std::mem::take(&mut model.man.parts);
+        model.wear(own);
         model.arm(read);
         let slots: &[&str] = if model.mount.is_some() {
             &["RIDER_STAND", "STAND", "MISSING_ANIM"]
@@ -1527,6 +1604,20 @@ impl UnitModel {
         }
 
         Ok(model)
+    }
+
+    /// Dresses the man in `parts`. A standard bearer holds his faction's flag as his first weapon, and its other weapons where his own
+    /// definition has none (**ASSUMPTION**: that his own go first isn't traced).
+    pub fn wear(&mut self, mut parts: AssembledUnit) {
+        if let Some(standard) = &self.standard {
+            parts.parts.retain(|p| p.weapons & FIRST_WEAPON == 0);
+            let own = parts.parts.iter().fold(0, |all, p| all | p.weapons);
+            let held = standard.parts.iter().filter(|p| p.weapons & own == 0);
+            parts.parts.extend(held.map(|p| AssembledPart { node: None, ..p.clone() }));
+            parts.missing.extend_from_slice(&standard.missing);
+        }
+
+        self.man.set_parts(parts);
     }
 
     /// Stands the definition `path`, which no unit wears, in the man's place on the skeleton it is made for: a boar isn't a soldier. The
@@ -1592,10 +1683,14 @@ impl UnitModel {
     }
 
     /// Dismounts him, as the game swaps a mounted unit to its men on foot: the mount gone, the man standing on his own (his table
-    /// has the slots on foot beside his `RIDER_` ones). Nothing for a man on foot.
+    /// has the slots on foot beside his `RIDER_` ones; in Three Kingdoms they are in a table of their own). Nothing for a man on foot.
     pub fn dismount(&mut self, read: &Reader) {
         if self.mount.take().is_some() {
             self.man.carry = None;
+            if let Some(table) = self.on_foot.take() {
+                self.man.set = AnimationSet { shoots: self.man.set.shoots, ..AnimationSet::load(read, &table) };
+            }
+
             let _ = (self.man.set.missile() && self.play(read, "SHOOT_STAND")) || self.play(read, "STAND");
         }
     }
@@ -1818,7 +1913,7 @@ impl UnitModel {
         let mut out = self.man.instances(t, self.scale, self.faction_colours, casts_shadow, harm);
         if let Some(mount) = &self.mount {
             let mt = mount_t.map_or(t, |m| m + self.phase);
-            let of_mount = mount.instances(mt, 1.0, self.mount_colours, casts_shadow, harm);
+            let of_mount = mount.instances(mt, self.mount_scale, self.mount_colours, casts_shadow, harm);
             out.extend(of_mount.into_iter().map(|i| UnitInstance { mount: true, ..i }));
         }
 
@@ -1838,7 +1933,7 @@ impl UnitModel {
             }
         }
         if let Some(mount) = &self.mount {
-            out.extend(mount.effects(mount_t.map_or(t, |m| m + self.phase), 1, 1.0));
+            out.extend(mount.effects(mount_t.map_or(t, |m| m + self.phase), 1, self.mount_scale));
         }
 
         out
@@ -1898,14 +1993,28 @@ impl UnitModel {
 mod tests {
     use wce_formats::anim_meta::{Meta, MetaEntry, MetaField};
 
-    use wce_formats::anim_tables::FragmentEntry;
+    use wce_formats::anim_tables::{AnimationTable, FragmentEntry};
 
     use super::{Animation, Float3, Prop, translation};
     use super::{
-        AnimationSet, Clip, Figure, HAND_RELAXED, Rig, Segment, Splice, Weapon, add_local, blend_local, bone_world, compose, entry_weight,
-        file_path, hand_side, pick, relative, rides, splice_regions,
+        AnimationSet, Clip, Figure, HAND_RELAXED, Rig, Segment, Splice, UnitModel, Weapon, add_local, blend_local, bone_world, compose,
+        entry_weight, file_path, hand_side, pick, relative, rides, splice_regions,
     };
-    use crate::unit_assembly::Rng;
+    use crate::unit_assembly::{AssembledPart, AssembledUnit, Attach, Rng};
+
+    #[test]
+    fn a_weapon_bone_is_found_under_both_games_names() {
+        let rig = |bones: &[&str]| {
+            let mut rig = Rig::default();
+            rig.skeleton.bones = bones.iter().map(|b| (*b).to_owned()).collect();
+            rig
+        };
+        let three_kingdoms = rig(&["root", "head", "weapon_1", "weapon_5"]);
+        let found = ["bn_weapon_01", "bn_weapon_1", "bn_weapon_05", "weapon_5", "bn_head", "bn_weapon_06"].map(|b| three_kingdoms.bone(b));
+        assert_eq!(found, [Some(2), Some(2), Some(3), Some(3), Some(1), None]);
+        let attila = rig(&["root", "bn_weapon_01", "weapon_1"]);
+        assert_eq!((attila.bone("bn_weapon_01"), attila.bone("bn_weapon_02")), (Some(1), None));
+    }
 
     #[test]
     fn fingers_are_told_from_the_hand() {
@@ -2077,6 +2186,31 @@ mod tests {
     }
 
     #[test]
+    fn a_standard_bearer_holds_the_flag_in_place_of_a_pole_arm() {
+        let part = |model: &str, weapons: u8| AssembledPart {
+            model: model.to_owned(),
+            decal_diffuse: None,
+            decal_normal: None,
+            masks: [0; 4],
+            dirt_offset: [0.0; 2],
+            origin: Default::default(),
+            tint: [0.0; 4],
+            attach: Attach::None,
+            weapons,
+            node: Some(vec![0]),
+        };
+        let unit = |parts: Vec<AssembledPart>| AssembledUnit { parts, missing: vec![] };
+        let mut bearer = UnitModel { standard: Some(unit(vec![part("flag", 0b1), part("sword", 0b10)])), ..UnitModel::default() };
+        let mut worn = |parts: Vec<AssembledPart>| {
+            bearer.wear(unit(parts));
+            bearer.man.parts.parts.iter().map(|p| (p.model.clone(), p.node.is_some())).collect::<Vec<_>>()
+        };
+        let names = |models: &[(&str, bool)]| models.iter().map(|(m, own)| ((*m).to_owned(), *own)).collect::<Vec<_>>();
+        assert_eq!(worn(vec![part("body", 0), part("spear", 0b1)]), names(&[("body", true), ("flag", false), ("sword", false)]));
+        assert_eq!(worn(vec![part("body", 0), part("axe", 0b10)]), names(&[("body", true), ("axe", true), ("flag", false)]));
+    }
+
+    #[test]
     fn a_line_is_picked_by_its_weight() {
         let line = |name: &str, flags: &[(&str, &str)]| FragmentEntry {
             filename: name.to_owned(),
@@ -2090,6 +2224,28 @@ mod tests {
         // A horse's STAND: every line flagged, the first the base clip.
         let flagged = [line("base", &[("single_frame_variant", "true")]), line("variation", &[("single_frame_variant", "true")])];
         assert!((0..50).all(|_| pick(&flagged, &mut rng).is_some_and(|e| e.filename == "base")));
+    }
+
+    #[test]
+    fn a_later_fragment_of_three_kingdoms_wins_and_disables() {
+        let slots = [
+            r##""ATTACK_1": {"Entries": {"#1": {"animation": "a.anim"}}}, "SHOOT_STAND": {"Entries": {"#1": {"animation": "shoot.anim"}}},
+                "STAND": {"Entries": {"#1": {"animation": "old.anim"}, "#2": {"animation": "older.anim"}}}"##,
+            r##""ATTACK_1": {"Config": {"Disable": true}}, "STAND": {"Config": {"EquipmentDisplay": 2}, "Entries": {"#1": {"animation": "new.anim"}}}"##,
+        ];
+        let read = |path: &str| {
+            let n = path.strip_prefix("animations/database/battle/fragments/")?.strip_suffix(".txt")?;
+            Some(format!(r#"{{"Properties": {{}}, "SlotData": {{{}}}}}"#, slots.get(n.parse::<usize>().ok()?)?).into_bytes())
+        };
+        let table = AnimationTable { fragments: vec!["0".to_owned(), "1".to_owned()], three_kingdoms: true, ..AnimationTable::default() };
+        let mut set = AnimationSet::load(&read, &table);
+        let stand: Vec<(&str, u8)> = set.slots["STAND"].iter().map(|e| (e.filename.as_str(), e.equipment_display())).collect();
+        assert_eq!((stand, set.slots.contains_key("ATTACK_1")), (vec![("new.anim", 0b10)], false));
+
+        // It has no weapons to choose: whether he shoots is the unit's.
+        assert_eq!((set.weapons.len(), set.missile()), (0, false));
+        set.shoots = true;
+        assert!(set.missile());
     }
 
     #[test]
