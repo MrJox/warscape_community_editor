@@ -5,6 +5,29 @@ use std::path::{Path, PathBuf};
 
 use crate::mod_packs::read_lines;
 
+/// How far a tool is with a game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolState {
+    /// Complete enough to ship.
+    Finished,
+
+    /// It works in part: only builds with unfinished editors show it (`wce_app`'s `unfinished` feature; releases and nightlies lack it).
+    Unfinished,
+}
+
+/// The tools of the games whose editors ship.
+const SHIPPED_TOOLS: &[(&str, ToolState)] = &[
+    ("weather", ToolState::Finished),
+    ("prefab", ToolState::Finished),
+    ("tile", ToolState::Finished),
+    ("ui", ToolState::Finished),
+    ("audio", ToolState::Finished),
+    ("unit", ToolState::Finished),
+    ("cinematic", ToolState::Finished),
+    ("terrain", ToolState::Unfinished),
+    ("vfx", ToolState::Unfinished),
+];
+
 /// The facts about a game the editor needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameProfile {
@@ -57,9 +80,9 @@ pub struct GameProfile {
     /// What the game and its Assembly Kit have.
     pub features: GameFeatures,
 
-    /// Ids of the built tools (`Tool::id`: "weather", "tile", ...) that don't work with this game: the editor hides them while it is the
-    /// current one.
-    pub unsupported_tools: &'static [&'static str],
+    /// The tools (`Tool::id`: "weather", "tile", ...) that work with this game, and how far each is. The editor hides any other while the
+    /// game is the current one, so a tool ships for a game only once it is listed here as finished.
+    pub tools: &'static [(&'static str, ToolState)],
 
     /// Launch in game: the test battle's vanilla armies and what the game's battle XML has.
     pub launch: LaunchFacts,
@@ -243,7 +266,7 @@ impl GameProfile {
             variation_db: true,
             rendering: true,
         },
-        unsupported_tools: &[],
+        tools: SHIPPED_TOOLS,
         launch: LaunchFacts {
             defender_faction: "att_fact_western_roman_empire",
             defender_unit: "att_rom_legio_comitatenses",
@@ -348,7 +371,7 @@ impl GameProfile {
             variation_db: false,
             rendering: true,
         },
-        unsupported_tools: &[],
+        tools: SHIPPED_TOOLS,
         // Rome against the Suebi (keys of the release's factions and main_units tables).
         launch: LaunchFacts {
             defender_faction: "rom_rome",
@@ -405,7 +428,7 @@ impl GameProfile {
             variation_db: true,
             rendering: true,
         },
-        unsupported_tools: &[],
+        tools: SHIPPED_TOOLS,
         // Wessex against East Engle (keys of the release's factions and main_units tables).
         launch: LaunchFacts {
             defender_faction: "vik_fact_west_seaxe",
@@ -475,8 +498,8 @@ impl GameProfile {
             variation_db: false,
             rendering: true,
         },
-        // The tools that don't read this game's files yet; the change that brings a tool takes it out of the list.
-        unsupported_tools: &["unit", "weather", "terrain", "tile", "prefab", "cinematic"],
+        // What each lacks: docs/plans/three_kingdoms.md.
+        tools: &[("ui", ToolState::Unfinished), ("audio", ToolState::Unfinished), ("vfx", ToolState::Unfinished)],
         // Cao Cao against Yuan Shao (keys of the release's factions and main_units tables). `alliance_indices`: the executable knows
         // `battlefield_owner_alliance_index` but not `deployment_area_alliance_index`.
         launch: LaunchFacts {
@@ -541,8 +564,8 @@ impl GameProfile {
             variation_db: false,
             rendering: false,
         },
-        // The tools that don't read this game's files yet; the change that brings a tool takes it out of the list.
-        unsupported_tools: &["unit", "vfx", "terrain", "audio", "tile", "prefab", "cinematic", "ui"],
+        // What it lacks: docs/plans/warhammer_3.md.
+        tools: &[("weather", ToolState::Unfinished)],
         // The Empire against Bretonnia (keys of the release's factions, main_units and cultures_subcultures tables). The switches are off:
         // not checked in this game's executable, and no tool that launches a battle is shown.
         launch: LaunchFacts {
@@ -560,13 +583,27 @@ impl GameProfile {
         map: Self::ATTILA.map,
     };
 
-    /// Every supported game, the default first.
+    /// Every game with a profile, the default first. The editor offers those it has a tool to show for ([`Self::offered`]).
     pub const ALL: [&'static GameProfile; 5] =
         [&Self::ATTILA, &Self::ROME_2, &Self::THRONES_OF_BRITANNIA, &Self::THREE_KINGDOMS, &Self::WARHAMMER_3];
 
-    /// False for a tool this game hides (`unsupported_tools`).
-    pub fn supports_tool(&self, id: &str) -> bool {
-        !self.unsupported_tools.contains(&id)
+    /// How far a tool is with this game; `None` when it doesn't work with it.
+    pub fn tool_state(&self, id: &str) -> Option<ToolState> {
+        self.tools.iter().find(|(tool, _)| *tool == id).map(|(_, state)| *state)
+    }
+
+    /// Whether the editor shows a tool for this game: a finished one, or with `unfinished` any that works in part.
+    pub fn shows_tool(&self, id: &str, unfinished: bool) -> bool {
+        match self.tool_state(id) {
+            Some(ToolState::Finished) => true,
+            Some(ToolState::Unfinished) => unfinished,
+            None => false,
+        }
+    }
+
+    /// The games an editor with these tools built in offers: those it shows at least one of them for ([`Self::shows_tool`]).
+    pub fn offered<'a>(tools: impl IntoIterator<Item = &'a str> + Clone, unfinished: bool) -> Vec<&'static GameProfile> {
+        Self::ALL.into_iter().filter(|game| tools.clone().into_iter().any(|id| game.shows_tool(id, unfinished))).collect()
     }
 
     /// False for a game whose particle effects the editor doesn't draw yet: Three Kingdoms' compute shaders simulate them, which the

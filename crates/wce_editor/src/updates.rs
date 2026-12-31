@@ -160,9 +160,9 @@ fn schema_in_use(game: &GameProfile) -> SchemaInUse {
     SchemaInUse { overridden: from_settings && dir != own.as_deref(), path, commit }
 }
 
-/// The schema files of every supported game.
-fn schema_files() -> Vec<&'static str> {
-    let mut files = GameProfile::ALL.iter().map(|g| g.rpfm_schema).collect::<Vec<_>>();
+/// The schema files of the games.
+fn schema_files(games: &[&'static GameProfile]) -> Vec<&'static str> {
+    let mut files = games.iter().map(|g| g.rpfm_schema).collect::<Vec<_>>();
     files.dedup();
     files
 }
@@ -284,8 +284,9 @@ impl Editor {
         let (tx, rx) = channel();
         let shared = progress.clone();
         let sha = commit.clone();
+        let wanted = schema_files(&self.games());
         std::thread::spawn(move || {
-            let result = schemas::download(&dir, &sha, &schema_files(), &shared).map(|files| {
+            let result = schemas::download(&dir, &sha, &wanted, &shared).map(|files| {
                 log::info(format!("Schemas: {} files of rpfm-schemas {} in {}", files.len(), schemas::short(&sha), dir.display()));
                 files.len()
             });
@@ -617,7 +618,7 @@ impl Editor {
                         let dir = downloaded_schemas_dir().map_or_else(String::new, |d| d.display().to_string());
                         gui::set_tooltip(&format!(
                             "Every supported game's schema ({}), from github.com/{}, into {dir}",
-                            schema_files().join(", "),
+                            schema_files(&self.games()).join(", "),
                             schemas::REPO
                         ));
                     }

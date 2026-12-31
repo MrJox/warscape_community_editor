@@ -1816,7 +1816,7 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
 
     c.add("game", "game [key]", "switch to another game (the toolbar's game combo: the documents close, asking about unsaved ones); no key: the current game and the others", |e, a| {
         let Some(key) = a.first() else {
-            let all = wce_vfs::GameProfile::ALL.iter().map(|g| g.key).collect::<Vec<_>>().join(", ");
+            let all = e.games().iter().map(|g| g.key).collect::<Vec<_>>().join(", ");
             return ok(format!("{} ({all})", e.game().key));
         };
 

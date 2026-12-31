@@ -462,6 +462,11 @@ unsafe fn run_editor(
         editor.add_tool(tool);
     }
 
+    if cfg!(feature = "unfinished") {
+        editor.show_unfinished();
+    }
+
+    editor.leave_hidden_game();
     editor.start();
 
     // Everything the command line asked for becomes a script; `frames` lines give the editor time to render in between.

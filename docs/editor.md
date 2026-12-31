@@ -39,12 +39,18 @@ Each tool has its own page:
 
 Registered by `wce_app::tools::all_tools`, one Cargo feature of `wce_app` per tool, in the switcher's order: Weather, VFX, Prefab,
 Tile, Terrain, UI, Audio, Unit, Cinematic (each in [tools/](tools/)). The default build has them all; the `release` feature (the CI
-release, nightly and Flatpak builds) has Weather, Prefab, Tile, UI, Audio and Cinematic: `cargo build --release -p wce_app
+release, nightly and Flatpak builds) has Weather, Prefab, Tile, UI, Audio, Cinematic and Unit: `cargo build --release -p wce_app
 --no-default-features --features release`, the build the README gives. `--no-default-features --features tile` builds one tool alone
-(`prefab` turns on `tile`); the scripts build with `--all-features`, which adds `placeholders` (the tabs of tools still to come; none at present).
+(`prefab` turns on `tile`; add `unfinished` for a game it is unfinished for, see below); the scripts build with `--all-features`, which adds `placeholders` (the tabs of tools still to come; none at present).
 **Ctrl+1..9** switch tools (Settings > Shortcuts).
 
-To add a tool: implement `Tool` (an id and title, the file extensions it opens in `opens`, `open` returning a `Document`, panels in
+**Per game**, `GameProfile::tools` (`wce_foundation::game`) lists the tools that work with it, each `Finished` or `Unfinished`; a tool not
+listed is hidden for that game. The `unfinished` feature (in the default build, never in `release`) shows the unfinished ones too. A game
+with no tool to show is not offered (toolbar, first-run dialog, Settings, `game` command), and a settings file that names one opens the
+first game offered. So a tool ships for a game when it is `Finished` there and its feature is in `release`; the test
+`a_release_shows_only_finished_editors` (`wce_app::tools`) has the exact list, to change with it, as the README's "Supported games".
+
+To add a tool: list it in the profiles of the games it works with, implement `Tool` (an id and title, the file extensions it opens in `opens`, `open` returning a `Document`, panels in
 `draw_panels`, menus in `draw_menus`, commands in `register_commands`), put it behind a feature of `wce_app` and push it in
 `wce_app::tools::all_tools`.
 
