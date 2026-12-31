@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use crate::campaign_settlements::ESTATES;
 use crate::table_xml::TableXml;
 
 const CAMPAIGNS: &str = "EmpireDesignData/campaigns";
@@ -14,8 +15,11 @@ pub const OBJECTIVES: &str = "victory_objectives.txt";
 pub(crate) const NAVAL_UNITS: &str = "start_pos_naval_units";
 pub(crate) const TECHNOLOGIES: &str = "start_pos_technologies";
 
-/// The tables with rows the editor adds that some games don't have (Thrones of Britannia has neither).
-pub const GAMES_OWN: [&str; 2] = [NAVAL_UNITS, TECHNOLOGIES];
+pub(crate) const SKILLS: &str = "start_pos_character_skills";
+pub(crate) const GOVERNORS: &str = "start_pos_governors";
+
+/// The tables with rows the editor adds that some games don't have: Thrones of Britannia the first two, the others the last three.
+pub const GAMES_OWN: [&str; 5] = [NAVAL_UNITS, TECHNOLOGIES, SKILLS, GOVERNORS, ESTATES];
 
 /// A campaign's tables, by name (`start_pos_factions`), and its victory objectives' script.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

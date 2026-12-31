@@ -13,6 +13,7 @@ use super::start::CampaignSource;
 
 const TECHNOLOGY: &str = "technologies_onscreen_name_";
 const TRAIT: &str = "character_trait_levels_onscreen_name_";
+const SKILL: &str = "character_skills_localised_name_";
 
 /// A technology of a faction's tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,8 +55,30 @@ pub struct TraitLevel {
     pub name: String,
 }
 
+/// A skill a character can start with (Thrones of Britannia: a background or a follower).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Skill {
+    pub key: String,
+    pub name: String,
+
+    /// What it was before the campaign: a character has one.
+    pub background: bool,
+
+    /// Of men or women alone.
+    pub male: Option<bool>,
+    pub levels: u32,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Lore {
+    skills: Vec<Skill>,
+
+    /// The skills' keys by kind of character and faction (empty: those without a set of their own).
+    skill_sets: HashMap<(String, String), HashSet<String>>,
+
+    /// The experience each rank takes, by kind of character, and the campaign it is of (empty: any).
+    ranks: HashMap<String, Vec<(String, u32)>>,
+
     sets: Vec<NodeSet>,
     nodes: Vec<Node>,
 
@@ -79,16 +102,16 @@ impl Lore {
         let text = |r: &Row, c: &str| r.get(c).cloned().unwrap_or_default();
         let number = |r: &Row, c: &str| r.get(c).and_then(|v| v.parse().ok()).unwrap_or(0);
         let truth = |r: &Row, c: &str| matches!(r.get(c).map(String::as_str), Some("true" | "1"));
-        let mut texts = loc_texts(source.files.as_ref(), &[TECHNOLOGY, TRAIT]);
+        let mut texts = loc_texts(source.files.as_ref(), &[TECHNOLOGY, TRAIT, SKILL]);
         let mut of = |prefix: &str| texts.remove(prefix).unwrap_or_default();
-        let (names, trait_names) = (of(TECHNOLOGY), of(TRAIT));
+        let (names, trait_names, skill_names) = (of(TECHNOLOGY), of(TRAIT), of(SKILL));
 
         let mut levels: Vec<TraitLevel> = source
             .rows("character_trait_levels_tables")
             .iter()
             .map(|r| {
                 let key = text(r, "key");
-                let name = trait_names.get(&key).filter(|t| !t.is_empty()).unwrap_or(&key).clone();
+                let name = trait_names.get(&key).map(|t| plain(t)).filter(|t| !t.is_empty()).unwrap_or_else(|| key.clone());
                 TraitLevel { of: text(r, "trait"), level: number(r, "level").max(0) as u32, name, key }
             })
             .collect();
@@ -109,7 +132,42 @@ impl Lore {
             parents.entry(text(&r, "child_key")).or_default().push(text(&r, "parent_key"));
         }
 
+        let mut skill_levels: HashMap<String, u32> = HashMap::new();
+        for r in source.rows("character_skill_level_details_tables") {
+            let most = skill_levels.entry(text(&r, "skill_key")).or_default();
+            *most = (*most).max(number(&r, "level").max(0) as u32);
+        }
+        let skill = |r: &Row| {
+            let key = text(r, "key");
+            let name = skill_names.get(&key).map(|t| plain(t)).filter(|t| !t.is_empty()).unwrap_or_else(|| key.clone());
+            let (men, women) = (truth(r, "is_male_only_background_skill"), truth(r, "is_female_only_background_skill"));
+            let levels = skill_levels.get(&key).copied().unwrap_or(1).max(1);
+            Skill { name, background: truth(r, "is_background_skill"), male: (men != women).then_some(men), levels, key }
+        };
+        let mut skills: Vec<Skill> = source.rows("character_skills_tables").iter().map(skill).collect();
+        skills.sort_by(|a, b| (!a.background, &a.name, &a.key).cmp(&(!b.background, &b.name, &b.key)));
+        let set_rows = source.rows("character_skill_node_sets_tables");
+        let whose: HashMap<String, (String, String)> =
+            set_rows.iter().map(|r| (text(r, "key"), (text(r, "agent_key"), text(r, "faction_key")))).collect();
+        let mut skill_sets: HashMap<(String, String), HashSet<String>> = HashMap::new();
+        for r in source.rows("character_skill_nodes_tables") {
+            if let Some(whose) = whose.get(&text(&r, "character_skill_node_set_key")) {
+                skill_sets.entry(whose.clone()).or_default().insert(text(&r, "character_skill_key"));
+            }
+        }
+        let mut ranks: HashMap<String, Vec<(String, u32)>> = HashMap::new();
+        for r in source.rows("character_experience_skill_tiers_tables") {
+            if !truth(&r, "for_army") && !truth(&r, "for_navy") {
+                let takes = number(&r, "experience_threshold").max(0) as u32;
+                ranks.entry(text(&r, "agent_key")).or_default().push((text(&r, "optional_campaign_key"), takes));
+            }
+        }
+        ranks.values_mut().for_each(|r| r.sort_by_key(|(_, takes)| *takes));
+
         Self {
+            skills,
+            skill_sets,
+            ranks,
             sets: source
                 .rows("technology_node_sets_tables")
                 .iter()
@@ -212,6 +270,26 @@ impl Lore {
         out
     }
 
+    #[must_use]
+    pub fn skill(&self, key: &str) -> Option<&Skill> {
+        self.skills.iter().find(|s| s.key == key)
+    }
+
+    /// The skills a faction's characters of a kind can start with: those of its own set, or of everyone's when it has none.
+    #[must_use]
+    pub fn skills_of(&self, kind: &str, faction: &str, male: bool) -> Vec<&Skill> {
+        let set = |faction: &str| self.skill_sets.get(&(kind.to_owned(), faction.to_owned()));
+        let Some(set) = set(faction).or_else(|| set("")) else { return vec![] };
+        self.skills.iter().filter(|s| set.contains(&s.key) && s.male.is_none_or(|m| m == male)).collect()
+    }
+
+    /// The experience each rank of a kind of character takes, in order.
+    #[must_use]
+    pub fn ranks(&self, campaign: &str, kind: &str) -> Vec<u32> {
+        let all = self.ranks.get(kind).into_iter().flatten();
+        all.filter(|(c, _)| c.is_empty() || c == campaign).map(|(_, takes)| *takes).collect()
+    }
+
     /// A trait's level by its key.
     #[must_use]
     pub fn trait_level(&self, key: &str) -> Option<&TraitLevel> {
@@ -255,9 +333,26 @@ pub fn with_heirs(tree: &[Technology], key: &str, has: &[String]) -> Vec<String>
     std::iter::once(key.to_owned()).chain(after.filter(|h| *h != key).cloned()).collect()
 }
 
+/// A game text without its marks (`[[rgba:150:82:76:1]]`, `[[/rgba]]`): Thrones of Britannia colours its traits' names.
+fn plain(text: &str) -> String {
+    let (mut out, mut left) = (String::new(), text);
+    while let Some((before, (_, after))) = left.split_once("[[").and_then(|(b, rest)| Some((b, rest.split_once("]]")?))) {
+        out.push_str(before);
+        left = after;
+    }
+    out + left
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_lose_their_colour_marks() {
+        assert_eq!(plain("[[rgba:150:82:76:1]]Honest[[/rgba]]"), "Honest");
+        assert_eq!(plain("Bold [[b]]and"), "Bold and");
+        assert_eq!(plain("Not [[closed"), "Not [[closed");
+    }
 
     #[test]
     fn a_factions_tree_has_its_own_nodes_and_what_each_needs() {

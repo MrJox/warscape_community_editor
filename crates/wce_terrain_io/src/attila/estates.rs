@@ -7,6 +7,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use wce_terrain::campaign_lords::Estate;
+use wce_terrain::campaign_settlements::TableSettlement;
 use wce_vfs::db::{Row, loc_texts};
 
 use super::start::CampaignSource;
@@ -14,6 +16,7 @@ use super::start::CampaignSource;
 const BUILDING: &str = "building_culture_variants_name_";
 const RELIGION: &str = "religions_onscreen_";
 const RESOURCE: &str = "resources_onscreen_text_";
+const ESTATE: &str = "estates_display_name_";
 
 /// The building instances (`building_levels.building_instance_key`) of a province's main town.
 const MAJOR: [&str; 2] = ["att_city_major", "vik_settlement"];
@@ -67,6 +70,10 @@ pub struct Estates {
     names: HashMap<String, String>,
     pub religions: Vec<(String, String)>,
     resources: HashMap<String, String>,
+
+    /// The kinds of estate each building gives and how many of each (Thrones of Britannia), and what they are called.
+    gives: HashMap<String, Vec<(String, u32)>>,
+    estate_names: HashMap<String, String>,
 }
 
 impl Estates {
@@ -102,7 +109,7 @@ impl Estates {
             .collect();
         buildings.sort_by(|a, b| a.chain.cmp(&b.chain).then(a.level.cmp(&b.level)).then_with(|| a.key.cmp(&b.key)));
 
-        let mut texts = loc_texts(source.files.as_ref(), &[BUILDING, RELIGION, RESOURCE]);
+        let mut texts = loc_texts(source.files.as_ref(), &[BUILDING, RELIGION, RESOURCE, ESTATE]);
         let mut of = |prefix: &str| texts.remove(prefix).unwrap_or_default();
         let (building_texts, religion_texts) = (of(BUILDING), of(RELIGION));
 
@@ -122,7 +129,24 @@ impl Estates {
             }
         }
 
+        // The effects that give estates, and the buildings that have them.
+        let mut kinds: HashMap<String, String> = HashMap::new();
+        for r in source.rows("effect_bonus_value_estate_junctions_tables") {
+            if text(&r, "bonus_value_id") == "amount" {
+                kinds.insert(text(&r, "effect"), text(&r, "estate"));
+            }
+        }
+        let mut gives: HashMap<String, Vec<(String, u32)>> = HashMap::new();
+        for r in if kinds.is_empty() { vec![] } else { source.rows("building_effects_junction_tables") } {
+            if let Some(kind) = kinds.get(&text(&r, "effect")) {
+                let many = text(&r, "value").parse::<f32>().unwrap_or(0.0).max(0.0) as u32;
+                gives.entry(text(&r, "building")).or_default().push((kind.clone(), many));
+            }
+        }
+
         Self {
+            gives,
+            estate_names: of(ESTATE),
             place: buildings.iter().enumerate().map(|(i, b)| (b.key.clone(), i)).collect(),
             buildings,
             availability: source
@@ -203,6 +227,29 @@ impl Estates {
         let was = self.building(key)?;
         let theirs = self.for_slot(builder, template).into_iter().filter(|b| b.superchain == was.superchain);
         theirs.min_by_key(|b| (b.level > was.level, was.level.abs_diff(b.level)))
+    }
+
+    /// The estates a settlement's buildings give, as the start counts them: the main building's, the port's, the others'.
+    #[must_use]
+    pub fn estates_of(&self, s: &TableSettlement) -> Vec<Estate> {
+        let mut many: HashMap<&str, u32> = HashMap::new();
+        let mut out = vec![];
+        for building in [&s.main, &s.port].into_iter().chain(&s.others) {
+            for (kind, n) in self.gives.get(building).into_iter().flatten() {
+                for _ in 0..*n {
+                    let number = many.entry(kind).or_default();
+                    *number += 1;
+                    out.push(Estate { region: s.region.clone(), kind: kind.clone(), number: *number });
+                }
+            }
+        }
+        out
+    }
+
+    /// What a kind of estate is called.
+    #[must_use]
+    pub fn estate_name(&self, kind: &str) -> String {
+        self.estate_names.get(kind).filter(|t| !t.is_empty()).cloned().unwrap_or_else(|| kind.to_owned())
     }
 
     /// The ruins a slot of `template` can have.

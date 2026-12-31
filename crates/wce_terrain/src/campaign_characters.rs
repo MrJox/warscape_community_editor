@@ -8,14 +8,13 @@
 use std::collections::HashMap;
 
 use crate::campaign_settlements::ESTATES;
-use crate::campaign_start::{CampaignTables, NAVAL_UNITS};
+use crate::campaign_start::{CampaignTables, GOVERNORS, NAVAL_UNITS, SKILLS};
 use crate::table_xml::TableXml;
 
 const CHARACTERS: &str = "start_pos_characters";
 const TO_SETTLEMENTS: &str = "start_pos_character_to_settlements";
 const LAND_UNITS: &str = "start_pos_land_units";
 const HORDES: &str = "start_pos_horde_details";
-const GOVERNORS: &str = "start_pos_governors";
 const FAMILY: &str = "start_pos_family_relationships";
 pub const FACTIONS: &str = "start_pos_factions";
 const REGIONS: &str = "start_pos_regions";
@@ -31,7 +30,7 @@ const REFERENCES: [(&str, &str); 11] = [
     (FAMILY, "related_to"),
     ("start_pos_character_ancillaries", "character_id"),
     ("start_pos_character_traits", "character_id"),
-    ("start_pos_character_skills", "id"),
+    (SKILLS, "id"),
     (GOVERNORS, "character"),
     (ESTATES, "character"),
 ];
@@ -372,6 +371,9 @@ impl CampaignTables {
         let c = self.character(id)?;
         if c.kind != GENERAL || !c.alive {
             return Err("only a living general leads an army or a navy".to_owned());
+        }
+        if self.row_of(GOVERNORS, "character", id).is_some() {
+            return Err(format!("it governs a province: a governor leads no {}", kind.name()));
         }
         // A general whose army is himself alone may take a navy instead: the ships replace it.
         if let Some(f) = c.force.filter(|f| *f != kind && !c.units.is_empty()) {

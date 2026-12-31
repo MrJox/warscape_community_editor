@@ -132,6 +132,9 @@ fn edited(
     t.give_to_faction(&moved.id, &one, "")?;
     let given = t.table_settlements().into_iter().find(|s| s.owner == other).ok_or("the other faction has no settlement")?.region;
     t.give_settlement(&given, &one)?;
+    if t.has_lords() {
+        edit_lords(&mut t)?;
+    }
 
     let bytes = startpos.generate(source, &t).map_err(|e| format!("the start edited: {e}"))?;
     let again = Startpos::read(source, &CampaignStart { startpos: bytes, ..start.clone() }, cache)?;
@@ -152,8 +155,45 @@ fn edited(
     if !read.relations(&theirs(&one)).iter().any(|r| r.with == theirs(&other) && r.tie == Tie::War) {
         return Err(format!("the start edited: {} is not at war with {}", key(&one), key(&other)));
     }
+    if lords(&read) != lords(&t) {
+        return Err(format!("the start edited: skills, governors, estates and experience\n{:?}\nnot\n{:?}", lords(&read), lords(&t)));
+    }
     println!("the start edited: {} at war with {}, {given} given, as edited", key(&one), key(&other));
     Ok(())
+}
+
+/// Edits what only Thrones of Britannia's characters have: a governor is replaced by one with a skill more, who gets an estate, and
+/// another estate goes back to its leader.
+fn edit_lords(t: &mut CampaignTables) -> Result<(), String> {
+    let (governor, province) = t.governors().into_iter().next().ok_or("no governor in the start")?;
+    let faction = t.character(&governor)?.faction;
+    let new = t.add_character(&NewCharacter { faction: faction.clone(), kind: GENERAL.to_owned(), age: 30, ..Default::default() })?;
+    t.set_governor(&new, &province)?;
+    let skill = t.skills(&governor).into_iter().next().ok_or("its first governor has no skill")?.0;
+    t.give_skill(&new, &skill, 1, &[])?;
+    t.set_experience(&new, 45)?;
+    let held = t.held_estates();
+    let theirs = |id: &str| t.character(id).is_ok_and(|c| c.faction == faction);
+    let (estate, _) = held.iter().find(|(_, id)| theirs(id)).ok_or("the governor's faction has no estate given")?.clone();
+    let (back, _) = held.iter().find(|(e, _)| *e != estate).ok_or("one estate only")?.clone();
+    t.give_estate(&estate, Some(&new))?;
+    t.give_estate(&back, None)
+}
+
+/// Who has skills, experience, provinces and estates, a line each, without the characters' ids: they are the startpos's own when read.
+fn lords(t: &CampaignTables) -> Vec<String> {
+    let (governors, held) = (t.governors(), t.held_estates());
+    let line = |id: &str| {
+        let governs: Vec<&String> = governors.iter().filter(|g| g.0 == id).map(|g| &g.1).collect();
+        let mut estates: Vec<String> = held.iter().filter(|h| h.1 == id).map(|h| format!("{:?}", h.0)).collect();
+        estates.sort();
+        let mut skills = t.skills(id);
+        skills.sort();
+        format!("{} {skills:?} {governs:?} {estates:?}", t.experience(id))
+    };
+    let mut all: Vec<String> = t.characters().iter().filter(|c| c.alive).map(|c| line(&c.id)).collect();
+    all.sort();
+    all
 }
 
 /// What the view draws of a start, a line a thing: the characters on the map with their forces, the slots with their buildings and the

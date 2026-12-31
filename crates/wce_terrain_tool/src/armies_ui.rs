@@ -14,6 +14,7 @@ use wce_terrain_io::attila::roster::{FAMILY_NAME, FORENAME};
 use crate::armies::{Armies, Asked, Lists, New, Shown, What};
 use crate::factions::Factions;
 use crate::kin::KinAct;
+use crate::lords::LordAct;
 use crate::new_window::{NewWindow, Texts};
 use crate::picker::list_height;
 use crate::settlements::Settlements;
@@ -51,6 +52,9 @@ pub struct UiState {
 
     /// The age being dragged (character, years): one edit when let go.
     pub(crate) age: Option<(String, i32)>,
+
+    /// The experience being dragged.
+    pub(crate) experience: Option<(String, i32)>,
 }
 
 /// What the Campaign page lists.
@@ -387,7 +391,7 @@ impl Armies {
     }
 
     /// The Inspector's page of the selected character. Whether there is one.
-    pub fn inspect(&mut self, e: &mut Editor, doc: DocumentId, places: Option<&Places>) -> bool {
+    pub fn inspect(&mut self, e: &mut Editor, doc: DocumentId, settlements: &mut Settlements, places: Option<&Places>) -> bool {
         if !self.on {
             return false;
         }
@@ -406,11 +410,24 @@ impl Armies {
         }
         let mut kin: Vec<KinAct> = vec![];
         self.kin_rows(e, doc, &shown, &c, &mut kin);
+        let land = if shown.lords { settlements.land(e, doc) } else { None };
+        let mut lord: Vec<LordAct> = vec![];
+        self.lord_rows(e, doc, land.as_ref(), &shown, &c, &mut lord);
         self.buttons(&c, &mut acts);
         self.units_popup(&shown, &c, &mut acts);
 
         for act in kin {
             let said = self.do_kin(e, doc, &c.id, act);
+            if said.as_ref().map_or(true, |m| !m.is_empty()) {
+                Self::say(e, said);
+            }
+        }
+        for act in lord {
+            if let LordAct::Show(region) = act {
+                (settlements.selected, self.selected) = (Some(region), None);
+                continue;
+            }
+            let said = self.do_lord(e, doc, land.as_ref(), &c.id, act);
             if said.as_ref().map_or(true, |m| !m.is_empty()) {
                 Self::say(e, said);
             }

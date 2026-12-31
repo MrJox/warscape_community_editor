@@ -57,6 +57,9 @@ pub struct Shown {
     pub navies: bool,
     pub technologies: bool,
 
+    /// Whether their characters have experience, skills, provinces and estates (`lords`).
+    pub lords: bool,
+
     /// The states of the characters', factions' and settlements' tables they are of.
     of: [u64; 3],
 }
@@ -77,7 +80,16 @@ impl Shown {
             },
             |w| (w.characters.clone(), w.standing.clone()),
         );
-        Self { characters, factions, settlements, standing, navies: t.has_navies(), technologies: t.has_technologies(), of }
+        Self {
+            characters,
+            factions,
+            settlements,
+            standing,
+            navies: t.has_navies(),
+            technologies: t.has_technologies(),
+            lords: t.has_lords(),
+            of,
+        }
     }
 
     pub fn character(&self, id: &str) -> Option<&TableCharacter> {

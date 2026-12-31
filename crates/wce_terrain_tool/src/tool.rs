@@ -1200,7 +1200,7 @@ impl Tool for TerrainTool {
             return true;
         }
         let places = self.figures.places();
-        if self.armies.inspect(e, self.shown, places.as_deref()) {
+        if self.armies.inspect(e, self.shown, &mut self.settlements, places.as_deref()) {
             return true;
         }
         let Some(shown) = self.armies.shown(e, self.shown).filter(|_| self.armies.on) else { return false };
