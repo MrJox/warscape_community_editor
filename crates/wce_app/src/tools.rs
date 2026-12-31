@@ -51,11 +51,46 @@ fn placeholders() -> Vec<Box<dyn Tool>> {
 mod tests {
     use wce_foundation::game::GameProfile;
 
+    /// The features a feature of Cargo.toml turns on: an editor's feature has its tool's id.
+    fn features(name: &str) -> Vec<&'static str> {
+        let start = format!("{name} = [");
+        let line = include_str!("../Cargo.toml").lines().find_map(|l| l.strip_prefix(&start)).expect("the feature");
+        line.trim_end_matches(']').split(',').map(|f| f.trim().trim_matches('"')).collect()
+    }
+
+    #[test]
+    fn a_release_shows_only_finished_editors() {
+        // What ships, game by game: changed here only on purpose.
+        let shipped: [(&str, &[&str]); 3] = [
+            ("attila", &["weather", "prefab", "tile", "ui", "audio", "cinematic", "unit"]),
+            ("rome_2", &["weather", "prefab", "tile", "ui", "audio", "cinematic", "unit"]),
+            ("thrones_of_britannia", &["weather", "prefab", "tile", "ui", "audio", "cinematic", "unit"]),
+        ];
+        let release = features("release");
+        assert!(!release.contains(&"unfinished"), "a release hides the unfinished editors");
+        let shown = GameProfile::offered(release.iter().copied(), false)
+            .into_iter()
+            .map(|game| (game.key, release.iter().copied().filter(|id| game.shows_tool(id, false)).collect::<Vec<_>>()))
+            .collect::<Vec<_>>();
+        assert_eq!(shown, shipped.map(|(game, tools)| (game, tools.to_vec())));
+    }
+
+    #[test]
+    fn a_development_build_offers_every_game() {
+        let all = features("default");
+        assert!(all.contains(&"unfinished"));
+        assert_eq!(GameProfile::offered(all.iter().copied(), true), GameProfile::ALL);
+        for game in GameProfile::ALL {
+            for (id, _) in game.tools {
+                assert!(all.contains(id), "{} lists {id}, which is no editor", game.key);
+            }
+        }
+    }
+
     #[test]
     fn a_game_without_a_renderer_shows_only_the_weather_tool() {
         for game in GameProfile::ALL.iter().filter(|g| !g.features.rendering) {
-            let shown = super::all_tools().iter().map(|t| t.id().to_owned()).filter(|id| game.supports_tool(id)).collect::<Vec<_>>();
-            assert!(shown.iter().all(|id| id == "weather"), "{} shows {shown:?}: the others need a scene", game.key);
+            assert!(game.tools.iter().all(|(id, _)| *id == "weather"), "{} has {:?}: the others need a scene", game.key, game.tools);
         }
     }
 }

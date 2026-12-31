@@ -509,12 +509,14 @@ impl Editor {
     }
 
     fn draw_game_page(&mut self) {
+        let games = self.games();
+        let with_tiles = games.iter().filter(|g| self.shows_tool(g, "tile")).map(|g| g.key).collect::<Vec<_>>();
         let Some(d) = self.settings_window.draft.as_mut() else { return };
         let game = d.game_profile();
         label("Game");
         gui::set_next_item_width(300.0);
         if gui::begin_combo("##game", game.display_name) {
-            for g in wce_vfs::GameProfile::ALL {
+            for g in games {
                 if gui::selectable(g.display_name, g.key == game.key, 0) {
                     d.game = g.key.to_owned();
                 }
@@ -598,7 +600,7 @@ impl Editor {
         help(
             "Folders with raw_data; the first one wins where several have the same tile or prefab. The tools read them; only \"Save for Assembly Kit\" writes to one (it asks which when several fit), as TEd and the kit's tools read files. With none listed, the kit in the game folder is used.",
         );
-        if !d.game_profile().features.kit_tiles && d.game_profile().supports_tool("tile") {
+        if !d.game_profile().features.kit_tiles && with_tiles.contains(&d.game_profile().key) {
             help(&format!(
                 "{}'s kit has no battle tiles: the tiles come from the game's packs and go into mod packs (File > Export > To mod pack).",
                 d.game_profile().display_name

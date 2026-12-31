@@ -2,7 +2,8 @@
 
 **Status** (2026-12-26, branch `feature/wh3-campaign-lighting`): step 1 done: the Weather tool opens, edits and saves Warhammer III's
 `.environment` and `.lighting` files, without drawing them. Next: step 2 or 3. Harness: `cargo test -p wce_weather --test
-environment_sections` (made-up files; no file of the game is in the repository).
+environment_sections` (made-up files; no file of the game is in the repository). The tool is `Unfinished` for this game (2026-12-31), so
+only development builds offer it (docs/editor.md).
 
 Warhammer III is of a later engine generation than Attila, Rome 2 and Thrones: PFH5 packs, a 64-bit executable, another environment
 format, other shaders. The other games' path (docs/plans/rome2.md: a `GameProfile`, tools hidden until they read the game's files)

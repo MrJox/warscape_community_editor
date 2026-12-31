@@ -128,7 +128,7 @@ slot's settings with the tints and decals of what is worn there. With it the too
 ### Other games
 
 Rome 2 has the same VMD, anim and table formats (docs/re/units.md, "Other games"): the tool works there with the same code. Later games (`wsmodel`, `.anim` v6+,
-binary fragments) need their own readers behind the game profile; until then the tool is listed in their `unsupported_tools`.
+binary fragments) need their own readers behind the game profile; until then the tool is not in their `GameProfile::tools`.
 
 ## Plan (as built)
 

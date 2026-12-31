@@ -12,8 +12,8 @@ path = "src/main.rs"
 # One feature per editor. Development builds every editor (the default); releases and nightlies build only the stable ones, with
 # `--no-default-features --features release` (.github/workflows/release.yml and nightly.yml, the Flatpak manifest).
 [features]
-default = ["weather", "prefab", "tile", "terrain", "ui", "audio", "cinematic", "unit", "vfx"]
-# The editors stable enough to ship.
+default = ["weather", "prefab", "tile", "terrain", "ui", "audio", "cinematic", "unit", "vfx", "unfinished"]
+# The editors stable enough to ship, each for the games it is finished for (`GameProfile::tools`).
 release = ["weather", "prefab", "tile", "ui", "audio", "cinematic", "unit"]
 weather = ["dep:wce_weather_tool"]
 tile = ["dep:wce_tile_tool"]
@@ -30,6 +30,9 @@ terrain = ["dep:wce_terrain_tool"]
 unit = ["dep:wce_unit_tool"]
 # The VFX tool (docs/plans/vfx_tool.md): vfx/*.xml edited visually. Not in releases yet.
 vfx = ["dep:wce_vfx_tool"]
+
+# Shows an editor for the games it is unfinished for too, and the games with only such editors. Never part of `release`.
+unfinished = []
 
 # The tabs of the editors still to come: only their plans, no features (none at present).
 placeholders = []

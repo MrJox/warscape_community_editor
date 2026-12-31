@@ -152,6 +152,9 @@ pub struct Editor {
     pub clock: Clock,
     tools: Vec<Option<Box<dyn Tool>>>,
     tool_info: Vec<ToolInfo>,
+
+    /// The tools that work with a game only in part are shown too ([`Self::show_unfinished`]).
+    unfinished: bool,
     active_tool: usize,
 
     /// The tool whose camera settings the viewport has (its id; empty before the first tool): `apply_tool_switch` keeps the camera of
@@ -324,6 +327,7 @@ impl Editor {
             clock: Clock::live(),
             tools: vec![],
             tool_info: vec![],
+            unfinished: false,
             active_tool: 0,
             camera_tool: String::new(),
             pending_tool: None,
@@ -592,6 +596,11 @@ impl Editor {
 
     // ---- setup
 
+    /// Shows the tools that are unfinished for a game too, and the games with only such tools (development builds).
+    pub fn show_unfinished(&mut self) {
+        self.unfinished = true;
+    }
+
     pub fn add_tool(&mut self, tool: Box<dyn Tool>) {
         tool.register_commands(&mut self.commands);
         self.settings.set_game_fields(tool.id(), tool.game_settings_fields());
@@ -676,14 +685,36 @@ impl Editor {
         self.settings.game_profile()
     }
 
+    /// The games to choose from: those with a tool to show in this build ([`GameProfile::offered`]).
+    pub fn games(&self) -> Vec<&'static GameProfile> {
+        GameProfile::offered(self.tool_info.iter().map(|t| t.id.as_str()), self.unfinished)
+    }
+
+    /// Whether this build shows a tool for a game (one that is built in; the current game's: [`Self::tool_supported`]).
+    pub fn shows_tool(&self, game: &GameProfile, id: &str) -> bool {
+        self.tool_info.iter().any(|t| t.id == id) && game.shows_tool(id, self.unfinished)
+    }
+
+    /// Leaves a game of the settings this build doesn't offer (chosen in a build that did) for the first one it does; the game's own
+    /// settings stay. Once, after the tools are added and before [`Self::start`].
+    pub fn leave_hidden_game(&mut self) {
+        let (games, current) = (self.games(), self.game());
+        if let Some(first) = games.first()
+            && !games.iter().any(|g| g.key == current.key)
+        {
+            log::warn(format!("this version has no finished editor for {}: {} opened instead", current.display_name, first.display_name));
+            first.key.clone_into(&mut self.settings.game);
+        }
+    }
+
     /// Switches to another game: closes every document (the unsaved-changes prompt asks first if one has changes), then mounts the
     /// game's packs and creates the renderer again. A game that is not set up yet opens the first-run dialog.
     ///
     /// # Errors
     ///
-    /// The editor doesn't support the game.
+    /// The editor doesn't offer the game ([`Self::games`]).
     pub fn switch_game(&mut self, key: &str) -> Result<(), String> {
-        let game = GameProfile::by_key(key).ok_or_else(|| format!("the editor doesn't support the game '{key}'"))?;
+        let game = self.games().into_iter().find(|g| g.key == key).ok_or_else(|| format!("the editor doesn't support the game '{key}'"))?;
         if game.key == self.game().key && self.is_mounted() {
             return Ok(());
         }
@@ -898,9 +929,9 @@ impl Editor {
         self.tools.len()
     }
 
-    /// Tool `i` works with the current game (`GameProfile::unsupported_tools`): a tool built in but not supported is hidden.
+    /// Tool `i` works with the current game (`GameProfile::tools`): a tool built in but not shown for the game is hidden.
     pub fn tool_supported(&self, i: usize) -> bool {
-        self.tool_info.get(i).is_some_and(|t| self.game().supports_tool(&t.id))
+        self.tool_info.get(i).is_some_and(|t| self.game().shows_tool(&t.id, self.unfinished))
     }
 
     /// The tools shown for the current game, in the switcher's order (Ctrl+1 is the first).
@@ -2549,7 +2580,7 @@ impl Editor {
         gui::same_line_at(gui::window_width() - width - 8.0);
         gui::set_next_item_width(width);
         if gui::begin_combo("##game", &format!("{}  {}", icons::SWORDS, current.display_name)) {
-            for game in GameProfile::ALL {
+            for game in self.games() {
                 if gui::selectable(game.display_name, game.key == current.key, 0)
                     && game.key != current.key
                     && let Err(m) = self.switch_game(game.key)
@@ -3105,7 +3136,7 @@ impl Editor {
         let current = self.game();
         gui::set_next_item_width(470.0);
         if gui::begin_combo("Game", current.display_name) {
-            for game in GameProfile::ALL {
+            for game in self.games() {
                 if gui::selectable(game.display_name, game.key == current.key, 0) && game.key != current.key {
                     self.settings.game = game.key.to_owned();
                     self.first_run_message.clear();

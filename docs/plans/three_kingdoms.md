@@ -1,8 +1,9 @@
 # Three Kingdoms support
 
-**Status** (2026-12-22): the game is in the list; its packs, loose folders and preferences are read. The tools that don't read its
-files yet are hidden (`GameProfile::THREE_KINGDOMS`, `unsupported_tools`); the table below has the state of each. Next: a pull request
-per area.
+**Status** (2026-12-31): development builds list the game; its packs, loose folders and preferences are read. The tools that don't read
+its files yet are hidden, and the others (UI, Audio, VFX) are `Unfinished` (`GameProfile::THREE_KINGDOMS`, `tools`), so releases and
+nightlies don't offer the game until one is `Finished` (docs/editor.md). The table below has the state of each. Next: a pull request per
+area.
 
 Total War: THREE KINGDOMS in the editor, alongside Attila: its packs and game profile, then each tool on 3K's own formats, checked
 against the game's files (byte-identical round trips, BOB's output, the game's rendering in RenderDoc captures).
