@@ -89,6 +89,9 @@ pub struct CampaignSource {
     pub schema: Schema,
     pub(super) install: Option<PathBuf>,
 
+    /// The game's key, which is also rpfm's.
+    pub(super) game: &'static str,
+
     /// The start to give instead of the game's: the one made of a project's tables ([`Self::with_start`]).
     made: Option<Arc<CampaignStart>>,
 }
@@ -102,7 +105,7 @@ impl CampaignSource {
     pub fn open(files: Arc<dyn Files>, game: &GameProfile, install: Option<PathBuf>) -> Result<Self, String> {
         let path = wce_foundation::settings::rpfm_schema_path(game).ok_or("no rpfm schema")?;
         let schema = Schema::load(&path, None).map_err(|e| e.to_string())?;
-        Ok(Self { files, schema, install, made: None })
+        Ok(Self { files, schema, install, game: game.key, made: None })
     }
 
     /// The source with a map's start made of its tables in place of the game's, and the map's files that come with it, for every reader of

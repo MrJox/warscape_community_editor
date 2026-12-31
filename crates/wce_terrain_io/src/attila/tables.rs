@@ -9,7 +9,7 @@
 //! The work is rpfm's (`rpfm_startpos`): this gives it the game's files through [`CampaignSource`]. A startpos made of tables is the
 //! generator's, not the original with a change: what the game draws at random or keeps in hash order differs.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +18,7 @@ use rpfm_lib::files::db::DB;
 use rpfm_lib::files::esf::ESF;
 use rpfm_lib::files::loc::Loc;
 use rpfm_lib::files::{Decodeable, DecodeableExtraData, Encodeable, EncodeableExtraData};
-use rpfm_lib::games::supported_games::{KEY_ATTILA, SupportedGames};
+use rpfm_lib::games::supported_games::SupportedGames;
 use rpfm_lib::schema::Schema;
 use rpfm_startpos::extract::{ExtractedTables, extract_tables, script_values};
 use rpfm_startpos::generator::{
@@ -28,7 +28,7 @@ use rpfm_startpos::layout::StartposLayout;
 use rpfm_startpos::tables::StartposTables;
 
 use wce_terrain::campaign_provinces::{LAND_TABLES, OWN_TABLES};
-use wce_terrain::campaign_start::{CampaignTables, OBJECTIVES};
+use wce_terrain::campaign_start::{CampaignTables, GAMES_OWN, OBJECTIVES};
 use wce_terrain::table_xml::TableXml;
 
 use super::lands;
@@ -51,6 +51,11 @@ fn table_names(schema: &Schema) -> Vec<String> {
         schema.definitions().keys().filter(|n| n.starts_with("start_pos_")).map(|n| n.trim_end_matches("_tables").to_owned()).collect();
     names.sort();
     names
+}
+
+/// Those of the editor's tables the game doesn't have.
+fn lacking(schema: &Schema) -> BTreeSet<&'static str> {
+    GAMES_OWN.into_iter().filter(|name| newest_definition(schema, &format!("{name}_tables")).is_none()).collect()
 }
 
 /// The files a startpos is read against and built from: the campaign's own tables, then the game's and mods' files.
@@ -175,7 +180,7 @@ impl Startpos {
     /// The startpos can't be decoded, or the game has none to complete its layouts from.
     pub fn read(source: &CampaignSource, start: &CampaignStart, cache: &Path) -> Result<Self, String> {
         let games = SupportedGames::default();
-        let game = games.game(KEY_ATTILA).ok_or("rpfm doesn't know the game")?;
+        let game = games.game(source.game).ok_or("rpfm doesn't know the game")?;
         let data = source.install.as_ref().ok_or("the game's folder is not set")?.join("data");
         let game_layouts = GameLayouts::load_or_extract(cache, game, &data).map_err(|e| e.to_string())?;
         let esf = ESF::decode(&mut Cursor::new(&start.startpos), &None).map_err(|e| e.to_string())?;
@@ -202,7 +207,7 @@ impl Startpos {
     /// The tables lack something the build needs.
     pub fn generate(&self, source: &CampaignSource, tables: &CampaignTables) -> Result<Vec<u8>, String> {
         let games = SupportedGames::default();
-        let game = games.game(KEY_ATTILA).ok_or("rpfm doesn't know the game")?;
+        let game = games.game(source.game).ok_or("rpfm doesn't know the game")?;
         let scripts = script_values(&self.esf).map_err(|e| e.to_string())?;
         let files = StartFiles::new(source, Some(tables), Some(scripts))?;
         let build: StartposTables = load_tables(&files, &source.schema).map_err(|e| e.to_string())?;
@@ -245,7 +250,7 @@ pub fn open_tables(
 
 /// The tables of a campaign's folder; none when it has no factions.
 pub fn read_folder(schema: &Schema, folder: &Path, campaign: &str) -> Result<Option<CampaignTables>, String> {
-    let mut out = CampaignTables { campaign: campaign.to_owned(), ..Default::default() };
+    let mut out = CampaignTables { campaign: campaign.to_owned(), lacking: lacking(schema), ..Default::default() };
     let lands = LAND_TABLES.into_iter().chain(OWN_TABLES).map(str::to_owned);
     for name in table_names(schema).into_iter().chain(lands) {
         if let Some(bytes) = read_file(&folder.join(format!("{name}.xml")))? {
@@ -266,7 +271,7 @@ pub fn read_folder(schema: &Schema, folder: &Path, campaign: &str) -> Result<Opt
 ///
 /// A table can't be read, or the kit lacks the victory objectives.
 pub fn from_kit(schema: &Schema, raw: &Path, campaign: &str) -> Result<Option<CampaignTables>, String> {
-    let mut out = CampaignTables { campaign: campaign.to_owned(), ..Default::default() };
+    let mut out = CampaignTables { campaign: campaign.to_owned(), lacking: lacking(schema), ..Default::default() };
     for name in table_names(schema) {
         if let Some(bytes) = read_file(&raw.join("db").join(format!("{name}.xml")))? {
             out.tables.insert(name.clone(), TableXml::parse(&name, bytes)?);
@@ -335,6 +340,7 @@ pub fn from_extracted(source: &CampaignSource, extracted: &ExtractedTables) -> R
         campaign: extracted.campaign().clone(),
         tables: dbs.iter().map(table).collect(),
         victory_objectives: extracted.victory_objectives_script().into_bytes(),
+        lacking: lacking(&source.schema),
     })
 }
 

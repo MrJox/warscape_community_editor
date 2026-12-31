@@ -49,7 +49,7 @@ pub const PROVINCE_ROWS: [&str; 2] = [MERCENARIES, SEASONS];
 /// The tables whose rows a region made takes from another.
 pub const REGION_ROWS: [&str; 3] = [MAP_REGIONS, MAP_SETTLEMENTS, REGION_RELIGIONS];
 
-/// The most regions a province has.
+/// The most regions a province has, unless the game itself has larger ones.
 pub const MOST_REGIONS: usize = 4;
 
 /// The rows of a province in the tables of [`PROVINCE_ROWS`], or of a region in those of [`REGION_ROWS`], by table: their columns and values.

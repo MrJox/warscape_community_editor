@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use wce_editor::editor::Editor;
 use wce_scene::render_scene::DocumentId;
-use wce_terrain::campaign_provinces::{MOST_REGIONS, NAME_TABLES};
+use wce_terrain::campaign_provinces::NAME_TABLES;
 use wce_terrain::campaign_settlements::TableSettlement;
 use wce_terrain_editor::MapDocument;
 use wce_terrain_io::attila::lands::{Lands, battle_text, province_text, region_text, settlement_text};
@@ -141,8 +141,9 @@ impl Settlements {
         if !provinces_of(&table, &lands).contains_key(province) {
             return Err(format!("the campaign has no province {province}"));
         }
-        if settlements_of(&table, &lands, province).len() >= MOST_REGIONS {
-            return Err(format!("{} has {MOST_REGIONS} regions, the most a province takes", lands.province(province)));
+        let most = lands.most_regions();
+        if settlements_of(&table, &lands, province).len() >= most {
+            return Err(format!("{} has {most} regions, the most a province takes", lands.province(province)));
         }
 
         let emptied = was.filter(|w| lands.is_made(w) && settlements_of(&table, &lands, w).len() == 1);
@@ -199,6 +200,7 @@ impl Settlements {
         }
         changed.extend(lands.gone().filter_map(|r| lands.game_province_of(r)).map(|p| (p, ())));
         let objectives = String::from_utf8_lossy(objectives);
+        let most = lands.most_regions();
         let named = |key: &str| objectives.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == key);
         let mut out = vec![];
         for province in changed.into_keys() {
@@ -210,8 +212,8 @@ impl Settlements {
                 }
                 continue;
             }
-            if has.len() > MOST_REGIONS {
-                out.push((format!("{name} has {} regions, more than {MOST_REGIONS}", has.len()), first.clone()));
+            if has.len() > most {
+                out.push((format!("{name} has {} regions, more than {most}", has.len()), first.clone()));
             }
             match self.main_towns(table, lands, province) {
                 1 => {}

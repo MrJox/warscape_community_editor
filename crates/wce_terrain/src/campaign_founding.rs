@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use crate::campaign_characters::text;
 use crate::campaign_provinces::{GONE, JUNCTIONS, ProvinceRows, REGION_ROWS, REGIONS};
-use crate::campaign_settlements::Slot;
+use crate::campaign_settlements::{ESTATES, Slot};
 use crate::campaign_start::CampaignTables;
 
 const START_REGIONS: &str = "start_pos_regions";
@@ -138,6 +138,7 @@ impl CampaignTables {
             (RESOURCES, "key", &s.region_id),
             (GARRISONS, "settlement", &s.id),
             (TEMPLATES, "region", &s.region),
+            (ESTATES, "region", &s.region),
         ] {
             self.drop_rows(table, column, id);
         }
@@ -185,6 +186,7 @@ mod tests {
         push(TEMPLATES, &[("campaign", "test"), ("id", "5"), ("region", "rome"), ("slot_template", "gold"), ("slot_type", "secondary")]);
         push("start_pos_character_to_settlements", &[("character", "31"), ("settlement", "21")]);
         push(VICTORY, &[("region", "rome"), ("start_pos_faction", "10")]);
+        push(ESTATES, &[("character", "31"), ("estate_type", "church"), ("number", "1"), ("region", "rome")]);
         t
     }
 
@@ -215,7 +217,7 @@ mod tests {
         assert_eq!(t.remove_settlement("rome"), Ok(Removed { turned_out: vec!["31".to_owned()], conditions: 1 }));
         assert!(t.table_settlement("ravenna").unwrap().capital && t.table_settlement("rome").is_err());
         assert!([START_REGIONS, SETTLEMENTS, RELIGIONS, GARRISONS].iter().all(|n| t.tables[*n].len() == 1));
-        assert!([TEMPLATES, VICTORY].iter().all(|n| t.tables[*n].is_empty()));
+        assert!([TEMPLATES, VICTORY, ESTATES].iter().all(|n| t.tables[*n].is_empty()));
     }
 
     #[test]

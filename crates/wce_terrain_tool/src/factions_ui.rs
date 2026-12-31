@@ -129,8 +129,10 @@ impl Factions {
         let page = self.page(e, doc, &id);
         let (relations, technologies) = &*page;
         self.relation_rows(shown, &lists, &id, relations, &mut acts);
-        let tree = self.tree(e, doc, &lists, &f.key);
-        self.technology_rows(&lists, &tree, technologies, armies.loading(), &mut acts);
+        let tree = if shown.technologies { self.tree(e, doc, &lists, &f.key) } else { Arc::default() };
+        if shown.technologies {
+            self.technology_rows(&lists, &tree, technologies, armies.loading(), &mut acts);
+        }
         let person = self.people(shown, armies, &id);
 
         for act in acts {

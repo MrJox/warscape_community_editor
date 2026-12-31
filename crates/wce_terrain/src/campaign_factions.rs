@@ -6,11 +6,10 @@
 //! without a row are neutral, and strangers unless their regions touch or something happened between them (`start_pos_past_events`).
 
 use crate::campaign_characters::{text, truth};
-use crate::campaign_start::CampaignTables;
+use crate::campaign_start::{CampaignTables, TECHNOLOGIES};
 
 const FACTIONS: &str = "start_pos_factions";
 pub const DIPLOMACY: &str = "start_pos_diplomacy";
-const TECHNOLOGIES: &str = "start_pos_technologies";
 
 /// The tables a faction's relations and technologies are read from.
 pub const RELATION_TABLES: [&str; 2] = [DIPLOMACY, TECHNOLOGIES];
@@ -254,8 +253,9 @@ impl CampaignTables {
     ///
     /// # Errors
     ///
-    /// No such faction.
+    /// No such faction, or the game's starts have no technologies.
     pub fn learn(&mut self, id: &str, technologies: &[String]) -> Result<(), String> {
+        self.has_table(TECHNOLOGIES, "technologies")?;
         self.known_faction(id)?;
         let has = self.technologies(id);
         for key in technologies.iter().filter(|k| !has.contains(k)) {

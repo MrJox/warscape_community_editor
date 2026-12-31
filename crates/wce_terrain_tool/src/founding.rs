@@ -13,7 +13,6 @@ use wce_editor::{gui, icons, styled};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::campaign_characters::Place;
 use wce_terrain::campaign_founding::NewSettlement;
-use wce_terrain::campaign_provinces::MOST_REGIONS;
 use wce_terrain::campaign_settlements::{Slot, TableSettlement};
 use wce_terrain::campaign_start::CampaignTables;
 use wce_terrain::map_hex::MapHex;
@@ -271,7 +270,8 @@ impl Settlements {
         let port = ports.filter_map(|s| Some((rank(s)?, s))).min_by_key(|s| s.0).and_then(|(_, s)| first(s, Slot::Port));
 
         let of = [lands.province_of(under), lands.province_of(&like.region)];
-        let room = |p: &&str| settlements_of(table, lands, p).len() < MOST_REGIONS;
+        let most = lands.most_regions();
+        let room = |p: &&str| settlements_of(table, lands, p).len() < most;
         let province_like = of.into_iter().flatten().next().map(str::to_owned);
         let province = province_like.as_deref().filter(room).map(str::to_owned);
         Ok(Plan { like, owner, main, port: port.filter(|_| w.port), province, province_like })
@@ -338,7 +338,7 @@ impl Settlements {
         let faction = shown.factions.get(&plan.owner).map_or("", String::as_str);
         let mut said = vec![format!("{name} ({key}) is {faction}'s, in {}", lands.province(lands.province_of(&key).unwrap_or_default()))];
         if new_province.is_some() {
-            said.push(format!("a province of its own: the one there has {MOST_REGIONS} regions"));
+            said.push(format!("a province of its own: the one there has {} regions", lands.most_regions()));
         }
         if w.port && plan.port.is_none() {
             said.push("its faction builds no ports".to_owned());

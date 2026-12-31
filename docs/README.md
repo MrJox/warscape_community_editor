@@ -275,6 +275,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [tile_upgrades.md](plans/tile_upgrades.md) (2 KB): The battle `tile_upgrades.xml`: checked, edited, filled
 - [terrain_editor.md](plans/terrain_editor.md) (31 KB): Terrain tool: Terry's replacement
 - [terrain_finish.md](plans/terrain_finish.md) (14 KB): Terrain tool: finishing it for Attila (heights, tiles, start, provinces)
+- [terrain_thrones.md](plans/terrain_thrones.md) (4 KB): Terrain tool: Thrones of Britannia's campaign and its start
 - [terrain_save_export.md](plans/terrain_save_export.md) (12 KB): Reliable Terrain Save and Export
 - [three_kingdoms.md](plans/three_kingdoms.md) (3 KB): Three Kingdoms support
 - [tile_editor_tools.md](plans/tile_editor_tools.md) (8 KB): Tile editor tools
