@@ -1,14 +1,11 @@
 //! What only the characters of Thrones of Britannia start with, read from and edited in its tables ([`CampaignTables`]): their
-//! experience (`start_pos_characters.xp`), their skills (a background and a follower: `start_pos_character_skills`), the province each
+//! experience (`start_pos_characters.xp`), their skills (a background and followers: `start_pos_character_skills`), the province each
 //! governor has (`start_pos_governors`) and who holds the estates of the regions' buildings (`start_pos_character_estates`: a row for
 //! those that aren't of the leader of the region's owner). What the game's start never does is refused where it is asked for.
 
 use crate::campaign_characters::{GENERAL, text};
 use crate::campaign_settlements::ESTATES;
 use crate::campaign_start::{CampaignTables, GOVERNORS, SKILLS};
-
-/// The most skills of a character that rpfm's generator can write: what the game's own start has. The game itself takes any number.
-pub const MAX_SKILLS: usize = 2;
 
 /// The tables these are in, but for the experience.
 pub const LORD_TABLES: [&str; 3] = [SKILLS, GOVERNORS, ESTATES];
@@ -63,16 +60,13 @@ impl CampaignTables {
     ///
     /// # Errors
     ///
-    /// There is no such living character, or it has as many as can be exported.
+    /// There is no such living character, or the game's starts have no skills.
     pub fn give_skill(&mut self, id: &str, skill: &str, level: u32, others: &[String]) -> Result<(), String> {
         self.has_table(SKILLS, "skills")?;
         self.living(id)?;
         others.iter().filter(|o| *o != skill).for_each(|o| self.drop_skill(id, o));
         let own = |t: &crate::table_xml::TableXml, i: usize| text(t, i, "id") == id && text(t, i, "skill") == skill;
         let row = self.rows(SKILLS).find(|(t, i)| own(t, *i)).map(|(_, i)| i);
-        if row.is_none() && self.skills(id).len() >= MAX_SKILLS {
-            return Err(format!("only {MAX_SKILLS} skills of a character can be exported yet"));
-        }
         let (t, level) = (self.table_mut(SKILLS), level.to_string());
         match row {
             Some(row) => t.set(row, "level", &level),
@@ -256,14 +250,14 @@ mod tests {
     }
 
     #[test]
-    fn a_character_has_room_for_two_skills() {
+    fn a_skill_is_given_once_and_takes_the_place_of_others() {
         let mut t = tables();
         t.give_skill("101", "warrior", 1, &[]).unwrap();
         t.give_skill("101", "bard", 1, &[]).unwrap();
-        assert!(t.give_skill("101", "scribe", 1, &[]).is_err());
+        t.give_skill("101", "scribe", 1, &[]).unwrap();
         t.give_skill("101", "bard", 3, &[]).unwrap();
         t.give_skill("101", "farmer", 1, &["warrior".to_owned()]).unwrap();
-        assert_eq!(t.skills("101"), [("bard".to_owned(), 3), ("farmer".to_owned(), 1)]);
+        assert_eq!(t.skills("101"), [("bard".to_owned(), 3), ("scribe".to_owned(), 1), ("farmer".to_owned(), 1)]);
         t.set_experience("101", 25).unwrap();
         assert_eq!((t.experience("101"), t.experience("102")), (25, 0));
         t.lacking.insert(SKILLS);
