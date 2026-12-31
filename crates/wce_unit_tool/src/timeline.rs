@@ -739,6 +739,10 @@ impl UnitTool {
 
     /// Keeps what was changed on the timeline: one step to undo.
     fn keep_changes(&mut self, e: &mut Editor) {
+        if e.game().key == "three_kingdoms" {
+            return;
+        }
+
         self.timeline.settle();
         let t = &mut self.timeline;
         let Some(shown) = t.shown.as_mut().filter(|s| s.events != s.saved) else { return };
@@ -937,6 +941,14 @@ impl UnitTool {
             return;
         }
 
+        // Three Kingdoms' events (`.anm.meta`, versions 10 to 13) aren't read yet, so nothing here may write them.
+        if e.game().key == "three_kingdoms" {
+            gui::text_colored(theme::dim(), "The events of Three Kingdoms animations can't be read yet.");
+            self.draw_play_tools(e);
+            gui::end();
+            return;
+        }
+
         let said = self.draw_tools(e);
         if let Err(why) = said {
             e.status(&why, true);
@@ -980,9 +992,7 @@ impl UnitTool {
         gui::end();
     }
 
-    /// The buttons over the lanes: what is played, and what goes on it.
-    fn draw_tools(&mut self, e: &mut Editor) -> Result<(), String> {
-        let mut said = Ok(());
+    fn play_button(&mut self) {
         if gui::button(&format!("{}##tl_play", if self.playing { icons::PAUSE } else { icons::PLAY })) {
             self.playing = !self.playing;
         }
@@ -990,7 +1000,19 @@ impl UnitTool {
         if gui::is_item_hovered() {
             gui::set_tooltip("Play or hold the animation");
         }
+    }
 
+    /// What plays the animation, and no more.
+    fn draw_play_tools(&mut self, e: &mut Editor) {
+        self.play_button();
+        gui::same_line();
+        self.pick_animation(e, ANIMATION);
+    }
+
+    /// The buttons over the lanes: what is played, and what goes on it.
+    fn draw_tools(&mut self, e: &mut Editor) -> Result<(), String> {
+        let mut said = Ok(());
+        self.play_button();
         gui::same_line();
         self.pick_animation(e, ANIMATION);
         gui::same_line();

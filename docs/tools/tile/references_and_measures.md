@@ -16,12 +16,12 @@ first free number, in Settings > Tile > Screenshots (empty: `<projects>/screensh
 
 (`ref_human`, `ref_unit`): the Create panel's References category places real soldiers in the tile to measure the scale against, as
 many as wanted: `ref_human` is one soldier, `ref_unit` a whole unit, its men from `main_units.num_men` at the game's unit size
-(`gfx_unit_size` in its preferences, read again every few seconds), in the ranks and close spacing of its tables. They are tile
-elements like any other (moved, turned, grouped, undone; a click on any of a unit's soldiers selects it), saved in `tile.wce` as
-`WceRefHuman` / `WceRefUnit` and dropped from anything TEd or the game reads. The Inspector picks the unit, faction, animation slot,
-soldier and colours; an edit goes to every selected reference. They stand on the ground under each man, or level at their own height
-when freeform. They aren't drawn in the Game view. Script: `tile_ref human|unit <x> <z> [unit] [faction] [soldier] [slot]`, `tile_ref
-status`.
+(`gfx_unit_size` in its preferences, read again every few seconds), in the ranks and close spacing of its tables; on Three Kingdoms
+with its standard bearers among them and its hero or officer before or amid them (`land_units_templates`). They are tile elements like
+any other (moved, turned, grouped, undone; a click on any of a unit's soldiers selects it), saved in `tile.wce` as `WceRefHuman` /
+`WceRefUnit` and dropped from anything TEd or the game reads. The Inspector picks the unit, faction, animation slot, soldier and
+colours; an edit goes to every selected reference. They stand on the ground under each man, or level at their own height when freeform.
+They aren't drawn in the Game view. Script: `tile_ref human|unit <x> <z> [unit] [faction] [soldier] [slot]`, `tile_ref status`.
 
 ## Tape measure
 

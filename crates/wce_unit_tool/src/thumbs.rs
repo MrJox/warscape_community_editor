@@ -433,7 +433,7 @@ impl UnitTool {
             Thing::Unit { unit, faction } => {
                 let entry = catalog.entry(unit, faction)?;
                 let land = catalog.land_units.get(unit);
-                let mount = land.and_then(|l| catalog.mounts.get(&l.mount));
+                let mount = catalog.mount_of(entry);
                 let mut shown = format!("{entry:?}|{:?}|{mount:?}", land.map(|l| &l.man_animation));
                 shown.push_str(&format!("|{:?}|{:?}", catalog.colours_of(entry, faction), catalog.colours.get(faction)));
                 shown.push_str(&path_stamp(&normalize(&variant_path(&entry.variant))));

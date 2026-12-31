@@ -14,13 +14,14 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use rpfm_lib::schema::Schema;
 use wce_editor::editor::Editor;
 use wce_editor::{gui, icons};
+use wce_foundation::log;
 use wce_foundation::math::{Float3, Float4x4, rotation_y, translation};
 use wce_foundation::settings::rpfm_schema_path;
 use wce_render::cloth_sim::{ClothSim, FLAG_CLIP_DISTANCE, ship_wind};
 use wce_render::ship_flags::FlagCloth;
 use wce_render::ship_model::ShipModel;
-use wce_render::unit_animation::{UnitInstance, UnitModel};
-use wce_render::unit_catalog::{UnitCatalog, colour_group, formation, men_at_size};
+use wce_render::unit_animation::{UnitInstance, UnitModel, Who};
+use wce_render::unit_catalog::{LandUnit, UnitCatalog, colour_group, formation, men_at_size, men_in_ranks, stands};
 use wce_scene::environment::read_game_graphics_values;
 use wce_scene::render_scene::{
     ClothFrame, DocumentId, EntityId, FactionColours, LayerId, MODEL_ROPES_SUFFIX, MeshInstance, Payload, RopeLine, Ropes,
@@ -34,6 +35,9 @@ use crate::tool::selected;
 /// The different soldiers of a `ref_unit`: every man of it is one of these, in his pose. Loading and posing each of a unit's men costs far more than
 /// a reference is worth.
 const UNIT_VARIATIONS: u64 = 16;
+
+/// The same of its standard bearers, who are fewer.
+const OTHER_VARIATIONS: u64 = 4;
 
 /// Each game's default: the unit and faction of a soldier of ordinary size. A game without one takes the first unit of its tables.
 fn default_unit(game: &str) -> (&'static str, &'static str) {
@@ -134,10 +138,20 @@ fn format_colours(c: &[[f32; 3]; 3]) -> String {
 
 /// The game's `gfx_unit_size`, as shown.
 fn size_name(size: u32) -> &'static str {
-    ["small", "medium", "large", "ultra"][size.min(3) as usize]
+    ["small", "medium", "large", "ultra", "extreme"][size.min(4) as usize]
 }
 
-type Loaded = (Wanted, Result<Vec<UnitModel>, String>);
+/// A reference's soldiers, different ones; behind them, in a whole unit of Three Kingdoms, its other men ([`LandUnit::men`]): none of a kind
+/// that didn't load.
+type Models = Vec<Vec<UnitModel>>;
+
+/// How many men a unit has; Three Kingdoms' by kind.
+fn men_text(land: &LandUnit, men: u32, size: u32) -> String {
+    let kinds: Vec<String> = land.men.iter().map(|m| m.label(m.at_size(size))).collect();
+    if kinds.len() < 2 { men.to_string() } else { format!("{men}: {}", kinds.join(", ")) }
+}
+
+type Loaded = (Wanted, Result<Models, String>);
 
 /// A ship this frame: its matrix (on the waves), its model, the reference's colours, whether its oars row.
 type ShipPlace = (Float4x4, Arc<ShipModel>, Option<[[f32; 3]; 3]>, bool);
@@ -177,7 +191,7 @@ pub struct RefUnits {
 
     /// The tables didn't read, not to try again until the game changes.
     catalog_failed: bool,
-    models: HashMap<Wanted, Arc<Vec<UnitModel>>>,
+    models: HashMap<Wanted, Arc<Models>>,
     loading: Option<Receiver<Loaded>>,
 
     /// What didn't load, not to try again.
@@ -421,16 +435,30 @@ impl RefUnits {
         format!("loading {}...", wanted.unit).clone_into(&mut self.status);
         std::thread::spawn(move || {
             let read = |p: &str| vfs.read(p).ok();
-            let models = (0..wanted.variations)
-                .map(|k| {
-                    let mut model = UnitModel::load(&read, &catalog, &wanted.unit, &wanted.faction, wanted.seed.wrapping_add(k))?;
-                    if !wanted.slot.is_empty() {
-                        model.play(&read, &wanted.slot);
-                    }
+            let load = |who: &Who, variations: u64| -> Result<Vec<UnitModel>, String> {
+                (0..variations)
+                    .map(|k| {
+                        let seed = wanted.seed.wrapping_add(k);
+                        let mut model = UnitModel::load_as(&read, &catalog, &wanted.unit, &wanted.faction, who, seed)?;
+                        if !wanted.slot.is_empty() {
+                            model.play(&read, &wanted.slot);
+                        }
 
-                    Ok(model)
-                })
-                .collect();
+                        Ok(model)
+                    })
+                    .collect()
+            };
+            let mut models = load(&Who::Soldier, wanted.variations).map(|soldiers| vec![soldiers]);
+            if let (Ok(models), Some(land), true) = (&mut models, catalog.land_units.get(&wanted.unit), wanted.variations > 1) {
+                models.extend(land.men.iter().skip(1).map(|m| {
+                    let men = load(&Who::Personality(m.entity.clone()), u64::from(m.count).min(OTHER_VARIATIONS));
+                    men.unwrap_or_else(|error| {
+                        log::warn(format!("{}: {} not shown: {error}", wanted.unit, m.label(m.count)));
+                        vec![]
+                    })
+                }));
+            }
+
             let _ = tx.send((wanted, models));
         });
     }
@@ -579,20 +607,16 @@ impl RefUnits {
         self.sails.retain(|(elem, _), _| references.iter().any(|r| r.elem == *elem && r.kind == Kind::Ship));
         self.flags.retain(|(elem, _), _| references.iter().any(|r| r.elem == *elem && r.kind == Kind::Ship));
         let eye = e.viewport.camera().eye;
-        // Each man: where he stands (x, y, z) and a turn of his own about y (aboard: his slot's facing).
-        let mut men_of: HashMap<usize, Vec<[f32; 4]>> = HashMap::new();
+        // Each man: which of the unit's men he is ([`Models`]), where he stands (x, y, z) and a turn of his own about y (aboard: his slot's
+        // facing).
+        let mut men_of: HashMap<usize, Vec<(usize, [f32; 4])>> = HashMap::new();
         let units = e.scene.game_units.max(1e-3);
         for r in &references {
-            let stands: Vec<[f32; 4]> = match r.kind {
-                Kind::Human => vec![[0.0; 4]],
+            let men: Vec<(usize, [f32; 4])> = match r.kind {
+                Kind::Human => vec![(0, [0.0; 4])],
                 Kind::Unit => catalog.as_ref().and_then(|c| c.land_units.get(&r.wanted.unit)).map_or_else(
-                    || vec![[0.0; 4]],
-                    |land| {
-                        formation(men_at_size(land, size), land.rank_depth, land.spacing)
-                            .into_iter()
-                            .map(|[x, z]| [x, 0.0, z, 0.0])
-                            .collect()
-                    },
+                    || vec![(0, [0.0; 4])],
+                    |land| stands(land, size).into_iter().map(|(men, [x, z])| (men, [x, 0.0, z, 0.0])).collect(),
                 ),
                 Kind::Ship => {
                     let Some(ship) = r.ship.as_ref().and_then(|w| self.ships.get(w)).cloned() else { continue };
@@ -653,11 +677,11 @@ impl RefUnits {
                     }
 
                     ship_places.insert(r.elem, (place, ship, r.colours, r.rowing));
-                    spots
+                    spots.into_iter().map(|spot| (0, spot)).collect()
                 }
             };
 
-            men_of.insert(r.elem, stands);
+            men_of.insert(r.elem, men);
         }
 
         let time = e.clock.time() as f32;
@@ -677,20 +701,21 @@ impl RefUnits {
 
         // A soldier's poses are worked out once a frame, however many men show them.
         let time = e.clock.time() as f32;
-        let mut poses: HashMap<(&Wanted, usize), Vec<UnitInstance>> = HashMap::new();
+        let mut poses: HashMap<(&Wanted, usize, usize), Vec<UnitInstance>> = HashMap::new();
         let mut placed: Vec<(Float4x4, UnitInstance, Option<[[f32; 3]; 3]>)> = vec![];
         let mut spots = vec![];
         let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
         let t = d.tile();
         for r in &references {
             let Some(models) = self.models.get(&r.wanted) else { continue };
-            let Some(stands) = men_of.get(&r.elem) else { continue };
+            let Some(men) = men_of.get(&r.elem) else { continue };
             let at = t.world_position(r.elem);
             let m = t.world_matrix(r.elem);
             let turn = rotation_y(yaw_of(&m));
-            let mounted = models[0].mount.is_some();
+            let mounted = models[0][0].mount.is_some();
             let (chest, radius) = if mounted { (1.3, 1.3) } else { (0.9, 0.8) };
-            for (k, stand) in stands.iter().enumerate() {
+            for (k, (who, stand)) in men.iter().enumerate() {
+                let Some(models) = models.get(*who).filter(|m| !m.is_empty()) else { continue };
                 // On a ship, its deck; else the ground under each man, or level at the element's height.
                 let (x, y, z) = match ship_places.get(&r.elem) {
                     Some((place, ..)) => {
@@ -708,7 +733,7 @@ impl RefUnits {
                 // The same soldier isn't next to himself, in file or in rank.
                 let variation = (k * 7) % models.len();
                 let model = &models[variation];
-                let figures = poses.entry((&r.wanted, variation)).or_insert_with(|| model.instances(time, true));
+                let figures = poses.entry((&r.wanted, *who, variation)).or_insert_with(|| model.instances(time, true));
                 let place = translation(Float3::new(x, y, z)) * turn * rotation_y(stand[3]);
                 for figure in figures.iter() {
                     // Models are in game units; the tile's scene isn't.
@@ -964,10 +989,14 @@ impl RefUnits {
         let mut edits: BTreeMap<&str, String> = BTreeMap::new();
 
         // A ship's unit is its naval unit; its men's land unit is shown below.
-        let (units, unit) = match &ship {
+        let (mut units, unit) = match &ship {
             Some(s) => (catalog.naval(), s.unit.clone()),
             None => (catalog.units(), wanted.unit.clone()),
         };
+        // Three Kingdoms' standard bearers and officers have rows of their own: men, not units.
+        if kind == Kind::Unit && units.iter().any(|u| catalog.land_units.get(*u).is_some_and(|l| !l.men.is_empty())) {
+            units.retain(|u| catalog.land_units.contains_key(*u));
+        }
 
         let mut factions: Vec<&str> = catalog.colours.keys().map(String::as_str).collect();
         factions.sort_unstable();
@@ -986,7 +1015,7 @@ impl RefUnits {
             edits.insert("colours", String::new());
         }
 
-        let slots = self.models.get(&wanted).map(|m| m[0].slots()).unwrap_or_default();
+        let slots = self.models.get(&wanted).map(|m| m[0][0].slots()).unwrap_or_default();
         let plays_tip = "The animation slot the soldiers play.";
         if let Some(slot) = Self::combo("Plays", "reference_slot", plays_tip, &mut self.slot_filter, &wanted.slot, &slots) {
             edits.insert("slot", slot);
@@ -1035,7 +1064,7 @@ impl RefUnits {
             edits.insert("colours", String::new());
         }
 
-        if let Some(model) = self.models.get(&wanted).and_then(|m| m.first()) {
+        if let Some(model) = self.models.get(&wanted).and_then(|m| m[0].first()) {
             styled::inspector_row("Model", "The soldiers' skeleton and scale (and their mount's skeleton).");
             gui::text_disabled(&format!(
                 "{}, scale {:.3}{}",
@@ -1072,11 +1101,12 @@ impl RefUnits {
         {
             let size = self.size.unwrap_or(3);
             let men = men_at_size(land, size);
-            let ranks = land.rank_depth.clamp(1, men.max(1));
-            let (wide, deep) = (men.div_ceil(ranks).saturating_sub(1) as f32 * land.spacing[0], (ranks - 1) as f32 * land.spacing[1]);
+            let ranked = men_in_ranks(land, size).max(1);
+            let ranks = land.rank_depth.clamp(1, ranked);
+            let (wide, deep) = (ranked.div_ceil(ranks).saturating_sub(1) as f32 * land.spacing[0], (ranks - 1) as f32 * land.spacing[1]);
             let size_tip = format!("At the game's unit size: {}.", size_name(size));
             styled::inspector_row("Men", &size_tip);
-            gui::text_disabled(&men.to_string());
+            gui::text_disabled(&men_text(land, men, size));
             styled::inspector_row("Ranks", &format!("The ranks and the formation's width and depth. {size_tip}"));
             gui::text_disabled(&format!("{ranks}, {wide:.1} x {deep:.1} m"));
         }

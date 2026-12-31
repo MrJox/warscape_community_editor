@@ -190,6 +190,11 @@ impl LooksTables {
     ///
     /// rpfm doesn't know the game, a table doesn't encode, or a file can't be written.
     pub fn save(&mut self, game: &str, loose: &Path) -> Result<Vec<String>, String> {
+        // Three Kingdoms' units are made up of other tables than these: its rows are read alone.
+        if game == "three_kingdoms" {
+            return Err("Three Kingdoms' unit rows can't be edited yet".to_owned());
+        }
+
         let games = SupportedGames::default();
         let info = games.game(game).ok_or_else(|| format!("rpfm does not know {game}"))?;
         let extra = Some(EncodeableExtraData::new_from_game_info(info));

@@ -208,7 +208,7 @@ impl Library {
         let mut wearers: BTreeMap<(String, bool), Vec<usize>> = BTreeMap::new();
         for (k, u) in catalog.entries.iter().enumerate() {
             wearers.entry((normalize(&variant_path(&u.variant)), false)).or_default().push(k);
-            if let Some(m) = catalog.land_units.get(&u.unit).and_then(|l| catalog.mounts.get(&l.mount)) {
+            if let Some(m) = catalog.mount_of(u) {
                 wearers.entry((normalize(&variant_path(&m.variant)), true)).or_default().push(k);
             }
         }
@@ -219,7 +219,7 @@ impl Library {
         for ((path, mount), rows) in &wearers {
             for part in within(&links, path) {
                 worn.entry(part).or_default().extend(rows.iter().map(|&k| catalog.entries[k].unit.as_str()));
-                let first = rows.iter().copied().find(|&k| catalog.land_units.contains_key(&catalog.entries[k].unit));
+                let first = rows.iter().copied().find(|&k| catalog.has_man(&catalog.entries[k]));
                 if let Some(k) = first {
                     let best = shown_on.entry(part).or_insert((*mount, k));
                     *best = (*best).min((*mount, k));
@@ -267,7 +267,10 @@ impl Library {
 
         // The definitions by themselves.
         let own: HashSet<&str> = wearers.keys().filter(|(_, mount)| !mount).map(|(p, _)| p.as_str()).collect();
-        let mounts: HashSet<String> = catalog.mounts.values().map(|m| normalize(&variant_path(&m.variant))).collect();
+        // Three Kingdoms' mounts are its men's own; the other games' are the table's.
+        let own_mounts = catalog.entries.iter().filter_map(|u| u.man.as_ref()?.mount.as_ref());
+        let all_mounts: Vec<_> = catalog.mounts.values().chain(own_mounts).collect();
+        let mounts: HashSet<String> = all_mounts.iter().map(|m| normalize(&variant_path(&m.variant))).collect();
         let people = catalog.personalities.values().map(|p| &p.variant).chain(&catalog.uniforms);
         let people: HashSet<String> = people.map(|v| normalize(&variant_path(v))).collect();
         let ships: Vec<String> = catalog.ships.iter().map(|s| normalize(&variant_path(&s.variant))).collect();
@@ -279,7 +282,7 @@ impl Library {
         let mut is_animal = |skeleton: String| *animals.entry(skeleton).or_insert_with_key(|s| animal(s));
         let mut beasts: HashSet<String> = HashSet::new();
         let mut mounted: HashMap<&str, &str> = HashMap::new();
-        for m in catalog.mounts.values() {
+        for m in &all_mounts {
             let path = normalize(&variant_path(&m.variant));
             let table = catalog.tables.get(&m.animation).map(|t| t.skeleton.as_str());
             if let Some(table) = table {

@@ -142,6 +142,11 @@ impl UnitTool {
 
     /// The button that gives the clip that is played by itself to one of the unit's actions, the likeliest first.
     pub(super) fn use_for(&mut self, e: &mut Editor, id: &str) {
+        // Three Kingdoms' animation tables are read alone.
+        if e.game().key == "three_kingdoms" {
+            return;
+        }
+
         let Some(clip) = self.slot.strip_prefix(FILE).map(str::to_owned) else { return };
         if self.own_place(e).is_none() {
             return;

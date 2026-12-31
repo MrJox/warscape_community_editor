@@ -27,7 +27,7 @@ use wce_foundation::log;
 use wce_foundation::math::{Float3, Float4x4, translation};
 use wce_foundation::settings::rpfm_schema_path;
 use wce_render::skinned_geometry::{PartGeometry, ray_triangle};
-use wce_render::unit_animation::{UnitModel, is_animal};
+use wce_render::unit_animation::{UnitModel, Who, is_animal};
 use wce_render::unit_animation_check::unit_problems;
 use wce_render::unit_assembly::{Pins, SlotPin, assemble_with};
 use wce_render::unit_catalog::{UnitCatalog, variant_path};
@@ -875,11 +875,12 @@ impl UnitTool {
             let read = |p: &str| vfs.read(p).ok();
             let mut worn = vec![];
             worn.extend(catalog.entry(&wanted.unit, &wanted.faction).map(|u| variant_path(&u.variant)));
-            worn.extend(catalog.land_units.get(&wanted.unit).and_then(|l| catalog.mounts.get(&l.mount)).map(|m| variant_path(&m.variant)));
+            worn.extend(catalog.entry(&wanted.unit, &wanted.faction).and_then(|u| catalog.mount_of(u)).map(|m| variant_path(&m.variant)));
             let alone = !wanted.file.is_empty() && !leads(&read, worn, &wanted.file);
             let models = (0..wanted.count)
                 .map(|k| {
-                    let mut model = UnitModel::load(&read, &catalog, &wanted.unit, &wanted.faction, wanted.seed.wrapping_add(k))?;
+                    let seed = wanted.seed.wrapping_add(k);
+                    let mut model = UnitModel::load_as(&read, &catalog, &wanted.unit, &wanted.faction, &Who::Row, seed)?;
                     if alone {
                         model.stand_as(&read, &catalog, &wanted.file);
                     }
@@ -1114,10 +1115,9 @@ impl UnitTool {
             }
 
             let wears = |u: &wce_render::unit_catalog::UnitEntry| {
-                catalog.land_units.get(&u.unit).is_some_and(|land| {
-                    wearing.contains(&variant_path(&u.variant))
-                        || catalog.mounts.get(&land.mount).is_some_and(|m| wearing.contains(&variant_path(&m.variant)))
-                })
+                catalog.has_man(u)
+                    && (wearing.contains(&variant_path(&u.variant))
+                        || catalog.mount_of(u).is_some_and(|m| wearing.contains(&variant_path(&m.variant))))
             };
             let found = catalog
                 .entries
@@ -1202,7 +1202,7 @@ impl UnitTool {
         let Some(c) = &self.catalog else { return };
 
         // The game's default if it wears the file, else a row of its unit, else any.
-        let wears = |u: &&wce_render::unit_catalog::UnitEntry| variant_path(&u.variant) == path && c.land_units.contains_key(&u.unit);
+        let wears = |u: &&wce_render::unit_catalog::UnitEntry| variant_path(&u.variant) == path && c.has_man(u);
         let found = c
             .entries
             .iter()
@@ -1215,10 +1215,7 @@ impl UnitTool {
             return;
         }
 
-        let mounts: Vec<&String> = c.mounts.iter().filter(|(_, m)| variant_path(&m.variant) == path).map(|(k, _)| k).collect();
-        if let Some((unit, _)) = c.land_units.iter().find(|(_, l)| mounts.contains(&&l.mount))
-            && let Some(entry) = c.entries.iter().find(|u| u.unit == *unit)
-        {
+        if let Some(entry) = c.entries.iter().find(|u| c.mount_of(u).is_some_and(|m| variant_path(&m.variant) == path)) {
             (self.unit, self.faction) = (entry.unit.clone(), entry.faction.clone());
             return;
         }
@@ -1257,9 +1254,8 @@ impl UnitTool {
     /// The definitions of the unit as previewed: its own and its mount's, in the packs.
     fn unit_files(&self) -> (Option<String>, Option<String>) {
         let Some(c) = &self.catalog else { return (None, None) };
-        let own = c.entry(&self.unit, &self.faction).map(|u| variant_path(&u.variant));
-        let mount = c.land_units.get(&self.unit).and_then(|l| c.mounts.get(&l.mount)).map(|m| variant_path(&m.variant));
-        (own, mount)
+        let Some(entry) = c.entry(&self.unit, &self.faction) else { return (None, None) };
+        (Some(variant_path(&entry.variant)), c.mount_of(entry).map(|m| variant_path(&m.variant)))
     }
 
     /// The soldiers wear the document as it is now: as their own definition (or their mount's) when it is; else their own definitions with
@@ -1303,6 +1299,8 @@ impl UnitTool {
         let mut how = "";
         for (k, model) in self.models.iter_mut().enumerate() {
             let seed = self.seed.wrapping_add(k as u64);
+            // A standard bearer's flag comes with the whole man, not with a node or a file shown alone.
+            let mut whole = !self.isolate || self.selected.is_none();
             let from_focus = |u: &wce_render::unit_assembly::AssembledUnit| u.parts.iter().any(|p| p.node.is_some());
             let (mut parts, on_mount) = if own.as_deref() == Some(path.as_str()) {
                 how = "the unit's own definition";
@@ -1337,6 +1335,7 @@ impl UnitTool {
                         None => {
                             how =
                                 if model.alone { "alone, on its own skeleton" } else { "alone: the unit's definitions never reference it" };
+                            whole = false;
                             (assemble_with(&read, &tree, seed, &pins), false)
                         }
                     },
@@ -1354,6 +1353,7 @@ impl UnitTool {
             self.dressed_mount = on_mount && model.mount.is_some();
             match (&mut model.mount, on_mount) {
                 (Some(m), true) => m.set_parts(parts),
+                _ if whole => model.wear(parts),
                 _ => model.man.set_parts(parts),
             }
         }
