@@ -1681,6 +1681,7 @@ impl UnitTool {
 
     /// A node moved to place `to` among its siblings, one swap at a time, as one undo entry. Pins name places: they go.
     fn reorder(&mut self, e: &mut Editor, from: &NodePath, to: usize) -> Result<(), String> {
+        crate::require_editable(e.game().key)?;
         let d = document(e).ok_or("no definition open")?;
         let mut elem = d.tree().node(from).ok_or("no such node")?.element();
         let mut steps = 0;
@@ -1733,19 +1734,6 @@ impl UnitTool {
         self.load_catalog(e);
     }
 
-    /// Writes the project's rows, then reads the tables again.
-    fn save_looks(&mut self, e: &mut Editor) {
-        let Some(looks) = &mut self.looks else { return };
-        match looks.save(e.game().key, &e.loose_dir()) {
-            Ok(changed) => {
-                e.status(&format!("the project's DB rows: {} files written", changed.len()), false);
-                self.reload_tables(e, &changed);
-            }
-
-            Err(error) => e.status(&error, true),
-        }
-    }
-
     /// Reads the looks' tables if they aren't.
     fn ensure_looks(&mut self, e: &Editor) -> Result<(), String> {
         if self.looks.is_some() {
@@ -1761,6 +1749,7 @@ impl UnitTool {
 
     /// Changes the previewed unit's rows for its faction, then saves them.
     fn edit_looks(&mut self, e: &mut Editor, todo: Vec<LooksEdit>) -> Result<(), String> {
+        crate::require_editable(e.game().key)?;
         self.ensure_looks(e)?;
         let c = self.catalog.clone().ok_or("the unit tables aren't read yet")?;
         let entry = c.entry(&self.unit, &self.faction).cloned().ok_or("the unit has no unit_variants row")?;
@@ -1807,7 +1796,9 @@ impl UnitTool {
             }
         }
 
-        self.save_looks(e);
+        let changed = looks.save(e.game().key, &e.loose_dir())?;
+        e.status(&format!("the project's DB rows: {} files written", changed.len()), false);
+        self.reload_tables(e, &changed);
         Ok(())
     }
 
@@ -2194,7 +2185,7 @@ impl Tool for UnitTool {
     fn import_use(&self, e: &Editor, asset: &ImportedAsset) -> Option<&'static str> {
         let open = e.docs.of_tool(UNIT_TOOL_ID).is_some() && !self.ship.on;
         match asset {
-            _ if !open => None,
+            _ if !open || crate::viewer_only(e.game().key) => None,
             ImportedAsset { model: Some(_), .. } => Some("Wear"),
             ImportedAsset { clip: Some(_), .. } => Some("Use for..."),
             _ => None,
@@ -2209,6 +2200,7 @@ impl Tool for UnitTool {
     }
 
     fn use_import(&mut self, e: &mut Editor, asset: &ImportedAsset, at: &UseAt) -> Result<String, String> {
+        crate::require_editable(e.game().key)?;
         match &asset.clip {
             Some(clip) => self.use_clip(e, clip, at),
             None => self.wear(e, asset, at),
@@ -2217,10 +2209,14 @@ impl Tool for UnitTool {
 
     fn drop_hint(&self, e: &Editor) -> Option<&'static str> {
         let open = e.docs.of_tool(UNIT_TOOL_ID).is_some() && !self.ship.on;
-        open.then_some("A part or weapon joins the models of the slot under the cursor; an animation is played")
+        (open && !crate::viewer_only(e.game().key))
+            .then_some("A part or weapon joins the models of the slot under the cursor; an animation is played")
     }
 
     fn drop_place(&mut self, e: &mut Editor, ray: (Float3, Float3)) -> Option<DropPlace> {
+        if crate::viewer_only(e.game().key) {
+            return None;
+        }
         self.wear_place(e, ray)
     }
 
@@ -2342,6 +2338,7 @@ impl Tool for UnitTool {
             Node::Slot(_) => 1,
             Node::Reference { .. } => 2,
         });
+        gui::begin_disabled(crate::viewer_only(e.game().key));
         if node.is_some() {
             self.slot_settings(e, &tree);
         }
@@ -2355,6 +2352,7 @@ impl Tool for UnitTool {
                 None
             }
         };
+        gui::end_disabled();
         if let Some((file, node)) = open {
             self.enter(e, &Way::In(&file, node));
         }
@@ -2384,7 +2382,7 @@ impl Tool for UnitTool {
     }
 
     fn file_menu(&mut self, e: &mut Editor, part: FileMenu) {
-        if part != FileMenu::Open {
+        if part != FileMenu::Open || crate::viewer_only(e.game().key) {
             return;
         }
 
@@ -2399,6 +2397,9 @@ impl Tool for UnitTool {
     }
 
     fn export_menu(&mut self, e: &mut Editor) -> bool {
+        if crate::viewer_only(e.game().key) {
+            return false;
+        }
         if gui::menu_item("To mod pack...", None, false, true) {
             let files = project_files(&e.loose_dir());
             if files.is_empty() {
@@ -2442,7 +2443,7 @@ impl Tool for UnitTool {
             (Source { vfs_path: String::new(), disk: PathBuf::from(path), label: "loose".to_owned() }, bytes)
         };
 
-        Ok(Box::new(VmdDocument::new(source, bytes, e.loose_dir())?))
+        Ok(Box::new(VmdDocument::new(source, bytes, e.loose_dir())?.for_game(e.game().key)))
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
@@ -2453,6 +2454,7 @@ impl Tool for UnitTool {
 /// File > Export > To mod pack: the project's files of the tool into the pack (made, or added to), with those of the project's that they
 /// use. Returns how many the tool's are, and what there is to say of the others.
 fn export_pack(e: &Editor, path: &std::path::Path) -> Result<(usize, String), String> {
+    crate::require_editable(e.game().key)?;
     let files = project_files(&e.loose_dir());
     if files.is_empty() {
         return Err("the project has no definitions or DB rows of the Unit tool to export".to_owned());
@@ -2742,6 +2744,9 @@ fn register(c: &mut CommandRegistry<Editor>) {
             let Some(path) = a.first().and_then(|p| parse_path(p)) else { return fail("usage: unit_keep <slot path> [alone]") };
             let only = a.get(1).is_some_and(|w| w == "alone");
             with_unit(e, |t, e| {
+                if crate::viewer_only(e.game().key) {
+                    return fail(crate::VIEWER_ONLY);
+                }
                 let Some(tried) = t.pins.tries.get(&path).map(|a| normalize(tried_file(a))) else { return fail("nothing tried on there") };
                 let Some(tree) = document(e).map(VmdDocument::tree) else { return fail("no definition open") };
                 let Some(Node::Slot(slot)) = tree.node(&path) else { return fail("no slot there") };
@@ -2756,6 +2761,9 @@ fn register(c: &mut CommandRegistry<Editor>) {
     c.add("unit_set", "unit_set <attribute> <value>", "set an attribute of the selected node (one undo entry)", |e, a| {
         let (Some(name), Some(value)) = (a.first().cloned(), a.get(1).cloned()) else { return fail("usage: unit_set <attribute> <value>") };
         with_unit(e, |t, e| {
+            if crate::viewer_only(e.game().key) {
+                return fail(crate::VIEWER_ONLY);
+            }
             let Some(path) = t.selected.clone() else { return fail("nothing selected") };
             let Some(d) = document(e) else { return fail("no definition open") };
             let Some(elem) = d.tree().node(&path).map(|n| n.element()) else { return fail("no such node") };
@@ -2782,6 +2790,9 @@ fn register(c: &mut CommandRegistry<Editor>) {
                 _ => return fail("unknown edit"),
             };
             with_unit(e, |t, e| {
+                if crate::viewer_only(e.game().key) {
+                    return fail(crate::VIEWER_ONLY);
+                }
                 let Some(path) = t.selected.clone() else { return fail("nothing selected") };
                 let Some(elem) = document(e).and_then(|d| d.tree().node(&path).map(|n| n.element())) else { return fail("no such node") };
                 t.apply(e, vec![Action::Edit(op, elem)]);

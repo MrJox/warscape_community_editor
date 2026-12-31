@@ -126,11 +126,12 @@ impl UnitTool {
             self.panel.project_only = !ours;
         }
 
-        gui::same_line();
-        if styled::toggle_button("units_new", icons::FILE_PLUS, false, button, "A new definition...") {
-            self.ask_new_definition(None);
+        if !crate::viewer_only(e.game().key) {
+            gui::same_line();
+            if styled::toggle_button("units_new", icons::FILE_PLUS, false, button, "A new definition...") {
+                self.ask_new_definition(None);
+            }
         }
-
         // Three Kingdoms has no naval units.
         let naval = e.game().key != "three_kingdoms";
         let scopes: Vec<Scope> = Scope::EVERY.into_iter().filter(|s| naval || *s != Scope::Ships).collect();
@@ -296,7 +297,9 @@ impl UnitTool {
                 gui::end_menu();
             }
 
-            if gui::menu_item(&format!("{}  New from this...", icons::FILE_PLUS), None, false, !entry.missing) {
+            if !crate::viewer_only(e.game().key)
+                && gui::menu_item(&format!("{}  New from this...", icons::FILE_PLUS), None, false, !entry.missing)
+            {
                 self.ask_new_definition(Some(&entry.path));
             }
 

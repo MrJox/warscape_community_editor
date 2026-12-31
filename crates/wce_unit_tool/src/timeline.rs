@@ -687,6 +687,7 @@ impl UnitTool {
     }
 
     fn write_events(&mut self, e: &mut Editor, ask: &Ask) -> Result<(), String> {
+        crate::require_editable(e.game().key)?;
         let vfs = e.vfs().cloned().ok_or("the game's files aren't read")?;
         let Ask { change: Change { clip, unit, whose, moves }, from, to } = ask;
         if vfs.owner(clip).is_none() {

@@ -8,8 +8,9 @@ In Three Kingdoms a unit's `unit_variants` rows stand under it, with how many me
 a hero. Save writes `loose/<its path in the packs>`. A
 file that isn't XML (TDD has 11) opens as the game most likely reads it, with a warning, and Save writes that repaired text.
 
-Three Kingdoms is a viewer so far: its animations' events (`.anm.meta`) can't be read yet, and its units' database rows can't be
-edited; the controls that would write either are off. It has no Ships.
+The Three Kingdoms Unit tool is a viewer. You can inspect definitions, try on parts, switch factions and save a standalone PNG.
+You cannot edit, create or save definitions, change unit colours, put cards or portraits in the project, or export a Unit mod pack.
+Animation events (`.anm.meta`) are unavailable. There is no Ships tab.
 
 - **Units** (`panel.rs`; its lists are made by `library.rs` from the unit tables and from what every definition names, on a thread):
   everything there is to open, in six scopes:

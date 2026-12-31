@@ -1,0 +1,29 @@
+# Default development build with Three Kingdoms mounted and WCE_PROJECTS set to an empty scratch folder.
+# Replace %OUT% with a separate empty output folder. Only standalone.png should be created.
+tool unit
+frames 10
+unit_open variantmeshes/variantmeshdefinitions/unit_metal_sabre_infantry.variantmeshdefinition
+frames 120
+unit_ready
+unit_summary
+unit_select root
+expect_fail unit_set model guard
+expect_fail unit_edit add_slot test
+expect_fail unit_keep 0
+expect_fail unit_reorder 0 1
+expect_fail unit_new test
+expect_fail unit_db colours ff0000 00ff00 0000ff
+expect_fail unit_db colours off
+expect_fail unit_db variant guard
+expect_fail save
+expect_fail unit_export %OUT%/guard.pack
+unit_card card
+frames 60
+unit_card write %OUT%/standalone.png
+expect_fail unit_card use
+unit_card close
+frames 10
+unit_summary
+close
+assert_prompt none
+quit

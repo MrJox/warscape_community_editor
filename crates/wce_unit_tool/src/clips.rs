@@ -206,6 +206,7 @@ impl UnitTool {
 
     /// Has the unit play a clip for one of its actions, in the place of all the action has.
     pub(super) fn give_clip(&mut self, e: &mut Editor, clip: &str, action: &str) -> Result<String, String> {
+        crate::require_editable(e.game().key)?;
         self.fits_unit(e, clip)?;
         let (Some(vfs), Some(c)) = (e.vfs().cloned(), self.catalog.clone()) else {
             return Err("the unit tables aren't read yet".to_owned());
@@ -428,6 +429,7 @@ impl UnitTool {
 
     /// Gives a unit the game's animations back: the project's row and files for it go; the clips stay.
     fn drop_own_clips(&mut self, e: &mut Editor, unit: &str) -> Result<String, String> {
+        crate::require_editable(e.game().key)?;
         let (Some(vfs), Some(schema), Some(c)) = (e.vfs().cloned(), self.schema.clone(), self.catalog.clone()) else {
             return Err("the unit tables aren't read yet".to_owned());
         };

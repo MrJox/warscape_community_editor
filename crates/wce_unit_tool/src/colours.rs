@@ -112,7 +112,7 @@ impl UnitTool {
 
     pub(super) fn colours_chip(&mut self, e: &mut Editor) {
         let whose = if self.colours.own { "the unit's own" } else { "the faction's" };
-        let tip = format!("Colours: {whose}, {}\nClick: another faction, or the unit's own colours", self.faction_name(&self.faction));
+        let tip = format!("Colours: {whose}, {}\nClick to choose a faction.", self.faction_name(&self.faction));
         if chip(self.colours.own, icons::PALETTE, "unitcolours", &tip) {
             gui::open_popup("unitchipcolours");
         }
@@ -141,22 +141,31 @@ impl UnitTool {
             self.set_faction(e, &faction);
         }
 
-        if !self.ship.on {
+        let editable = !crate::viewer_only(e.game().key);
+        if editable && !self.ship.on {
             self.own_colours(e);
         }
 
         let own = self.colours.own;
         for (k, name) in ["Primary", "Secondary", "Tertiary"].iter().enumerate() {
-            let tip = if own { "The unit's own: written to the project's unit_variants_colours." } else { "The faction's." };
+            let tip = if !editable {
+                crate::VIEWER_ONLY
+            } else if own {
+                "The unit's own: written to the project's unit_variants_colours."
+            } else {
+                "The faction's."
+            };
             let r = styled::row(name, tip);
             gui::set_next_item_width(r.width);
-            gui::begin_disabled(!own);
+            gui::begin_disabled(!own || !editable);
             if gui::color_edit3(&format!("##unitcolour{k}"), &mut self.colours.rgb[k], 0) {
                 self.colours.editing = true;
             }
 
             gui::end_disabled();
-            if !own && !self.ship.on && gui::is_item_hovered_allow_disabled() {
+            if !editable && gui::is_item_hovered_allow_disabled() {
+                gui::set_tooltip(crate::VIEWER_ONLY);
+            } else if !own && !self.ship.on && gui::is_item_hovered_allow_disabled() {
                 gui::set_tooltip("Tick the unit's own colours to change them.");
             }
         }
