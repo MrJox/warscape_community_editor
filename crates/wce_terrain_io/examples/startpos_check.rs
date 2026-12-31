@@ -1,6 +1,7 @@
 //! A campaign's startpos to tables and back: the tables read out of it, the startpos made of them, and the tables read out of that one,
 //! which must be the same (and the files of the first ones, read back). Fails when a value of the first tables is not in the second.
-//! What the view draws of both startposes must be the same too. Then the start is edited (a war, an army made and one that changes
+//! What the view draws of both startposes must be the same too, and the made one's records must have the leaves the game's have: the game
+//! reads them one by one, and crashes at a record with others. Then the start is edited (a war, an army made and one that changes
 //! faction, a settlement given), and what a startpos of it has must be those edits.
 //!
 //!   cargo run --release -p wce_terrain_io --example startpos_check -- <game dir> <map, e.g. main_attila_map> [out.esf]
@@ -8,12 +9,14 @@
 //! `WCE_MODS=<a.pack,b.pack>` mounts mod packs over the game's; `[out.esf]` keeps the startpos made; `WCE_STARTPOS_LAYOUTS=<dir>` keeps
 //! the game's record layouts (the temporary folder, by default).
 
+use std::collections::{BTreeMap, HashSet};
 use std::io::Cursor;
+use std::mem::{Discriminant, discriminant};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rpfm_lib::files::Decodeable;
-use rpfm_lib::files::esf::ESF;
+use rpfm_lib::files::esf::{ESF, NodeType, RecordNode};
 use rpfm_lib::files::table::DecodedData;
 use rpfm_startpos::extract::compare::compare_tables;
 use rpfm_startpos::extract::script_values;
@@ -75,6 +78,7 @@ fn main() -> Result<(), String> {
 
     lost_in_view(&source, &a[1], &start.startpos, &bytes)?;
     same_script_values(&start.startpos, &bytes)?;
+    known_shapes(&start.startpos, &bytes)?;
 
     let again = Startpos::read(&source, &CampaignStart { startpos: bytes, ..start.clone() }, &cache)?;
     let second = again.extract(&source, &start.campaign)?;
@@ -239,6 +243,55 @@ fn lost_in_view(source: &CampaignSource, map: &str, game: &[u8], made: &[u8]) ->
     missing.iter().take(8).for_each(|l| println!("  missing {l}"));
     extra.iter().take(8).for_each(|l| println!("  extra {l}"));
     if missing.is_empty() && extra.is_empty() { Ok(()) } else { Err("the view of the startpos made differs".to_owned()) }
+}
+
+/// Records made without some of the game's children, and loaded so: the model without the AI's history, the setup without the options of
+/// the campaign the game's start was saved from.
+const LESS: [&str; 2] = ["CAMPAIGN_MODEL", "CAMPAIGN_SETUP"];
+
+/// The kinds of a record's children, with the names of the records.
+type Shape = Vec<(Discriminant<NodeType>, Option<String>)>;
+
+/// The shapes a startpos has, by the names of a record and of the one it is in.
+fn shapes(record: &RecordNode, parent: &str, out: &mut BTreeMap<(String, String), HashSet<Shape>>) {
+    let known = out.entry((parent.to_owned(), record.name().clone())).or_default();
+    for group in record.children() {
+        known.insert(
+            group.iter().map(|n| (discriminant(n), if let NodeType::Record(r) = n { Some(r.name().clone()) } else { None })).collect(),
+        );
+    }
+    for node in record.children().iter().flatten() {
+        if let NodeType::Record(child) = node {
+            shapes(child, record.name(), out);
+        }
+    }
+}
+
+/// The records of the startpos made have the leaves of some record of the game's.
+///
+/// # Errors
+///
+/// The ones that don't.
+fn known_shapes(game: &[u8], made: &[u8]) -> Result<(), String> {
+    let of = |bytes: &[u8]| {
+        let esf = ESF::decode(&mut Cursor::new(bytes), &None).map_err(|e| e.to_string())?;
+        let mut out = BTreeMap::new();
+        if let NodeType::Record(root) = esf.root_node() {
+            shapes(root, "", &mut out);
+        }
+        Ok::<_, String>(out)
+    };
+    let (game, made) = (of(game)?, of(made)?);
+    let mut unknown = vec![];
+    for ((parent, name), shapes) in &made {
+        let known = game.get(&(parent.clone(), name.clone()));
+        let new = shapes.iter().filter(|s| known.is_none_or(|k| !k.contains(*s))).count();
+        if new > 0 && !LESS.contains(&name.as_str()) {
+            unknown.push(format!("{parent}/{name} ({new} of {})", shapes.len()));
+        }
+    }
+    println!("the records' shapes: {} kinds of record, {} with leaves the game's don't have", made.len(), unknown.len());
+    if unknown.is_empty() { Ok(()) } else { Err(format!("records the game may not read: {}", unknown.join(", "))) }
 }
 
 /// The scripts find the values they saved. (The generator itself checks that the game can go through what it makes.)

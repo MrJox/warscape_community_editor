@@ -2,10 +2,11 @@
 
 **Status (2026-12-31, branch `feature/thrones-terrain`; rpfm branch `startpos-thrones-extract`):** `vik_attila_map` opens from the
 packs, its start is read out of the startpos as tables, edited, saved, opened again, checked and exported with a new `startpos.esf`,
-all unattended. Estates, governors, skills and experience are edited in the Inspector. Nothing was tried in the game yet. The rpfm side
-must reach rpfm's `develop`, and `cargo update -p rpfm_startpos` be run, before the editor has it. **Next:** a start exported unedited,
-then an edited one, in the game. Harness: `~/wce_re/scratch/tob_checks` (`build.sh`, `all.sh`: cargo against the local rpfm; `sp.sh`:
-`startpos_check` on Thrones and Attila; `app/`: the scripts of the editor's runs, by `run2.sh`), over the installed Windows version.
+all unattended. Estates, governors, skills and experience are edited in the Inspector. An edited start loads in the game (Wessex). The
+rpfm side must reach rpfm's `develop`, and `cargo update -p rpfm_startpos` be run, before the editor has it. **Next:** settlements
+created and moved, in the game.
+Harness: `~/wce_re/scratch/tob_checks` (`build.sh`, `all.sh`: cargo against the local rpfm; `sp.sh`: `startpos_check` on Thrones and
+Attila; `app/`: the scripts of the editor's runs, by `run2.sh`), over the installed Windows version.
 
 Gates: `thrones_*` of `scripts/gates.sh` (with `WCE_THRONES`).
 
@@ -37,7 +38,20 @@ Gates: `thrones_*` of `scripts/gates.sh` (with `WCE_THRONES`).
 
 ## Open
 
-- **In the game:** nothing tried. What the generator still writes differently from the game's start is in
+- **In the game:** an edited start crashed while loading (2026-12-31, Wessex). Every `FAMILY_MEMBER` was written as Attila's version 9
+  under Thrones' version 11, which has one flag less after the adult one and the heir flag at the end (`empire.retail.dll`,
+  `0x106d0440`), so the game read the family tree out of step. Read the same way, the founder and bastard flags were lost. Playable
+  factions also lacked the two id lists they end with (their own, their vassals'). `startpos_check` now fails when a made record has
+  leaves no record of the game's has. With that fixed, the edited start loads.
+- **Money in the game:** a human player gets the start's treasury plus `bonus_start_of_campaign_income_for_humans_on_*_difficulty` of
+  `campaign_variables`: 500 on normal, 1000 on easy.
+- **Governors in the game:** on a new campaign each character's own province name (`CHARACTER_DETAILS`) makes them its governor
+  (`empire.retail.dll`, `0x107e40c0`); the governor's id in `FACTION_PROVINCE_MANAGER` is 0 in a start. Only the player's order and
+  a routine of the AI's appoint one otherwise (callers of `0x10b72970`).
+  Confirmed in the game: Aelfric, who lost Wiltscir in the edited start, governs nothing.
+- **The fog of war:** a player's shroud lacks what the game's sees along the trade routes and in its ports' sea (Wessex sees 2.0 % of
+  the map, the game's 10.7 %); all of ours is in the game's. The game works sight out again as it runs.
+- What the generator still writes differently from the game's start is in
   [startpos_editing.md](startpos_editing.md): trade routes, the AI's analysis, orders and hashes.
 - **The kit:** not on this machine. The kit's own tables, and the battle map's settlements (`settlement_battles_check` needs the kit's
   tile database), are not checked.
