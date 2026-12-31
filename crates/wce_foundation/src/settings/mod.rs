@@ -724,10 +724,23 @@ impl Settings {
         env_list("WCE_OVERLAY").map_or_else(|| self.game_settings().overlay_folders, |v| v.into_iter().map(PathBuf::from).collect())
     }
 
-    /// The kit in the game folder (`assembly_kit`, or the battle tile map kit of a development install), if there is one.
+    /// The kit in the game folder (`assembly_kit`, or the battle tile map kit of a development install), else in the folder Steam gives a
+    /// kit whose game's is taken: the game's name and the kit's number (`Total War Saga Thrones of Britannia 817480`). None: not there.
     pub fn detected_assembly_kit(&self) -> Option<PathBuf> {
         let game = self.game_dir()?;
-        ["assembly_kit", "assembly_kit_battle_tilemap"].iter().map(|k| game.join(k)).find(|k| k.join("raw_data").is_dir())
+        let kit_in = |folder: &Path| {
+            ["assembly_kit", "assembly_kit_battle_tilemap"].iter().map(|k| folder.join(k)).find(|k| k.join("raw_data").is_dir())
+        };
+        kit_in(&game).or_else(|| {
+            let name = game.file_name()?.to_str()?;
+            let numbered = |folder: &PathBuf| {
+                let rest = folder.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix(name)?.strip_prefix(' '));
+                rest.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            };
+            let mut beside: Vec<PathBuf> = std::fs::read_dir(game.parent()?).ok()?.flatten().map(|e| e.path()).filter(numbered).collect();
+            beside.sort();
+            beside.iter().find_map(|folder| kit_in(folder))
+        })
     }
 
     /// The Assembly Kits, the first one wins: `$WCE_ASSEMBLY_KIT` (`;` separated), else the file's, else the kit in the game folder

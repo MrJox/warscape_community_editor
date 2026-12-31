@@ -281,6 +281,10 @@ if [ -n "${WCE_THRONES:-}" ]; then
     run thrones_tile_upgrades ex_thrones wce_terrain_io tile_upgrades_check "$WCE_THRONES" vik_attila_map
     run thrones_heights ex_thrones wce_terrain_io campaign_heights_check "$WCE_THRONES" vik_attila_map
     run thrones_movement ex_thrones wce_terrain_io movement_check "$WCE_THRONES" vik_attila_map 5
+    # Its Assembly Kit, which Steam installs beside the game: its two maps read and written back
+    for kit in "$WCE_THRONES"/assembly_kit "$WCE_THRONES"\ [0-9]*/assembly_kit; do
+        [ -d "$kit/raw_data/terrain" ] && run thrones_map_roundtrip ex_thrones wce_terrain_io map_roundtrip_check "$kit/raw_data"
+    done
 fi
 
 # ---- Three Kingdoms gates (docs/plans/three_kingdoms.md): its v129 banks typed and written back byte for byte, every bank loaded, the

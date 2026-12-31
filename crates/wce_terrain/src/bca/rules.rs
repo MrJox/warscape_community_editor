@@ -9,7 +9,7 @@ use wce_tile::battle_map::context::PlacedMap;
 use wce_tile::battle_map::tile_db::{Tile, TileDatabase};
 
 use super::one::known;
-use super::{Spec, in_list};
+use super::{Placement, Spec, in_list};
 
 /// The types of area the game knows, with how far past its 8 x 8 cells each one's region goes, and what it is.
 pub const TYPES: [(&str, i32, &str); 18] = [
@@ -71,9 +71,18 @@ fn name_of(tile: &Tile) -> String {
     l.trim_matches('/').trim_start_matches("terrain/tiles/battle/").to_owned()
 }
 
-/// Settlements' sets, a mod's too: `tdd_settlement_elven_cities`.
-fn is_settlement(set: &str) -> bool {
-    set.to_ascii_lowercase().contains("settlement")
+/// The set of the invisible tiles Thrones of Britannia's villages stand under: they make the villages' areas, not the villages' own tiles.
+const DUMMY: &str = "catchment_dummy";
+
+/// Settlements' sets: `settlement_western_cities`, a mod's `tdd_settlement_elven_cities`, Thrones of Britannia's `viking_ringfort_ports`.
+pub fn is_settlement(set: &str) -> bool {
+    let set = set.to_ascii_lowercase();
+    set.contains("settlement") || set.ends_with("_cities") || set.ends_with("_ports")
+}
+
+/// Whether a tile's location or folder (`terrain/tiles/battle/<set>/...`) is in a settlements' set.
+pub fn in_settlement(location: &str) -> bool {
+    location.split(['\\', '/']).filter(|p| !p.is_empty()).nth(3).is_some_and(is_settlement)
 }
 
 /// What the rules of our own list for a type. `ambush`: whether a tile's variation (`<set>/<tile>/<variation>`) has ambush zones.
@@ -93,6 +102,9 @@ fn listed(db: &TileDatabase, ambush: &dyn Fn(&str) -> bool, kind: &str, list: Li
         }
         out
     };
+    // With dummies the walled towns' sets are whole ones, and the villages' are those named `settlement`: as that game's own rules are.
+    let dummies = db.sets.iter().any(|s| s.name == DUMMY);
+    let village = |n: &str| n.contains("settlement");
     let steep = |n: &str| n.starts_with("cliff") || n.ends_with("_mountains");
     let water = |n: &str| COASTS.contains(&n) || RIVERS.contains(&n);
     match (kind, list) {
@@ -109,6 +121,10 @@ fn listed(db: &TileDatabase, ambush: &dyn Fn(&str) -> bool, kind: &str, list: Li
             .filter(|(t, _)| !t.variations.is_empty() && t.variations.iter().all(|v| ambush(&format!("{}/{}", name_of(t), v.location))))
             .map(|(t, s)| Word { set: s.name.clone(), text: name_of(t) })
             .collect(),
+        ("settlement_standard", List::Infield) if dummies => sets(&|n| is_settlement(n) && !village(n)),
+        ("settlement_unfortified", List::Infield) if dummies => sets(&|n| n == DUMMY),
+        ("port_assault", List::Infield) if dummies => sets(&|n| n.ends_with("_ports") && !village(n)),
+        ("unfortified_port", List::Infield) if dummies => sets(&|n| village(n) && n.contains("_ports")),
         ("settlement_standard", List::Infield) => settlements(false, &SIZES),
         ("settlement_unfortified", List::Infield) => settlements(false, &SIZES[..1]),
         ("port_assault", List::Infield) => settlements(true, &SIZES),
@@ -151,19 +167,24 @@ pub fn built_in(db: &TileDatabase, ambush: &dyn Fn(&str) -> bool) -> RulesFile {
     RulesFile { doc: XmlDoc::parse(out.into_bytes()).unwrap_or_default() }
 }
 
-/// The settlement sets of a map with a tile that `spec` makes no settlement area on (a mod's, with the game's rules).
+/// The settlement sets of a map with a tile that `spec` makes no settlement area on (a mod's, with the game's rules). The villages
+/// of rules with a [`DUMMY`] get theirs from it.
 pub fn unnamed(spec: &Spec, db: &TileDatabase, placed: &PlacedMap) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut out = BTreeSet::new();
+    let listed =
+        |types: &[&str], k: &Placement| spec.types.iter().filter(|t| types.contains(&&*t.name)).any(|t| in_list(db, &t.infield, k));
+    let dummies = spec.types.iter().any(|t| t.name == "settlement_unfortified" && t.infield.contains(DUMMY));
     for p in &placed.placements {
-        if !seen.insert((p.location.as_ptr(), p.variation.as_ptr())) || !is_settlement(&p.location) {
+        if !seen.insert((p.location.as_ptr(), p.variation.as_ptr())) || !in_settlement(&p.location) {
             continue;
         }
 
         let Some(k) = known(db, p) else { continue };
         let sized = SIZES.contains(&db.tiles[k.tile].variations[k.variation].location.as_str());
-        let made = spec.types.iter().filter(|t| t.name == "settlement_standard").any(|t| in_list(db, &t.infield, &k));
-        if let Some(s) = db.tiles[k.tile].set.filter(|_| sized && !made) {
+        let made = listed(&["settlement_standard"], &k);
+        let village = |s: &usize| dummies && db.sets[*s].name.contains("settlement");
+        if let Some(s) = db.tiles[k.tile].set.filter(|s| sized && !made && !village(s)) {
             out.insert(db.sets[s].name.clone());
         }
     }

@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use wce_terrain::bca::rules::is_settlement;
 use wce_tile::battle_map::context::{MapPlacement, PlacedMap};
 use wce_tile::battle_map::tile_db::{LinkTest, TileDatabase};
 
@@ -83,7 +84,7 @@ fn is_ports(set: &str) -> bool {
 pub fn picks(db: &TileDatabase, port: bool) -> Vec<Pick> {
     let ours = |set: usize| {
         let name = db.sets[set].name.to_ascii_lowercase();
-        name.contains("settlement") && is_ports(&name) == port
+        is_settlement(&name) && is_ports(&name) == port
     };
     let tiles = db.tiles.iter().enumerate().filter(|(_, t)| t.set.is_some_and(ours) && (t.width, t.height) == (SIDE, SIDE));
     let painted = |c: [f32; 3]| c.iter().all(|v| *v >= 0.0) && c != [0.0; 3];

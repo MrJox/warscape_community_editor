@@ -13,7 +13,7 @@ use std::sync::Arc;
 use wce_game_lists::tile_upgrades::{self, UpgradeGroup};
 use wce_terrain::bca::in_list;
 use wce_terrain::bca::one::{Rules, placement};
-use wce_terrain::bca::rules::unnamed;
+use wce_terrain::bca::rules::{in_settlement, unnamed};
 use wce_terrain::cells::CellLayer;
 use wce_terrain::nogo::{Allowed, CELLS, blocked};
 use wce_tile::battle_map::context::{MapPlacement, PlacedMap};
@@ -41,6 +41,17 @@ pub struct Area {
     pub name: String,
     pub kind: String,
     pub cell: (i32, i32),
+}
+
+/// When a settlement has walls. The game fights for one with walls on a `settlement_standard` area and for one without on a
+/// `settlement_unfortified` one, the nearest there is (docs/re/battle_maps.md, "The area a settlement's battle is fought on").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Walls {
+    Always,
+    Never,
+
+    /// At some levels of its buildings.
+    Sometimes,
 }
 
 /// What a project did to a campaign's settlement.
@@ -73,6 +84,9 @@ pub struct Settlement {
 
     /// Its region is its province's capital.
     pub capital: bool,
+
+    /// Whether its buildings give it walls, which its battles' type depends on; none: its buildings aren't known.
+    pub walls: Option<Walls>,
 
     /// The level of its main building at the start, and the highest its chain has.
     pub level: u32,
@@ -152,6 +166,38 @@ fn building_levels(source: &CampaignSource) -> HashMap<String, (u32, u32)> {
     rows.iter().map(|(name, chain, level)| (name.clone(), (*level, tops[chain.as_str()]))).collect()
 }
 
+/// When each building's chain gives walls: always, at some of its levels, or never (the effects of the bonus values `garrison_walls_15m`
+/// and `garrison_walls_8m`, `GARRISON_RESIDENCE::has_walls`).
+fn building_walls(source: &CampaignSource) -> HashMap<String, Walls> {
+    let text = |r: &wce_vfs::db::Row, k: &str| r.get(k).cloned().unwrap_or_default();
+    let effects: HashSet<String> = source
+        .rows("effect_bonus_value_basic_junction_tables")
+        .iter()
+        .filter(|r| r.get("bonus_value_id").is_some_and(|b| b.starts_with("garrison_walls_")))
+        .map(|r| text(r, "effect"))
+        .collect();
+    let walled: HashSet<String> = source
+        .rows("building_effects_junction_tables")
+        .iter()
+        .filter(|r| effects.contains(&text(r, "effect")) && text(r, "value").parse::<f32>().is_ok_and(|v| v >= 1.0))
+        .map(|r| text(r, "building"))
+        .collect();
+
+    let mut chains: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for r in &source.rows("building_levels_tables") {
+        chains.entry(text(r, "chain")).or_default().push(text(r, "level_name"));
+    }
+    let of = |levels: Vec<String>| {
+        let walls = match levels.iter().filter(|l| walled.contains(*l)).count() {
+            0 => Walls::Never,
+            n if n == levels.len() => Walls::Always,
+            _ => Walls::Sometimes,
+        };
+        levels.into_iter().map(move |l| (l, walls))
+    };
+    chains.into_values().flat_map(of).collect()
+}
+
 /// The subcultures of the db, named.
 fn peoples(source: &CampaignSource, tables: &DisplayTables) -> Vec<People> {
     const NAME: &str = "cultures_subcultures_name_";
@@ -210,6 +256,17 @@ impl Battles {
         let main: HashMap<&str, &str> =
             found.slots.iter().filter(|s| s.index == 0).filter_map(|s| Some((s.region.as_str(), s.building.as_deref()?))).collect();
         let levels = building_levels(source);
+        let gives = building_walls(source);
+        let mut walls: HashMap<&str, Walls> = HashMap::new();
+        for s in &found.slots {
+            let Some(&of) = s.building.as_ref().and_then(|b| gives.get(b)) else { continue };
+            let has = walls.entry(&s.region).or_insert(of);
+            *has = match (*has, of) {
+                (Walls::Always, _) | (_, Walls::Always) => Walls::Always,
+                (Walls::Never, Walls::Never) => Walls::Never,
+                _ => Walls::Sometimes,
+            };
+        }
         let settlements = settlements.into_iter().map(|(r, places)| {
             let (level, top) = main.get(r).and_then(|b| levels.get(*b)).copied().filter(|l| l.1 > 0).unwrap_or((0, TOP));
             Settlement {
@@ -217,6 +274,7 @@ impl Battles {
                 places,
                 people: found.owners.get(r).and_then(|f| tables.subculture.get(f)).cloned().unwrap_or_default(),
                 capital: if found.capitals.is_empty() { tables.is_capital(r, main.get(r).copied()) } else { found.capitals.contains(r) },
+                walls: walls.get(r).copied(),
                 level,
                 top,
                 ..Default::default()
@@ -278,7 +336,7 @@ fn settlement_tiles(placed: &PlacedMap) -> Vec<&MapPlacement> {
     let mut settlement = |p: &MapPlacement| {
         let text = p.location.as_ptr();
         if last.0 != text {
-            last = (text, *known.entry(text).or_insert_with(|| is_settlement(p)));
+            last = (text, *known.entry(text).or_insert_with(|| in_settlement(&p.location)));
         }
         last.1
     };
@@ -298,6 +356,24 @@ fn paired<'p>(settlements: &[Settlement], tiles: &[&'p MapPlacement]) -> Vec<Opt
         *o = o.or(was);
     }
     out
+}
+
+/// Which settlements have an area of a type of their own, of those that need one: the game takes the nearest (`BATTLE_LOCATIONS_MAP::
+/// find_area`), so of the settlements an area is the nearest to, the others are fought over at the closest one's.
+fn own_areas(settlements: &[Settlement], areas: &[Area], kind: &str, needs: impl Fn(&Settlement) -> bool) -> HashSet<usize> {
+    let mut holder: HashMap<(i32, i32), (f64, usize)> = HashMap::new();
+    for (i, s) in settlements.iter().enumerate().filter(|(_, s)| needs(s)) {
+        let Some((x, y)) = s.place() else { continue };
+        let away = |a: &Area| (f64::from(a.cell.0) - x).hypot(f64::from(a.cell.1) - y);
+        let nearest = areas.iter().filter(|a| a.kind == kind).map(|a| (away(a), a.cell)).min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((d, cell)) = nearest.filter(|n| n.0 <= FAR) {
+            let first = holder.entry(cell).or_insert((d, i));
+            if d < first.0 {
+                *first = (d, i);
+            }
+        }
+    }
+    holder.into_values().map(|h| h.1).collect()
 }
 
 fn closest<'p>(settlements: &[Settlement], tiles: &[&'p MapPlacement]) -> Vec<Option<&'p MapPlacement>> {
@@ -362,11 +438,6 @@ fn centre(p: &MapPlacement) -> (i32, i32) {
     (p.x + p.w / 2, p.y + p.h / 2)
 }
 
-fn is_settlement(p: &MapPlacement) -> bool {
-    let l = p.location.to_ascii_lowercase();
-    l.split(['\\', '/']).nth(3).is_some_and(|set| set.contains("settlement"))
-}
-
 impl Field<'_> {
     /// All the checks.
     pub fn check(&self, battles: &Battles) -> Vec<Found> {
@@ -386,7 +457,14 @@ impl Field<'_> {
         let border = self.rules.map_or(32, |r| r.spec.map_border_for_outfield);
         let (w, h) = (self.placed.width as i32, self.placed.height as i32);
         let paired = paired(settlements, &tiles);
-        for (s, tile) in settlements.iter().zip(&paired) {
+        let needs = |s: &Settlement| {
+            let (port, walls) = (s.places.len() > 1, s.walls);
+            let (walled, open) = (walls.is_some_and(|w| w != Walls::Never), walls.is_some_and(|w| w != Walls::Always));
+            [walled, open, walled && port, open && port]
+        };
+        let own: Vec<HashSet<usize>> =
+            SETTLEMENT_AREAS.iter().enumerate().map(|(k, kind)| own_areas(settlements, self.areas, kind, |s| needs(s)[k])).collect();
+        for (i, (s, tile)) in settlements.iter().zip(&paired).enumerate() {
             let Some(&(x, y)) = s.places.last() else { continue };
             let here = (x.floor() as i32, y.floor() as i32);
             let Some(t) = tile else {
@@ -447,11 +525,25 @@ impl Field<'_> {
             }
 
             let inside = |a: &Area| (r[0]..=r[2]).contains(&a.cell.0) && (r[1]..=r[3]).contains(&a.cell.1);
-            // The shipped map's 186 have just these: the unwalled ones on the `minor` variations, the ports' where the region has a port.
-            let (port, minor) = (s.places.len() > 1, t.variation.eq_ignore_ascii_case("minor"));
-            let needed = SETTLEMENT_AREAS.into_iter().zip([true, minor, port, minor && port]);
-            let missing: Vec<&str> =
-                needed.filter(|&(kind, on)| on && !self.areas.iter().any(|a| a.kind == kind && inside(a))).map(|(kind, _)| kind).collect();
+            if s.walls == Some(Walls::Always)
+                && self.areas.iter().any(|a| matches!(a.kind.as_str(), "settlement_unfortified" | "unfortified_port") && inside(a))
+            {
+                out.push(Found {
+                    error: false,
+                    key: format!("unwalled {}", s.region),
+                    text: format!(
+                        "{}: its tile {} at {}, {} has an area for battles without walls, and it always has walls",
+                        s.told(),
+                        told(&folder(t)),
+                        t.x,
+                        t.y
+                    ),
+                    cell: Some(c),
+                });
+            }
+
+            let has = |k: usize| own[k].contains(&i) || self.areas.iter().any(|a| a.kind == SETTLEMENT_AREAS[k] && inside(a));
+            let missing: Vec<&str> = (0..4).filter(|&k| needs(s)[k] && !has(k)).map(|k| SETTLEMENT_AREAS[k]).collect();
             if missing.is_empty() {
                 continue;
             }
@@ -465,11 +557,15 @@ impl Field<'_> {
             } else {
                 "generate the areas, or make one by hand".to_owned()
             };
+            // A campaign looks for the first two only: the ports' are for custom battles.
+            let error = missing.iter().any(|k| k.starts_with("settlement_"));
+            let then =
+                if error { "those battles are fought at the nearest other settlement with one" } else { "custom battles have none here" };
             out.push(Found {
-                error: true,
+                error,
                 key: format!("no area {} {}", s.region, missing.join(" ")),
                 text: format!(
-                    "{}: its tile {} at {}, {} has no {} area, so those battles are fought at the nearest other settlement with one; {why}",
+                    "{}: its tile {} at {}, {} has no {} area by it, so {then}; {why}",
                     s.told(),
                     told(&folder(t)),
                     t.x,
@@ -506,7 +602,7 @@ impl Field<'_> {
         }
     }
 
-    /// The painted sizes: what the building levels make of them (`tile_upgrades.xml`), and unwalled battles on walled ones.
+    /// The painted sizes: what the building levels make of them (`tile_upgrades.xml`).
     fn sizes(&self, out: &mut Vec<Found>) {
         let tiles = settlement_tiles(self.placed);
         let read = self.upgrades.map(<[u8]>::to_vec).or_else(|| self.files.read(tile_upgrades::FILE).ok());
@@ -544,27 +640,6 @@ impl Field<'_> {
                     cell: Some(at[0]),
                 });
             }
-        }
-
-        let mut unwalled: BTreeMap<String, Vec<(i32, i32)>> = BTreeMap::new();
-        for t in tiles.iter().filter(|t| !t.variation.eq_ignore_ascii_case("minor")) {
-            if self.areas.iter().any(|a| matches!(a.kind.as_str(), "settlement_unfortified" | "unfortified_port") && a.cell == centre(t)) {
-                unwalled.entry(folder(t)).or_default().push(centre(t));
-            }
-        }
-        for (tile, at) in unwalled {
-            out.push(Found {
-                error: false,
-                key: format!("unwalled {tile}"),
-                text: format!(
-                    "{} ({} of them, the first at {}, {}): an area for battles without walls on a walled size",
-                    told(&tile),
-                    at.len(),
-                    at[0].0,
-                    at[0].1
-                ),
-                cell: Some(at[0]),
-            });
         }
     }
 
@@ -784,7 +859,7 @@ mod tests {
     }
 
     fn town(region: &str, x: f64, y: f64) -> Settlement {
-        Settlement { region: region.to_owned(), places: vec![(x, y)], ..Default::default() }
+        Settlement { region: region.to_owned(), places: vec![(x, y)], walls: Some(Walls::Always), ..Default::default() }
     }
 
     fn preset(kind: &str, cell: (i32, i32)) -> Preset {
@@ -828,19 +903,38 @@ mod tests {
     }
 
     #[test]
-    fn a_settlement_needs_the_areas_of_its_size_and_port() {
+    fn a_settlement_needs_the_areas_of_its_walls_and_port() {
         let (dir, files) = packs("needs");
         let db = TileDatabase { sets: vec![], climates: vec![], tiles: vec![tile(TOWN, "minor")] };
         let map = placed(&[(TOWN, "minor", 100, 100)]);
-        let s = Settlement { region: "a".to_owned(), places: vec![(90.0, 103.0), (103.0, 103.0)], ..Default::default() };
-        let battles = Battles { settlements: vec![s], ..Default::default() };
-        let mut areas = vec![area("settlement_standard", (104, 104)), area("settlement_unfortified", (104, 104))];
-        let of = |areas: &[Area]| {
-            keys(&Field { db: &db, placed: &map, areas, rules: None, nogo: None, files: &files, upgrades: None }, &battles)
+        let with = |walls, areas: &[Area]| {
+            let s = Settlement { places: vec![(90.0, 103.0), (103.0, 103.0)], walls, ..town("a", 0.0, 0.0) };
+            let field = Field { db: &db, placed: &map, areas, rules: None, nogo: None, files: &files, upgrades: None };
+            keys(&field, &Battles { settlements: vec![s], ..Default::default() })
         };
-        assert_eq!(of(&areas), ["no area a port_assault unfortified_port"]);
-        areas.extend([area("port_assault", (104, 104)), area("unfortified_port", (104, 104))]);
-        assert!(of(&areas).is_empty());
+        let at = |kinds: &[&str]| kinds.iter().map(|k| area(k, (104, 104))).collect::<Vec<_>>();
+        let (walled, open) = (at(&["settlement_standard", "port_assault"]), at(&["settlement_unfortified", "unfortified_port"]));
+        let both = [walled.clone(), open.clone()].concat();
+        for (walls, areas) in [(Walls::Always, &walled), (Walls::Never, &open), (Walls::Sometimes, &both)] {
+            assert!(with(Some(walls), areas).is_empty(), "{walls:?}");
+        }
+        assert_eq!(with(Some(Walls::Never), &walled), ["no area a settlement_unfortified unfortified_port"]);
+        assert_eq!(with(Some(Walls::Sometimes), &both[..3]), ["no area a unfortified_port"]);
+        assert_eq!(with(Some(Walls::Always), &both), ["unwalled a"]);
+        assert!(with(None, &[]).is_empty());
+
+        // One off its tile is its own, unless it is another settlement's, nearer to it.
+        let two = |x| {
+            let open = |s: Settlement| Settlement { walls: Some(Walls::Never), ..s };
+            let map = placed(&[(TOWN, "minor", 40, 100), (TOWN, "minor", 60, 100)]);
+            let areas = [area("settlement_unfortified", (x, 114))];
+            let field = Field { db: &db, placed: &map, areas: &areas, rules: None, nogo: None, files: &files, upgrades: None };
+            let settlements = vec![open(town("a", 44.0, 104.0)), open(town("b", 64.0, 104.0))];
+            keys(&field, &Battles { settlements, ..Default::default() })
+        };
+        let missing = |keys: Vec<String>| keys.into_iter().filter(|k| k.starts_with("no area")).collect::<Vec<_>>();
+        assert_eq!(missing(two(46)), ["no area b settlement_unfortified"]);
+        assert_eq!(missing(two(62)), ["no area a settlement_unfortified"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -862,10 +956,6 @@ mod tests {
         assert_eq!(keys(&field(&small), &Battles::default()), ["no upgrade terrain/tiles/battle/settlement_roman/city_a/small"]);
         write("terrain/tiles/battle/settlement_roman/city_b/large/");
         assert_eq!(keys(&field(&large), &Battles::default()), ["upgrade gone terrain/tiles/battle/settlement_roman/city_a/large"]);
-
-        let unwalled = [area("settlement_unfortified", (104, 104))];
-        let field = Field { areas: &unwalled, ..field(&large) };
-        assert!(keys(&field, &Battles::default()).contains(&"unwalled terrain/tiles/battle/settlement_roman/city_a/large".to_owned()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -8,6 +8,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::PathBuf;
 
+use wce_terrain::bca::rules::is_settlement;
 use wce_terrain::lf_edit::LfStroke;
 use wce_terrain::paged::PagedU16;
 use wce_tile::battle_map::context::{MapPlacement, PlacedMap};
@@ -115,9 +116,8 @@ fn kind_of(db: &TileDatabase, set: &str) -> Option<Kind> {
         "river_mouth" => Some(Kind::Mouth),
         "lakes" => Some(Kind::Lake),
         "sea_coast" | "sea_coast_landing" => Some(Kind::Beach),
-        // (A mod's settlements are sets of its own: `tdd_settlement_elven_cities`.)
-        _ if set.contains("settlement") && (set.contains("ports") || link.as_deref() == Some("sea_coast")) => Some(Kind::Port),
-        _ if set.contains("settlement") => Some(Kind::Settlement),
+        _ if is_settlement(set) && (set.contains("ports") || link.as_deref() == Some("sea_coast")) => Some(Kind::Port),
+        _ if is_settlement(set) => Some(Kind::Settlement),
         _ if ["swamp", "marsh"].iter().any(|w| set.contains(w)) => Some(Kind::Swamp),
         _ => None,
     }

@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use wce_terrain::bca::rules::in_settlement;
+
 use super::battle_checks::People;
 use super::town_upgrades::{Table, Upgrades, group_level, split, told};
 use super::upgrades_file::{UpgradesFile, Whom};
@@ -98,7 +100,7 @@ impl Upgrades {
         let mut count: BTreeMap<(u32, String), BTreeMap<String, usize>> = BTreeMap::new();
         for (_, g) in self.groups.iter().enumerate().filter(|(i, g)| self.first_of(&g.name) == Some(*i)) {
             let n = level_and_name(&g.name).0.unwrap_or(1);
-            for u in g.upgrades.iter().filter(|u| u.src.contains("settlement")) {
+            for u in g.upgrades.iter().filter(|u| in_settlement(&u.src)) {
                 if let (Some(src), Some(dst)) = (self.exact(&u.src), self.exact(&u.dst)) {
                     let to = count.entry((n, split(src).1.to_lowercase())).or_default();
                     *to.entry(split(dst).1.to_lowercase()).or_default() += 1;

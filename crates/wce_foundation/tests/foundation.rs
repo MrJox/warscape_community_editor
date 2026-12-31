@@ -132,6 +132,14 @@ fn assembly_kits() {
     assert!(settings.assembly_kit_dirs().is_empty());
     settings.game_mut().dir = Some(game.clone());
     assert_eq!(settings.assembly_kit_dirs(), [game.join("assembly_kit")]);
+
+    // Steam's folder for a kit whose game's is taken; another game's of a longer name is not it.
+    let (game, kit) = (dir.path().join("Thrones"), dir.path().join("Thrones 817480"));
+    for folder in [game.clone(), kit.join("assembly_kit/raw_data"), dir.path().join("Thrones 2 Gold/assembly_kit/raw_data")] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    settings.game_mut().dir = Some(game);
+    assert_eq!(settings.assembly_kit_dirs(), [kit.join("assembly_kit")]);
     settings.game_mut().assembly_kits = vec![a.clone()];
     assert_eq!(settings.assembly_kit_dirs(), [a]);
 }

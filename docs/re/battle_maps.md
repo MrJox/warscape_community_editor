@@ -104,6 +104,25 @@ plains (aa .. ad) elsewhere.
   unfortified_port 44, land_bridge 665. A settlement_standard rect starts at its settlement tile's origin (186 settlement tiles placed).
   `locations.blm.mask0`: one u16 per cell (bit flags, meaning open). The battle setup that picks one is fn 0x10b93720.
 
+## The area a settlement's battle is fought on
+
+Read in Attila's Linux build; the areas of the shipped maps of Attila and Thrones of Britannia agree.
+
+- **The type** follows the walls alone (`CAMPAIGN_MODEL::choose_battle_type`): `settlement_standard` with walls,
+  `settlement_unfortified` without. A sally or a siege's relief is `land_normal`.
+- **Walls** (`GARRISON_RESIDENCE::has_walls`): the region's bonus value `garrison_walls_15m` or `garrison_walls_8m` is 1 or more. They come
+  from buildings' effects (`effect_bonus_value_basic_junction`, `building_effects_junction`). Attila's `minor` city chains have them at
+  their last level only, its capitals' at every level; in Thrones a chain has them at all its levels (the towns) or at none (the villages).
+- **The place** (`PENDING_BATTLE::generate_auto_generator_input`, `BATTLE_LOCATIONS_MAP::find_area`): the area of that type whose centre is
+  nearest to the settlement's share of the map, however far. The campaign never asks for `port_assault` or `unfortified_port`.
+- **Thrones' villages** stand under an invisible 1 x 1 tile, `catchment_dummy`, up to 8 cells from them, which makes their
+  `settlement_unfortified` area (its kit's `bca_generation_spec.xml`); the villages' own tiles make none.
+
+| Map | Walled at some level | `settlement_standard` | Open at some level | `settlement_unfortified` |
+|---|---|---|---|---|
+| `main_attila_map` | 186 | 186 | 124 | 123 (none for Omana) |
+| `vik_attila_map` | 63 | 63 | 166 | 158 (8 villages have none of their own) |
+
 ## Heights of a placed tile (game)
 
 - The battle ground is `LF(x, z) * lf_height - vertical_offset + the tile's own height` (rigidterrain `vs30_geom_new`: `y = t_low_res_height_map *
