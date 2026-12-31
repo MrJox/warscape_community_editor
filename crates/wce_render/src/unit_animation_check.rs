@@ -210,6 +210,10 @@ pub fn table_problems(read: &Reader, table: &AnimationTable) -> Vec<String> {
 /// What is wrong with the animations of a unit's soldiers, then of their mounts.
 pub fn unit_problems(read: &Reader, catalog: &UnitCatalog, unit: &str) -> Vec<String> {
     let Some(land) = catalog.land_units.get(unit) else { return vec![] };
+    // Three Kingdoms' units are made up of men, with tables of their own format: not checked yet.
+    if !land.men.is_empty() {
+        return vec![];
+    }
     let mount = catalog.mounts.get(&land.mount).map(|m| m.animation.as_str());
     std::iter::once(land.man_animation.as_str())
         .chain(mount)

@@ -2367,7 +2367,11 @@ fn pack_vec(x: f32, y: f32, z: f32) -> [u8; 4] {
 
 /// The rigid model of a `.wsmodel` and its path: the one its `<geometry>` names, else the one beside the file. Six of the game's name one
 /// that no pack has (`3k_prop_global_bananas_bunch_01_midripe`) and have a good one beside them.
-fn wsmodel_mesh(file: &str, geometry: String, read: impl Fn(&str) -> Result<Vec<u8>, String>) -> Result<(String, Vec<u8>), String> {
+pub(crate) fn wsmodel_mesh(
+    file: &str,
+    geometry: String,
+    read: impl Fn(&str) -> Result<Vec<u8>, String>,
+) -> Result<(String, Vec<u8>), String> {
     let error = match read(&geometry) {
         Ok(bytes) => return Ok((geometry, bytes)),
         Err(error) => error,

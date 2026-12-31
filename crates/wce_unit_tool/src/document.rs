@@ -130,6 +130,7 @@ pub enum Structural {
 
 pub struct VmdDocument {
     core: DocumentCore,
+    read_only: bool,
     history: CommandStack<XmlDoc>,
     source: Source,
 
@@ -207,6 +208,7 @@ impl VmdDocument {
         let repaired = file.repaired;
         Ok(Self {
             core: DocumentCore::new(),
+            read_only: false,
             history: CommandStack::new(file.doc),
             source,
             repaired,
@@ -214,6 +216,11 @@ impl VmdDocument {
             tree: None,
             stage: Stage::Ground(GROUND.to_owned()),
         })
+    }
+
+    pub(crate) fn for_game(mut self, game: &str) -> Self {
+        self.read_only = crate::viewer_only(game);
+        self
     }
 
     pub fn xml(&self) -> &XmlDoc {
@@ -267,6 +274,9 @@ impl VmdDocument {
 
     /// Sets an attribute (added after the others when missing). `gesture` merges the edits of one drag or typing into one entry (0: never).
     pub fn set_value(&mut self, elem: usize, name: &str, value: &str, gesture: u64) {
+        if self.read_only {
+            return;
+        }
         let xml = self.xml();
         if elem >= xml.elements().len() {
             return;
@@ -293,6 +303,9 @@ impl VmdDocument {
 
     /// Takes an attribute away, if the element has it.
     pub fn remove_value(&mut self, elem: usize, name: &str) {
+        if self.read_only {
+            return;
+        }
         let xml = self.xml();
         let Some(attr) = xml.find_attr(elem, name) else { return };
         if let Ok(next) = xml.without_attr(elem, attr) {
@@ -316,6 +329,9 @@ impl VmdDocument {
     ///
     /// Why the document can't take it.
     pub fn structural(&mut self, op: &Structural, elem: usize) -> Result<Option<usize>, String> {
+        if self.read_only {
+            return Err(crate::VIEWER_ONLY.to_owned());
+        }
         let xml = self.xml();
         if elem >= xml.elements().len() {
             return Err("no such element".to_owned());
@@ -454,7 +470,7 @@ impl Document for VmdDocument {
     }
 
     fn can_save(&self) -> bool {
-        true
+        !self.read_only
     }
 
     /// The file as saved (or as opened); not undoable, as a structural edit's snapshot could not be replayed over it.
@@ -464,6 +480,9 @@ impl Document for VmdDocument {
     }
 
     fn save(&mut self, target: &SaveTarget) -> Result<(), String> {
+        if self.read_only {
+            return Err(crate::VIEWER_ONLY.to_owned());
+        }
         let to = if target.path.as_os_str().is_empty() { self.default_save_path() } else { target.path.clone() };
         let fail = |error: String| format!("save failed: {error}");
         if let Some(parent) = to.parent() {
@@ -539,6 +558,24 @@ mod tests {
 
     fn doc() -> VmdDocument {
         VmdDocument::new(Source::default(), FILE.as_bytes().to_vec(), PathBuf::new()).expect("reads")
+    }
+
+    #[test]
+    fn three_kingdoms_definitions_are_read_only_even_with_a_save_target() {
+        let mut d = doc().for_game("three_kingdoms");
+        let mesh = d.tree().node(&[0, 0]).unwrap().element();
+        d.set_value(mesh, "model", "z", 0);
+        d.remove_value(mesh, "model");
+        assert_eq!(d.structural(&Structural::Duplicate, mesh).unwrap_err(), crate::VIEWER_ONLY);
+        assert_eq!(d.xml().save(), FILE.as_bytes());
+        assert!(!d.modified());
+        assert!(!d.can_save());
+        let path = std::env::temp_dir().join(format!("wce-unit-read-only-{}.variantmeshdefinition", std::process::id()));
+        assert!(!path.exists());
+        let target = super::SaveTarget { path };
+        assert_eq!(d.save(&target).unwrap_err(), crate::VIEWER_ONLY);
+        assert!(!target.path.exists());
+        assert!(doc().for_game("attila").can_save());
     }
 
     #[test]

@@ -884,6 +884,9 @@ impl UnitTool {
     }
 
     fn card_done(&mut self, e: &mut Editor, maker: &mut CardMaker, ask: Ask) -> Result<(), String> {
+        if matches!(ask, Ask::Put) {
+            crate::require_editable(e.game().key)?;
+        }
         let drawn = maker.card.clone().ok_or("the picture isn't drawn yet")?;
         self.keep_card_view(e, maker.kind, maker.view);
         let portrait = if maker.kind == Kind::Card { None } else { Some(self.portrait_place(e, maker)?) };
@@ -1144,6 +1147,7 @@ impl UnitTool {
         gui::begin_group();
         gui::text_disabled(&format!("{} x {}", maker.size.0, maker.size.1));
         let width = gui::content_region_avail().x;
+        let place = crate::require_editable(e.game().key).and(place);
         let tip = match &place {
             Ok(Place { path, row: None }) => format!("Writes {path} into the project"),
             Ok(Place { path, row: Some(_) }) => format!("Writes {path} into the project and names it in the unit's row"),
@@ -1261,6 +1265,7 @@ pub(super) fn commands(c: &mut CommandRegistry<Editor>) {
             with_unit(e, |t, e| {
                 let words: Vec<&str> = args.iter().map(String::as_str).collect();
                 match words.as_slice() {
+                    ["use"] if crate::viewer_only(e.game().key) => return fail(crate::VIEWER_ONLY),
                     ["close"] => t.close_card(e),
                     [kind] if let Some(kind) = Kind::ALL.into_iter().find(|k| k.key() == *kind) => {
                         t.close_card(e);

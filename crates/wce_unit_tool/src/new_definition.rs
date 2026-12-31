@@ -44,6 +44,7 @@ impl UnitTool {
 
     /// Writes the definition into the project and opens it. Returns its path.
     pub(super) fn create_definition(&mut self, e: &mut Editor, name: &str, folder: &str, from: Option<&str>) -> Result<String, String> {
+        crate::require_editable(e.game().key)?;
         let stem = file_stem(name);
         if stem.trim_matches(['_', '.']).is_empty() {
             return Err("it needs a name".to_owned());

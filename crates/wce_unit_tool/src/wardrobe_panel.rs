@@ -109,6 +109,7 @@ impl UnitTool {
             gui::pop_text_wrap_pos();
             let raw = parts.iter().find(|p| p.file == normalize(&tried)).map(|p| p.raw.clone());
             let mut keep = None;
+            gui::begin_disabled(crate::viewer_only(e.game().key));
             if gui::button(&format!("{} Keep", wce_editor::icons::CHECK)) {
                 keep = Some(false);
             }
@@ -128,6 +129,7 @@ impl UnitTool {
                 gui::set_tooltip("The slot's own alternatives go and every soldier wears this part.");
             }
 
+            gui::end_disabled();
             gui::same_line();
             if gui::button(&format!("{} Put back", wce_editor::icons::UNDO_2)) {
                 self.pins.tries.remove(path);

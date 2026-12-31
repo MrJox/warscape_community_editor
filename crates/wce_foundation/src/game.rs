@@ -499,7 +499,12 @@ impl GameProfile {
             rendering: true,
         },
         // What each lacks: docs/plans/three_kingdoms.md.
-        tools: &[("ui", ToolState::Unfinished), ("audio", ToolState::Unfinished), ("vfx", ToolState::Unfinished)],
+        tools: &[
+            ("ui", ToolState::Unfinished),
+            ("audio", ToolState::Unfinished),
+            ("vfx", ToolState::Unfinished),
+            ("unit", ToolState::Unfinished),
+        ],
         // Cao Cao against Yuan Shao (keys of the release's factions and main_units tables). `alliance_indices`: the executable knows
         // `battlefield_owner_alliance_index` but not `deployment_area_alliance_index`.
         launch: LaunchFacts {

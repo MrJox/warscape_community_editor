@@ -14,6 +14,13 @@
 //! The instances are the entities' own small list, not the draw set's items: they change every frame and there are few. Nothing is culled yet,
 //! neither by the camera nor by the shadow cascades: the clipper does it.
 //!
+//! Three Kingdoms' weighted shaders (`dx11_weighted.hlsl ... vs40_main[_4_bones]`) read their instances from a raw buffer, not from
+//! vertex streams: a 188-byte record at `instance_data_byte_offset + 188 * SV_InstanceID` of `b_instance_data` (t2): the world rows at
+//! 0, the previous frame's at 48, at 96 `.x` the palette's first texel, at 180 `.y` the previous frame's (the rest is the pixel
+//! shader's, zero here: [`TK_RECORD`]). Their vertices are RMV2 8's, a colour (COLOR0) after Attila's layout. The palette is Attila's:
+//! a bone is 3 texels from the first texel plus 3 times its index, wrapped at `g_animation_texture_width.x` (disassembly of
+//! `vs40_main_4_bones`).
+//!
 //! The parts that aren't skinned (shields, weapons, crests: static meshes on a bone) are drawn here too, through the rigid shaders with instances
 //! of their own: each part has its faction colours and decal, which the draw set's batches don't carry.
 
@@ -36,7 +43,7 @@ use super::{
     SKIN_STENCIL, dynamic_buffer, element, ps_samplers, rigid_layout,
 };
 use crate::draw_set::{Frustum, ShadowReach};
-use crate::model_cache::{GpuMesh, GpuModel, MeshKind, RigidInstance};
+use crate::model_cache::{CINEMATIC_STRIDE, GpuMesh, GpuModel, MeshKind, RigidInstance, WEIGHTED_STRIDE};
 use crate::shader_lib::{GameShader, bind_srv};
 
 /// The palette texture's width in texels: 512 bones per line, more than any skeleton has.
@@ -66,8 +73,12 @@ const BLOOD_MAP: &str = "commontextures/bloodmap.dds";
 /// How strongly a burning man's embers glow (the engine's constant).
 const BURN_GLOW: f32 = 0.5;
 
-/// The vertex stride of a two-bone mesh (`VertexFormat::Weighted`); a four-bone one (`Cinematic`) has 32.
-const STRIDE_2_BONES: u32 = 28;
+/// Three Kingdoms' for the casters without an alpha test (its [`SHADOW_PS`] discards by the base colour's alpha).
+const TK_SHADOW_NOCLIP_PS: &str = "dx11_weighted.hlsl_enable_shadows_sm_5_0__ps_ps40_shadow_noclip";
+
+/// The vertex stride of a two-bone mesh (`VertexFormat::Weighted`) and of a four-bone one (`Cinematic`).
+const STRIDE_2_BONES: u32 = WEIGHTED_STRIDE;
+const STRIDE_4_BONES: u32 = CINEMATIC_STRIDE;
 
 /// One instance: TEXCOORD0..7 of the weighted vertex shaders.
 #[repr(C)]
@@ -340,6 +351,30 @@ pub(crate) struct SkinnedDraws {
     rigid_instances: Option<ID3D11Buffer>,
     rigid_capacity: usize,
     runs: Vec<Run>,
+
+    /// Three Kingdoms: the instance records (`TK_RECORD` bytes each) and their raw view.
+    tk_records: Option<ID3D11Buffer>,
+    tk_records_srv: Option<ID3D11ShaderResourceView>,
+    tk_capacity: usize,
+}
+
+/// The size of a Three Kingdoms weighted instance record.
+const TK_RECORD: usize = 188;
+
+/// A Three Kingdoms instance record of an instance: the world rows (now and the previous frame), the palette's first texel (now and
+/// the previous frame), the rest zero.
+fn tk_record(i: &SkinnedGpuInstance) -> [u8; TK_RECORD] {
+    let mut r = [0u8; TK_RECORD];
+    let mut put = |at: usize, v: f32| r[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    for (k, row) in i.world.iter().enumerate() {
+        for (c, v) in row.iter().enumerate() {
+            put(k * 16 + c * 4, *v);
+            put(48 + k * 16 + c * 4, *v);
+        }
+    }
+    put(96, i.palette[0]);
+    put(184, i.palette[0]);
+    r
 }
 
 /// A mesh's vertices are skinned (else it is a static mesh on a bone).
@@ -383,6 +418,17 @@ fn layout_of(stride: u32) -> Vec<InputElement> {
     };
 
     el.extend((0..8).map(|i| element(c"TEXCOORD", i, f32x4, 1, i * 16, true)));
+    el
+}
+
+/// Three Kingdoms' input layout (`model_cache::skinned_stride`: 32 bytes for two bones, 36 for four): Attila's vertex elements, then
+/// COLOR0; no instance stream (the instances are records: [`TK_RECORD`]).
+fn layout_of_three_kingdoms(stride: u32) -> Vec<InputElement> {
+    let attila = if stride == STRIDE_2_BONES + 4 { STRIDE_2_BONES } else { STRIDE_4_BONES };
+    let mut el = layout_of(attila);
+    // without the eight instance TEXCOORDs Attila's layouts end with
+    el.truncate(el.len() - 8);
+    el.push(element(c"COLOR", 0, DXGI_FORMAT_B8G8R8A8_UNORM, 0, attila, false));
     el
 }
 
@@ -899,7 +945,59 @@ impl Renderer {
         true
     }
 
+    /// Three Kingdoms: the instances as records in the raw buffer the weighted shaders read.
+    fn write_tk_records(&mut self, skinned: &[SkinnedGpuInstance]) -> bool {
+        if skinned.is_empty() {
+            return true;
+        }
+        if skinned.len() > self.skinned.tk_capacity {
+            let capacity = (skinned.len() * 2).max(256);
+            let buffer = self.dev.create_buffer(
+                &D3D11_BUFFER_DESC {
+                    ByteWidth: (capacity * TK_RECORD) as u32,
+                    Usage: D3D11_USAGE_DYNAMIC,
+                    BindFlags: D3D11_BIND_SHADER_RESOURCE as u32,
+                    CPUAccessFlags: D3D11_CPU_ACCESS_WRITE as u32,
+                    MiscFlags: D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS as u32,
+                    ..Default::default()
+                },
+                None,
+            );
+            let Ok(buffer) = buffer else {
+                self.error("cannot create the 3K weighted instance records".to_owned());
+                return false;
+            };
+            let mut d = D3D11_SHADER_RESOURCE_VIEW_DESC {
+                Format: DXGI_FORMAT_R32_TYPELESS,
+                ViewDimension: D3D11_SRV_DIMENSION_BUFFEREX,
+                ..Default::default()
+            };
+            d.Anonymous.BufferEx = D3D11_BUFFEREX_SRV {
+                FirstElement: 0,
+                NumElements: (capacity * TK_RECORD / 4) as u32,
+                Flags: 1, /* D3D11_BUFFEREX_SRV_FLAG_RAW */
+            };
+            self.skinned.tk_records_srv = self.dev.create_shader_resource_view(&buffer, Some(&d)).ok();
+            self.skinned.tk_records = Some(buffer);
+            self.skinned.tk_capacity = capacity;
+        }
+        let bytes: Vec<u8> = skinned.iter().flat_map(tk_record).collect();
+        self.skinned
+            .tk_records
+            .clone()
+            .is_some_and(|b| self.ctx.map(&b, 0, D3D11_MAP_WRITE_DISCARD, 0).is_ok_and(|mut m| m.write(0, &bytes)))
+    }
+
     fn write_instances(&mut self, skinned: &[SkinnedGpuInstance], rigid: &[RigidInstance]) -> bool {
+        // Three Kingdoms' skinned meshes read the records, not the stream.
+        let skinned: &[SkinnedGpuInstance] = if self.game == super::game::RenderGame::ThreeKingdoms {
+            if !self.write_tk_records(skinned) {
+                return false;
+            }
+            &[]
+        } else {
+            skinned
+        };
         if skinned.len() > self.skinned.capacity {
             self.skinned.capacity = (skinned.len() * 2).max(256);
             self.skinned.instances =
@@ -953,18 +1051,50 @@ impl Renderer {
 
     /// The vertex shader's textures: the palette, and the rigid passes' empty selection ids.
     fn bind_palette(&self, vs: &GameShader) {
-        for (name, slot) in &vs.textures {
-            // Attila's `t_animation_map`; Rome II's `s_animation_map`, sampled at the texels' corners: point.
-            let srv =
-                if name == "t_animation_map" || name == "s_animation_map" { &self.skinned.palette_srv } else { &self.res.instance_ids_srv };
-            self.ctx.vs_set_shader_resources(*slot, std::slice::from_ref(srv));
+        if self.game == super::game::RenderGame::ThreeKingdoms {
+            self.bind_tk_palette(vs);
+        } else {
+            for (name, slot) in &vs.textures {
+                // Attila's `t_animation_map`; Rome II's `s_animation_map`, sampled at the texels' corners: point.
+                let srv = if name == "t_animation_map" || name == "s_animation_map" {
+                    &self.skinned.palette_srv
+                } else {
+                    &self.res.instance_ids_srv
+                };
+                self.ctx.vs_set_shader_resources(*slot, std::slice::from_ref(srv));
+            }
         }
 
         crate::shader_lib::bind_sampler(&self.ctx, vs, "s_animation_map", self.states.s_clamp_point.as_ref());
     }
 
+    /// Three Kingdoms: the palette and the instance records, by slot, not by name: a 3K shader's slots are also listed under alias
+    /// names (`t_animation_map_sampler`...), which would bind the empty ids over the palette.
+    fn bind_tk_palette(&self, vs: &GameShader) {
+        let slot_of = |names: &[&str]| names.iter().find_map(|n| vs.textures.get(*n).copied());
+        let palette = slot_of(&["t_animation_map", "s_animation_map"]);
+        let records = slot_of(&["b_instance_data"]);
+        let mut slots: Vec<u32> = vs.textures.values().copied().collect();
+        slots.sort_unstable();
+        slots.dedup();
+        for slot in slots {
+            let srv = if Some(slot) == palette {
+                &self.skinned.palette_srv
+            } else if Some(slot) == records {
+                &self.skinned.tk_records_srv
+            } else {
+                &self.res.instance_ids_srv
+            };
+            self.ctx.vs_set_shader_resources(slot, std::slice::from_ref(srv));
+        }
+    }
+
     fn skinned_vs(&mut self, stride: u32, shadow: bool, look: Look) -> Option<(Rc<GameShader>, ID3D11InputLayout)> {
-        let name = match (stride == STRIDE_2_BONES, shadow, look) {
+        let tk = self.game == super::game::RenderGame::ThreeKingdoms;
+        let two_bones = if tk { stride == STRIDE_2_BONES + 4 } else { stride == STRIDE_2_BONES };
+        // Three Kingdoms has no cut vertex shader here: a wounded man draws whole.
+        let look = if tk { Look::Plain } else { look };
+        let name = match (two_bones, shadow, look) {
             (true, false, Look::Blood) => VS_2_BONES_CUT,
             (false, false, Look::Blood) => VS_4_BONES_CUT,
             (true, false, _) => VS_2_BONES,
@@ -974,7 +1104,8 @@ impl Renderer {
         };
 
         let vs = self.shader(name)?;
-        let layout = self.layout(&vs, name, &layout_of(stride))?;
+        let elements = if tk { layout_of_three_kingdoms(stride) } else { layout_of(stride) };
+        let layout = self.layout(&vs, name, &elements)?;
         Some((vs, layout))
     }
 
@@ -1110,6 +1241,8 @@ impl Renderer {
             return;
         };
         let Some(rigid_layout) = self.layout(&rigid_vs, "rigid_std", &rigid_layout()) else { return };
+        let tk = self.game == super::game::RenderGame::ThreeKingdoms;
+        let noclip = tk.then(|| self.shader(TK_SHADOW_NOCLIP_PS)).flatten();
         let runs = std::mem::take(&mut self.skinned.runs);
         let seen = self.crowds_in(cascade, reach);
         self.upload();
@@ -1124,10 +1257,11 @@ impl Renderer {
                 self.ctx.set_input_layout(Some(&layout));
                 self.bind(&vs);
                 self.bind_palette(&vs);
-                self.bind(&ps);
-                ps_samplers(&self.ctx, &ps, &self.states.s_wrap_linear);
+                let ps = noclip.as_ref().filter(|_| m.alpha_mode != 1).unwrap_or(&ps);
+                self.bind(ps);
+                ps_samplers(&self.ctx, ps, &self.states.s_wrap_linear);
                 let diffuse = m.tex[crate::model_cache::TEX_DIFFUSE].read().ok().and_then(|t| t.srv.clone());
-                bind_srv(&self.ctx, &ps, "s_diffuse_map", diffuse.as_ref());
+                bind_srv(&self.ctx, ps, "s_diffuse_map", diffuse.as_ref());
             } else {
                 self.ctx.set_input_layout(Some(&rigid_layout));
                 self.bind(&rigid_vs);
@@ -1159,10 +1293,17 @@ impl Renderer {
         let m = run.mesh();
         self.ctx.set_vertex_buffers(0, std::slice::from_ref(&m.vb), &[m.stride], &[0]);
         self.ctx.set_index_buffer(m.ib.as_ref(), DXGI_FORMAT_R16_UINT, 0);
+        let tk = self.game == super::game::RenderGame::ThreeKingdoms && is_skinned(m);
         let mut drawn = 0;
         for stretch in self.skinned.pieces[run.pieces.clone()].chunk_by(|a, b| seen[a.crowd] == seen[b.crowd]).filter(|p| seen[p[0].crowd])
         {
             let count = stretch.iter().map(|p| p.count).sum();
+            // Three Kingdoms: where the draw's records start (the shaders add 188 per instance to it, counting from 0)
+            if tk {
+                self.cbs.set_i("instance_data", "instance_data_byte_offset", (stretch[0].first as usize * TK_RECORD) as i32);
+                let _ = self.cbs.upload(&self.dev, &self.ctx);
+            }
+
             self.ctx.draw_indexed_instanced(m.index_count, count, 0, 0, stretch[0].first);
             self.draw_stats.draw_calls += 1;
             drawn += count;
@@ -1185,10 +1326,11 @@ pub(crate) fn faction_constants(colours: &[[f32; 3]; 4]) -> [f32; 15] {
 #[cfg(test)]
 mod tests {
     use super::{
-        Crowd, Look, PALETTE_WIDTH, SkinnedGpuInstance, dirt_offset, faction_constants, gbuffer_ps, layout_of, lines_of, pose_reach,
-        rigid_ps, stretch,
+        Crowd, Look, PALETTE_WIDTH, SkinnedGpuInstance, dirt_offset, faction_constants, gbuffer_ps, layout_of, layout_of_three_kingdoms,
+        lines_of, pose_reach, rigid_ps, stretch, tk_record,
     };
     use crate::model_cache::{GpuMesh, MeshKind};
+    use crate::renderer::game::RenderGame;
     use wce_scene::render_scene::{SkinnedCut, Wounds};
 
     #[test]
@@ -1260,6 +1402,23 @@ mod tests {
             flag: false,
             cloth_vertices: None,
         }
+    }
+
+    #[test]
+    fn three_kingdoms_vertices_are_attilas_and_a_colour() {
+        use crate::model_cache::skinned_stride;
+        use rpfm_lib::files::rigidmodel::vertices::VertexFormat;
+        let elements = |format| layout_of_three_kingdoms(skinned_stride(RenderGame::ThreeKingdoms, format)).len();
+        assert_eq!((elements(VertexFormat::Weighted), elements(VertexFormat::Cinematic)), (6 + 1, 7 + 1));
+    }
+
+    #[test]
+    fn a_three_kingdoms_record_has_the_rows_and_the_palette_twice() {
+        let world = [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0], [9.0, 10.0, 11.0, 12.0]];
+        let r = tk_record(&SkinnedGpuInstance { world, palette: [48.0, 1.0, 0.0, 0.0], ..Default::default() });
+        let at = |o: usize| f32::from_le_bytes([r[o], r[o + 1], r[o + 2], r[o + 3]]);
+        assert_eq!((at(0), at(44), at(48), at(92)), (1.0, 12.0, 1.0, 12.0));
+        assert_eq!((at(96), at(100), at(180), at(184)), (48.0, 0.0, 0.0, 48.0));
     }
 
     #[test]

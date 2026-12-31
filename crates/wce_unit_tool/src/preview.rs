@@ -191,7 +191,11 @@ impl UnitTool {
         } else {
             format!("{}, {}", self.unit_name(&self.unit), self.faction_name(&self.faction))
         };
-        let how = if self.worn_how.is_empty() || self.ship.on { String::new() } else { format!("\nThe file: {}", self.worn_how) };
+        let mut how = if self.worn_how.is_empty() || self.ship.on { String::new() } else { format!("\nThe file: {}", self.worn_how) };
+        let entry = self.catalog.as_ref().and_then(|c| c.entry(&self.unit, &self.faction));
+        if let Some(beside) = entry.and_then(|u| u.man.as_ref()).map(|m| &m.beside).filter(|b| !b.is_empty()) {
+            how.push_str(&format!("\nWith {beside}, not shown"));
+        }
         let changed = self.men > 1 || self.pinned() > 0 || self.hide_mount || self.hide_rider || self.settings.fov.is_some();
         let changed = changed
             || self.settings.lod.is_some()

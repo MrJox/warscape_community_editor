@@ -1,7 +1,7 @@
 # Three Kingdoms support
 
 **Status** (2026-12-31): development builds list the game; its packs, loose folders and preferences are read. The tools that don't read
-its files yet are hidden, and the others (UI, Audio, VFX) are `Unfinished` (`GameProfile::THREE_KINGDOMS`, `tools`), so releases and
+its files yet are hidden, and the others (UI, Audio, VFX, Unit) are `Unfinished` (`GameProfile::THREE_KINGDOMS`, `tools`), so releases and
 nightlies don't offer the game until one is `Finished` (docs/editor.md). The table below has the state of each. Next: a pull request per
 area.
 
@@ -22,8 +22,8 @@ Each area is a pull request of its own, which shows its tool and fills in its ro
 |---|---|
 | Packs, loose folders, preferences | read; the texts in the game's language |
 | Mods | the data folder's and the Steam Workshop's, as for every game ([vfs.md](../vfs.md), "Where the mods are") |
-| Drawing (models, terrain, sky, light) | [Battle renderer](../re/three_kingdoms_renderer.md) for ground, models, decals, trees, water, sky and lighting. The VFX sample scene uses it. Missing units, particles, ambient occlusion, fog of war, campaign terrain and some material shaders. |
-| Unit tool | hidden until units can be drawn; reads the animations ([anim_three_kingdoms.md](../formats/anim_three_kingdoms.md)) |
+| Drawing (models, terrain, sky, light) | [Battle renderer](../re/three_kingdoms_renderer.md) for ground, models, units, decals, trees, water, sky and lighting. The VFX sample scene uses it. Missing particles, ambient occlusion, fog of war, campaign terrain and some material shaders. |
+| Unit tool | every unit loads from the game's tables, its standard bearers with the faction's flag, bodyguards and hero too, and is drawn with its weapons, mounts and scales, in the clips of their animation tables ([what they read](../formats/anim_three_kingdoms.md)). Not yet: the clips' metadata (which hand, arm or belt a weapon is on, the hands' grip), the heroes' equipment, siege engines and handlers' animals |
 | Terrain and Prefab tools | hidden |
 | VFX tool | all 665 effects open, are edited (curves with their interpolations) and saved; the particles are not drawn, the handles and tooltips know Attila's names |
 | Tile tool | hidden |

@@ -4,8 +4,13 @@ Edits a unit's looks: its **variant mesh definitions** (VMDs), worn by a unit of
 ([plans/unit_editor.md](../plans/unit_editor.md); the rendering is [plans/units.md](../plans/units.md)'s). The document is one
 `.variantmeshdefinition` (`VmdDocument`, the lossless `XmlDoc` as in the Weather tool: value edits change their span, structural edits
 are snapshots, one undo entry per drag or typing), opened from the **Units** panel or File > Open, or made with File > New definition.
-Save writes `loose/<its path in the packs>`. A
+In Three Kingdoms a unit's `unit_variants` rows stand under it, with how many men wear each: soldiers, standard bearers, officers,
+a hero. Save writes `loose/<its path in the packs>`. A
 file that isn't XML (TDD has 11) opens as the game most likely reads it, with a warning, and Save writes that repaired text.
+
+The Three Kingdoms Unit tool is a viewer. You can inspect definitions, try on parts, switch factions and save a standalone PNG.
+You cannot edit, create or save definitions, change unit colours, put cards or portraits in the project, or export a Unit mod pack.
+Animation events (`.anm.meta`) are unavailable. There is no Ships tab.
 
 - **Units** (`panel.rs`; its lists are made by `library.rs` from the unit tables and from what every definition names, on a thread):
   everything there is to open, in six scopes:

@@ -49,9 +49,8 @@ pub struct AssembledPart {
     pub dirt_offset: [f32; 2],
     pub attach: Attach,
 
-    /// The weapons it is under, bit `n - 1` for weapon `n`: a slot named `weapon_1` (1), `weapon_2` (2), `shield` (3), `weapon_3` (4) or
-    /// `weapon_4` (5), exact case, anywhere above it. The game shows or hides those slots as their weapon bone is displayed, whatever the
-    /// part is attached to ([`weapon_of_slot`]). 0 on a ship's parts.
+    /// The weapon slots it is under, a bit for each of [`WEAPON_SLOTS`], anywhere above it. The game shows or hides those slots as their
+    /// weapon bone is displayed, whatever the part is attached to ([`Self::weapon_bones`]). 0 on a ship's parts.
     pub weapons: u8,
 
     /// Where it comes from in the focus file ([`Pins::focus`], the root definition by default): its mesh, or the reference it was reached
@@ -60,6 +59,15 @@ pub struct AssembledPart {
 
     /// Its mesh: the definition that has it (normalized; empty for the one that is assembled), and its path in there.
     pub origin: (String, NodePath),
+}
+
+impl AssembledPart {
+    /// The weapon bones (from 1) that show it: it is drawn while each of them is displayed.
+    pub fn weapon_bones(&self, three_kingdoms: bool) -> impl Iterator<Item = u32> {
+        let weapons = self.weapons;
+        let slots = WEAPON_SLOTS.iter().enumerate().filter(move |(k, _)| weapons & (1 << k) != 0);
+        slots.filter_map(move |(_, name)| weapon_of_slot(three_kingdoms, name))
+    }
 }
 
 /// One soldier.
@@ -189,13 +197,24 @@ struct Assembler<'a> {
     ship: bool,
 }
 
-/// The weapon bone (1 to 5) that shows a soldier's slot of this name (Linux `ENTITY_MAN_TRACKER::VARIANT_MESH_EQUIPMENT`'s `slot_data`,
-/// looked up byte for byte): `weapon_1` and `weapon_2` bones 1 and 2, `shield` bone 3, `weapon_3` and `weapon_4` bones 4 and 5.
-pub fn weapon_of_slot(name: &str) -> Option<u32> {
+/// The slots of a soldier's weapons, in all games.
+const WEAPON_SLOTS: [&str; 7] = ["weapon_1", "weapon_2", "shield", "weapon_3", "weapon_4", "weapon_5", "weapon_6"];
+
+/// [`AssembledPart::weapons`]' bit of `weapon_1`: in Three Kingdoms, a pole arm or a standard bearer's flag.
+pub(crate) const FIRST_WEAPON: u8 = 1;
+
+/// The weapon bone (from 1) that shows a soldier's slot of this name (Linux `ENTITY_MAN_TRACKER::VARIANT_MESH_EQUIPMENT`'s `slot_data`,
+/// looked up byte for byte): `weapon_1` and `weapon_2` bones 1 and 2, `shield` bone 3, `weapon_3` and `weapon_4` bones 4 and 5. Three
+/// Kingdoms has `weapon_1` to `weapon_6`, each on the bone of its number, and no `shield` (its shields are `weapon_3`).
+pub fn weapon_of_slot(three_kingdoms: bool, name: &str) -> Option<u32> {
     match name {
         "weapon_1" => Some(1),
         "weapon_2" => Some(2),
-        "shield" => Some(3),
+        "weapon_3" if three_kingdoms => Some(3),
+        "weapon_4" if three_kingdoms => Some(4),
+        "weapon_5" if three_kingdoms => Some(5),
+        "weapon_6" if three_kingdoms => Some(6),
+        "shield" if !three_kingdoms => Some(3),
         "weapon_3" => Some(4),
         "weapon_4" => Some(5),
         _ => None,
@@ -310,9 +329,9 @@ impl Assembler<'_> {
             let attach = self.slot_attach(slot, parent, attach);
             let mut at = at.child(slot.alternatives.len());
             if !self.ship
-                && let Some(n) = weapon_of_slot(&slot.name)
+                && let Some(k) = WEAPON_SLOTS.iter().position(|w| *w == slot.name)
             {
-                at.weapons |= 1 << (n - 1);
+                at.weapons |= 1 << k;
             }
             self.alternative(&tried, &at, parent, &attach, depth);
             return;
@@ -368,9 +387,9 @@ impl Assembler<'_> {
         let attach = self.slot_attach(slot, parent, attach);
         let mut at = at.child(pick);
         if !self.ship
-            && let Some(n) = weapon_of_slot(&slot.name)
+            && let Some(k) = WEAPON_SLOTS.iter().position(|w| *w == slot.name)
         {
-            at.weapons |= 1 << (n - 1);
+            at.weapons |= 1 << k;
         }
         self.alternative(&slot.alternatives[pick], &at, parent, &attach, depth);
     }
@@ -525,9 +544,16 @@ mod tests {
         assert_eq!(u.parts[1].attach, Attach::Bone("bn_weapon_03".to_owned()));
         assert_eq!((u.parts[0].weapons, u.parts[1].weapons), (0, 0b1), "under `weapon_1`, whatever it is attached to");
         assert_eq!(
-            ["weapon_1", "weapon_2", "shield", "weapon_3", "weapon_4", "Shield", "weapon_5"].map(weapon_of_slot),
+            ["weapon_1", "weapon_2", "shield", "weapon_3", "weapon_4", "Shield", "weapon_5"].map(|s| weapon_of_slot(false, s)),
             [Some(1), Some(2), Some(3), Some(4), Some(5), None, None]
         );
+        assert_eq!(
+            ["weapon_1", "weapon_2", "shield", "weapon_3", "weapon_4", "weapon_5", "weapon_6"].map(|s| weapon_of_slot(true, s)),
+            [Some(1), Some(2), None, Some(3), Some(4), Some(5), Some(6)]
+        );
+        let under = super::AssembledPart { weapons: 0b100_1000, ..u.parts[1].clone() };
+        let bones = |three_kingdoms: bool| under.weapon_bones(three_kingdoms).collect::<Vec<_>>();
+        assert_eq!((bones(false), bones(true)), (vec![4], vec![3, 6]), "under `weapon_3` and `weapon_6`");
         assert_eq!(u.parts[1].tint, [1.0, 0.5, 0.25, 1.0]);
         assert!(matches!(u.parts[1].decal_diffuse.as_deref(), Some("p/one.dds" | "p/two.dds")));
         assert_eq!(u.missing, ["gone.variantmeshdefinition"]);

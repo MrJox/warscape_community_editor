@@ -81,6 +81,7 @@ struct Row {
 /// The tree's view state.
 #[derive(Default)]
 pub(super) struct TreeState {
+    read_only: bool,
     closed: HashSet<NodePath>,
     filter: String,
 
@@ -292,7 +293,7 @@ impl UnitTool {
         let tree = d.tree();
         let (title, source, repaired, modified, id) = (d.title(), d.source().label.clone(), d.repaired(), d.modified(), d.id());
         if self.tree.doc != id {
-            self.tree = TreeState { doc: id, ..TreeState::default() };
+            self.tree = TreeState { doc: id, read_only: !d.can_save(), ..TreeState::default() };
         }
 
         self.tree.snapshot = Some(tree.clone());
@@ -323,7 +324,9 @@ impl UnitTool {
 
         gui::same_line();
         gui::text_disabled(&source);
-        if repaired {
+        if self.tree.read_only {
+            gui::text_disabled(crate::VIEWER_ONLY);
+        } else if repaired {
             gui::text_colored(
                 theme::warning(),
                 &format!("{} Not valid XML: shown as the game reads it; Save writes that.", icons::TRIANGLE_ALERT),
@@ -331,6 +334,7 @@ impl UnitTool {
         }
 
         // ---- the toolbar
+        gui::begin_disabled(self.tree.read_only);
         let sel = self.selected.clone().filter(|p| tree.node(p).is_some());
         let kind = sel.as_ref().map(|p| kind_of(&tree, p));
         let elem = sel.as_ref().and_then(|p| tree.node(p)).map(|n| n.element());
@@ -388,6 +392,8 @@ impl UnitTool {
         {
             actions.push(Action::Edit(Structural::Remove, t));
         }
+
+        gui::end_disabled();
 
         // ---- the filter, and only what is selected
         let side = gui::frame_height();
@@ -478,7 +484,11 @@ impl UnitTool {
             .collect();
         if recent.is_empty() && ours.is_empty() {
             gui::text_disabled("No definition open.");
-            gui::text_wrapped("Open one from Units, or make one with File > New definition.");
+            gui::text_wrapped(if crate::viewer_only(e.game().key) {
+                "Open one from Units."
+            } else {
+                "Open one from Units, or make one with File > New definition."
+            });
             return;
         }
 
@@ -593,7 +603,7 @@ impl UnitTool {
                 actions.push(Action::Select(Some(row.path.clone())));
                 if gui::is_mouse_double_clicked(0) {
                     match row.kind {
-                        Kind::Slot => {
+                        Kind::Slot if !self.tree.read_only => {
                             self.tree.rename = Some((row.path.clone(), row.label.clone()));
                             self.tree.rename_focus = true;
                         }
@@ -625,13 +635,13 @@ impl UnitTool {
             }
 
             // Drag a node among its siblings.
-            if row.kind != Kind::Root && gui::begin_drag_drop_source() {
+            if !self.tree.read_only && row.kind != Kind::Root && gui::begin_drag_drop_source() {
                 gui::set_drag_drop_payload(NODE_PAYLOAD, &row.path.iter().map(|&k| k as i32).collect::<Vec<_>>());
                 gui::text(&format!("{} {}", row.kind.icon(), row.label));
                 gui::end_drag_drop_source();
             }
 
-            if gui::begin_drag_drop_target() {
+            if !self.tree.read_only && gui::begin_drag_drop_target() {
                 let c = theme::u32(theme::palette().highlight);
                 if let Some((data, delivered)) = gui::accept_drag_drop_payload(NODE_PAYLOAD) {
                     let from: NodePath = data.iter().filter_map(|&k| usize::try_from(k).ok()).collect();
@@ -850,6 +860,7 @@ impl UnitTool {
         let el = row.element;
         match row.kind {
             Kind::Root | Kind::Mesh | Kind::Group => {
+                gui::begin_disabled(self.tree.read_only);
                 if gui::menu_item(&format!("{} Add a slot", icons::PLUS), None, false, true) {
                     actions.push(Action::Edit(Structural::AddSlot("new_slot".to_owned()), el));
                     self.tree.rename_focus = true;
@@ -862,9 +873,11 @@ impl UnitTool {
                 if row.kind != Kind::Group && gui::menu_item(&format!("{} Add a tint", icons::PALETTE), None, false, true) {
                     actions.push(Action::Edit(Structural::AddTint, el));
                 }
+                gui::end_disabled();
             }
 
             Kind::Slot => {
+                gui::begin_disabled(self.tree.read_only);
                 if gui::menu_item(&format!("{} Add a mesh", icons::PLUS), None, false, true) {
                     actions.push(Action::Edit(Structural::AddMesh(String::new()), el));
                 }
@@ -878,6 +891,7 @@ impl UnitTool {
                     self.tree.rename_focus = true;
                 }
 
+                gui::end_disabled();
                 gui::separator();
                 let pin = self.pins.slots.get(&row.path).copied();
                 if gui::menu_item("Shows what the seed picks", None, pin.is_none(), true) {
@@ -917,7 +931,7 @@ impl UnitTool {
             actions.push(Action::LodsOf(row.path.clone()));
         }
 
-        if row.kind != Kind::Root {
+        if !self.tree.read_only && row.kind != Kind::Root {
             gui::separator();
             if gui::menu_item(&format!("{} Duplicate", icons::COPY), Some("Ctrl+D"), false, true) {
                 actions.push(Action::Edit(Structural::Duplicate, el));
@@ -1004,7 +1018,7 @@ impl UnitTool {
             }
         }
 
-        if pressed(gui::KEY_F2) && row.kind == Kind::Slot {
+        if !self.tree.read_only && pressed(gui::KEY_F2) && row.kind == Kind::Slot {
             self.tree.rename = Some((row.path.clone(), row.label.clone()));
             self.tree.rename_focus = true;
         }
@@ -1013,7 +1027,7 @@ impl UnitTool {
             actions.push(Action::Frame(row.path.clone()));
         }
 
-        if row.kind != Kind::Root && tree.node(&row.path).is_some() {
+        if !self.tree.read_only && row.kind != Kind::Root && tree.node(&row.path).is_some() {
             if pressed(gui::KEY_DELETE) {
                 actions.push(Action::Edit(Structural::Remove, row.element));
             }
