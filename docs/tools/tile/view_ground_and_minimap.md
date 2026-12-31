@@ -16,9 +16,10 @@ map sits is in `docs/formats/tile_ted.md`.
 The polygons, their edges, the line being drawn and the sight views are flat shapes (x, z: `Overlay::surface`, made by
 `tile_document/areas.rs`), which the renderer paints on the picture (`wce_render`'s `renderer/painted.rs`): one full-screen draw that
 takes each pixel's world point from the depth and blends the shapes over it. So nothing hovers, an edge climbs a wall and crosses its
-top, and neither a stroke on the ground nor a moved building makes a shape again. A line is at least a pixel wide however far it is. A
-selected area's outline goes round what is painted. Water is not in the depth: an area over a river goes by
-its bed's place, not its surface's. The points keep their stored heights (display only).
+top, and neither a stroke on the ground nor a moved building makes a shape again. A fill tints: its colour is brought to the brightness
+the picture has at each pixel, so shadows and the models' detail stay; edges, lines and points keep their own colour. A line is at
+least a pixel wide however far it is. A selected area's outline goes round what is painted. Water is not in the depth: an area over a
+river goes by its bed's place, not its surface's. The points keep their stored heights (display only).
 
 ## Viewport settings per tile
 
