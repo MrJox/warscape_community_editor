@@ -377,7 +377,52 @@ pub fn table_text(table: &AnimationTable) -> String {
 mod tests {
     use std::collections::HashMap;
 
-    use super::{TableEntry, include_tables, parse_fragment, parse_fragment_three_kingdoms, parse_table_three_kingdoms, parse_tables};
+    use super::{
+        TableEntry, include_tables, parse_fragment, parse_fragment_three_kingdoms, parse_table_three_kingdoms, parse_tables, table_text,
+        with_clip, with_events,
+    };
+
+    #[test]
+    fn a_clip_takes_the_place_of_a_slots_others() {
+        let text = "version 1\r\n\r\nskeleton_type\t\tman\r\n\r\nWALK_1\t\tfilename = \"w.anim\"\t\tx = on, \r\nSTAND\t\tfilename = \"a.anim\"\t\tmetadata = \"a.meta\"\t\tsingle_frame_variant = true, \r\nSTAND\t\tfilename = \"b.anim\"\t\tmetadata = \"\"\t\tmetadata_sound = \"\"\t\tblend_in_time = 0.20, weapon_bone_2 = on, \r\nSTAND_IDLE_1\t\tfilename = \"i.anim\"\t\t\r\nSTAND cancel, \r\n";
+        let new = with_clip(text, "STAND", |old| [format!("n{}", old.filename), String::new(), "n.snd.meta".to_owned()])
+            .expect("it has the slot");
+        let (old, f) = (parse_fragment(text).expect("parses"), parse_fragment(&new).expect("parses"));
+        let stand: Vec<_> = f.entries.iter().filter(|e| e.slot == "STAND").collect();
+        assert_eq!((stand.len(), stand[0].filename.as_str(), stand[0].metadata_sound.as_str()), (2, "nb.anim", "n.snd.meta"));
+        assert_eq!((stand[0].flag("blend_in_time"), stand[0].flag("weapon_bone_2"), stand[0].flags.len()), (Some("0.20"), Some("on"), 2));
+        assert_eq!((&f.entries[0], &f.entries[2]), (&old.entries[0], &old.entries[3]));
+        let others = |t: &str| t.split_inclusive('\n').filter(|l| !l.starts_with("STAND\t")).map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(others(text), others(&new), "the other lines are as they were");
+        assert!(with_clip(text, "RUN_1", |_| Default::default()).is_none());
+    }
+
+    #[test]
+    fn the_lines_of_a_clip_name_its_events() {
+        let text = "version 1\r\nWALK_1\t\tfilename = \"\\Animations\\w.anim\"\t\tx = on, \r\nRUN_1\t\tfilename = \"r.anim\"\t\tmetadata = \"r.meta\"\t\t\r\nWALK_2 filename = \"animations/w.anim\" metadata = \"old\" metadata_sound = \"\" y = 1, \r\n";
+        let files = ["animations/w.meta", "animations/w.snd.meta"].map(str::to_owned);
+        let new = with_events(text, "animations/w.anim", &files, |_| true).expect("two lines have it");
+        let (old, f) = (parse_fragment(text).expect("parses"), parse_fragment(&new).expect("parses"));
+        for k in [0, 2] {
+            let e = &f.entries[k];
+            assert_eq!([&e.metadata, &e.metadata_sound], [&files[0], &files[1]]);
+            assert_eq!((&e.slot, &e.filename, &e.flags), (&old.entries[k].slot, &old.entries[k].filename, &old.entries[k].flags));
+        }
+
+        assert!(new.contains(text.split_inclusive('\n').nth(2).expect("a line")), "the other line is as it was");
+        assert_eq!(with_events(&new, "animations/w.anim", &files, |_| true), None, "they do already");
+        assert_eq!(with_events(text, "animations/x.anim", &files, |_| true), None);
+        let new = with_events(text, "animations/w.anim", &files, |e| e.metadata == "old").expect("one line has these");
+        assert_eq!(parse_fragment(&new).expect("parses").entries[0], old.entries[0], "the clip's other line keeps its own");
+    }
+
+    #[test]
+    fn a_table_is_read_as_written() {
+        let t = parse_tables("animation_table a\n{\nskeleton_type s\nskeleton_type_cinematic c\nmount_table m\nfragment f\nfragment g\n}\nanimation_table b { skeleton_type s }").expect("parses");
+        for table in t {
+            assert_eq!(parse_tables(&table_text(&table)), Some(vec![table]));
+        }
+    }
 
     #[test]
     fn reads_a_fragment() {
