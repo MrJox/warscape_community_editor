@@ -539,6 +539,7 @@ impl TileTool {
                 flipped: false,
                 climate: 0,
                 any_variation: false,
+                mask: None,
             },
             MapPlacement {
                 location: t.location.as_str().into(),
@@ -551,6 +552,7 @@ impl TileTool {
                 flipped: false,
                 climate: 0,
                 any_variation: false,
+                mask: None,
             },
         ];
         // A flat LF: the ground they stand on.

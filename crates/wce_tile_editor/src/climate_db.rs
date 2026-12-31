@@ -3,10 +3,12 @@
 //! `default`) with their scales and light values. The kit's `_settings.xml` has none of them, so the climates are the packs' database over the
 //! kit's settings (docs/re/terrain.md, "Mod tile databases").
 
+use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use rpfm_lib::files::Decodeable;
 use rpfm_lib::files::tile_database::TileDatabase;
+use wce_formats::three_kingdoms_tile_database::{SETTINGS_FILE, ThreeKingdomsTileDatabase};
 use wce_formats::tile_climate::{Climate, ClimateList, ClimateTexture};
 use wce_foundation::log;
 use wce_vfs::files::Files;
@@ -41,10 +43,24 @@ pub fn climates_of_database(db: &TileDatabase, kind: &str) -> ClimateList {
 }
 
 /// The climates for a kind of tile (`battle`, `campaign`): the database in the packs (the winning pack's, a mod's before the game's) over
-/// the kit's settings `kit`. Without a database in the packs (a game whose databases are XML), `kit` alone, as the kind's.
+/// the kit's settings `kit`; Three Kingdoms': its database folder's settings. Without a database in the packs (a game whose databases are
+/// XML), `kit` alone, as the kind's.
 pub fn effective_climates(kit: ClimateList, kind: &str, files: Option<&dyn Files>) -> ClimateList {
     let kit = ClimateList { kind: kind.to_owned(), ..kit };
     let Some(files) = files else { return kit };
+    // Three Kingdoms: a database folder, its climates in `_settings.bin` (the packs' `tile_database.bin` is another game's leftover).
+    let path = format!("{}{SETTINGS_FILE}", ThreeKingdomsTileDatabase::folder(kind));
+    if files.exists(&path) {
+        let decoded = files.read(&path).and_then(|bytes| ThreeKingdomsTileDatabase::read(&bytes, &BTreeMap::new()));
+        return match decoded {
+            Ok(db) => climates_of_database(&db.database, kind).over(kit),
+            Err(e) => {
+                log::warn(format!("climates: {path}: {e}"));
+                kit
+            }
+        };
+    }
+
     let path = format!("terrain/tiles/{kind}/tile_database.bin");
     if !files.exists(&path) {
         return kit;

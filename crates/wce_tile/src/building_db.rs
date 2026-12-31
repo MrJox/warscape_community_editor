@@ -12,6 +12,10 @@ use std::path::Path;
 #[derive(Clone, Debug, Default)]
 pub struct BuildingDb {
     categories: HashMap<String, String>,
+
+    /// `model` where it differs from the key (Three Kingdoms' `3k_towerfreestanding_level3` is `3k_citywall_towerfreestanding`): the
+    /// folder of its pieces under `rigidmodels/buildings/`.
+    models: HashMap<String, String>,
 }
 
 impl BuildingDb {
@@ -65,6 +69,9 @@ impl BuildingDb {
             let record = &after[..end];
             if let (Some(key), Some(category)) = (field(record, "key"), field(record, "category")) {
                 self.categories.insert(key.to_owned(), category.to_owned());
+                if let Some(model) = field(record, "model").filter(|m| !m.is_empty() && *m != key) {
+                    self.models.insert(key.to_owned(), model.to_owned());
+                }
             }
 
             rest = &after[end + CLOSE.len()..];
@@ -77,6 +84,18 @@ impl BuildingDb {
         for (key, category) in categories {
             self.categories.entry(key.clone()).or_insert_with(|| category.clone());
         }
+    }
+
+    /// The model folders of the keys the tables do not give one (the packs' rows).
+    pub fn add_missing_models(&mut self, models: &HashMap<String, String>) {
+        for (key, model) in models {
+            self.models.entry(key.clone()).or_insert_with(|| model.clone());
+        }
+    }
+
+    /// The model folder of a key whose `model` is not its own name.
+    pub fn model(&self, key: &str) -> Option<&str> {
+        self.models.get(key).map(String::as_str)
     }
 
     pub fn category(&self, key: &str) -> Option<&str> {

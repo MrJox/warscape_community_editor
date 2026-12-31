@@ -188,7 +188,7 @@ impl Tile {
             o.line(on_ground(a), on_ground(b), gold);
         }
 
-        scene.update_payload(self.preview.overlay, Payload::Overlay(o));
+        scene.update_payload(self.preview.overlay, Payload::Overlay(self.shown_overlay(o)));
     }
 
     /// How far over (under: negative) where it goes the preview is shown, metres, from the next [`Self::set_preview`] on.
@@ -248,7 +248,7 @@ impl Tile {
         m.m[2][3] = z;
         // A landscape item stands on the terrain wherever it is, its height in the text aside, as placing puts it (`place_text`).
         m.m[1][3] = self.preview.rise + if item.landscape { self.terrain_height(x, z) } else { m.m[1][3] + at.y };
-        m
+        self.on_context_lf(m)
     }
 
     /// The preview's entity `e` at `m`; a plant as it will be drawn once placed: tilted to the ground about its foot, its untilted matrix
@@ -420,7 +420,7 @@ impl Tile {
     /// A building's piece models at a destruction level (0: intact; as the scene draws one, `view::piece_model`: a generated fence the road
     /// destroyed shows destroyed).
     pub(super) fn preview_building(&self, key: &str, level: i64) -> Vec<String> {
-        if let Some(m) = self.models.get(key).filter(|m| m.ok) {
+        if let Some(m) = self.building_model(key).filter(|m| m.ok) {
             return m
                 .pieces
                 .iter()

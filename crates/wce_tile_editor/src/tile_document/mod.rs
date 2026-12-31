@@ -23,6 +23,7 @@ pub mod brush;
 pub mod building_splines;
 mod capture_links;
 pub mod capture_types;
+mod carried_ground;
 pub mod checks;
 pub mod coast;
 mod collapse;
@@ -47,6 +48,7 @@ pub use jobs::running as jobs_running;
 /// Work off the editor's thread that `tile_wait_jobs` waits for.
 pub use jobs::{Job, Poll as JobPoll};
 mod grass;
+mod ground_cuts;
 pub mod kit;
 mod kit_walls;
 pub mod layers;
@@ -112,6 +114,7 @@ use crate::terrain_bake::{BakedColour, TerrainLook};
 
 pub use self::bridges::{BridgeEdge, BridgeProblem, BridgeReport, WallPair};
 pub use self::building_splines::BUILDING_SPLINE;
+pub use self::carried_ground::CarriedHeights;
 
 /// Not a type of the scene: what the Create panel draws a lake with (an outline that becomes a water plane, `lakes.rs`).
 pub const LAKE: &str = "WceLake";
@@ -407,6 +410,10 @@ impl Default for TileDisplay {
     }
 }
 
+/// Writes edited pixels (B G R A, all of them) into a DXT5 DDS: its bytes, the pixels, their width and height. Returns its new bytes, none
+/// when no pixel changed (`wce_tile_io::three_kingdoms::dxt5::dds_dxt5_edited`).
+pub type BlendEncoder = fn(&[u8], &[u8], usize, usize) -> Option<Vec<u8>>;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuildingModel {
     /// Paths of the rigid models (intact state of every piece).
@@ -428,6 +435,10 @@ pub struct BuildingModel {
 
     /// Per piece, its own number of levels (a building's pieces don't all have the same: roman_fort_straight's have 2 or 3).
     pub piece_levels: Vec<u32>,
+
+    /// Per piece, where it sits in the building (Three Kingdoms' composite buildings, `wce_formats::bmd3k`); empty: every piece at the
+    /// building's origin.
+    pub locals: Vec<Float4x4>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -498,12 +509,15 @@ pub struct PlacementCounts {
     pub other: usize,
 }
 
-/// A landscape instance that follows a height stroke: its local position before and after.
+/// A landscape instance, or a group on the ground, that follows a height stroke: its local position before and after.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Follow {
     pub elem: usize,
     pub before: Double3,
     pub after: Double3,
+
+    /// What is published again: it, and what is below a group.
+    pub items: Vec<u64>,
 
     /// The position attribute as it was: undo puts these bytes back.
     pub before_text: Option<String>,
@@ -778,6 +792,9 @@ pub struct Tile {
     /// The signature of the roads when last looked at: a line that moved since waits.
     pub(crate) roads_seen: u64,
 
+    /// The signature of the roads that could not be made when last tried.
+    pub(crate) roads_failed: Option<u64>,
+
     /// The texture rules' layer being made off the editor's thread, the signature of what it is made from when last looked at (a change
     /// since waits), and the heights' hash by their version (`texture_rules.rs`).
     pub(crate) texture_rules_job: Option<texture_rules::TextureRulesJob>,
@@ -899,6 +916,9 @@ pub struct Tile {
     pub(crate) links_dirty: bool,
 
     pub(crate) water_dirty: bool,
+
+    /// Whether the tile had the sea (`has_sea`) when its water was last made: made again when that changes.
+    pub(crate) water_sea: bool,
     pub(crate) water_version: u64,
     pub(crate) water_note: String,
 
@@ -916,6 +936,23 @@ pub struct Tile {
 
     /// The buildings' categories in the game's packs, for what the kits lack (`TileDocument::set_pack_categories`).
     pub(crate) pack_categories: Option<Arc<HashMap<String, String>>>,
+
+    /// The buildings' model folders in the game's packs where they are not the key (`TileDocument::set_pack_models`).
+    pub(crate) pack_models: Option<Arc<HashMap<String, String>>>,
+
+    /// How a Three Kingdoms tile's painted blend maps are written (`TileDocument::set_blend_encoder`).
+    pub(crate) blend_encoder: Option<BlendEncoder>,
+
+    /// Those blend maps' files as the tile was opened with them, by name, from their first save on (`Tile::painted_blend_maps`).
+    pub(crate) opened_blend_maps: BTreeMap<&'static str, Vec<u8>>,
+
+    /// How the heights a Three Kingdoms tile came with are read (`TileDocument::set_carried_heights`), and what its ground is lit by where
+    /// it has others.
+    pub(crate) carried_heights: Option<CarriedHeights>,
+    pub(crate) edited_ground: carried_ground::EditedGround,
+
+    /// Where its ground is cut open, and the water that stands there.
+    pub(crate) ground_cuts: ground_cuts::GroundCuts,
 
     /// The raw_data folders whose tables count after the tile's own kit's: the projects' kit layout, then the Assembly Kits
     /// (`TileDocument::set_building_tables`).
@@ -987,17 +1024,22 @@ pub struct Tile {
 
     /// The map context's LF map: the terrain is drawn on it.
     pub(crate) context_lf: Option<Arc<LfMap>>,
+
+    /// The tile's objects are drawn on [`Tile::context_lf`] too (`MapFacts::context_lifts_objects`).
+    pub(crate) context_lifts: bool,
 }
 
 pub(crate) fn scene_key(scene: &RenderScene) -> usize {
     scene.uid()
 }
 
-/// Ids of ground skins, materials and normal maps. The renderer keeps GPU copies by these ids, so they must differ between tiles: a counter per
-/// tile would give every tile's first material the id 1, and the second tile opened would draw with the first one's maps and textures.
+/// Ids of ground skins, materials, normal maps and Three Kingdoms' texture arrays. The renderer keeps GPU copies by these ids, so they
+/// must differ between tiles: a counter per tile would give every tile's first material the id 1, and the second tile opened would draw
+/// with the first one's maps and textures.
 pub(crate) static SKIN_IDS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static MATERIAL_IDS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static NORMAL_IDS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static ARRAY_IDS: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn next_id(counter: &AtomicU64) -> u64 {
     counter.fetch_add(1, Ordering::Relaxed) + 1
@@ -1236,6 +1278,7 @@ impl TileDocument {
             drag_open: false,
             river_hint_cache: std::cell::RefCell::new(None),
             roads_seen: 0,
+            roads_failed: None,
             texture_rules_job: None,
             texture_rules_basis: None,
             texture_rules_seen: 0,
@@ -1288,6 +1331,7 @@ impl TileDocument {
             links_entity: 0,
             links_dirty: true,
             water_dirty: true,
+            water_sea: false,
             water_version: 0,
             water_note: String::new(),
             look: TerrainLook::default(),
@@ -1298,6 +1342,12 @@ impl TileDocument {
             terrain_note: String::new(),
             climates: OnceCell::new(),
             pack_categories: None,
+            pack_models: None,
+            blend_encoder: None,
+            opened_blend_maps: BTreeMap::new(),
+            carried_heights: None,
+            edited_ground: Default::default(),
+            ground_cuts: Default::default(),
             building_db: OnceCell::new(),
             building_tables: vec![],
             tile_sets: OnceCell::new(),
@@ -1331,6 +1381,7 @@ impl TileDocument {
             material_clip_id: 0,
             clip_alpha: None,
             context_lf: None,
+            context_lifts: false,
             prefab_cache: HashMap::new(),
             scale_drag: None,
             building_scale: false,
@@ -1655,7 +1706,8 @@ impl Document for TileDocument {
             return Ok(());
         }
 
-        self.save_tile(target).map(|message| {
+        let target = SaveTarget { path: kit::save_folder(&target.path).to_path_buf() };
+        self.save_tile(&target).map(|message| {
             let t = self.tile_mut();
             t.last_message = message;
             t.converted_on_open = false;
@@ -1811,6 +1863,10 @@ impl Document for TileDocument {
 
     fn item_transform(&self, item: SourceRef) -> Option<Float4x4> {
         self.tile().item_transform(item)
+    }
+
+    fn item_lift(&self, item: SourceRef) -> f32 {
+        self.tile().item_transform(item).map_or(0.0, |m| self.tile().context_lift(m.m[0][3], m.m[2][3]))
     }
 
     fn item_parent_transform(&self, item: SourceRef) -> Option<Float4x4> {

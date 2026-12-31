@@ -42,6 +42,16 @@ impl RiverFormat {
     }
 }
 
+/// Whose BOB makes a tile's terrain files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bob {
+    /// Attila's. Rome 2's tiles are made as its are, but for what the other conventions say.
+    Attila,
+
+    /// Three Kingdoms', a later build.
+    ThreeKingdoms,
+}
+
 /// The conventions of a game's exported tiles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TileConventions {
@@ -67,6 +77,13 @@ pub struct TileConventions {
 
     /// The river block of the terrain meshes.
     pub river: RiverFormat,
+
+    /// The way a tile's terrain files are made (`stage_b::stage_b_files`).
+    pub bob: Bob,
+
+    /// Whether the binaries' positions count z from the tile's far edge, against the rows of its height map. Three Kingdoms' do not: all
+    /// its files of a tile share one frame (docs/formats/three_kingdoms_tiles.md, "Frames").
+    pub z_from_far_edge: bool,
 }
 
 impl Default for TileConventions {
@@ -92,6 +109,8 @@ impl TileConventions {
         not_shipped: &[],
         building_list_versions: (12, 12),
         river: RiverFormat::Attila,
+        bob: Bob::Attila,
+        z_from_far_edge: true,
     };
 
     /// Rome 2's: the highest versions of its packs (prop 6, particle emitter 5, point light 2).
@@ -110,12 +129,18 @@ impl TileConventions {
         not_shipped: &["tile.agf"],
         building_list_versions: (10, 12),
         river: RiverFormat::Rome2,
+        bob: Bob::Attila,
+        z_from_far_edge: true,
     };
+
+    /// Three Kingdoms': its frame and its terrain; its tiles have none of the files the others are about.
+    pub const THREE_KINGDOMS: Self = Self { bob: Bob::ThreeKingdoms, z_from_far_edge: false, ..Self::ATTILA };
 
     /// A game's conventions (Attila's for a game without its own).
     pub fn of(game: &GameProfile) -> Self {
         match game.key {
             "rome_2" => Self::ROME_2,
+            "three_kingdoms" => Self::THREE_KINGDOMS,
             _ => Self::ATTILA,
         }
     }

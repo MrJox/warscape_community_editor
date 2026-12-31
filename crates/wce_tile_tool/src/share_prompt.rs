@@ -120,13 +120,19 @@ impl TileTool {
         let p = d.project();
         let entry = p.entry.as_ref().ok_or("the tile has no database entry to share it with")?;
         let raw_root = p.raw_root.clone().ok_or("the tile is not in a kit's layout")?;
-        let (entry_file, location) = (entry.file().to_path_buf(), entry.location_generic());
-        let variation = p.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let (entry_file, mut location) = (entry.file().to_path_buf(), entry.location_generic());
+        let mut variation = p.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // The tile's own folder: the location's others are other tiles.
+        if !e.game().features.tile_variations {
+            location = format!("{location}/{}", std::mem::take(&mut variation));
+        }
+
         let name = location.rsplit('/').next().unwrap_or("tile").to_owned();
         let lib = self.prefab_library(e);
         let projects = projects_raw(e);
         let mut share = share::collect(&raw_root, &entry_file, &location, &variation, &projects, &lib, e.game().key)?;
-        carry_imports(e, &mut share, &name)?;
+        let files = self.game_files(e);
+        carry_imports(e, files, &mut share, &name)?;
         self.write_share(e, &share, &name, out)
     }
 
@@ -135,7 +141,8 @@ impl TileTool {
         let lib = self.prefab_library(e);
         let projects = projects_raw(e);
         let mut share = share::collect_prefab(key, &projects, &lib, e.game().key)?;
-        carry_imports(e, &mut share, key)?;
+        let files = self.game_files(e);
+        carry_imports(e, files, &mut share, key)?;
         self.write_share(e, &share, key, out)
     }
 
@@ -215,7 +222,7 @@ impl TileTool {
         let lib = self.prefab_library(e);
         let raw = projects_raw(e);
         let made = share::texts_in_zip(zip, wce_editor::IMPORT_ENDING)?.iter().flat_map(|t| wce_editor::files_of_import(t)).collect();
-        let files = e.files().map(|files| WithImports { files: GameFiles(files), made });
+        let files = self.game_files(e).map(|files| WithImports { files, made });
         let plan = share::plan_import(zip, &raw, &lib, files.as_ref().map(|f| f as &dyn share::AssetFiles), e.game().key)?;
         let got = plan.manifest.kind;
         if got != kind {
@@ -494,16 +501,25 @@ impl TileTool {
     }
 }
 
-/// The game's mounted files, as an import's asset check reads them.
-pub(crate) struct GameFiles(pub(crate) std::sync::Arc<dyn wce_vfs::files::Files>);
+/// The game's mounted files, as the checks of what the scenes place read them (`TileTool::game_files`).
+pub(crate) struct GameFiles {
+    pub(crate) files: std::sync::Arc<dyn wce_vfs::files::Files>,
+
+    /// The buildings' model folders where they are not the key, by lower case key.
+    pub(crate) models: std::sync::Arc<std::collections::HashMap<String, String>>,
+}
 
 impl share::AssetFiles for GameFiles {
     fn exists(&self, path: &str) -> bool {
-        self.0.exists(path)
+        self.files.exists(path)
     }
 
     fn list(&self, prefix: &str, extension: &str) -> Vec<String> {
-        self.0.list(prefix, extension)
+        self.files.list(prefix, extension)
+    }
+
+    fn building_folder(&self, key: &str) -> String {
+        self.models.get(key).map_or_else(|| key.to_owned(), |model| model.to_lowercase())
     }
 }
 
@@ -523,17 +539,21 @@ impl share::AssetFiles for WithImports {
         out.extend(self.made.iter().filter(|p| p.starts_with(prefix) && p.ends_with(extension)).cloned());
         out
     }
+
+    fn building_folder(&self, key: &str) -> String {
+        self.files.building_folder(key)
+    }
 }
 
 /// Adds the imports that a share's scenes place, as they are in the project: the one who gets it makes their game files from them.
-fn carry_imports(e: &mut Editor, share: &mut Share, name: &str) -> Result<(), String> {
+fn carry_imports(e: &mut Editor, files: Option<GameFiles>, share: &mut Share, name: &str) -> Result<(), String> {
     let mut refs = std::collections::BTreeSet::new();
     for (rel, disk) in share.files.iter().filter(|(rel, _)| share::is_scene(rel)) {
         refs.extend(share::asset_references(std::fs::read(disk).map_err(|err| format!("{rel}: {err}"))?));
     }
 
-    let Some(files) = e.files() else { return Ok(()) };
-    let uses = share::asset_files(&refs, &GameFiles(files)).into_iter().map(|p| (p, name.to_owned())).collect();
+    let Some(files) = files else { return Ok(()) };
+    let uses = share::asset_files(&refs, &files).into_iter().map(|p| (p, name.to_owned())).collect();
     let raw = projects_raw(e);
     for path in e.import_sources(uses) {
         let rel = path.strip_prefix(&raw).map(|p| p.to_string_lossy().replace('\\', "/"));

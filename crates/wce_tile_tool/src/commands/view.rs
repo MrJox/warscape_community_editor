@@ -6,12 +6,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     // ---- ground look
     c.add(
         "tile_terrain",
-        "tile_terrain blended|flat [climate] [sp|su|au|wi]",
+        "tile_terrain blended|flat [climate] [sp|su|ha|au|wi]",
         "the ground colour of the open tile: the blend map mixed from the climate's textures, or the plain tiled texture (a season only \
          after a climate)",
         |e, a| {
             let Some(id) = crate::tool::document_id(e).filter(|_| !a.is_empty()) else {
-                return fail("usage: tile_terrain blended|flat [climate] [sp|su|au|wi]");
+                return fail("usage: tile_terrain blended|flat [climate] [sp|su|ha|au|wi]");
             };
             let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
             let mut look = d.tile().terrain_look().clone();
@@ -726,6 +726,19 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 }
                 Some("none") => t.weather.set_file(e, "").map_or_else(fail, ok),
                 Some(f) => t.weather.set_file(e, f).map_or_else(fail, ok),
+            })
+        },
+    );
+
+    c.add(
+        "tile_turn",
+        "tile_turn <degrees>",
+        "test: turn the battle's frame by this much on top of the map's (the sun, the sky and the wind follow), as a battle placing the tile turned",
+        |e, a| {
+            let Some(deg) = a.first().and_then(|v| v.parse::<f32>().ok()).filter(|d| d.is_finite()) else { return fail("usage: tile_turn <degrees>") };
+            with_tile(e, |t, _| {
+                t.extra_turn = deg;
+                ok("")
             })
         },
     );

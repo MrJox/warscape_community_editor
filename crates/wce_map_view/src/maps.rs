@@ -91,10 +91,11 @@ impl PacksTree {
         // `_7`: the mesh's overlapping triangles give the lowest, its long ones included (Rauros' west strip and the stair south of it).
         // `_8`: the long ones left out again, the highest where they overlap, the uncovered samples filled from their neighbours (Thrones'
         // Snowdonia sank to its fans).
+        // `_9`: Three Kingdoms' databases with their `vertical_offset`, an entry file for every tile.
         let sources = kits.iter().fold(packs, |h, k| {
             k.to_string_lossy().to_lowercase().bytes().fold(h, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3))
         });
-        Self { vfs, kits, root: cache.join(format!("{key}_{sources:016x}_8")), built: std::sync::OnceLock::new() }
+        Self { vfs, kits, root: cache.join(format!("{key}_{sources:016x}_9")), built: std::sync::OnceLock::new() }
     }
 
     fn get(&self) -> Result<&(Arc<wce_tile_io::attila::workflow::Game>, PathBuf), String> {
@@ -215,7 +216,7 @@ pub fn load_map(
         let read = |n: &str| files.read(&format!("{folder}/{n}"));
         let lf = built_lf_heights("lf_height_map", |n| read(n).ok());
         // A tile map, else (most of Rome 2's maps) the battle field.
-        let map = match (read("tile_map.index"), read("tile_map.tiles")) {
+        let mut map = match (read("tile_map.index"), read("tile_map.tiles")) {
             (Ok(index), Ok(tiles)) => load_game_map(name, db, &index, &tiles, lf)?,
             _ => {
                 let list = read("terrain.tile_list").or_else(|e| read("tile_list.bin").map_err(|_| e))?;
@@ -224,11 +225,25 @@ pub fn load_map(
             }
         };
 
+        // Three Kingdoms' battle database has its own LF scale (4000, not Attila's 3000).
+        if let Some((height, offset)) = tk_battle_render_lf(files) {
+            (map.lf_height, map.vertical_offset) = (height, offset);
+        }
+
         let locations = read("locations.blm").ok().and_then(|b| BattleLocations::parse(&b).ok());
         return Ok((Arc::new(map), locations));
     }
 
     Ok((Arc::new(load_kit_map(db, &raw.join("terrain/battles").join(name))?), None))
+}
+
+/// Three Kingdoms' battle tile database's `lf_height` and `vertical_offset` (`_tile_database/_settings.bin`); None for other games.
+fn tk_battle_render_lf(files: &dyn Files) -> Option<(f64, f64)> {
+    use wce_tile_io::three_kingdoms::tile_database::{SETTINGS_FILE, Settings, ThreeKingdomsTileDatabase};
+    let bytes = files.read(&format!("{}{SETTINGS_FILE}", ThreeKingdomsTileDatabase::folder("battle"))).ok()?;
+    let settings = Settings::parse(&bytes).ok()?;
+    let [height, ..] = settings.render_floats()?;
+    Some((f64::from(height), f64::from(settings.vertical_offset()?)))
 }
 
 /// The battle locations that start at a placement's origin (a settlement's or a port's).

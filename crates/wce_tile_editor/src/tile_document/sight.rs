@@ -33,6 +33,7 @@ use wce_tile::sight::{
 };
 
 use super::areas::{EDGE_HALF, EdgeColours, edge_strip};
+use super::index::lifted_overlay;
 use super::tech::FiringLine;
 use super::{Job, JobPoll, TERRAIN, Tile};
 
@@ -463,15 +464,19 @@ impl Tile {
                 hi = Float3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
             }
 
+            // Read against the tile's own ground: not as lifted onto a map context's LF.
+            let lift = self.context_lift(en.world.m[0][3], en.world.m[2][3]);
             let radius = ((hi.x - lo.x) + (hi.z - lo.z)) * 0.25 * CROWN_WIDTH;
-            out.push([(lo.x + hi.x) * 0.5, (lo.z + hi.z) * 0.5, radius, lo.y + CROWN_FOOT_M / self.unit() as f32, hi.y]);
+            let foot = lo.y - lift + CROWN_FOOT_M / self.unit() as f32;
+            out.push([(lo.x + hi.x) * 0.5, (lo.z + hi.z) * 0.5, radius, foot, hi.y - lift]);
         }
 
         out
     }
 
     /// The building pieces drawn (the buildings', the procedural walls' previews) with their tops, which the sight
-    /// lines stop at (the paths of the tops not known yet are asked for at the next [`Tile::poll_tops`]).
+    /// lines stop at (the paths of the tops not known yet are asked for at the next [`Tile::poll_tops`]). Where the tile has them, not
+    /// lifted onto a map context's LF: the ground they are read against is the tile's.
     fn building_solids(&mut self, scene: &RenderScene) -> Vec<Solid> {
         let mut out = vec![];
         let mut pieces = vec![];
@@ -481,19 +486,25 @@ impl Tile {
             }
 
             for k in 0..u32::from(self.entity_count[e]) {
-                pieces.push(self.first_entity[e] + k);
+                pieces.push((e, self.first_entity[e] + k, true));
             }
         }
 
-        for ids in self.wall_preview.entities_by_wall().values() {
-            pieces.extend(ids);
+        for (&e, ids) in self.wall_preview.entities_by_wall() {
+            pieces.extend(ids.iter().map(|&id| (e, id, false)));
         }
 
-        for id in pieces {
+        for (e, id, placed) in pieces {
             let Some(en) = scene.find(id).filter(|en| scene.drawable(en)) else { continue };
             let Payload::MeshInstance(mi) = &en.payload else { continue };
             match self.tops.get(&mi.model) {
-                Some(Some(top)) => out.push(Solid { top: top.clone(), world: en.world }),
+                Some(Some(top)) => {
+                    // A building's pieces are lifted by the LF at its origin, a wall's each at its own.
+                    let mut world = en.world;
+                    let at = if placed { self.world_matrix(e) } else { world };
+                    world.m[1][3] -= self.context_lift(at.m[0][3], at.m[2][3]);
+                    out.push(Solid { top: top.clone(), world });
+                }
                 Some(None) => {}
                 None => {
                     self.tops_wanted.insert(mi.model.clone());
@@ -728,7 +739,7 @@ impl Tile {
     /// The firing positions' exposure drawn a little over their lines (none: taken off): red where the attackers' unit can hit a man
     /// there from its deployment zone, blue where it can't.
     fn show_exposure(&mut self, scene: &mut RenderScene, x: Option<&Exposure>) {
-        let (layer, source) = (self.layer, self.source(TERRAIN));
+        let (layer, source, lf) = (self.layer, self.source(TERRAIN), self.shared_lifting_lf());
         self.sight.exposure.show(scene, layer, source, x, |x| {
             let mut o = Overlay { pickable: false, ..Default::default() };
             let lift = Float3::new(0.0, 1.4, 0.0);
@@ -739,7 +750,7 @@ impl Tile {
                 o.line(s.at + lift, s.at + lift * 0.6, c);
             }
 
-            o
+            lifted_overlay(o, lf.as_deref())
         });
     }
 
@@ -777,14 +788,14 @@ impl Tile {
 
     /// The views' areas as an overlay entity of the tile's layer (none: taken off).
     fn show_areas(&mut self, scene: &mut RenderScene, areas: Option<&Overlay>) {
-        let (layer, source) = (self.layer, self.source(TERRAIN));
-        self.sight.areas.show(scene, layer, source, areas, Overlay::clone);
+        let (layer, source, lf) = (self.layer, self.source(TERRAIN), self.shared_lifting_lf());
+        self.sight.areas.show(scene, layer, source, areas, |o| lifted_overlay(o.clone(), lf.as_deref()));
     }
 
     /// The firing check drawn over its lines (none: taken off): each position's stretch of its line in its colour, with a tick the way its
     /// men face.
     fn show_firing(&mut self, scene: &mut RenderScene, check: Option<&FiringCheck>) {
-        let (layer, source) = (self.layer, self.source(TERRAIN));
+        let (layer, source, lf) = (self.layer, self.source(TERRAIN), self.shared_lifting_lf());
         self.sight.firing.show(scene, layer, source, check, |check| {
             let mut o = Overlay { pickable: false, ..Default::default() };
             let lift = Float3::new(0.0, 0.4, 0.0);
@@ -796,7 +807,7 @@ impl Tile {
                 o.line(s.at + lift, s.at + lift + Float3::new(s.facing[0] / l, 0.0, s.facing[1] / l), c);
             }
 
-            o
+            lifted_overlay(o, lf.as_deref())
         });
     }
 }

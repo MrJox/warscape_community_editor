@@ -125,6 +125,69 @@ fn a_stroke_interrupted_by_another_edit_is_two_entries_with_their_own_heights() 
     assert_eq!(heights()(&d), h0);
 }
 
+/// A group the game stands on the ground (a Three Kingdoms prefab instance) goes up and down with it, with what has a height of its own in
+/// it; any other group stays.
+#[test]
+fn a_group_the_game_stands_on_the_ground_follows_a_height_edit_with_all_in_it() {
+    use wce_scene::render_scene::RenderScene;
+
+    let house = |name: &str, x: i32, mode: &str| {
+        format!(
+            r#"<BUILDING_INSTANCE flags=" OIF_VISIBLE|OIF_ACTIVE" lf_offset="0" position="vector({x},1,0)" name="{name}" surface_mode="{mode}" orientation="euler(0,0,0)" key="house"/>"#
+        )
+    };
+    let group = |name: &str, x: i32, mark: &str| {
+        let houses = house("own height", 2, "MSM_FREEFORM") + &house("on the ground", -2, "MSM_LANDSCAPE");
+        format!(
+            r#"<UserInstanceGroup flags=" OIF_VISIBLE|OIF_ACTIVE" position="vector({x},3.50,40)" name="{name}" orientation="euler(0,0,0)"{mark}><children>{houses}</children></UserInstanceGroup>"#
+        )
+    };
+    let groups = group("stands", 40, r#" wce_on_ground="true""#) + &group("floats", 44, "");
+    let (dir, _) = open();
+    let open_text = |ted: &[u8]| {
+        std::fs::write(dir.path().join("tile.ted"), ted).unwrap();
+        checked(TileProject::open(dir.path()).unwrap(), Some(std::sync::Arc::new(HouseFiles)))
+    };
+    let mut d = open_text(TED.replace("<AI_HINT_POLYGON_INSTANCE", &format!("{groups}<AI_HINT_POLYGON_INSTANCE")).as_bytes());
+    let original = text(&d);
+    let sc = d.tile().tscene();
+    let (groups, houses) = (sc.find_all("UserInstanceGroup"), sc.find_all("BUILDING_INSTANCE"));
+    let heights = |d: &TileDocument| [groups[0], houses[1], groups[1], houses[3]].map(|e| d.tile().world_position(e).y);
+    let at = d.tile().world_position(groups[0]);
+    let ground = |d: &TileDocument| d.tile().terrain_height(at.x, at.z);
+
+    let mut scene = RenderScene::default();
+    let layer = scene.add_layer(d.id(), "tile");
+    d.publish(&mut scene, layer);
+    d.history_mut().take_dirty();
+    let (was, before) = (heights(&d), ground(&d));
+    for _ in 0..2 {
+        d.brush_step(BrushKind::Raise, at.x + 1.0, at.z, BrushSettings::default(), 0.05);
+    }
+
+    d.end_stroke();
+    let up = ground(&d) - before;
+    assert!(up > 0.1, "{up}");
+    let went = |now: [f32; 4]| was.iter().zip(now).map(|(was, now)| now - was).collect::<Vec<_>>();
+    let as_far = |now: [f32; 4]| went(now).iter().zip([up, up, 0.0, 0.0]).all(|(went, up)| (went - up).abs() < 1e-3);
+    assert!(as_far(heights(&d)), "{:?}, the ground {up}", went(heights(&d)));
+
+    // What is shown of it is what a new publish shows.
+    let dirty = d.history_mut().take_dirty();
+    assert!(!dirty.all);
+    d.republish(&mut scene, layer, &dirty);
+    let mut new = RenderScene::default();
+    let layer = new.add_layer(d.id(), "tile");
+    d.publish(&mut new, layer);
+    assert_eq!(items_shown(&scene), items_shown(&new));
+
+    let edited = text(&d);
+    d.history_mut().undo();
+    assert_eq!(text(&d), original);
+    assert_eq!(heights(&d), was);
+    assert!(as_far(heights(&open_text(&edited))), "as the file has it");
+}
+
 #[test]
 fn a_stroke_that_changes_nothing_does_not_undo_the_stroke_before_it() {
     let (_dir, mut d) = open();
@@ -182,6 +245,160 @@ fn paint_after_an_undo_back_to_the_saved_depth_is_saved() {
     assert_ne!(weights(&d), w);
     Document::save(&mut d, &here).unwrap();
     assert_ne!(file(), b1, "the second stroke is saved too");
+}
+
+#[test]
+fn the_game_view_shows_the_layers_of_a_tiles_own_object_files() {
+    use wce_scene::render_scene::RenderScene;
+    let shown_in_game = |reference: &str| {
+        let (dir, _) = open();
+        let ted =
+            TED.replace("LayerExportType_Normal", "LayerExportType_Off").replace("key=\"house\"", &format!("key=\"house\"{reference}"));
+        std::fs::write(dir.path().join("tile.ted"), ted).unwrap();
+        let mut d = checked(TileProject::open(dir.path()).unwrap(), None);
+        let house = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
+        let mut scene = RenderScene::default();
+        let layer = scene.add_layer(d.id(), "tile");
+        d.publish(&mut scene, layer);
+        assert!(d.tile().shown(house), "the editor's view shows what is not exported");
+        d.tile_mut().set_game_layers(&mut scene, Some(0));
+        let walked = d.tile().shown(house);
+        d.publish(&mut scene, layer);
+        assert_eq!(d.tile().shown(house), walked, "as the index has it");
+        walked
+    };
+    assert!(!shown_in_game(""), "a layer that is not exported is not in the game");
+    assert!(shown_in_game(" wce_district_ref=\"bmd_data.override.buildings.bin#B0\""), "but one of a file of the tile is");
+}
+
+/// `open`'s tile as a decompiled Three Kingdoms one: its ground two 8 x 8 DXT5 maps, all the first texture.
+fn open_with_three_kingdoms_ground() -> (tempfile::TempDir, TileDocument) {
+    let (dir, _) = open();
+    // both of a block's colours `colour` (R5 G6 B5), its alpha 0
+    let dds = |colour: u16| {
+        let mut f = vec![0u8; 128];
+        let numbers = [(0, u32::from_le_bytes(*b"DDS ")), (12, 8), (16, 8), (28, 1), (80, 4), (84, u32::from_le_bytes(*b"DXT5"))];
+        for (at, v) in numbers {
+            f[at..at + 4].copy_from_slice(&u32::to_le_bytes(v));
+        }
+
+        for _ in 0..4 {
+            f.extend([0; 8]);
+            f.extend(colour.to_le_bytes().repeat(2));
+            f.extend([0; 4]);
+        }
+
+        f
+    };
+    let carried = dir.path().join("decompiled_terrain");
+    std::fs::create_dir(&carried).unwrap();
+    std::fs::write(carried.join("blend0.dds"), dds(0xf800)).unwrap();
+    std::fs::write(carried.join("blend1.dds"), dds(0)).unwrap();
+    let doc = checked(TileProject::open(dir.path()).unwrap(), None);
+    (dir, doc)
+}
+
+#[test]
+fn a_save_to_a_dotted_folder_leaves_the_tile_in_its_parent_alone() {
+    use wce_editor_core::document::SaveTarget;
+    let (source, mut d) = open_with_three_kingdoms_ground();
+    let out = tempfile::tempdir().unwrap();
+    let parent = out.path();
+    let map = "decompiled_terrain/blend0.dds";
+    let original = std::fs::read(source.path().join(map)).unwrap();
+    std::fs::create_dir(parent.join("decompiled_terrain")).unwrap();
+    std::fs::write(parent.join(map), "parent").unwrap();
+    std::fs::write(parent.join("tile.wce"), "parent").unwrap();
+    std::fs::create_dir(parent.join("existing.wce")).unwrap();
+    std::fs::write(parent.join("occupied.v1"), "unrelated file").unwrap();
+    assert!(Document::save(&mut d, &SaveTarget { path: parent.join("occupied.v1") }).is_err());
+    assert_eq!(std::fs::read(parent.join("occupied.v1")).unwrap(), b"unrelated file");
+    for (target, folder) in
+        [("copy.v1", "copy.v1"), ("existing.wce", "existing.wce"), ("copy.wce", "copy.wce"), ("a/tile.ted", "a"), ("b/tile.WCE", "b")]
+    {
+        Document::save(&mut d, &SaveTarget { path: parent.join(target) }).unwrap();
+        assert!(parent.join(folder).join("tile.wce").is_file());
+        assert_eq!(std::fs::read(parent.join(folder).join(map)).unwrap(), original);
+        assert_eq!(std::fs::read(parent.join("tile.wce")).unwrap(), b"parent");
+        assert_eq!(std::fs::read(parent.join(map)).unwrap(), b"parent");
+    }
+}
+
+#[test]
+fn a_painted_three_kingdoms_ground_is_saved_into_the_map_it_changed_or_the_save_says_no() {
+    use wce_editor_core::document::SaveTarget;
+    let (dir, mut d) = open_with_three_kingdoms_ground();
+    let map = |n: usize| std::fs::read(dir.path().join(format!("decompiled_terrain/blend{n}.dds"))).unwrap();
+    let before = [map(0), map(1)];
+    let here = SaveTarget { path: std::path::PathBuf::new() };
+    // channel 5 is texture 6, the second map's green
+    d.paint_whole_tile(BrushKind::Paint(5), &BrushSettings { opacity: 1.0, ..BrushSettings::default() }).unwrap();
+
+    let e = Document::save(&mut d, &here).unwrap_err();
+    assert!(e.contains("no DXT5 compressor"), "{e}");
+    assert_eq!([map(0), map(1)], before);
+    assert!(d.modified(), "still to be saved");
+
+    // one that finds nothing changed where the map is all zero (the first here, painted over)
+    d.set_blend_encoder(|file, bgra, w, h| {
+        assert_eq!((file.len(), bgra.len()), (128 + 64, w * h * 4));
+        bgra.contains(&255).then(|| bgra.to_vec())
+    });
+    Document::save(&mut d, &here).unwrap();
+    let said = &d.tile().last_message;
+    assert!(said.contains("blend1.dds saved") && !said.contains("blend0.dds"), "{said}");
+    assert_eq!(map(0), before[0]);
+    assert_eq!(map(1), [0, 255, 0, 0].repeat(64));
+    assert!(!dir.path().join("blend_map.tif").exists());
+
+    // undone: compared with the file it was opened with, not with the painted one, and that file again
+    d.history_mut().undo();
+    d.set_blend_encoder(|file, _, _, _| {
+        assert_eq!(file.len(), 128 + 64);
+        None
+    });
+    Document::save(&mut d, &here).unwrap();
+    assert_eq!([map(0), map(1)], before);
+}
+
+#[test]
+fn a_road_is_made_in_a_three_kingdoms_tile_which_has_no_ground_type_map() {
+    let (dir, mut d) = open_with_three_kingdoms_ground();
+    let line = [10.0, 30.0, 50.0].map(|x| Float3::new(x, 0.0, 30.0));
+    let road = d.add_polygon(None, wce_tile::new_instances::ROAD_SPLINE, "", &line).unwrap();
+    d.tile_mut().finish_road_jobs();
+    let p = d.project();
+    let ground = p.ground.as_ref().unwrap();
+    assert_eq!((ground.width(), ground.height()), (8, 8), "the blend maps' size");
+    let layers = p.layers.as_ref().unwrap();
+    assert!(layers.height.as_ref().unwrap().layers.iter().any(|l| l.owner.starts_with("road:")), "the road {road} is graded");
+    assert!(!dir.path().join("ground_type_map.png").exists(), "none is written before a save");
+}
+
+#[test]
+fn a_three_kingdoms_tile_is_painted_in_the_textures_it_has() {
+    let (dir, mut d) = open_with_three_kingdoms_ground();
+    let whole = |d: &mut TileDocument, channel: u8| d.paint_whole_tile(BrushKind::Paint(channel), &BrushSettings::default());
+
+    // no entry and no database here: numbered; the first map's are the groups' first variations, the second one's their second ones
+    let names = d.tile().three_kingdoms_textures().unwrap();
+    assert_eq!(names, std::array::from_fn(|i| format!("texture {}", i + 1)));
+    assert!(whole(&mut d, 13).unwrap(), "texture 8");
+    let e = whole(&mut d, 2).unwrap_err();
+    assert!(e.contains("no texture there"), "a group's third variation is none: {e}");
+    let version = d.history().version();
+    d.brush_step(BrushKind::Paint(2), 10.0, 10.0, BrushSettings::default(), 0.1);
+    assert_eq!(d.history().version(), version, "nor does the brush lay it");
+
+    // a tile of four textures
+    std::fs::remove_file(dir.path().join("decompiled_terrain/blend1.dds")).unwrap();
+    assert_eq!(d.tile().three_kingdoms_textures().unwrap()[4..], ["", "", "", ""]);
+    assert!(whole(&mut d, 1).is_err(), "it has no texture 5");
+    assert_eq!(d.tile().no_such_texture(4), None, "its second");
+
+    // another game's tile has every variation
+    let (_dir, d) = open();
+    assert!(d.tile().three_kingdoms_textures().is_none() && d.tile().no_such_texture(15).is_none());
 }
 
 /// An inspector that records the rows and applies one scripted edit.
@@ -627,6 +844,116 @@ fn a_preview_turns_without_being_made_again_and_as_the_item_will_be() {
     let placed = d.tile().slope_tilted_text(&turned(&text, 37.0), at);
     d.tile_mut().set_preview(&mut scene, Some(&placed), at, 0.0, None, false);
     same(&by_slope, &shown(&scene));
+}
+
+#[test]
+fn a_map_context_lifts_what_is_drawn_not_the_items_positions() {
+    use wce_scene::render_scene::{LfMap, LfSamples, Payload, RenderScene};
+
+    let (_dir, mut d) = open_with_house();
+    let mut scene = RenderScene::default();
+    let layer = scene.add_layer(d.id(), "tile");
+    d.publish(&mut scene, layer);
+    let original = text(&d);
+    let drawn = |s: &RenderScene| {
+        let models = s.entities().iter().filter(|e| matches!(e.payload, Payload::MeshInstance(_)));
+        models.map(|e| e.world).collect::<Vec<_>>()
+    };
+    let before = drawn(&scene);
+    assert_eq!(before.len(), 2, "the house's pieces");
+
+    // Rising along x from 0 to 100 over 1000 units.
+    let values = LfSamples::new(vec![0, u16::MAX, 0, u16::MAX]);
+    let lf = std::sync::Arc::new(LfMap { step: 1000.0, nx: 2, nz: 2, values, scale: 100.0, id: 1, ..Default::default() });
+    d.tile_mut().set_context_lf(&mut scene, Some(lf.clone()), true);
+    let lifted = drawn(&scene);
+    assert_eq!(lifted.len(), before.len());
+    for (a, b) in before.iter().zip(&lifted) {
+        let (up, lift) = (b.m[1][3] - a.m[1][3], lf.height_at(a.m[0][3], a.m[2][3]));
+        assert!(lift > 0.0 && (up - lift).abs() < 1e-3, "lifted by {up}, the LF there is {lift}");
+    }
+    assert_eq!(text(&d), original);
+
+    d.tile_mut().set_context_lf(&mut scene, None, false);
+    assert_eq!(drawn(&scene), before, "without the context where they were");
+    d.tile_mut().set_context_lf(&mut scene, Some(lf), false);
+    assert_eq!(drawn(&scene), before, "a game whose objects are not lifted");
+}
+
+#[test]
+fn on_a_map_contexts_lf_the_marks_the_mouse_and_the_gizmo_meet_what_is_drawn() {
+    use wce_foundation::math::{length, normalize};
+    use wce_scene::render_scene::{LfMap, LfSamples, Overlay, Payload, RenderScene};
+
+    let (_dir, mut d) = open_with_house();
+    let mut scene = RenderScene::default();
+    let layer = scene.add_layer(d.id(), "tile");
+    d.publish(&mut scene, layer);
+    let house = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
+    let item = SourceRef { doc: d.id(), item: item_of(house) };
+    let mark = {
+        let mut o = Overlay::default();
+        o.line(Float3::new(5.0, 1.0, 5.0), Float3::new(25.0, 2.0, 9.0), 0xFFFF_FFFF);
+        o
+    };
+
+    // Every line and shape drawn over the tile, the tool's own mark with them.
+    let marks = |d: &mut TileDocument, scene: &mut RenderScene| {
+        d.tile_mut().update_view(scene, Float3::new(0.0, 100.0, 0.0));
+        d.tile_mut().set_highlight(scene, &[house], None, 1.0, &mark);
+        let overlays = scene.entities().iter().filter_map(|e| match &e.payload {
+            Payload::Overlay(o) => Some(o.lines.iter().chain(&o.triangles).map(|v| v.p).collect::<Vec<_>>()),
+            _ => None,
+        });
+        let mut all = overlays.flatten().map(|p| [p.x, p.z, p.y]).collect::<Vec<_>>();
+        all.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        all
+    };
+    let flat = marks(&mut d, &mut scene);
+    assert!(flat.contains(&[25.0, 9.0, 2.0]) && flat.len() > 2, "the tool's mark and the tile's own: {}", flat.len());
+
+    // Rising along x from 0 to 100 over 1000 units.
+    let values = LfSamples::new(vec![0, u16::MAX, 0, u16::MAX]);
+    let lf = std::sync::Arc::new(LfMap { step: 1000.0, nx: 2, nz: 2, values, scale: 100.0, id: 1, ..Default::default() });
+    let at = d.tile().world_position(house);
+    let there = lf.height_at(at.x, at.z);
+    assert!(there > 0.1, "the test's LF is off its reference under the house: {there}");
+    let place = d.item_transform(item);
+    assert_eq!(d.item_lift(item), 0.0);
+    d.tile_mut().set_context_lf(&mut scene, Some(lf.clone()), true);
+    assert_eq!(d.item_lift(item), there, "the gizmo's");
+    assert_eq!(d.item_transform(item), place, "its place stays");
+    let lifted = marks(&mut d, &mut scene);
+    assert_eq!(lifted.len(), flat.len());
+    for (a, b) in flat.iter().zip(&lifted) {
+        let lift = lf.height_at(a[0], a[1]);
+        assert!(a[..2] == b[..2] && (b[2] - a[2] - lift).abs() < 1e-3, "{a:?} drawn at {b:?}, the LF there is {lift}");
+    }
+
+    // Slanted rays at the ground and the house where they are drawn.
+    let dir = normalize(Float3::new(0.6, -0.5, 0.1));
+    let ground = Float3::new(at.x + 20.0, d.tile().terrain_height(at.x + 20.0, at.z), at.z);
+    let from = |d: &TileDocument, p: Float3| d.tile().shown_point(p) - dir * 100.0;
+    let hit = d.tile().pick_terrain(from(&d, ground), dir).expect("the ground");
+    assert!(length(hit - ground) < 0.05, "{hit:?} for {ground:?}: its own height, where it is drawn");
+    let middle = Float3::new(at.x, at.y + d.tile().marker_radius(house) * 0.5, at.z);
+    assert_eq!(d.tile().pick_instance(from(&d, middle), dir, false), Some(house));
+
+    // A preview stands where its item would be drawn.
+    let text = b"<BUILDING_INSTANCE key=\"house\" name=\"h\" position=\"vector(0,0,0)\" orientation=\"euler(0,0,0)\" surface_mode=\"MSM_FREEFORM\"/>".to_vec();
+    let previewed = |d: &mut TileDocument, scene: &mut RenderScene| {
+        d.tile_mut().set_preview(scene, Some(&text), ground, 0.0, None, false);
+        scene.entities().iter().filter(|e| e.transient).map(|e| e.world.m[1][3]).collect::<Vec<_>>()
+    };
+    let up = previewed(&mut d, &mut scene);
+    d.tile_mut().set_context_lf(&mut scene, None, false);
+    let down = previewed(&mut d, &mut scene);
+    assert!(!up.is_empty() && up.len() == down.len(), "the house's pieces: {} and {}", up.len(), down.len());
+    for (a, b) in up.iter().zip(&down) {
+        assert!((a - b - lf.height_at(ground.x, ground.z)).abs() < 1e-3, "{a} over {b}");
+    }
+    d.tile_mut().set_preview(&mut scene, None, ground, 0.0, None, false);
+    assert_eq!(marks(&mut d, &mut scene), flat, "without the context as they were");
 }
 
 /// What a scene shows of the items: (item, kind, its matrix's bits), sorted.
@@ -1579,6 +1906,22 @@ fn the_pieces_of_a_building_have_their_own_properties() {
     assert_eq!(d.tile().piece_props(b, 0).map(|p| p.opacity), Some(1.0));
     d.history_mut().redo();
     assert_eq!(d.tile().piece_props(b, 1).map(|p| p.opacity), Some(0.25));
+}
+
+#[test]
+fn a_building_of_another_ones_model_has_its_destruction_levels() {
+    let (_dir, mut d) = open_with_house();
+    let models = [("tower".to_owned(), "House".to_owned())].into_iter().collect();
+    d.set_pack_models(std::sync::Arc::new(models));
+    let b = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
+    assert!(d.set_attribute(b, "key", "tower"));
+    let mut scene = wce_scene::render_scene::RenderScene::default();
+    let layer = scene.add_layer(d.id(), "tile");
+    d.republish(&mut scene, layer, &wce_editor_core::command::Dirty::default());
+    let shown = d.tile().model_of(b).filter(|m| m.ok).map(|m| (m.pieces.len(), m.levels));
+    assert_eq!(shown, Some((2, 2)), "house's pieces, and its levels");
+    inspect(&mut d, b, Some(("destruction_level", Edit::Int(5))));
+    assert_eq!(d.tile().tscene().doc().get(b, "destruction_level").as_deref(), Some("1"));
 }
 
 #[test]
@@ -3905,6 +4248,53 @@ fn a_rivers_bed_is_painted_with_its_texture_where_it_was_cut() {
 }
 
 #[test]
+fn only_a_three_kingdoms_battle_river_warns_about_a_vertical_segment() {
+    let scene = TED.replace(
+        "<AI_HINT_POLYGON_INSTANCE",
+        r#"<SplineRiverInstance name="Waterfall" position="vector(20,0,20)" orientation="euler(0,0,0)">
+                <points>
+                    <point position="0,0,0" width="10"/>
+                    <point position="20,0,0" controlIn="16,0,0" controlOut="20,0,0" width="10"/>
+                    <point position="20,0,0" controlIn="20,0,0" controlOut="24,0,0" width="12"/>
+                    <point position="40,0,0" width="12"/>
+                </points>
+            </SplineRiverInstance>
+            <AI_HINT_POLYGON_INSTANCE"#,
+    );
+    let warnings = |d: &TileDocument| {
+        d.river_water_problems().into_iter().filter(|p| p.message.contains("vertical river segment")).collect::<Vec<_>>()
+    };
+    for (kind, tk) in [("battle", true), ("battle", false), ("campaign", true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("terrain/tiles").join(kind).join("river/aa");
+        std::fs::create_dir_all(&dir).unwrap();
+        if tk {
+            std::fs::create_dir(dir.join(wce_tile::project_files::TK_OBJECTS_DIR)).unwrap();
+        }
+        std::fs::write(dir.join("tile.ted"), &scene).unwrap();
+        let mut d = checked(TileProject::open(&dir).unwrap(), None);
+        let r = d.tile().tscene().find_all("SplineRiverInstance")[0];
+        assert!(warnings(&d).is_empty(), "same height with different widths");
+        d.set_river_heights(r, &[(2, 3.0)], "Raise point", 1).unwrap();
+        let problems = warnings(&d);
+        if !tk || kind == "campaign" {
+            assert!(problems.is_empty(), "{problems:?}");
+            continue;
+        }
+
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].elem, Some(r));
+        assert!(problems[0].message.contains("points 1 and 2") && problems[0].fix.is_none());
+        d.history_mut().undo();
+        assert!(warnings(&d).is_empty());
+        d.history_mut().redo();
+        assert_eq!(warnings(&d).len(), 1);
+        assert!(d.set_point_attribute(r, 2, "controlIn", "20,6,4"));
+        assert!(warnings(&d).is_empty(), "the handle takes the curve away from the shared X and Z");
+    }
+}
+
+#[test]
 fn a_rivers_water_is_checked_against_the_ground() {
     use wce_tile_editor::tile_document::river_links::RiverFix;
 
@@ -4297,6 +4687,60 @@ fn a_drawn_river_has_reeds_and_stones_along_its_shore() {
     d.set_attribute(r, "wce_shores", "0");
     d.finish_shores();
     assert_eq!(d.tile().shore_counts(), (0, 0), "off");
+}
+
+/// The files of a game whose pieces for what the editor lays by itself are not known (`GameFeatures::piece_tables`).
+struct NoPieces;
+
+impl wce_vfs::files::Files for NoPieces {
+    fn read(&self, _: &str) -> Result<Vec<u8>, String> {
+        Err("no such file".to_owned())
+    }
+
+    fn exists(&self, _: &str) -> bool {
+        false
+    }
+
+    fn list(&self, _: &str, _: &str) -> Vec<String> {
+        vec![]
+    }
+
+    fn game(&self) -> Option<&wce_foundation::game::GameProfile> {
+        Some(&wce_foundation::game::GameProfile::THREE_KINGDOMS)
+    }
+}
+
+/// A river drawn in such a game has no shore, also where its attribute says so (a tile of another game's), and its export adds nothing of
+/// another game's; a lake can't be made.
+#[test]
+fn no_pieces_of_another_game_are_laid_in_one_whose_own_are_not_known() {
+    let with_river = |files: Option<std::sync::Arc<dyn wce_vfs::files::Files>>| {
+        let (dir, _) = open();
+        let mut d = checked(TileProject::open(dir.path()).unwrap(), files);
+        let graph = d.tile().tscene().scene_graph().unwrap();
+        let line = [(20.0, 60.0), (100.0, 60.0)].map(|(x, z)| Float3::new(x, d.tile().terrain_height(x, z), z));
+        let river = d.create("SplineRiverInstance", graph, &Create::Line(line.to_vec()), "").unwrap();
+        d.tile_mut().finish_road_jobs();
+        d.finish_shores();
+        (dir, d, river)
+    };
+    let (_dir, d, _) = with_river(None);
+    assert_ne!(d.tile().shore_counts(), (0, 0), "a game whose pieces are known");
+
+    let (_dir, mut d, river) = with_river(Some(std::sync::Arc::new(NoPieces)));
+    assert_eq!(d.tile().tscene().get(river, "wce_shores").as_deref(), Some("0"));
+    d.set_attribute(river, "wce_shores", "1");
+    d.finish_shores();
+    assert_eq!(d.tile().shore_counts(), (0, 0));
+
+    let exported = wce_tile::ted_scene::TedScene::parse_any(d.text_for_export(false).unwrap()).unwrap();
+    for kind in ["BUILDING_INSTANCE", "VEGETATION_INSTANCE", "ProjectedDecalInstance", "SIMPLE_MESH_INSTANCE", "VFXInstance"] {
+        assert_eq!(exported.find_all(kind).len(), d.tile().tscene().find_all(kind).len(), "{kind}");
+    }
+
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let outline = [(20.0, 20.0), (60.0, 20.0), (60.0, 50.0)].map(|(x, z)| Float3::new(x, 0.0, z));
+    assert!(d.create_lake(graph, &outline, None).is_err());
 }
 
 /// Each water's shore is made from its own inputs (docs/plans/shore_biomes.md, step 4): a river drawn elsewhere, and an edit of it,

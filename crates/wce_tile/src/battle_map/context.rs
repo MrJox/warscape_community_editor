@@ -13,14 +13,15 @@
 
 use std::sync::Arc;
 
-use super::tile_db::TileDatabase;
+use super::tile_db::{Tile, TileDatabase};
 use super::tile_list::TileList;
 use super::tile_map::TileMap;
 
 /// Map units (and editor units) per cell.
 pub const CELL: f64 = 128.0;
 
-/// RENDER_PARAMS of the battle tile database (`lf_height`, `vertical_offset`).
+/// RENDER_PARAMS of the battle tile database (`lf_height`, `vertical_offset`): Attila's; Three Kingdoms' (4000, 20) are read from its
+/// settings (`wce_map_view::maps::load_map`).
 pub const LF_HEIGHT: f64 = 3000.0;
 pub const VERTICAL_OFFSET: f64 = 20.0;
 
@@ -136,6 +137,10 @@ pub struct MapPlacement {
     /// The map names the tile without a variation (Rome 2's, version 6: the game picks one): `variation` is the tile's first, and the
     /// placement is any variation's.
     pub any_variation: bool,
+
+    /// Which of its cells are the tile's own, where it leaves some to other tiles (the database's mask: the tile's cells row by row, the
+    /// first row at its +z edge); none: all of them.
+    pub mask: Option<Arc<[bool]>>,
 }
 
 impl MapPlacement {
@@ -143,6 +148,24 @@ impl MapPlacement {
     pub fn rect(&self) -> [i32; 4] {
         let (w, h) = if matches!(self.rotation, 0x20 | 0x80) { (self.h, self.w) } else { (self.w, self.h) };
         [self.x, self.y, self.x + w, self.y + h]
+    }
+
+    /// Whether a map cell is its tile's own: one it covers that its mask doesn't leave out.
+    pub fn has(&self, x: i32, y: i32) -> bool {
+        let r = self.rect();
+        if x < r[0] || x >= r[2] || y < r[1] || y >= r[3] {
+            return false;
+        }
+
+        // The tile's cell there: `rotate_in_tile_space` the other way.
+        let (w, h, dx, dy) = (self.w, self.h, x - self.x, y - self.y);
+        let (tx, ty) = match self.rotation {
+            0x20 => (dy, h - 1 - dx),
+            0x40 => (w - 1 - dx, h - 1 - dy),
+            0x80 => (w - 1 - dy, dx),
+            _ => (dx, dy),
+        };
+        self.mask.as_deref().is_none_or(|m| m.get((ty * w + tx) as usize).is_none_or(|&own| own))
     }
 
     /// Its own frame to map cells.
@@ -313,17 +336,32 @@ fn split_name(name: &str) -> (String, String) {
     }
 }
 
+/// A tile's size in cells and its mask ([`MapPlacement::mask`]).
+#[derive(Clone)]
+struct Size {
+    w: i32,
+    h: i32,
+    mask: Option<Arc<[bool]>>,
+}
+
+impl Size {
+    fn of(t: &Tile) -> Self {
+        let masked = t.mask.len() == (t.width * t.height) as usize && t.mask.contains(&false);
+        Self { w: t.width, h: t.height, mask: masked.then(|| t.mask.as_slice().into()) }
+    }
+}
+
 /// A name split into (location, variation) and the tile's size when the database knows it.
-type SplitName = (Arc<str>, Arc<str>, Option<(i32, i32)>, bool);
+type SplitName = (Arc<str>, Arc<str>, Option<Size>, bool);
 
 /// Tile sizes and first variations by normalised location, and the split names already seen.
 #[derive(Default)]
 struct Sizes {
-    by_location: std::collections::HashMap<String, (i32, i32)>,
+    by_location: std::collections::HashMap<String, Size>,
 
     /// By `<location>\<variation location>`: Three Kingdoms' campaign tiles of a set share the set's folder as their location and
     /// differ by their variation, sizes too (`mountains_cold` + `large_triangle`, 44 x 43).
-    by_variation: std::collections::HashMap<String, (i32, i32)>,
+    by_variation: std::collections::HashMap<String, Size>,
     variations: std::collections::HashMap<String, Vec<String>>,
     names: std::collections::HashMap<String, SplitName>,
 }
@@ -331,11 +369,11 @@ struct Sizes {
 impl Sizes {
     fn new(db: &TileDatabase) -> Self {
         Self {
-            by_location: db.tiles.iter().map(|t| (norm(&t.location), (t.width, t.height))).collect(),
+            by_location: db.tiles.iter().map(|t| (norm(&t.location), Size::of(t))).collect(),
             by_variation: db
                 .tiles
                 .iter()
-                .flat_map(|t| t.variations.iter().map(move |v| (norm(&format!(r"{}\{}", t.location, v.location)), (t.width, t.height))))
+                .flat_map(|t| t.variations.iter().map(move |v| (norm(&format!(r"{}\{}", t.location, v.location)), Size::of(t))))
                 .collect(),
             variations: db
                 .tiles
@@ -374,7 +412,7 @@ impl PlacedMap {
             };
 
             let size =
-                sizes.by_variation.get(&norm(&format!(r"{location}\{first}"))).or_else(|| sizes.by_location.get(&norm(&location))).copied();
+                sizes.by_variation.get(&norm(&format!(r"{location}\{first}"))).or_else(|| sizes.by_location.get(&norm(&location))).cloned();
             sizes.names.insert(name.to_owned(), (location.into(), first.into(), size, any));
         }
 
@@ -392,8 +430,8 @@ impl PlacedMap {
             self.unknown.push(location.to_string());
         }
 
-        let (w, h) = size.unwrap_or((1, 1));
-        MapPlacement { location, variation, x, y, w, h, rotation: flags & 0xf0, flipped, climate, any_variation }
+        let Size { w, h, mask } = size.unwrap_or(Size { w: 1, h: 1, mask: None });
+        MapPlacement { location, variation, x, y, w, h, rotation: flags & 0xf0, flipped, climate, any_variation, mask }
     }
 
     /// A placement's climate name (none when the map gives none the database knows).
@@ -624,6 +662,7 @@ impl PlacedMap {
             flipped: false,
             climate: 0,
             any_variation: false,
+            mask: None,
         };
         let r = me.rect();
         let window = [
@@ -722,6 +761,27 @@ mod tests {
             flipped: false,
             climate: 0,
             any_variation: false,
+            mask: None,
+        }
+    }
+
+    #[test]
+    fn a_masked_tiles_own_cells_turn_with_it() {
+        // 3 x 2 cells without the last of the first row: north-east, turned by 90 degrees south-east, by 180 south-west, by 270 north-west.
+        let mask = [true, true, false, true, true, true];
+        for (rotation, left_out) in [(0x10, (12, 20)), (0x20, (11, 22)), (0x40, (10, 21)), (0x80, (10, 20))] {
+            let whole = placed(10, 20, 3, 2, rotation);
+            let p = MapPlacement { mask: Some(mask.as_slice().into()), ..whole.clone() };
+            let cells =
+                |p: &MapPlacement| (0..40).flat_map(|y| (0..40).map(move |x| (x, y))).filter(|&(x, y)| p.has(x, y)).collect::<Vec<_>>();
+            let r = p.rect();
+            let all = (r[1]..r[3]).flat_map(|y| (r[0]..r[2]).map(move |x| (x, y))).collect::<Vec<_>>();
+            assert_eq!(cells(&whole), all, "rotation {rotation:#x}");
+            assert_eq!(cells(&p), all.into_iter().filter(|c| *c != left_out).collect::<Vec<_>>(), "rotation {rotation:#x}");
+            for (k, own) in (0..).zip(mask) {
+                let (dx, dy) = crate::battle_map::fill::rotate_in_tile_space(3, 2, rotation, k % 3, k / 3);
+                assert_eq!(p.has(10 + dx, 20 + dy), own, "rotation {rotation:#x}, cell {k}");
+            }
         }
     }
 
@@ -810,7 +870,7 @@ mod tests {
         TileDatabase {
             climates: ["cold", "tropical"].map(|name| Climate { name: name.to_owned(), colour }).to_vec(),
             tiles: vec![
-                tile(r"battle\set", Some("3x2"), 3, 2),
+                Tile { mask: vec![true, true, false, true, true, true], ..tile(r"battle\set", Some("3x2"), 3, 2) },
                 tile(r"battle\set", Some("5x5"), 5, 5),
                 tile(r"battle\sea\8x8", None, 8, 8),
             ],
@@ -859,6 +919,7 @@ mod tests {
             let tiles: Vec<_> = m.placements.iter().map(|p| (p.location.as_ref(), p.variation.as_ref(), p.w, p.h)).collect();
             assert_eq!(tiles, [(r"battle\set", "3x2", 3, 2), (r"battle\set", "3x2", 3, 2), (r"battle\sea\8x8", "", 8, 8)]);
             assert!(m.placements.iter().all(|p| m.climate_of(p) == Some("tropical")), "by its name, not by its number");
+            assert_eq!(m.placements.iter().map(|p| p.mask.is_some()).collect::<Vec<_>>(), [true, true, false]);
         }
 
         let m = PlacedMap::from_tile_list("t", &list(false), &db, None);

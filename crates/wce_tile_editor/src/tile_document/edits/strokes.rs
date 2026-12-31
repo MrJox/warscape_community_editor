@@ -8,7 +8,7 @@ impl TileDocument {
     /// A step of a height stroke: begins the stroke on the first step; `end_stroke` when the mouse goes up (also done by undo / redo and save).
     pub fn brush_step(&mut self, kind: BrushKind, x: f32, z: f32, settings: BrushSettings, dt: f32) {
         let ready = match kind {
-            BrushKind::Paint(_) => self.tile_mut().project.load_blend().is_ok(),
+            BrushKind::Paint(c) => self.tile().no_such_texture(usize::from(c)).is_none() && self.tile_mut().project.load_blend().is_ok(),
             BrushKind::Ground(_) => self.tile_mut().project.load_ground().is_ok(),
             _ => self.tile().project.has_height(),
         };
@@ -218,9 +218,13 @@ impl TileDocument {
     ///
     /// # Errors
     ///
-    /// The tile has no blend map, or the settings are not the paint brush's.
+    /// The tile has no blend map or no such texture, or the settings are not the paint brush's.
     pub fn paint_whole_tile(&mut self, kind: BrushKind, settings: &BrushSettings) -> Result<bool, String> {
         let BrushKind::Paint(channel) = kind else { return Err("not a paint brush".to_owned()) };
+        if let Some(why) = self.tile().no_such_texture(usize::from(channel)) {
+            return Err(why);
+        }
+
         self.end_stroke();
         self.tile_mut().project.load_blend()?;
         self.paint_over_texture_rules(super::super::layers::LayerType::Blend);

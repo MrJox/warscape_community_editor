@@ -88,6 +88,13 @@ mod tests {
     }
 
     #[test]
+    fn three_kingdoms_tiles_are_available_in_development_builds_only() {
+        let game = GameProfile::THREE_KINGDOMS;
+        assert!(game.shows_tool("tile", true));
+        assert!(!game.shows_tool("tile", false));
+    }
+
+    #[test]
     fn a_game_without_a_renderer_shows_only_the_weather_tool() {
         for game in GameProfile::ALL.iter().filter(|g| !g.features.rendering) {
             assert!(game.tools.iter().all(|(id, _)| *id == "weather"), "{} has {:?}: the others need a scene", game.key, game.tools);

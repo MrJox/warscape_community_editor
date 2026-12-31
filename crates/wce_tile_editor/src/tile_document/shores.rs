@@ -91,8 +91,13 @@ struct ShoreWater {
 }
 
 impl Tile {
-    /// The waters with a shore, as drawn (the viewed variation's rivers, the shown lakes).
+    /// The waters with a shore, as drawn (the viewed variation's rivers, the shown lakes); none in a game whose pieces for it are not
+    /// known ([`Self::lays_pieces`]).
     fn shore_waters(&self) -> Vec<ShoreWater> {
+        if !self.lays_pieces() {
+            return vec![];
+        }
+
         let sc = self.tscene();
         // A water in a Don't Export layer has no shore made: a baked river's are its baked layer's elements (`river_bake.rs`).
         let on = |e: usize| {
@@ -679,6 +684,10 @@ impl TileDocument {
     /// A river's or a lake's shore in the Inspector: on or off, how thick its reeds and stones are; a river's cliff banks and shore
     /// variation.
     pub(crate) fn shore_rows(&mut self, e: usize, ins: &mut dyn wce_editor_core::inspector::Inspector) {
+        if !self.tile().lays_pieces() {
+            return;
+        }
+
         let sc = self.tile().tscene();
         let river = sc.type_of(e) == "SplineRiverInstance";
         let on = sc.get(e, SHORES_ATTR).as_deref().map(str::trim) == Some("1");

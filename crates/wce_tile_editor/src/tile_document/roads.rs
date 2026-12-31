@@ -429,9 +429,10 @@ impl Tile {
                     bump: number(e, "road_bump", 0.25),
                     max_grade: number(e, "road_max_grade", 10.0).clamp(0.5, 60.0),
                     max_side: number(e, "road_max_side", 30.0).clamp(1.0, 80.0),
-                    channel: (number(e, "road_group", 0.0) as usize).min(3) * 4 + (number(e, "road_variation", 0.0) as usize).min(3),
+                    channel: self.blend_channel(number(e, "road_group", 0.0) as usize, number(e, "road_variation", 0.0) as usize),
                     ground,
-                    bridges: doc.get(e, "road_bridges").is_none_or(|v| v != "false"),
+                    // Without the game's pieces for a bridge the road fords.
+                    bridges: self.lays_pieces() && doc.get(e, "road_bridges").is_none_or(|v| v != "false"),
                     clearance: number(e, "road_bridge_clearance", 2.0).max(0.0),
                     feather: number(e, "road_feather", 2.0).max(0.0),
                     seed: number(e, "road_seed", 1.0) as u32,
@@ -575,7 +576,11 @@ impl Tile {
 
         self.roads_seen = all;
         if let Err(why) = self.start_road_terrain(&roads, all) {
-            wce_foundation::log::warn(format!("roads: {why}"));
+            // Said once for the roads as they are, not at every look.
+            if self.roads_failed.replace(all) != Some(all) {
+                wce_foundation::log::warn(format!("roads: {why}"));
+            }
+
             return;
         }
 
@@ -1165,7 +1170,8 @@ impl Tile {
                 if !item.meshes.is_empty() {
                     let [x, y, z] = item.position;
                     let wt = wce_tile::world_transform::WorldTransform { position: Double3::new(x, y, z), rotation: Double3x3::default() };
-                    let world = super::index::matrix_of(&wt, unit, Some(Double3::new(1.0 / unit, 1.0 / unit, 1.0 / unit)));
+                    let world =
+                        self.on_context_lf(super::index::matrix_of(&wt, unit, Some(Double3::new(1.0 / unit, 1.0 / unit, 1.0 / unit))));
                     for (id, model) in kept.iter().zip(&item.meshes) {
                         generated.entry(item.road).or_default().push((*id, world, model.clone()));
                     }
@@ -1180,7 +1186,7 @@ impl Tile {
             let [x, y, z] = item.position;
             if !item.meshes.is_empty() {
                 let wt = wce_tile::world_transform::WorldTransform { position: Double3::new(x, y, z), rotation: Double3x3::default() };
-                let world = super::index::matrix_of(&wt, unit, Some(Double3::new(1.0 / unit, 1.0 / unit, 1.0 / unit)));
+                let world = self.on_context_lf(super::index::matrix_of(&wt, unit, Some(Double3::new(1.0 / unit, 1.0 / unit, 1.0 / unit))));
                 for model in &item.meshes {
                     let mi = wce_scene::render_scene::MeshInstance { model: model.clone(), lod: true, ..Default::default() };
                     let id = scene.add(self.layer, world, wce_scene::render_scene::Payload::MeshInstance(mi), source);
@@ -1196,6 +1202,7 @@ impl Tile {
                 world.m[0][3] += (x / unit) as f32;
                 world.m[1][3] += (y / unit) as f32;
                 world.m[2][3] += (z / unit) as f32;
+                world = self.on_context_lf(world);
                 // A road's decal refitted to the ground as the game does (its tall box: the ground and what is low on it).
                 if matches!(payload, wce_scene::render_scene::Payload::Decal(_)) {
                     world = self.refit_decal(world);

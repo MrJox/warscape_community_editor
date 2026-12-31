@@ -33,7 +33,7 @@ use wce_scene::render_scene::{EntityId, LayerId, MeshInstance, Payload, RenderSc
 use wce_foundation::math::Double3;
 use wce_tile::ted_scene::TedScene;
 use wce_tile::tile_project::TileProject;
-use wce_tile::vegetation::{self, GeneratedTrees, GenerationParams};
+use wce_tile::vegetation::{self, GeneratedTrees, GenerationParams, list_xz_to_metres};
 use wce_tile::world_transform::world_transform;
 
 use super::{TERRAIN, Tile, TileDocument};
@@ -159,9 +159,9 @@ impl Tile {
         self.grass.job.is_some()
     }
 
-    /// The matrix an instance's model is drawn with: [`Tile::world_matrix`], tilted to the terrain for a tree.
+    /// The matrix an instance's model is drawn with: [`Tile::shown_matrix`], tilted to the terrain for a tree.
     pub fn drawn_matrix(&self, elem: usize) -> Float4x4 {
-        let w = self.world_matrix(elem);
+        let w = self.shown_matrix(elem);
         if self.tscene().type_of(elem) == "ProjectedDecalInstance" {
             return self.refit_decal(w);
         }
@@ -184,7 +184,7 @@ impl Tile {
 
         let u = self.unit();
         let rows: [[f64; 4]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| f64::from(w.m[r][c])));
-        let ground = |x: f64, z: f64| self.project.height_at(x, z) / u;
+        let ground = |x: f64, z: f64| self.project.height_at(x, z) / u + f64::from(self.context_lift(x as f32, z as f32));
         let step = self.project.mpp_x().min(self.project.mpp_z());
         let margins = [wce_tile::decal_refit::LOWER_MARGIN / u, wce_tile::decal_refit::UPPER_MARGIN / u];
         let Some(fit) = wce_tile::decal_refit::refit(rows, &ground, step, margins) else { return w };
@@ -200,7 +200,7 @@ impl Tile {
 
     /// A placed tree's piece without the tilt, as its instance's POSITION5..7 ([`untilted_rows`]).
     pub(crate) fn untilted_piece_rows(&self, elem: usize, piece: usize) -> [[f32; 4]; 3] {
-        let w = self.world_matrix(elem);
+        let w = self.shown_matrix(elem);
         untilted_rows(&self.piece_props.get(&(elem, piece)).map_or(w, |p| w * super::view::piece_local(p)))
     }
 
@@ -301,7 +301,7 @@ impl Tile {
                 .map_err(|error| format!("{name}{OLD_TREE_LIST_EXTENSION}: {error}"))
         } else {
             TreeListFile::decode(&mut Cursor::new(bytes), &None)
-                .map(|file| list_trees(&file))
+                .map(|file| list_trees(&file, self.unit(), self.project.extent_z()))
                 .map_err(|error| format!("{name}{TREE_LIST_EXTENSION}: {error}"))
         };
 
@@ -356,11 +356,17 @@ impl Tile {
     /// Why the trees can't be generated; None when they can.
     pub fn trees_unavailable(&self) -> Option<&'static str> {
         if self.generation_params().is_none() {
-            Some("no Assembly Kit vegetation parameters (Rome 2's kit has none)")
+            Some("no Assembly Kit vegetation parameters (Rome 2's and Three Kingdoms' kits have none)")
         } else if self.project.raw_root.is_none() {
             Some("the tile is not under an Assembly Kit's raw_data")
         } else if vegetation::seeds(self.tscene()).is_none() {
             Some("tile.ted has no <Vegetation> seeds")
+        } else if self.project.blend.is_none()
+            && crate::tk_ground::is_three_kingdoms(&self.project.dir)
+            && !self.project.dir.join("blend_map.tif").is_file()
+        {
+            // Decompiled from its binary: its ground is Three Kingdoms' own blend maps, which the generator does not read.
+            Some("the tile has no blend_map.tif")
         } else {
             None
         }
@@ -775,13 +781,14 @@ impl Tile {
             })
             .collect::<Vec<_>>();
         // Their matrices on the pool too; the entities in order.
+        let lf = self.lifting_lf();
         let placed = trees
             .par_iter()
             .enumerate()
             .zip(ground)
             .filter_map(|((k, t), g)| {
                 let (z, y, tilted) = g?;
-                let at = translation(Float3::new(t.x, y, z));
+                let at = translation(Float3::new(t.x, y + lf.map_or(0.0, |lf| lf.height_at(t.x, z)), z));
                 let turn = rotation_y(-t.yaw) * scaling(t.scale / unit);
                 let seed = ((k as u32).wrapping_mul(2_654_435_761) >> 8) as f32 / 16_777_216.0;
                 Some((k, at * tilted * turn, seed, untilted_rows(&(at * turn))))
@@ -862,7 +869,7 @@ pub fn convert_whole_tile_exclusion(project: &mut TileProject) -> Result<Option<
         let name = entry.file_name().to_string_lossy().to_lowercase();
         let Ok(bytes) = std::fs::read(entry.path()) else { continue };
         let trees = if name.ends_with(TREE_LIST_EXTENSION) {
-            TreeListFile::decode(&mut Cursor::new(bytes), &None).map(|f| list_trees(&f)).ok()
+            TreeListFile::decode(&mut Cursor::new(bytes), &None).map(|f| list_trees(&f, unit, ez)).ok()
         } else if name.ends_with(OLD_TREE_LIST_EXTENSION) {
             OldList::parse(OldListKind::Tree, &bytes).map(|l| old_list_trees(&l)).ok()
         } else {
@@ -960,9 +967,12 @@ pub(crate) fn tilt(dx: f32, dz: f32) -> Float4x4 {
     t
 }
 
-/// The trees of a decoded list with the game's yaws.
-fn list_trees(file: &TreeListFile) -> Vec<ListTree> {
+/// The trees of a decoded list with the game's yaws, in metres (`unit` scene units each), z from the far edge of a tile `extent_z` metres
+/// long as Attila's lists have it (Three Kingdoms' z is the scene's).
+fn list_trees(file: &TreeListFile, unit: f64, extent_z: f64) -> Vec<ListTree> {
     let mut trees = Vec::new();
+    let tk = *file.tree_list().three_kingdoms();
+    let (to_m, extent) = (list_xz_to_metres(tk, unit) as f32, extent_z as f32);
     for vector in file.tree_list().tree_list() {
         let model = vector.key().replace('\\', "/").to_lowercase();
         let mut rand = SEED;
@@ -970,9 +980,9 @@ fn list_trees(file: &TreeListFile) -> Vec<ListTree> {
             rand = rand.wrapping_mul(0x343fd).wrapping_add(0x269ec3);
             trees.push(ListTree {
                 model: model.clone(),
-                x: *item.x(),
+                x: *item.x() * to_m,
                 y: *item.y(),
-                z: *item.z(),
+                z: if tk { extent - *item.z() * to_m } else { *item.z() * to_m },
                 scale: *item.scale(),
                 freeform: *item.flags() != 0,
                 yaw: (rand >> 16) as f32 * YAW_STEP,

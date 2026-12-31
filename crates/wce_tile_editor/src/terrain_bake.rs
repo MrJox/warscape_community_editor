@@ -3,7 +3,8 @@
 //! (terrain/textures/battle/<climate>/<group>/<variation>_<season>_diffuse.dds), each repeating every `blend_pixel_scale` metres of the
 //! climate's texture list. The result is one RGBA8 image over the bordered tile (the area of the height map) that the renderer cuts into the
 //! terrain patches' textures. This is the CPU stand-in for the game's blend pass (docs/re/terrain.md): the same inputs and the same weights,
-//! baked once per tile / climate / season instead of evaluated per pixel; it carries no normal detail and no mid-distance layers yet.
+//! baked once per tile / climate / season instead of evaluated per pixel; it carries no normal detail and no mid-distance layers yet. A
+//! Three Kingdoms tile has its own two maps and eight textures instead (`tk_ground`).
 
 use std::path::PathBuf;
 
@@ -12,7 +13,7 @@ use wce_formats::dds_decode::{Rgba8Image, dds_decode_mip, dds_info};
 use wce_formats::tile_climate::ClimateList;
 use wce_formats::tile_entry::TileTextureGroup;
 use wce_foundation::{log, wce_prof};
-use wce_tile::blend_field::BlendField;
+use wce_tile::blend_field::{BlendField, three_kingdoms_texture};
 use wce_tile::ground_type_field::GroundTypeField;
 use wce_vfs::files::Files;
 
@@ -263,7 +264,11 @@ pub fn bake_terrain_colour(
     let blend = match blend {
         Some(b) => b,
         None => {
-            read = if req.blend_map.exists() { BlendField::read(&req.blend_map)? } else { return Err("no blend_map.tif".to_owned()) };
+            read = if req.blend_map.exists() {
+                BlendField::read(&req.blend_map)?
+            } else {
+                wce_tile::tile_project::three_kingdoms_blend(&req.folder)?.ok_or("no blend_map.tif")?
+            };
             &read
         }
     };
@@ -284,6 +289,7 @@ pub fn bake_terrain_colour(
     let folder = climate.map_or_else(|| climates.default_folder(), |c| climates.folder_of(c));
     let groups = group_names(&req.groups).map(|g| climates.group_of(climate, g));
     let exists = |p: &str| files.exists(p);
+    let own = crate::tk_ground::is_three_kingdoms(&req.folder).then(|| crate::tk_ground::textures(&req.folder, &req.groups, Some(files)));
 
     let mut layers = vec![];
     let (mut missing, mut wanted) = (0, 0);
@@ -303,10 +309,17 @@ pub fn bake_terrain_colour(
             continue;
         }
 
-        let ct = climate.and_then(|cl| cl.find(group)).or_else(|| climates.find("default").and_then(|d| d.find(group)));
-        let scale = ct.filter(|ct| ct.blend_pixel_scale > 0.5).map_or(40.1, |ct| ct.blend_pixel_scale);
-        let path =
-            if group.is_empty() { None } else { climates.texture_path(&folder, group, (c % 4) as i32, &req.look.season, false, exists) };
+        let (path, scale) = if let Some(own) = &own {
+            let name = three_kingdoms_texture(c).map_or("", |t| &own[t]);
+            (crate::tk_ground::picture(&req.folder, &req.look, name, files), crate::tk_ground::REPEAT_M)
+        } else {
+            let ct = climate.and_then(|cl| cl.find(group)).or_else(|| climates.find("default").and_then(|d| d.find(group)));
+            let scale = ct.filter(|ct| ct.blend_pixel_scale > 0.5).map_or(40.1, |ct| ct.blend_pixel_scale);
+            let path = (!group.is_empty())
+                .then(|| climates.texture_path(&folder, group, (c % 4) as i32, &req.look.season, false, exists))
+                .flatten();
+            (path, scale)
+        };
         let Some(path) = path else {
             missing += 1;
             continue;

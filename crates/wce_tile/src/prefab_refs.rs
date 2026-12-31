@@ -389,8 +389,15 @@ pub struct Recognised {
     pub named_but_different: usize,
 }
 
+/// Whether an element is an instance group of a Three Kingdoms tile's object files, a prefab instance or what stands on a building slot:
+/// the export writes such a one whole, into the file it is from.
+pub fn of_tile_files(doc: &XmlDoc, e: usize) -> bool {
+    use crate::project_files::{BMD_REF_ATTR, DISTRICT_REF_ATTR};
+    doc.elements()[e].name == "UserInstanceGroup" && [BMD_REF_ATTR, DISTRICT_REF_ATTR].iter().any(|a| doc.find_attr(e, a).is_some())
+}
+
 /// The instance groups of a scene named after a prefab (its key, case aside) whose contents are that prefab's (`BaseContents::same_as`),
-/// outermost first: a group inside one found, or inside a reference, is part of it.
+/// outermost first: a group inside one found, inside a reference or inside one of the tile's own files ([`of_tile_files`]) is part of it.
 pub fn recognise(scene: &TedScene, index: &ContentIndex, named: &dyn Fn(&str) -> bool) -> Recognised {
     let mut out = Recognised::default();
     if index.is_empty() {
@@ -403,7 +410,7 @@ pub fn recognise(scene: &TedScene, index: &ContentIndex, named: &dyn Fn(&str) ->
     let mut taken: Vec<bool> = vec![false; els.len()];
     for (g, el) in els.iter().enumerate() {
         // Inside a reference or a copy found: part of it (the parent comes first in the table, so it is marked already).
-        if el.parent.is_some_and(|p| taken[p]) || is_ref(g) {
+        if el.parent.is_some_and(|p| taken[p]) || is_ref(g) || of_tile_files(doc, g) {
             taken[g] = true;
             continue;
         }
@@ -524,10 +531,12 @@ mod tests {
             ("inner", b"<BUILDING_INSTANCE position=\"vector(2,0,0)\" key=\"rock\"/>\n".to_vec()),
         ]);
         let indented = BASE.lines().map(|l| format!("                {l}\n")).collect::<String>();
-        let tile = format!(
-            "<project><SCENE_GRAPH><children>\n<UserInstanceGroup name=\"ROCKS\" position=\"vector(9,9,9)\">\n<children>\n{indented}</children>\n</UserInstanceGroup>\n<UserInstanceGroup name=\"other\" position=\"vector(9,9,9)\">\n<children>\n{indented}</children>\n</UserInstanceGroup>\n<UserInstanceGroup name=\"rocks\">\n<children>\n<BUILDING_INSTANCE position=\"vector(5,0,0)\" key=\"rock\"/>\n</children>\n</UserInstanceGroup>\n</children></SCENE_GRAPH></project>\n"
-        );
-        let scene = TedScene::parse_any(tile.into_bytes()).unwrap();
+        let text = |mark: &str| {
+            format!(
+                "<project><SCENE_GRAPH><children>\n<UserInstanceGroup name=\"ROCKS\"{mark} position=\"vector(9,9,9)\">\n<children>\n{indented}</children>\n</UserInstanceGroup>\n<UserInstanceGroup name=\"other\" position=\"vector(9,9,9)\">\n<children>\n{indented}</children>\n</UserInstanceGroup>\n<UserInstanceGroup name=\"rocks\">\n<children>\n<BUILDING_INSTANCE position=\"vector(5,0,0)\" key=\"rock\"/>\n</children>\n</UserInstanceGroup>\n</children></SCENE_GRAPH></project>\n"
+            )
+        };
+        let scene = TedScene::parse_any(text("").into_bytes()).unwrap();
         let found = recognise(&scene, &index, &|n| n == "rocks");
         assert_eq!(
             found.copies.len(),
@@ -537,5 +546,9 @@ mod tests {
         assert_eq!(found.copies[0].1, "rocks");
         assert_eq!(scene.name(found.copies[0].0), "ROCKS");
         assert_eq!(found.named_but_different, 1);
+
+        let theirs = text(" wce_bmd_ref=\"I4\"");
+        let found = recognise(&TedScene::parse_any(theirs.into_bytes()).unwrap(), &index, &|n| n == "rocks");
+        assert_eq!((found.copies.len(), found.named_but_different), (0, 1), "a prefab instance of the tile's own files stays one");
     }
 }

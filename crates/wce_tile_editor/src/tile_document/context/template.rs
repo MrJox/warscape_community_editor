@@ -59,22 +59,22 @@ const COARSE_CELLS: i32 = 64;
 const OVERLAP_STEPS: i32 = 4;
 
 /// How fast (metres per metre past the edge) the overlap ring of a tile without heights of its own there goes down (`load_template`).
-const RING_DROP: f64 = 2.0;
+pub(crate) const RING_DROP: f64 = 2.0;
 
 /// A decompiled tile's carried binary files (`wce_tile_io`'s `stage_b::CARRIED_DIR`).
 const TERRAIN_CARRIED_DIR: &str = "decompiled_terrain";
 
 /// A tile entry's mask (`mask='0011…'`): which of its cells (128 m subtiles) are the tile's. Row y counts the cells from the tile's -z
 /// edge in the map's terms (v = h - z / 128 of the tile's frame), x its columns.
-struct Mask {
+pub struct Mask {
     w: i32,
     h: i32,
-    cells: Vec<bool>,
+    pub cells: Vec<bool>,
 }
 
 impl Mask {
     /// The entry's mask when it has one of the tile's size (`extent` in metres) with a cell left out; none otherwise.
-    fn of(entry: Option<&wce_formats::tile_entry::TileEntry>, extent: (f64, f64)) -> Option<Self> {
+    pub fn of(entry: Option<&wce_formats::tile_entry::TileEntry>, extent: (f64, f64)) -> Option<Self> {
         let (w, h) = ((extent.0 / 128.0).round() as i32, (extent.1 / 128.0).round() as i32);
         let cells: Vec<bool> = entry?.mask().bytes().map(|c| c == b'1').collect();
         (w > 0 && h > 0 && cells.len() == (w * h) as usize && cells.iter().any(|v| !v)).then_some(Self { w, h, cells })
@@ -86,7 +86,7 @@ impl Mask {
 
     /// How far (metres) a point of the tile's frame lies inside the cells left out: 0 in the tile's own cells and on their edges, else the
     /// distance to the nearest of the eight cells around that is the tile's (a cell's side, 128, when none is).
-    fn depth(&self, x: f64, z: f64) -> f64 {
+    pub fn depth(&self, x: f64, z: f64) -> f64 {
         let v = f64::from(self.h) * 128.0 - z;
         let (i, j) = (((x / 128.0).floor() as i32).clamp(0, self.w - 1), ((v / 128.0).floor() as i32).clamp(0, self.h - 1));
         if self.valid(i, j) {
@@ -207,6 +207,9 @@ pub struct Template {
     /// A custom-mesh tile's mesh (the cliffs), drawn instead of its heights' patches.
     pub custom: Option<Arc<wce_scene::render_scene::CustomTerrainMesh>>,
 
+    /// Where a Three Kingdoms tile's ground is cut open (`Terrain::cuts`), in the tile's frame.
+    pub cuts: Arc<Vec<[Float3; 3]>>,
+
     /// A custom-mesh tile's floor on a campaign map (`custom_floor`): a grid over its cells and each point's state: covered by the mesh
     /// (in x, z: `FLOOR_COVERED`), else bare on the cliff's land side (1) or sea side (0); the map context raises the land side's
     /// (`Frame::place`).
@@ -279,7 +282,7 @@ fn quarter(img: &TerrainImage) -> TerrainImage {
 /// The weight of a tile over its material's rectangle: 1 over the tile (0 .. ex, 0 .. ez), 0 over its border, on texels of ALPHA_TEXEL whose
 /// edges fall on the tile's: sampled bilinearly, it fades from 1 to 0 over a texel across the tile's edge, as the neighbour's rises from 0 to
 /// 1 (the resolve divides by the weights' sum; the blend shader discards below 1 / 11).
-fn alpha_map(m: &TerrainMaterial, ex: f64, ez: f64) -> TerrainImage {
+pub(crate) fn alpha_map(m: &TerrainMaterial, ex: f64, ez: f64) -> TerrainImage {
     let (w, h) = (((m.x1 - m.x0) / ALPHA_TEXEL).round().max(1.0) as u32, ((m.z1 - m.z0) / ALPHA_TEXEL).round().max(1.0) as u32);
     let (sx, sz) = ((m.x1 - m.x0) / f64::from(w), (m.z1 - m.z0) / f64::from(h));
     let mut px = vec![0u8; (w * h * 4) as usize];
@@ -866,21 +869,17 @@ pub fn load_template_with(
 
     // The material with its border (at most what the height map has), its normal map from the heights over it, its alpha map, its box.
     let border = project.border_m();
-    let material = scratch
-        .find(t.terrain_entity)
-        .and_then(|e| match &e.payload {
-            Payload::Terrain(tr) => tr.material.clone(),
-            _ => None,
-        })
-        .map(|m| {
-            let alpha = files
-                .as_deref()
-                .zip(project.entry.as_ref())
-                .and_then(|(f, e)| game_alpha(e, (project.info.cells_x.max(1), project.info.cells_y.max(1)), f));
-            let mut m = context_material(&m, (-border, -border, ex + border, ez + border), (ex, ez), &own, &height, alpha);
-            carried_normal(&mut m, &project.own_dir().join(TERRAIN_CARRIED_DIR).join("normal.dds"), (ex, ez));
-            Arc::new(m)
-        });
+    let ground = scratch.find(t.terrain_entity).and_then(|e| if let Payload::Terrain(ground) = &e.payload { Some(ground) } else { None });
+    let cuts = ground.map(|g| g.cuts.clone()).unwrap_or_default();
+    let material = ground.and_then(|g| g.material.clone()).map(|m| {
+        let alpha = files
+            .as_deref()
+            .zip(project.entry.as_ref())
+            .and_then(|(f, e)| game_alpha(e, (project.info.cells_x.max(1), project.info.cells_y.max(1)), f));
+        let mut m = context_material(&m, (-border, -border, ex + border, ez + border), (ex, ez), &own, &height, alpha);
+        carried_normal(&mut m, &project.own_dir().join(TERRAIN_CARRIED_DIR).join("normal.dds"), (ex, ez));
+        Arc::new(m)
+    });
 
     let mut entities: Vec<(Float4x4, Payload)> = scratch
         .entities()
@@ -895,7 +894,8 @@ pub fn load_template_with(
     // The mid ring's first.
     entities.sort_by_key(|(_, p)| !is_mid(p));
     let mid = entities.iter().take_while(|(_, p)| is_mid(p)).count();
-    let mut tpl = Template { extent: (ex, ez), own, material, entities, mid, load_s: t0.elapsed().as_secs_f64(), ..Default::default() };
+    let load_s = t0.elapsed().as_secs_f64();
+    let mut tpl = Template { extent: (ex, ez), own, material, cuts, entities, mid, load_s, ..Default::default() };
     tpl.finish();
     Ok(tpl)
 }

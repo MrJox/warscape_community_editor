@@ -23,6 +23,7 @@ use wce_scene::render_scene::{EntityId, Grass, LayerId, Payload, RenderScene};
 use wce_tile::vegetation::{
     self,
     grass::{GrassParams, generate_grass},
+    list_xz_to_metres,
 };
 
 use super::vegetation::tilt;
@@ -72,7 +73,7 @@ impl Tile {
     /// Why the grass can't be generated; None when it can.
     pub fn grass_unavailable(&self) -> Option<&'static str> {
         if vegetation::grass_params_path(&self.project).is_none() {
-            Some("no Assembly Kit max_grass.xml (Rome 2's kit has none)")
+            Some("no Assembly Kit max_grass.xml (Rome 2's and Three Kingdoms' kits have none)")
         } else if self.project.raw_root.is_none() {
             Some("the tile is not under an Assembly Kit's raw_data")
         } else if vegetation::grass_seed(self.tscene()).is_none() {
@@ -105,13 +106,18 @@ impl Tile {
             };
         };
         match GrassListFile::decode(&mut Cursor::new(bytes), &None) {
-            Ok(f) => Some(
-                f.grass_list()
-                    .grass_list()
-                    .iter()
-                    .map(|v| (v.key().replace('\\', "/").to_lowercase(), v.value().iter().map(|i| (*i.x(), *i.z())).collect()))
-                    .collect(),
-            ),
+            Ok(f) => {
+                // Version 2 is Three Kingdoms': its z is the scene's, Attila's runs from the far edge (as `add_grass` takes them).
+                let tk = *f.grass_list().serialise_version() == 2;
+                let to_m = list_xz_to_metres(tk, self.unit()) as f32;
+                let extent = self.project.extent_z() as f32;
+                let at = |x: f32, z: f32| (x * to_m, if tk { extent - z * to_m } else { z * to_m });
+                let list = f.grass_list().grass_list().iter();
+                Some(
+                    list.map(|v| (v.key().replace('\\', "/").to_lowercase(), v.value().iter().map(|i| at(*i.x(), *i.z())).collect()))
+                        .collect(),
+                )
+            }
             Err(error) => {
                 log::warn(format!("{file}: {error}"));
                 Some(vec![])
@@ -218,6 +224,12 @@ impl Tile {
     /// model. No real climate has `rock/*`, `mud/*` or `sand/*` models (only `default` has), so BOB's patches on rock and mud are not drawn.
     fn grass_model(&self, key: &str) -> Option<String> {
         let files = self.files.as_deref()?;
+        // Three Kingdoms' lists key a model by its path (`terrain/vegetation/battle/grass/tem_grass0_9.rigid_model_v2`).
+        let own = key.replace('\\', "/").to_lowercase();
+        if own.ends_with(".rigid_model_v2") {
+            return files.exists(&own).then_some(own);
+        }
+
         let climate = self.climates().find(&self.look.climate).map_or_else(|| "default".to_owned(), |c| c.name.to_lowercase());
         let path = format!("terrain/vegetation/battle/grass/{climate}/{key}.rigid_model_v2");
         files.exists(&path).then_some(path)
@@ -378,10 +390,15 @@ impl Tile {
                 }
             }
 
+            let lf = self.lifting_lf();
             let instances = kept
                 .par_iter()
                 .map(|&(x, z, sx, sz, h, yaw)| {
-                    let w = translation(Float3::new(x, h / unit, z)) * tilt(sx / unit, sz / unit) * rotation_y(-yaw) * scaling(1.0 / unit);
+                    let lift = lf.map_or(0.0, |lf| lf.height_at(x, z));
+                    let w = translation(Float3::new(x, h / unit + lift, z))
+                        * tilt(sx / unit, sz / unit)
+                        * rotation_y(-yaw)
+                        * scaling(1.0 / unit);
                     let r = |i: usize| [w.m[i][0], w.m[i][1], w.m[i][2], w.m[i][3]];
                     let (a, b, c) = (r(0), r(1), r(2));
                     [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3]]

@@ -652,6 +652,7 @@ impl Tile {
             world.m[0][3] += (x / unit) as f32;
             world.m[1][3] += (y / unit) as f32;
             world.m[2][3] += (z / unit) as f32;
+            world = self.on_context_lf(world);
             // A tree as the game draws it (as the tree list's): tilted about its foot to the ground, its untilted matrix in POSITION5..7 so
             // that the shaders keep the trunk upright and only the roots follow the slope.
             let (world, payload) = match payload {

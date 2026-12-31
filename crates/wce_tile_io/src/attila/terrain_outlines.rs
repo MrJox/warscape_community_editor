@@ -5,21 +5,30 @@
 
 #![allow(clippy::needless_range_loop)]
 
+use crate::conventions::Bob;
+
 /// The no-go samples of a field of heights (`w` x `h`, rows as `final_heights.dds`; EmpireUtility `FUN_10037df0` / `FUN_10a82a10`):
 /// the normal by central differences (the sample itself past the edges) at a spacing of the tile database's `unit_scale` (2) per
 /// sample, no-go where its upright component is below the sine of 90 degrees less the passable slope (`MAXIMUM_PASSABLE_SLOPE_ANGLE_
-/// DEGREES`, 30), all in f32.
-pub fn no_go(heights: &[f32], w: usize, h: usize, spacing: f32, max_slope_degrees: f32) -> Vec<bool> {
+/// DEGREES`, 30), all in f32. `ground` says which samples have ground (empty: all): one without is not no-go, and to one beside it it is an
+/// edge.
+pub fn no_go(heights: &[f32], w: usize, h: usize, spacing: f32, max_slope_degrees: f32, ground: &[bool]) -> Vec<bool> {
     let limit = (f64::from((90.0f32 - max_slope_degrees) * 0.017_453_292)).sin() as f32;
     let at = |x: usize, y: usize| heights[y * w + x];
+    let has = |x: usize, y: usize| ground.is_empty() || ground[y * w + x];
     let mut out = Vec::with_capacity(w * h);
     for y in 0..h {
         for x in 0..w {
+            if !has(x, y) {
+                out.push(false);
+                continue;
+            }
+
             let here = at(x, y);
-            let left = if x > 0 { at(x - 1, y) } else { here };
-            let right = if x + 1 < w { at(x + 1, y) } else { here };
-            let up = if y > 0 { at(x, y - 1) } else { here };
-            let down = if y + 1 < h { at(x, y + 1) } else { here };
+            let left = if x > 0 && has(x - 1, y) { at(x - 1, y) } else { here };
+            let right = if x + 1 < w && has(x + 1, y) { at(x + 1, y) } else { here };
+            let up = if y > 0 && has(x, y - 1) { at(x, y - 1) } else { here };
+            let down = if y + 1 < h && has(x, y + 1) { at(x, y + 1) } else { here };
             let (sy, sx) = (spacing * 2.0, spacing * 2.0);
             let ny = sy * sx;
             let nx = (down - up) * 0.0 - sy * (right - left);
@@ -129,7 +138,8 @@ struct Traced {
 /// case 1, or a case 9 whose upper left cell is already traced) not inside one found before is walked by the table until the outline
 /// closes (or w h / 4 steps), its cells marked with the outline's number; it is kept when its walk is wider or taller than the
 /// minimum.
-fn trace(set: &[bool], w: usize, h: usize, min_size: i64) -> Vec<Traced> {
+fn trace(set: &[bool], w: usize, h: usize, min_size: i64, bob: Bob) -> Vec<Traced> {
+    let is_inside = if bob == Bob::ThreeKingdoms { inside_not_on } else { inside_outline };
     let mut g = set.iter().map(|&s| u32::from(s)).collect::<Vec<_>>();
     let get = |g: &[u32], x: i64, y: i64| g[y as usize * w + x as usize];
     let case = |g: &[u32], x: i64, y: i64| {
@@ -185,7 +195,7 @@ fn trace(set: &[bool], w: usize, h: usize, min_size: i64) -> Vec<Traced> {
             break;
         }
 
-        let inside = out.iter().any(|(t, b)| b[0] <= cx && cx <= b[2] && b[1] <= cy && cy <= b[3] && inside_outline(&t.points, cx, cy));
+        let inside = out.iter().any(|(t, b)| b[0] <= cx && cx <= b[2] && b[1] <= cy && cy <= b[3] && is_inside(&t.points, cx, cy));
         if inside {
             cx += 1;
             continue;
@@ -249,6 +259,22 @@ fn inside_outline(points: &[Point], x: i64, y: i64) -> bool {
         let ((xi, yi), (xj, yj)) = (points[i], points[(i + n - 1) % n]);
         if (yi > y) != (yj > y) && (x as f64) < ((xj - xi) * (y - yi)) as f64 / (yj - yi) as f64 + xi as f64 {
             odd = !odd;
+        }
+    }
+
+    odd
+}
+
+/// [`inside_outline`] in Three Kingdoms' BOB, for the upright and level edges a traced outline has: a point on one is not inside.
+fn inside_not_on(points: &[Point], x: i64, y: i64) -> bool {
+    let mut odd = false;
+    for edge in points.windows(2) {
+        let ((ax, ay), (bx, by)) = (edge[0], edge[1]);
+        let (low, high) = (ay.min(by), ay.max(by));
+        if ax == bx && ax < x {
+            odd ^= low <= y && y < high;
+        } else if low <= y && y <= high && ax.min(bx) <= x && x <= ax.max(bx) {
+            return false;
         }
     }
 
@@ -341,11 +367,13 @@ fn touches_box(line: Line, b: [f32; 4]) -> bool {
 struct Simplifier {
     outlines: Vec<Vec<P>>,
     boxes: Vec<[f32; 4]>,
+    bob: Bob,
 }
 
 impl Simplifier {
     /// `is_valid_outline` (`FUN_10a86110`): the segment from the last kept point to `end` crosses none of the kept segments, none of
-    /// the outline's edges from `end` on, nor any other outline whose box it touches.
+    /// the outline's edges from `end` on, nor any other outline whose box it touches (Three Kingdoms': nor any edge from the `end`th on of the
+    /// others).
     fn valid(&self, c: usize, end: usize, kept: &[P]) -> bool {
         let last = kept[kept.len() - 1];
         let to = self.outlines[c][end];
@@ -360,6 +388,10 @@ impl Simplifier {
                 }
 
                 if crosses(line, &self.outlines[c], end) {
+                    return false;
+                }
+            } else if self.bob == Bob::ThreeKingdoms {
+                if crosses(line, &self.outlines[d], end) {
                     return false;
                 }
             } else if touches_box(line, self.boxes[d]) && crosses(line, &self.outlines[d], 0) {
@@ -550,10 +582,36 @@ pub fn terrain_outlines(heights: &[f32], w: usize, h: usize, go: &[Vec<(f32, f32
     out.into_bytes()
 }
 
+/// The outlines round the areas of a no-go field ([`blur`]red): [`trace`]d, those that span more than 6 samples, their points `spacing` a
+/// sample without the closing one, and simplified three times: 3 passes at 0.99 with a lookahead of 10, 1 at 3 growing only, 1 at 1.
+pub fn outlines_of(field: &[bool], w: usize, h: usize, spacing: f32, bob: Bob) -> Vec<Vec<(f32, f32)>> {
+    let traced = trace(field, w, h, 6, bob);
+    let outlines = traced
+        .iter()
+        .map(|t| t.points[..t.points.len() - 1].iter().map(|&(x, y)| (spacing * x as f32, spacing * y as f32)).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let boxes = outlines
+        .iter()
+        .map(|o| {
+            let (mut lo, mut hi) = (o[0], o[0]);
+            for &p in o {
+                lo = (lo.0.min(p.0), lo.1.min(p.1));
+                hi = (hi.0.max(p.0), hi.1.max(p.1));
+            }
+            [lo.0, lo.1, hi.0, hi.1]
+        })
+        .collect();
+    let mut s = Simplifier { outlines, boxes, bob };
+    s.simplify(3, 0.99, 10, true, true);
+    s.simplify(1, 3.0, 4, true, false);
+    s.simplify(1, 1.0, 4, true, true);
+    s.outlines
+}
+
 /// The field the automatic no-go areas are traced from, one value per sample of `heights`: the steep ground, less the go outlines `go`,
 /// blurred as BOB blurs it before tracing.
 pub fn no_go_field(heights: &[f32], w: usize, h: usize, go: &[Vec<(f32, f32)>]) -> Vec<bool> {
-    let mut field = no_go(heights, w, h, 2.0, 30.0);
+    let mut field = no_go(heights, w, h, 2.0, 30.0, &[]);
     cut_go_outlines(&mut field, w, h, go);
     blur(&field, w, h)
 }
@@ -568,27 +626,7 @@ pub fn no_go_outlines(
     mask: &[bool],
     cells: (usize, usize),
 ) -> Vec<Vec<(f32, f32)>> {
-    let field = no_go_field(heights, w, h, go);
-    let traced = trace(&field, w, h, 6);
-    let outlines = traced
-        .iter()
-        .map(|t| t.points[..t.points.len() - 1].iter().map(|&(x, y)| (2.0 * x as f32, 2.0 * y as f32)).collect::<Vec<_>>())
-        .collect::<Vec<_>>();
-    let boxes = outlines
-        .iter()
-        .map(|o| {
-            let (mut lo, mut hi) = (o[0], o[0]);
-            for &p in o {
-                lo = (lo.0.min(p.0), lo.1.min(p.1));
-                hi = (hi.0.max(p.0), hi.1.max(p.1));
-            }
-            [lo.0, lo.1, hi.0, hi.1]
-        })
-        .collect();
-    let mut s = Simplifier { outlines, boxes };
-    s.simplify(3, 0.99, 10, true, true);
-    s.simplify(1, 3.0, 4, true, false);
-    s.simplify(1, 1.0, 4, true, true);
+    let outlines = outlines_of(&no_go_field(heights, w, h, go), w, h, 2.0, Bob::Attila);
     // `FUN_100886f0`: an outline stays only when every point's subtile (`(int)(x x f32(1 / 256))`, the field's space) is
     // `subtile_masked_valid`: inside the tile, and in the mask (BOB passes the field's y, rows from the top, where the mask's rows
     // count from the bottom). Points on the far edges (2 (w - 1)) fall in the subtile past the last, so outlines touching the right or
@@ -602,5 +640,5 @@ pub fn no_go_outlines(
             super::bob_tile::subtile_valid(mask, cells_x as usize, cells_y as usize, cx, cy)
         })
     };
-    s.outlines.into_iter().filter(|o| valid(o)).collect()
+    outlines.into_iter().filter(|o| valid(o)).collect()
 }

@@ -85,7 +85,7 @@ impl TileTool {
         // The defenders: their unit's firing check, and the ground in front of them shaded.
         gui::separator_text("Defenders");
         if reading {
-            gui::text_disabled("Reading the unit tables...");
+            gui::text_disabled(crate::ref_units::no_units(e));
         } else {
             let tip = "The unit on the walls: every firing position of the walls and buildings is coloured by how much of the ground in \
                        front of it this unit can shoot at (green most, amber some, red little; blue under a roof).";

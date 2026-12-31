@@ -269,10 +269,14 @@ impl TileDocument {
     ///
     /// # Errors
     ///
-    /// Fewer than 3 points, or the scene could not be edited.
+    /// Fewer than 3 points, a game whose water plane is not known ([`super::Tile::lays_pieces`]), or the scene could not be edited.
     pub fn create_lake(&mut self, into: usize, outline: &[Float3], level: Option<f32>) -> Result<usize, String> {
         use wce_tile::new_instances::element_text;
         use wce_tile::ted_scene::format_number;
+
+        if !self.tile().lays_pieces() {
+            return Err("lakes can't be made for this game yet: the editor doesn't know its water plane".to_owned());
+        }
 
         let Some(level) = level.or_else(|| self.lake_level(outline)) else {
             return Err("draw a lake's outline: 3 points or more".to_owned());

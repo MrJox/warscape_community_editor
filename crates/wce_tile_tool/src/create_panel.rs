@@ -474,11 +474,14 @@ impl TileTool {
             }
         }
 
-        // The types the game has (Rome 2's tiles have no civilians or lite building zones).
+        // The types the game has (Rome 2's tiles have no civilians or lite building zones), and those whose pieces or units the editor
+        // knows.
         let features = e.game().features;
         let has = |kind: &str| match kind {
             "CivilianShelter" | "CivilianDeploymentZone" => features.civilians,
             "LiteBuildingZone" => features.lite_buildings,
+            wce_tile_editor::tile_document::LAKE | wce_tile_editor::tile_document::WALL_SPLINE => features.piece_tables,
+            "WceRefHuman" | "WceRefUnit" | "WceRefShip" => crate::ref_units::has_units(e),
             _ => true,
         };
         for (category, kind, drawn) in
@@ -1910,14 +1913,20 @@ pub fn make_set_for_script(t: &mut TileTool, e: &mut Editor, name: &str) -> Resu
 }
 
 impl TileTool {
-    /// The biome presets (the built-in ones first), read once; again after a preset is saved or deleted.
+    /// The biome presets (the built-in ones first, but in a game whose plants and rocks they don't have), read once; again after a preset
+    /// is saved or deleted.
     pub(crate) fn biome_presets(&mut self, e: &mut Editor) -> Arc<Vec<wce_tile::biomes::Biome>> {
         if let Some(b) = &self.biome_presets {
             return b.clone();
         }
 
         let root = wce_tile::biomes::presets_root(&Self::workspace_dir(e).join("raw_data"));
-        let b = Arc::new(wce_tile::biomes::scan_presets(&root));
+        let mut presets = wce_tile::biomes::scan_presets(&root);
+        if !e.game().features.piece_tables {
+            presets.retain(|b| b.folder != wce_tile::biomes::BUILTIN_FOLDER);
+        }
+
+        let b = Arc::new(presets);
         self.biome_presets = Some(b.clone());
         b
     }

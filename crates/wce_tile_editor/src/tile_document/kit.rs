@@ -7,6 +7,17 @@ use std::path::{Path, PathBuf};
 
 use super::TileDocument;
 
+/// Save To takes a folder. Only the two scene file names callers use explicitly stand for their parent.
+pub(super) fn save_folder(target: &Path) -> &Path {
+    use wce_tile::project_files::{TED_FILE, WCE_FILE};
+    let scene = target.file_name().is_some_and(|name| name.eq_ignore_ascii_case(TED_FILE) || name.eq_ignore_ascii_case(WCE_FILE));
+    if scene && !target.is_dir() {
+        return target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    }
+
+    target
+}
+
 /// The tile folder of a path (`terrain/tiles/<kind>/.../<variation>`, `/` separated), if it has one.
 pub fn tile_folder(path: &Path) -> Option<String> {
     let g = path.to_string_lossy().replace('\\', "/");
@@ -67,6 +78,35 @@ impl TileDocument {
         tile.building_db = std::cell::OnceCell::new();
     }
 
+    /// The buildings' model folders in the game's packs where they are not the key (`game_data::building_categories_in_packs`): after the
+    /// kits' tables.
+    pub fn set_pack_models(&mut self, models: std::sync::Arc<std::collections::HashMap<String, String>>) {
+        let tile = self.tile_mut();
+        // Keys looked up while their model folder was not known are looked at again.
+        let again: Vec<String> = tile.models.keys().filter(|k| models.contains_key(super::index::plain_key(k))).cloned().collect();
+        for k in &again {
+            tile.models.remove(k);
+        }
+
+        tile.fallbacks.retain(|k| !again.contains(k));
+        tile.pack_models = Some(models);
+        tile.building_db = std::cell::OnceCell::new();
+        if !again.is_empty() {
+            tile.resolve_buildings();
+            tile.rebuild_items(false);
+        }
+    }
+
+    /// The compressor of a Three Kingdoms tile's painted blend maps; without one such a tile's painting is not saved, which the save says.
+    pub fn set_blend_encoder(&mut self, encoder: super::BlendEncoder) {
+        self.tile_mut().blend_encoder = Some(encoder);
+    }
+
+    /// The reader of the heights a Three Kingdoms tile came with; without one its ground keeps the game's shading where they are edited.
+    pub fn set_carried_heights(&mut self, read: super::CarriedHeights) {
+        self.tile_mut().carried_heights = Some(read);
+    }
+
     /// The buildings' categories in the game's packs (`wce_tile_io::attila::game_data::building_categories_in_packs`): the last source
     /// of the table, after the kits.
     pub fn set_pack_categories(&mut self, categories: std::sync::Arc<std::collections::HashMap<String, String>>) {
@@ -85,8 +125,8 @@ impl TileDocument {
     /// open tile having a database entry to make the new one's from. Saved there as is, the folder would hold a tile no entry points to:
     /// it would open again without its height range, size and colour.
     pub fn save_as_new_tile(&self, target: &Path) -> Option<(String, String, String)> {
-        let folder = if target.extension().is_some() { target.parent()? } else { target };
         let raw = self.projects_root()?.join("raw_data");
+        let folder = save_folder(target);
         let rel = folder.strip_prefix(&raw).ok()?.to_string_lossy().replace('\\', "/");
         let parts = rel.trim_matches('/').split('/').collect::<Vec<_>>();
         let [terrain, tiles, kind, set, name, variation] = parts[..] else { return None };
@@ -753,8 +793,12 @@ pub struct WallSources<'a> {
 
 impl TileDocument {
     /// The manual trees the game will not have: those outside every vegetation exclusion polygon, which BOB leaves out
-    /// (`wce_tile::vegetation::trees_outside_exclusions`).
+    /// (`wce_tile::vegetation::trees_outside_exclusions`). None of a Three Kingdoms tile's: its own tree lists go back into its export.
     pub fn trees_outside_exclusions(&self) -> Vec<usize> {
+        if crate::tk_ground::is_three_kingdoms(&self.project().dir) {
+            return vec![];
+        }
+
         wce_tile::vegetation::trees_outside_exclusions(self.tile().tscene())
     }
 }

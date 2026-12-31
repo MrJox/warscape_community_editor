@@ -164,3 +164,26 @@ fn set_density_is_a_minimal_edit() {
     let after = String::from_utf8(t.save()).unwrap();
     assert_eq!(before.replacen("raw_data_tri_density='4294967295'", "raw_data_tri_density='128'", 1), after);
 }
+
+#[test]
+fn a_location_with_a_row_a_size_resolves_each_variation_to_its_row() {
+    // Three Kingdoms: one location, a row a size, each with its own variation (decompiled as an entry file a row), and a tile in another's
+    // folder.
+    let raw = tempfile::tempdir().unwrap();
+    let tiles = raw.path().join("terrain/tiles/battle/_tile_database/TILES");
+    fs::create_dir_all(&tiles).unwrap();
+    let row = |set: &str, w: u32, h: u32, v: &str| {
+        format!(
+            "<TILE serialise_version='3' location='terrain/tiles/battle/{set}' tile_set='valleys' width='{w}' height='{h}'>\r\n\t<VARIATIONS>\r\n\t\t<VARIATION location='{v}'/>\r\n\t</VARIATIONS>\r\n</TILE>\r\n"
+        )
+    };
+    fs::write(tiles.join("valleys_2x4_0.xml"), row("valleys", 2, 4, "2x4_a")).unwrap();
+    fs::write(tiles.join("valleys_1x2_1.xml"), row("valleys", 1, 2, "1x2_a")).unwrap();
+    fs::write(tiles.join("valleys_2x4_a_forest0.xml"), row("valleys/2x4_a", 4, 4, "forest0")).unwrap();
+    let index = TileIndex::build(raw.path(), None);
+    let folder = raw.path().join("terrain/tiles/battle/valleys");
+    for (v, name, w) in [("1x2_a", "valleys_1x2_1", 1), ("2x4_a", "valleys_2x4_0", 2), ("2x4_a/forest0", "valleys_2x4_a_forest0", 4)] {
+        let r = index.resolve(&folder.join(v).join("tile.ted"));
+        assert_eq!((r.entry.map(|e| (e.name.as_str(), e.width)), r.variation), (Some((name, w)), Some(0)), "{v}");
+    }
+}

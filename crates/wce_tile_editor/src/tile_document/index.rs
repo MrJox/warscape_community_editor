@@ -3,11 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rayon::prelude::*;
+use wce_formats::bmd3k;
 use wce_formats::c_num::strtod_prefix;
 use wce_formats::tile_climate::ClimateList;
 use wce_foundation::math::{Double3, Double3x3, Float3, Float4x4};
 use wce_foundation::{log, wce_prof};
-use wce_scene::render_scene::overlay_colour;
+use wce_scene::render_scene::{LfMap, Overlay, overlay_colour};
 use wce_tile::building_db::BuildingDb;
 pub(crate) use wce_tile::building_pieces::{
     copied_piece, destruct_number, piece_copy, piece_tag, plain_piece, static_piece, unnamed_piece, working_anim,
@@ -342,6 +343,17 @@ pub(crate) fn parse_triple(s: &str, prefix: &str) -> Option<Double3> {
     Some(out.into())
 }
 
+/// [`Tile::shown_overlay`] on an LF map (none: as it is).
+pub(crate) fn lifted_overlay(mut o: Overlay, lf: Option<&LfMap>) -> Overlay {
+    if let Some(lf) = lf {
+        for v in o.lines.iter_mut().chain(&mut o.triangles) {
+            v.p.y += lf.height_at(v.p.x, v.p.z);
+        }
+    }
+
+    o
+}
+
 pub(crate) fn matrix_of(w: &WorldTransform, unit: f64, scale: Option<Double3>) -> Float4x4 {
     let mut m = Float4x4::IDENTITY;
     let s = scale.unwrap_or(Double3::new(1.0, 1.0, 1.0));
@@ -374,6 +386,35 @@ pub(crate) fn in_game(export_type: &str, escalations: u8) -> bool {
     }
 }
 
+/// Whether what is below `elem` comes from object files of its own (a Three Kingdoms tile's settlement districts and other layers): the game
+/// loads those, though their layers are not exported.
+fn of_own_files(doc: &wce_formats::xml_doc::XmlDoc, elem: usize) -> bool {
+    let tied = |c: usize| doc.find_attr(c, wce_tile::project_files::DISTRICT_REF_ATTR).is_some();
+    doc.elements()[elem].children.iter().any(|&c| tied(c) || of_own_files(doc, c))
+}
+
+/// Between a building's key and its own tags in the index's keys (`set03_ridges01|settlement_district_wo`): a Three Kingdoms composite
+/// building shows the parts of its settlement district, or of the tags its layer gives it.
+const TAGS_KEY_SEP: char = '|';
+
+/// The building key of a key of the index: without its tags.
+pub(super) fn plain_key(key: &str) -> &str {
+    key.split_once(TAGS_KEY_SEP).map_or(key, |(k, _)| k)
+}
+
+/// The own tags of a key of the index.
+fn key_tags(key: &str) -> Vec<String> {
+    key.split_once(TAGS_KEY_SEP).map_or(vec![], |(_, tags)| tags.split_whitespace().map(str::to_owned).collect())
+}
+
+/// The district of a district file reference (`bmd_data.settlement_district_region_2_settlement_district_wo.bin#...`):
+/// `settlement_district_wo`, the last district named in the file's name.
+fn district_of(reference: &str) -> Option<&str> {
+    let file = reference.split('#').next()?.strip_suffix(".bin")?;
+    let district = &file[file.rfind("settlement_district_")?..];
+    (!district.starts_with("settlement_district_region")).then_some(district)
+}
+
 /// The parsed local transform and flags of one element.
 #[derive(Clone, Default)]
 struct Local<'a> {
@@ -383,7 +424,7 @@ struct Local<'a> {
     /// `eul` as a matrix (made in the parallel pass: the trigonometry was a good part of the serial one).
     rot: Option<Double3x3>,
 
-    /// The model key of a building, vegetation or simple mesh instance (not empty).
+    /// The model key of a building (with its own tags, [`TAGS_KEY_SEP`]), vegetation or simple mesh instance (not empty).
     key: Option<std::borrow::Cow<'a, str>>,
 
     /// 1: has a flags attribute, 2: OIF_VISIBLE, 4: OIF_ACTIVE.
@@ -467,7 +508,7 @@ impl<'a> Parse<'a> {
         }
 
         if let Some(mask) = self.game_layers.filter(|_| kind == LAYER_BIT) {
-            l.not_in_game = raw("export_type").is_some_and(|r| !in_game(&text(r), mask));
+            l.not_in_game = raw("export_type").is_some_and(|r| !in_game(&text(r), mask)) && !of_own_files(doc, i);
         }
 
         l.pos = raw("position").and_then(|r| parse_triple(&text(r), "vector"));
@@ -511,6 +552,13 @@ impl<'a> Parse<'a> {
                 && let Some(k) = doc.find_attr(i, "key")
             {
                 l.key = Some(text(doc.attr_raw(i, k))).filter(|k| !k.is_empty());
+                if let Some(key) = l.key.as_mut().filter(|_| self.keyed[0] == Some(t)) {
+                    let own = |name: &str| doc.find_attr(i, name).map(|a| text(doc.attr_raw(i, a)));
+                    let district = || Some(district_of(&own(wce_tile::project_files::DISTRICT_REF_ATTR)?)?.to_owned());
+                    if let Some(tags) = own(wce_tile::project_files::OWN_TAGS_ATTR).map(|t| t.into_owned()).or_else(district) {
+                        *key = format!("{key}{TAGS_KEY_SEP}{tags}").into();
+                    }
+                }
             }
         }
 
@@ -681,6 +729,54 @@ impl Tile {
         )
     }
 
+    /// The LF under a point (`x`, `z` as drawn) relative to its median under the tile: what a map context lifts the tile's ground by, and
+    /// with `MapFacts::context_lifts_objects` its objects, as the game stands them on the LF plus the tile's heights. 0 without a context.
+    pub fn context_lift(&self, x: f32, z: f32) -> f32 {
+        self.lifting_lf().map_or(0.0, |lf| lf.height_at(x, z))
+    }
+
+    /// Where a point of the tile is drawn: lifted by [`Tile::context_lift`] there.
+    pub fn shown_point(&self, p: Float3) -> Float3 {
+        Float3::new(p.x, p.y + self.context_lift(p.x, p.z), p.z)
+    }
+
+    /// An overlay made at the tile's own heights as it is drawn: each of its corners lifted by [`Tile::context_lift`] there.
+    pub(crate) fn shown_overlay(&self, o: Overlay) -> Overlay {
+        lifted_overlay(o, self.lifting_lf())
+    }
+
+    /// The LF [`Tile::context_lift`] reads (a worker takes it: the tile is not shared between threads).
+    pub(crate) fn lifting_lf(&self) -> Option<&LfMap> {
+        self.context_lf.as_deref().filter(|_| self.context_lifts)
+    }
+
+    /// [`Tile::lifting_lf`] to keep while the tile is changed.
+    pub(crate) fn shared_lifting_lf(&self) -> Option<std::sync::Arc<LfMap>> {
+        self.context_lf.clone().filter(|_| self.context_lifts)
+    }
+
+    /// A drawn matrix lifted by [`Tile::context_lift`] at its origin.
+    pub(crate) fn on_context_lf(&self, mut m: Float4x4) -> Float4x4 {
+        m.m[1][3] += self.context_lift(m.m[0][3], m.m[2][3]);
+        m
+    }
+
+    /// The matrix of something of `elem`'s where it is drawn: lifted as its element is, by [`Tile::context_lift`] at the element's origin.
+    pub(crate) fn lifted_with(&self, elem: usize, mut m: Float4x4) -> Float4x4 {
+        if self.lifting_lf().is_some() {
+            let w = self.world_matrix(elem);
+            m.m[1][3] += self.context_lift(w.m[0][3], w.m[2][3]);
+        }
+
+        m
+    }
+
+    /// [`Tile::world_matrix`] where the element is drawn: on the map context's LF. The scene keeps its positions, and what is worked out
+    /// from them (the checks, the walls' joints, the sight views) reads those.
+    pub(crate) fn shown_matrix(&self, elem: usize) -> Float4x4 {
+        self.on_context_lf(self.world_matrix(elem))
+    }
+
     /// The model a VEGETATION_INSTANCE is drawn with: its key's, converted for the shown list's climate (the instance's own model when the
     /// converted key has none).
     pub(crate) fn vegetation_instance_model(&self, elem: usize) -> Option<String> {
@@ -697,6 +793,10 @@ impl Tile {
             let mut db = BuildingDb::load_for_tile(&self.project.dir, &self.building_tables);
             if let Some(packs) = &self.pack_categories {
                 db.add_missing(packs);
+            }
+
+            if let Some(models) = &self.pack_models {
+                db.add_missing_models(models);
             }
 
             db
@@ -764,11 +864,15 @@ impl Tile {
 
     /// How many destruction levels the building has (at least 1).
     pub fn destruction_levels(&self, key: &str) -> u32 {
-        self.models.get(key).map_or(1, |m| m.levels.max(1))
+        self.building_model(key).map_or(1, |m| m.levels.max(1))
     }
 
+    /// Of a building key; one used only with tags of its own (in settlement districts): its first ones'.
     pub fn building_model(&self, key: &str) -> Option<&BuildingModel> {
-        self.models.get(key)
+        self.models.get(key).or_else(|| {
+            let next = self.models.range(format!("{key}{TAGS_KEY_SEP}")..).next();
+            next.filter(|(k, _)| plain_key(k) == key).map(|(_, m)| m)
+        })
     }
 
     /// Of a BUILDING_INSTANCE element.
@@ -953,6 +1057,7 @@ impl Tile {
                 && let Some(mask) = self.display.game_layers
                 && let Some(t) = self.tscene().get(q, "export_type")
                 && !in_game(&t, mask)
+                && !of_own_files(self.tscene().doc(), q)
             {
                 return false;
             }
@@ -1648,7 +1753,14 @@ impl Tile {
         }
 
         // Keys no one has looked at yet.
-        let fresh = self.idx.keys.iter().filter(|k| !self.models.contains_key(*k)).cloned().collect::<BTreeSet<_>>();
+        let first_look = !self.idx.keys.iter().any(|k| self.models.contains_key(k));
+        let fresh =
+            self.idx.keys.iter().filter(|k| !self.models.contains_key(*k)).map(|k| plain_key(k).to_owned()).collect::<BTreeSet<_>>();
+        // A key whose `battlefield_buildings.model` is another folder (Three Kingdoms' `3k_towerfreestanding_level3`):
+        // that folder's pieces.
+        let model_of: BTreeMap<String, String> =
+            fresh.iter().filter_map(|k| self.building_db().model(k).map(|m| (k.clone(), m.to_lowercase()))).collect();
+        let model_folders: BTreeSet<String> = model_of.values().cloned().collect();
         let mut folders = BTreeMap::<String, Vec<String>>::new();
         let mut levels = BTreeMap::<String, u32>::new();
         let mut piece_levels = BTreeMap::<String, u32>::new();
@@ -1660,7 +1772,7 @@ impl Tile {
             for p in files.list(prefix, ".rigid_model_v2") {
                 let slash = p.rfind('/').unwrap_or(0);
                 let Some(folder) = p.get(prefix.len()..slash) else { continue };
-                if !fresh.contains(folder) {
+                if !fresh.contains(folder) && !model_folders.contains(folder) {
                     continue;
                 }
 
@@ -1736,30 +1848,75 @@ impl Tile {
 
             // A vegetation key is <species>.<variant>: one model in the trees' folder. A SIMPLE_MESH_INSTANCE's key is the model's path
             // (`RigidModels/Buildings/water_plane/water_plane.rigid_model_v2`, some with backslashes).
-            let pieces = folders.remove(&key).unwrap_or_else(|| {
-                if key.to_lowercase().ends_with(".rigid_model_v2") {
-                    let path = key.replace('\\', "/").to_lowercase();
+            // The folder of the building's files: its `model`'s, as the game reads it, also where one of its own name is left in the packs
+            // (Three Kingdoms' `3k_citywall_walltowerlevel3`).
+            let plain = plain_key(&key);
+            let model = model_of.get(plain).map(String::as_str);
+            let folder = model.filter(|m| folders.contains_key(*m) || !folders.contains_key(plain)).unwrap_or(plain);
+            let pieces = folders.get(folder).cloned().unwrap_or_else(|| {
+                let lower = key.to_lowercase();
+                if lower.ends_with(".rigid_model_v2") || lower.ends_with(".wsmodel") {
+                    // Three Kingdoms' keys mix separators (`RigidModels\buildings\/3k_citywall_trapdoor/...`) and name the wsmodel, whose
+                    // rigid model stands beside it.
+                    let mut path = lower.replace('\\', "/");
+                    while path.contains("//") {
+                        path = path.replace("//", "/");
+                    }
+
+                    if let Some(stem) = path.strip_suffix(".wsmodel") {
+                        path = format!("{stem}.rigid_model_v2");
+                    }
+
                     self.files.as_deref().is_some_and(|f| f.exists(&path)).then_some(path).into_iter().collect()
                 } else {
                     vegetation_model(self.files.as_deref(), &key).into_iter().collect()
                 }
             });
-            let ok = !pieces.is_empty();
+            // Three Kingdoms: a building folder of composite pieces (wsmodels, piece BMDs) when no plain piece file was found.
+            let (pieces, locals, empty) = if pieces.is_empty() && !key.contains('.') {
+                self.composite_pieces(folder, &key_tags(&key))
+            } else {
+                (pieces, vec![], false)
+            };
+
+            // A composite that places nothing in this variant draws nothing: not a box.
+            let ok = !pieces.is_empty() || empty;
             wanted += pieces.len();
             if !ok {
                 self.fallbacks.push(key.clone());
             }
 
-            let levels = levels.get(&key).copied().unwrap_or(0);
+            let levels = levels.get(folder).copied().unwrap_or(0);
             let piece_levels = pieces.iter().map(|p| piece_levels.get(p).copied().unwrap_or(levels)).collect();
-            self.models.insert(key, BuildingModel { pieces, ok, resolved: !ok, levels, piece_levels, ..Default::default() });
+            let resolved = !ok || empty;
+            self.models.insert(key, BuildingModel { pieces, ok, resolved, levels, piece_levels, locals, ..Default::default() });
         }
 
         self.unresolved =
             (0..self.idx.keys.len()).filter(|&k| self.models.get(&self.idx.keys[k]).is_some_and(|m| m.ok && !m.resolved)).collect();
-        if self.unresolved.is_empty() && (wanted != 0 || fresh.len() == self.idx.keys.len()) {
+        if self.unresolved.is_empty() && (wanted != 0 || first_look) {
             self.log_fallbacks();
         }
+    }
+
+    /// A Three Kingdoms composite building's models and where each sits in the building (`wce_formats::bmd3k::building_parts`), of a
+    /// building with tags of its `own` (its settlement district) those parts; none for a key that is not one. And whether it is one that
+    /// places nothing in the variant: its piece BMDs read, no part, nothing missing (parts of another building level only).
+    fn composite_pieces(&self, key: &str, own: &[String]) -> (Vec<String>, Vec<Float4x4>, bool) {
+        let Some(files) = self.files.as_deref() else { return (vec![], vec![], false) };
+        let read = |p: &str| files.read(p).ok();
+        let list = |prefix: &str| files.list(prefix, "");
+        // The settlement's own variant (as extracted), else the default: a composite holds a set of pieces per building level.
+        let variant = wce_tile::project_files::three_kingdoms_variant(&self.project.own_dir())
+            .unwrap_or_else(|| bmd3k::DEFAULT_VARIANT.map(str::to_owned).to_vec());
+        let src = bmd3k::Source { read: &read, list: &list, variant: &variant, own };
+        let mut parts = bmd3k::Parts::default();
+        bmd3k::building_parts(&src, key, &bmd3k::IDENTITY, 0, &mut parts);
+        // Each part as the piece BMD places it: the scene's axes are 3K's.
+        let empty = parts.parts.is_empty() && parts.missing.is_empty();
+        let (pieces, locals) =
+            parts.parts.into_iter().filter(|p| files.exists(&p.model)).map(|p| (p.model, Float4x4 { m: p.world })).unzip();
+        (pieces, locals, empty)
     }
 
     /// Per frame: looks at the building pieces that were still loading; true when a building turned out to have no drawable model (it is a box
@@ -1973,6 +2130,21 @@ fn snap(t: &Tile, mode: &[u8], kind: &[u8], elem: usize, w: &mut WorldTransform)
 #[cfg(test)]
 mod tests {
     use super::static_piece;
+
+    #[test]
+    fn a_building_key_with_its_own_tags() {
+        use super::{district_of, key_tags, plain_key};
+        let region = "bmd_data.settlement_district_region_2_settlement_district_wo.bin#B12";
+        assert_eq!(district_of(region), Some("settlement_district_wo"));
+        assert_eq!(district_of("bmd_data.settlement_district_ea.bin#P3"), Some("settlement_district_ea"));
+        assert_eq!(district_of("bmd_data.settlement_district_region_1.bin#P3"), None);
+        assert_eq!(district_of("bmd_data.bin#P3"), None);
+        assert_eq!(district_of("bmd_data.override.buildings.bin#B0"), None);
+        assert_eq!(plain_key("set03_ridges01|settlement_district_wo"), "set03_ridges01");
+        assert_eq!(plain_key("set03_ridges01"), "set03_ridges01");
+        assert_eq!(key_tags("s_building5|building_level_5 settlement_district_ea"), ["building_level_5", "settlement_district_ea"]);
+        assert!(key_tags("s_building5").is_empty());
+    }
 
     #[test]
     fn a_sight_area_s_fill_is_a_polygon_type_s_up_to_opaque() {

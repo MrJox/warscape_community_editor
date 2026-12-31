@@ -21,7 +21,7 @@ const RIVER_BLOCKS: [u32; 2] = [0x5a, 0x30];
 /// over `unit`, as the terrain's), none when it has no river block.
 pub(crate) fn baked_rivers(dir: &Path, extent_z: f64, unit: f64) -> Option<Water> {
     let bytes = std::fs::read(dir.join(CARRIED_MESH)).ok()?;
-    let (verts, indices) = river_block(&bytes)?;
+    let Some((verts, indices)) = river_block(&bytes) else { return tk_river_model(dir, unit) };
     let u = unit as f32;
     let verts = verts
         .iter()
@@ -70,4 +70,28 @@ fn river_block(b: &[u8]) -> Option<(Vec<[f32; 8]>, Vec<u16>)> {
     }
 
     None
+}
+
+/// Three Kingdoms' river model a decompiled tile carries (`decompiled_terrain/river_mesh.wsmodel.rigid_model_v2`, BOB's,
+/// `wce_tile_io::three_kingdoms::river`), one part a river. With the part's pivot the positions are in the terrain mesh's frame, which is
+/// the scene's: the tile's metres, z as the height map's rows (not turned round as Attila's block). The game's vertex shader (`water_vtx`)
+/// hands the position's w, 1, and the four floats after it (across x 0.1, along, the tile's u, v) to the pixel shader as they are: so they
+/// go into `WaterVertex`.
+fn tk_river_model(dir: &Path, unit: f64) -> Option<Water> {
+    let bytes = std::fs::read(dir.join("decompiled_terrain/river_mesh.wsmodel.rigid_model_v2")).ok()?;
+    let model = wce_formats::rigid_model::decode(&bytes).ok()?;
+    let u = unit as f32;
+    let (mut verts, mut indices) = (vec![], vec![]);
+    for part in model.lods().first()?.mesh_blocks() {
+        let (pivot, first) = (part.material().v_pivot(), verts.len() as u32);
+        verts.extend(part.mesh().vertices().iter().map(|v| {
+            let (p, along, tile) = (v.position(), v.texture_coordinate(), v.texture_coordinate2());
+            let (x, y, z) = (p.x + pivot.x, (p.y + pivot.y) / u, p.z + pivot.z);
+            WaterVertex { x, y, z, across: p.w, u: along.x, v: along.y, flow: tile.x, fade: tile.y }
+        }));
+        indices.extend(part.mesh().indices().iter().map(|&i| first + u32::from(i)));
+    }
+
+    let whole = !indices.is_empty() && indices.iter().all(|&i| (i as usize) < verts.len());
+    whole.then(|| Water { river: true, foam: 0.0, verts, indices, ..Default::default() })
 }

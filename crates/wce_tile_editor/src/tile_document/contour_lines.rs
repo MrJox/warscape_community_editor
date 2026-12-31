@@ -112,7 +112,7 @@ impl Tile {
         }
 
         if !o.lines.is_empty() && self.display.contours {
-            self.contours.entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(o), self.source(TERRAIN));
+            self.contours.entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(self.shown_overlay(o)), self.source(TERRAIN));
         }
 
         log::info(format!(

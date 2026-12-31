@@ -35,6 +35,16 @@ use crate::tool::selected;
 /// a reference is worth.
 const UNIT_VARIATIONS: u64 = 16;
 
+/// Whether the game's units can be read and drawn (its Unit tool is there).
+pub(crate) fn has_units(e: &Editor) -> bool {
+    e.shows_tool(e.game(), "unit")
+}
+
+/// What stands where a unit is picked while there are none to pick from.
+pub(crate) fn no_units(e: &Editor) -> &'static str {
+    if has_units(e) { "Reading the unit tables..." } else { "Not for this game yet" }
+}
+
 /// Each game's default: the unit and faction of a soldier of ordinary size. A game without one takes the first unit of its tables.
 fn default_unit(game: &str) -> (&'static str, &'static str) {
     match game {
@@ -322,6 +332,11 @@ impl RefUnits {
             "the game's packs are not mounted".clone_into(&mut self.status);
             return;
         };
+
+        if !has_units(e) {
+            no_units(e).clone_into(&mut self.status);
+            return;
+        }
 
         let (tx, rx) = channel();
         self.catalog_rx = Some(rx);
@@ -709,7 +724,7 @@ impl RefUnits {
                 let variation = (k * 7) % models.len();
                 let model = &models[variation];
                 let figures = poses.entry((&r.wanted, variation)).or_insert_with(|| model.instances(time, true));
-                let place = translation(Float3::new(x, y, z)) * turn * rotation_y(stand[3]);
+                let place = translation(t.shown_point(Float3::new(x, y, z))) * turn * rotation_y(stand[3]);
                 for figure in figures.iter() {
                     // Models are in game units; the tile's scene isn't.
                     let mut world = place;

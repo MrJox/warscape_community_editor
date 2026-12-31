@@ -113,7 +113,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         })
     });
 
-    c.add("paint_ground", "paint_ground <group 0..3> <variation 0..3> <x m> <z m> <steps> [open]", "a paint stroke of the ground's textures at a point of the tile, with the brush's radius, strength and falloff (one undo entry); open: the stroke goes on, the next call without it ends it", |e, a| {
+    c.add("paint_ground", "paint_ground <group 0..3> <variation 0..3> <x m> <z m> <steps> [open]", "a paint stroke of the ground's textures at a point of the tile, with the brush's radius, strength and falloff (one undo entry; a Three Kingdoms tile's textures 1 to 4 are the groups' variation 0, 5 to 8 their variation 1); open: the stroke goes on, the next call without it ends it", |e, a| {
         with_doc(e, |t, e| {
             let parsed = (a.len() >= 5).then(|| Some((number(&a[0])?, number(&a[1])?, number(&a[2])?, number(&a[3])?, number(&a[4])?))).flatten();
             let Some((g, v, x, z, n)) = parsed.filter(|p| (0.0..4.0).contains(&p.0) && (0.0..4.0).contains(&p.1)) else {
@@ -121,7 +121,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             };
 
             let d = document(e).expect("a tile");
-            let kind = BrushKind::Paint((g as u8) * 4 + v as u8);
+            let channel = (g as u8) * 4 + v as u8;
+            if let Some(why) = d.tile().no_such_texture(usize::from(channel)) {
+                return fail(why);
+            }
+
+            let kind = BrushKind::Paint(channel);
             for _ in 0..n as i32 {
                 d.brush_step(kind, x, z, t.brushes.brush.clone(), 1.0 / 60.0);
             }
@@ -232,8 +237,20 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 Some(_) => return fail(usage),
             };
 
+            let channel = g as u8 * 4 + v as u8;
+            if let Some(d) = document(e) {
+                if let Some(why) = d.tile().no_such_texture(usize::from(channel)) {
+                    return fail(why);
+                }
+
+                let mixes = matches!(mode, wce_tile::blend_field::PaintMode::AutoFlange { .. } | wce_tile::blend_field::PaintMode::Grouped { .. });
+                if mixes && d.tile().three_kingdoms_textures().is_some() {
+                    return fail("a Three Kingdoms tile's textures have no variations to mix: normal, rock, blur or smooth");
+                }
+            }
+
             with_tile(e, |t, _| {
-                t.paint_channel = g as u8 * 4 + v as u8;
+                t.paint_channel = channel;
                 t.brushes.brush.paint_mode = mode;
                 if let wce_tile::blend_field::PaintMode::AutoFlange { threshold } = mode {
                     t.flange_threshold = threshold;
@@ -613,6 +630,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             const USAGE: &str = "usage: tile_gen <seed> [profile] | tile_gen reroll <stage> | tile_gen seed <seed> | tile_gen set <stage> \
                                  <key> <value|seed> | tile_gen relief <units|seed> | tile_gen wait | tile_gen remove | tile_gen profiles \
                                  | tile_gen batch <count> <tile set>... | tile_gen batch cancel | tile_gen reject <tile> <variation>...";
+            if let Err(why) = crate::tool::can_make_tiles(e) {
+                return fail(why);
+            }
+
             match (a.first().map(String::as_str), a.get(1).map(String::as_str)) {
                 (Some("batch"), Some("cancel")) => {
                     return with_tile(e, |t, _| if t.cancel_batch() { ok("stopping after the step under way") } else { fail("no batch runs") });

@@ -19,6 +19,7 @@ use wce_tile::ted_scene::parse_vec3;
 use wce_tile::world_transform::{WorldTransform, euler_matrix, world_transform};
 
 use super::areas::{EDGE_HALF, EdgeColours, edge_strip};
+use super::context::template::{Mask, RING_DROP};
 use super::index::{matrix_of, polygon_colour, style_of};
 use super::{
     GroundInfo, LinkCell, MATERIAL_IDS, NORMAL_IDS, PieceProps, SKIN_IDS, TERRAIN, Tile, elem_of, item_of, next_id, piece_of, scene_key,
@@ -201,7 +202,7 @@ fn empty_marker_batch() -> Payload {
 }
 
 /// The folder of a decompiled project its tile's packed terrain is carried in (`wce_tile_io::attila::stage_b::CARRIED_DIR`).
-const TERRAIN_CARRIED_DIR: &str = "decompiled_terrain";
+pub(super) const TERRAIN_CARRIED_DIR: &str = "decompiled_terrain";
 
 impl Tile {
     pub(crate) fn source(&self, item: u64) -> SourceRef {
@@ -231,15 +232,21 @@ impl Tile {
         self.material_base.clone()
     }
 
-    /// The map context's LF map under the tile (its ground is drawn on it as the game does, relative to the median LF under it), or none.
-    pub fn set_context_lf(&mut self, scene: &mut RenderScene, lf: Option<Arc<LfMap>>) {
+    /// The map context's LF map under the tile (its ground is drawn on it as the game does, relative to the median LF under it, and its
+    /// objects with `lift_objects`), or none.
+    pub fn set_context_lf(&mut self, scene: &mut RenderScene, lf: Option<Arc<LfMap>>, lift_objects: bool) {
         if self.context_lf.as_ref().map(|l| l.id) == lf.as_ref().map(|l| l.id) {
             return;
         }
 
+        let lifts = lift_objects || self.context_lifts;
         self.context_lf = lf;
+        self.context_lifts = lift_objects;
         if self.scene_key == scene_key(scene) && self.terrain_entity != 0 {
             self.update_terrain(scene, false);
+            if lifts {
+                self.publish_items(scene, self.layer, true);
+            }
         }
     }
 
@@ -253,14 +260,18 @@ impl Tile {
         self.ground_variation_thumbnail(group, 0, size)
     }
 
-    /// [`Self::ground_thumbnail`] of one of the group's four textures (0..3).
+    /// [`Self::ground_thumbnail`] of one of the group's four textures (0..3); a Three Kingdoms tile's are single ones.
     pub fn ground_variation_thumbnail(&self, group: &str, variation: u8, size: u32) -> Option<wce_formats::dds_decode::Rgba8Image> {
         let files = self.files.as_deref()?;
-        let climates = self.climates();
-        let climate = climates.find(&self.look.climate).or_else(|| climates.find("default"));
-        let folder = climate.map_or_else(|| climates.default_folder(), |c| climates.folder_of(c));
-        let group = climates.group_of(climate, group);
-        let path = climates.texture_path(&folder, group, i32::from(variation.min(3)), &self.look.season, false, |p| files.exists(p))?;
+        let path = if crate::tk_ground::is_three_kingdoms(&self.project.dir) {
+            crate::tk_ground::picture(&self.project.dir, &self.look, group, files)?
+        } else {
+            let climates = self.climates();
+            let climate = climates.find(&self.look.climate).or_else(|| climates.find("default"));
+            let folder = climate.map_or_else(|| climates.default_folder(), |c| climates.folder_of(c));
+            let group = climates.group_of(climate, group);
+            climates.texture_path(&folder, group, i32::from(variation.min(3)), &self.look.season, false, |p| files.exists(p))?
+        };
         let bytes = files.read(&path).ok()?;
         let info = wce_formats::dds_decode::dds_info(&bytes);
         let mip = (info.width.max(info.height) / (size.max(1) * 3)).checked_ilog2().unwrap_or(0);
@@ -528,14 +539,15 @@ impl Tile {
                 return None;
             };
 
-            if let Err(why) = self.project.load_blend() {
+            // Three Kingdoms: blend0 / blend1 and the variation's eight textures, no blend_map.tif (crate::tk_ground).
+            let three_kingdoms = crate::tk_ground::is_three_kingdoms(&self.project.dir);
+            if !three_kingdoms && let Err(why) = self.project.load_blend() {
                 self.terrain_note = format!("plain tiled texture: {why}");
                 return None;
             }
 
             let p = &self.project;
             let h = p.height.as_ref().expect("a height map");
-            let blend = p.blend.as_ref().expect("read above");
             let (x0, z0, x1, z1) = self.blend_area();
             self.material_id = next_id(&MATERIAL_IDS);
             let rq = MaterialRequest {
@@ -551,7 +563,18 @@ impl Tile {
                 id: self.material_id,
             };
 
-            let built = build_terrain_material(&rq, blend, self.climates(), files.as_ref());
+            let built = match p.blend.as_ref() {
+                // read from the files: what is painted and not saved goes over them
+                painted if three_kingdoms => crate::tk_ground::material(&rq, files.as_ref()).map(|(mut m, report)| {
+                    if let Some(b) = painted {
+                        patch_blend_maps(&mut m, b, (0, 0, b.width(), b.height()));
+                    }
+
+                    (m, report)
+                }),
+                Some(blend) => build_terrain_material(&rq, blend, self.climates(), files.as_ref()),
+                None => Err("no blend map".to_owned()),
+            };
             if let Some(b) = self.project.blend.as_mut() {
                 b.take_changed();
             }
@@ -607,6 +630,8 @@ impl Tile {
                 (m.x0 + b).abs() < 1e-6 && (m.z0 + b).abs() < 1e-6 && (m.x1 - ex - b).abs() < 1e-6 && (m.z1 - ez - b).abs() < 1e-6;
             match self.clip_alpha.clone().flatten().filter(|_| bordered) {
                 Some(alpha) => m.alpha = alpha,
+                // Its own blend maps are drawn whole: faded out at the edges, as a neighbour's.
+                None if m.three_kingdoms.is_some() => m.alpha = super::context::template::alpha_map(&m, ex, ez),
                 None => crop_material(&mut m, 0.0, 0.0, ex, ez),
             }
 
@@ -665,6 +690,7 @@ impl Tile {
         }
 
         m.normal_id = self.normal_id;
+        self.light_edited_ground(&mut m);
         Some(Arc::new(m))
     }
 
@@ -700,6 +726,12 @@ impl Tile {
         self.is_rome2() || wce_tile::tile_project::is_campaign_tile(&self.project.dir)
     }
 
+    /// Whether the editor knows the pieces of the tile's game for what it lays by itself (`GameFeatures::piece_tables`): shores, lakes, a
+    /// road's bridges and fences.
+    pub fn lays_pieces(&self) -> bool {
+        self.files.as_ref().and_then(|f| f.game()).is_none_or(|g| g.features.piece_tables)
+    }
+
     /// Whether the tile's game is Rome 2.
     pub fn is_rome2(&self) -> bool {
         self.files.as_ref().and_then(|f| f.game()).is_some_and(|g| g.key == "rome_2")
@@ -716,6 +748,10 @@ impl Tile {
     }
 
     fn river_factors(&self, elem: usize) -> wce_tile::river_files::Factors {
+        if let Some(factors) = wce_tile::river_files::Factors::three_kingdoms_battle(&self.project.dir) {
+            return factors;
+        }
+
         let sc = self.tscene();
         let file = wce_tile::river_files::rivers(sc)
             .iter()
@@ -747,7 +783,8 @@ impl Tile {
             }
 
             let file = self.project.dir.join(format!("river_spline{river_index}.xml"));
-            let vertical = self.river_height_factor(e);
+            let factors = (!campaign).then(|| self.river_factors(e));
+            let vertical = factors.map_or(1.0, |f| f.height);
             river_index += 1;
             // Its file while the river is as it was loaded or saved (an edit is drawn from TEd's points until the save writes its file).
             // (Asked of a campaign tile alone: writing the element out again is no small thing, and this runs often.)
@@ -757,7 +794,7 @@ impl Tile {
                 text.as_deref().and_then(|t| file_river_points(t, wce_tile::river_files::Factors::of(sc, e, Some(t)).height, u));
             // A battle river's ribbon is its file's width (the game's: BOB's river block has the file's widths), the point's times the
             // file's factor (today's TEd 0.5: the kit's points are 90 for the game's 45).
-            let wide = if campaign { 1.0 / across } else { self.river_width_factor(e) };
+            let wide = factors.map_or(1.0 / across, |f| f.width);
             let w = world_transform(sc, e);
             let marked = wce_tile::river_files::SHADER_RIVER_ATTRS.iter().any(|a| sc.get(e, a).is_some());
             // Flow speeds that follow the widths, as the export writes them.
@@ -838,7 +875,8 @@ impl Tile {
     /// since). Adding it to the ground under every sample lifted the water of osgiliath minor's second river over the ford it starts on.
     /// The sea plane: TEd draws the sea at 0 m over every tile, whatever its tile set, as context (it is not in the file); so does this, over
     /// the bordered tile, unless the map context is shown (it draws the sea over the whole area, at 0 m relative to the open tile's place).
-    /// The depth test cuts it where the ground is higher.
+    /// The depth test cuts it where the ground is higher. Three Kingdoms' fields, marshes and mines lie lower than the sea, dry or with water
+    /// of their own: there it is only over a tile that has it (`has_sea`).
     fn rebuild_water(&mut self, scene: &mut RenderScene, layer: LayerId) {
         for &e in &self.water_entities {
             scene.remove(e);
@@ -846,6 +884,7 @@ impl Tile {
 
         self.water_entities.clear();
         self.water_dirty = false;
+        self.water_sea = self.has_sea();
         self.water_note.clear();
         if !self.display.show_water && !self.display.show_sea {
             self.water_note = "water hidden".to_owned();
@@ -958,7 +997,8 @@ impl Tile {
         // over the lake, at the lake's own height: -6.9 m on lakes/10x10/aa), drawn as models.
         // It reaches the horizon as the game's does (its mesh's rings go out to 28.8 km around the camera, docs/re/water.md): cut at the
         // tile's border, the sea ended in a straight edge short of the horizon, the sky showing under it.
-        let sea = self.display.show_sea && !self.clip_to_tile;
+        let has_sea = self.water_sea || !crate::tk_ground::is_three_kingdoms(&self.project.dir);
+        let sea = self.display.show_sea && !self.clip_to_tile && has_sea;
         if sea {
             let r = (SEA_REACH_M / self.unit()) as f32;
             let (cx, cz) = (self.extent_x() as f32 * 0.5, self.extent_z() as f32 * 0.5);
@@ -974,6 +1014,12 @@ impl Tile {
         }
 
         for mut wt in new_water {
+            if wt.river && self.context_lifts {
+                for v in &mut wt.verts {
+                    v.y += self.context_lift(v.x, v.z);
+                }
+            }
+
             self.water_version += 1;
             wt.version = self.water_version;
             let e = scene.add(layer, Float4x4::IDENTITY, Payload::Water(wt), self.source(TERRAIN));
@@ -1151,7 +1197,7 @@ impl Tile {
             }
         }
 
-        self.links_entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(o), self.source(TERRAIN));
+        self.links_entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(self.shown_overlay(o)), self.source(TERRAIN));
     }
 
     /// The automatic no-go areas, given by the tool (stage B's final heights, `WaterFields::no_go_outlines` in metres); `None` until worked
@@ -1191,7 +1237,7 @@ impl Tile {
         }
 
         if !o.lines.is_empty() {
-            self.nogo_entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(o), self.source(TERRAIN));
+            self.nogo_entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(self.shown_overlay(o)), self.source(TERRAIN));
         }
     }
 
@@ -1271,17 +1317,16 @@ impl Tile {
             t.origin_x = (f64::from(px0) * p.mpp_x() - p.border_m()) as f32;
             t.origin_z = (f64::from(pz0) * p.mpp_z() - p.border_m()) as f32 / k;
             let (nx, unit) = (t.nx, p.unit_scale);
+            // Over the cells its mask leaves out the ground goes down out of the way of the tiles there, as a neighbour's does.
+            let mask = Mask::of(p.entry.as_ref().filter(|_| self.clip_to_tile), (self.extent_x(), self.extent_z()));
             let mut heights = vec![0.0; t.nx as usize * t.nz as usize];
             heights.par_chunks_mut(nx as usize).enumerate().for_each(|(j, row)| {
                 for (i, h) in row.iter_mut().enumerate() {
                     let x = (px0 + i as i32 * stride).min(px1) as u32;
                     let y = (pz0 + j as i32 * stride).min(pz1) as u32;
-                    *h = if faded {
-                        let (xm, zm) = (f64::from(x) * p.mpp_x() - p.border_m(), f64::from(y) * p.mpp_z() - p.border_m());
-                        (p.faded_height_at(xm, zm) / unit) as f32
-                    } else {
-                        (hf.metres(x, y) / unit) as f32
-                    };
+                    let (xm, zm) = (f64::from(x) * p.mpp_x() - p.border_m(), f64::from(y) * p.mpp_z() - p.border_m());
+                    let own = if faded { p.faded_height_at(xm, zm) } else { hf.metres(x, y) };
+                    *h = ((own - mask.as_ref().map_or(0.0, |m| RING_DROP * m.depth(xm, zm))) / unit) as f32;
                 }
             });
 
@@ -1309,6 +1354,7 @@ impl Tile {
         let mut t = t;
         self.terrain_version += 1;
         t.version = self.terrain_version;
+        t.cuts = self.ground_cuts.shown.clone();
         if first {
             self.terrain_entity = scene.add(self.layer, world, Payload::Terrain(t), self.source(TERRAIN));
         } else {
@@ -1345,6 +1391,7 @@ impl Tile {
             let (mut first, mut count) = (0, 0u8);
             for (i, piece) in pieces.into_iter().enumerate() {
                 let props = self.piece_props.get(&(elem, i));
+                let w = w * self.composite_local(elem, i);
                 let world = props.map_or(w, |p| w * piece_local(p));
                 let model = self.piece_file(
                     &piece,
@@ -1410,7 +1457,7 @@ impl Tile {
         // A point light (point_light).
         if self.tscene().type_of(elem) == "POINT_LIGHT_INSTANCE" {
             let light = self.point_light(elem);
-            let e = scene.add(layer, self.world_matrix(elem), Payload::PointLight(light), self.source(item_of(elem)));
+            let e = scene.add(layer, self.shown_matrix(elem), Payload::PointLight(light), self.source(item_of(elem)));
             self.first_entity[elem] = e;
             self.entity_count[elem] = 1;
             if !self.selectable(elem)
@@ -1423,7 +1470,7 @@ impl Tile {
         // A placed effect (autoplay="false" ones wait for a script: not drawn; out of the look's season: not drawn; BOB writes the seasons as a
         // mask into the markers, +0x60). The scale is in metres as BOB writes it (tile scale / unit).
         if let Some(vfx) = self.vfx_emitter(elem) {
-            let e = scene.add(layer, self.world_matrix(elem), Payload::VfxEmitter(vfx), self.source(item_of(elem)));
+            let e = scene.add(layer, self.shown_matrix(elem), Payload::VfxEmitter(vfx), self.source(item_of(elem)));
             self.first_entity[elem] = e;
             self.entity_count[elem] = 1;
             if !self.selectable(elem)
@@ -1598,6 +1645,7 @@ impl Tile {
             self.wall_overlay(elem, &mut o);
         }
 
+        let o = self.shown_overlay(o);
         match self.outline_entity.get(&elem).copied().filter(|&e| scene.find(e).is_some()) {
             Some(e) => scene.update_payload(e, Payload::Overlay(o)),
             None => {
@@ -1639,6 +1687,13 @@ impl Tile {
         }
     }
 
+    /// Whether a type's markers are hidden: the type is or, in a Three Kingdoms tile, the polygons are and it is one of theirs (a
+    /// decompiled tile's vegetation exclusions have a marker each at their origin).
+    pub(super) fn markers_hidden(&self, type_name: &str) -> bool {
+        self.display.hidden_types.contains(type_name)
+            || (!self.display.show_polygons && is_polygon_type(type_name) && crate::tk_ground::is_three_kingdoms(&self.project.dir))
+    }
+
     fn rebuild_batch(&mut self, scene: &mut RenderScene, type_: usize) {
         wce_prof!("tile.rebuild_batch");
         if type_ >= self.batch_entity.len() || self.batch_entity[type_] == 0 {
@@ -1650,7 +1705,7 @@ impl Tile {
         let mut o = Overlay { pickable: false, own_buffer: true, ..Default::default() };
         let name = &self.idx.type_names[type_];
         let st = self.idx.style[type_];
-        if !self.display.hidden_types.contains(name) {
+        if !self.markers_hidden(name) {
             let lim = self.lod_distance(name);
             let lim2 = lim * lim;
             let eye = self.lod_eye;
@@ -1682,6 +1737,7 @@ impl Tile {
         }
 
         // Unchanged (no marker of this type crossed its draw distance): nothing to upload again.
+        let o = self.shown_overlay(o);
         let entity = self.batch_entity[type_];
         if scene.find(entity).is_some_and(|en| matches!(&en.payload, Payload::Overlay(old) if *old == o)) {
             return;
@@ -1715,6 +1771,7 @@ impl Tile {
 
         // Cleared with the layer; rebuilt by the next update_view.
         self.water_entities.clear();
+        self.ground_cuts_layer_cleared();
         self.reset_columns();
         self.reset_tech();
         self.reset_collapses();
@@ -1866,7 +1923,7 @@ impl Tile {
                     self.entity_count[elem] = 0;
                 }
                 (false, Some(vfx)) if self.shown(elem) => {
-                    let e = scene.add(self.layer, self.world_matrix(elem), Payload::VfxEmitter(vfx), self.source(item_of(elem)));
+                    let e = scene.add(self.layer, self.shown_matrix(elem), Payload::VfxEmitter(vfx), self.source(item_of(elem)));
                     self.first_entity[elem] = e;
                     self.entity_count[elem] = 1;
                     if !self.selectable(elem)
@@ -1909,7 +1966,8 @@ impl Tile {
             let tree = self.tscene().type_of(elem) == "VEGETATION_INSTANCE";
             for k in 0..u64::from(self.entity_count[elem]) {
                 let id = self.first_entity[elem] + k as EntityId;
-                let world = self.piece_props.get(&(elem, k as usize)).map_or(w, |p| w * piece_local(p));
+                let part = w * self.composite_local(elem, k as usize);
+                let world = self.piece_props.get(&(elem, k as usize)).map_or(part, |p| part * piece_local(p));
                 scene.update_world(id, world);
 
                 // A tree's untilted matrix moves with it.
@@ -1984,6 +2042,11 @@ impl Tile {
         self.tscene().get(elem, "destruction_level").and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(0)
     }
 
+    /// Where piece `k` sits in its building: a Three Kingdoms composite's part placement ([`BuildingModel::locals`]), else the identity.
+    pub(crate) fn composite_local(&self, elem: usize, k: usize) -> Float4x4 {
+        self.model_of(elem).and_then(|m| m.locals.get(k).copied()).unwrap_or(Float4x4::IDENTITY)
+    }
+
     /// How many destruction levels piece `k` of a building has (its own files; the building's when not known).
     fn piece_levels(&self, elem: usize, k: usize) -> u32 {
         self.model_of(elem).map_or(1, |m| m.piece_levels.get(k).copied().unwrap_or(m.levels))
@@ -2008,7 +2071,7 @@ impl Tile {
 
             let p = self.piece_props_or_building(elem, k);
             let id = first + k as EntityId;
-            scene.update_world(id, self.world_matrix(elem) * piece_local(&p));
+            scene.update_world(id, self.shown_matrix(elem) * self.composite_local(elem, k) * piece_local(&p));
             let Some(base) = self.model_of(elem).and_then(|m| m.pieces.get(k)).cloned() else { continue };
             let levels = self.model_of(elem).map_or(1, |m| m.levels);
             let level = if p.destruction_level < 0 { self.saved_destruction_level(elem, levels) } else { p.destruction_level };
@@ -2159,8 +2222,12 @@ impl Tile {
             wce_prof!("tile.view.update_building_splines");
             self.update_building_splines(scene);
         }
+        {
+            wce_prof!("tile.view.update_ground_cuts");
+            self.update_ground_cuts(scene);
+        }
         let layer = self.layer;
-        if self.water_dirty && !self.stroke_open {
+        if (self.water_dirty || self.water_sea != self.has_sea()) && !self.stroke_open {
             self.rebuild_water(scene, layer);
         }
 
@@ -2285,6 +2352,13 @@ impl Tile {
         }
 
         self.follow_lod_eye(scene);
+
+        // The polygon types' markers (`markers_hidden`).
+        if self.polygons_toggled && crate::tk_ground::is_three_kingdoms(&self.project.dir) {
+            for (dirty, name) in self.dirty_type.iter_mut().zip(&self.idx.type_names) {
+                *dirty |= u8::from(is_polygon_type(name));
+            }
+        }
 
         for t in 0..self.dirty_type.len() {
             if self.dirty_type[t] != 0 {
@@ -2573,6 +2647,7 @@ impl Tile {
         h.surface.extend_from_slice(&tool_overlay.surface);
 
         // Only what changed goes to the scene; the structure revision this moves does not make the meshed elements be looked up again.
+        let (mask, h) = (self.shown_overlay(mask), self.shown_overlay(h));
         let current = self.meshed_for.1 == scene.structure_revision();
         if self.mask_entity != 0 && !self.last_mask.as_ref().is_some_and(|l| bits_equal(&l.triangles, &mask.triangles)) {
             self.last_mask = Some(mask.clone());
@@ -2755,6 +2830,11 @@ impl Tile {
     pub fn models(&self) -> &BTreeMap<String, super::BuildingModel> {
         &self.models
     }
+}
+
+/// Whether a type is one of the polygons' (`TileDisplay::show_polygons`).
+fn is_polygon_type(name: &str) -> bool {
+    name.contains("POLYGON") || name.contains("Polygon") || name.contains("Zone") || name == "AISeparatorInstance"
 }
 
 #[cfg(test)]

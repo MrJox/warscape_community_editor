@@ -105,6 +105,7 @@ fn tile_map(db: &TileDatabase, folder: &str) -> Result<PlacedMap, String> {
             flipped: false,
             climate: 0,
             any_variation: false,
+            mask: None,
         }],
         ..PlacedMap::default()
     })
@@ -281,6 +282,8 @@ impl Ground {
                     spot,
                     cells: (0, 0),
                     unit: UNIT,
+                    mask: None,
+                    lifts_objects: false,
                     near: rings.near,
                     mid: rings.mid,
                     ground: rings.ground,

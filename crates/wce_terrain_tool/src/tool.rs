@@ -388,6 +388,8 @@ impl TerrainTool {
             // A campaign map's heights: its database's `unit_scale` (`wce_tile::tile_project::height_unit`); its ground in the game's
             // world, the hex grid's (longer north to south), is the context's own (`Frame::z_stretch`).
             unit: if map_kind(&d.name).0 == MapKind::Campaign { 0.2 } else { UNIT },
+            mask: None,
+            lifts_objects: false,
             near: self.rings.near,
             mid: self.rings.mid,
             ground: self.rings.ground,

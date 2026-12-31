@@ -819,7 +819,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             let Some((x0, z0, x1, z1)) = parsed else { return fail("usage: box_select <x0 m> <z0 m> <x1 m> <z1 m>") };
             let Some(d) = document(e) else { return no_tile() };
             let (p0, p1) = (Float3::new(x0, d.tile().terrain_height(x0, z0), z0), Float3::new(x1, d.tile().terrain_height(x1, z1), z1));
-            let (Some((sx0, sy0)), Some((sx1, sy1))) = (e.viewport.project(p0), e.viewport.project(p1)) else { return fail("not in view") };
+            let (Some((sx0, sy0)), Some((sx1, sy1))) = (on_screen(e, p0), on_screen(e, p1)) else { return fail("not in view") };
             with_tile(e, |t, _| {
                 t.box_select.arm();
                 ok("")

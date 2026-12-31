@@ -6,15 +6,16 @@
 
 use std::path::{Path, PathBuf};
 
+use wce_formats::dds_decode::Rgba8Image;
 use wce_formats::png_file::PngFile;
 use wce_formats::tile_entry::TileEntry;
 use wce_formats::tile_index::TileIndex;
 use wce_foundation::wce_prof;
 
-use crate::blend_field::BlendField;
+use crate::blend_field::{BlendField, three_kingdoms_slot};
 use crate::ground_type_field::GroundTypeField;
 use crate::height_field::HeightField;
-use crate::project_files::{TED_FILE, TedReport, WCE_FILE, mark_wce_text, strip_prefab_contents_with};
+use crate::project_files::{TED_FILE, TedReport, WCE_FILE, is_three_kingdoms, mark_wce_text, strip_prefab_contents_with};
 use crate::ted_scene::TedScene;
 use crate::world_transform::world_transform;
 
@@ -906,17 +907,31 @@ impl TileProject {
         }
 
         // The rivers' files (TEd writes them next to tile.ted; BOB reads them): only when a river changed, so that an old river keeps the
-        // file TEd left (see `river_files`). The files past the last river become empty: BOB reads up to the first missing one.
-        // Saved elsewhere ("Save as"): every river's file, with the factors of the tile's own files.
+        // file TEd left (see `river_files`); saved elsewhere ("Save as") it has gone there with the tile's other files. The files past the
+        // last river become empty: BOB reads up to the first missing one.
         let rivers = self.current_river_texts();
         let combined = self.is_combined();
         if !combined && (rivers != self.river_texts || elsewhere) {
             let campaign = self.entry.as_ref().is_some_and(|e| e.kind() == "campaign")
                 || self.dir.to_string_lossy().replace('\\', "/").contains("/tiles/campaign/");
-            let files = crate::river_files::river_files(&self.scene, Some(&self.dir), campaign);
+            let mut files = crate::river_files::river_files(&self.scene, Some(&self.dir), campaign);
+            if !campaign && is_three_kingdoms(&self.dir) {
+                // Read the surviving rivers before any renumbering overwrites their files. Even an unedited decompiled
+                // spline can lose digits when its relative scene coordinates are converted back to file coordinates.
+                for (n, (_, file)) in files.iter_mut().enumerate() {
+                    let mut previous = self.river_texts.iter().enumerate().filter(|(_, old)| *old == &rivers[n]);
+                    if let (Some((old, _)), None) = (previous.next(), previous.next())
+                        && old != n
+                    {
+                        let path = self.dir.join(format!("river_spline{old}.xml"));
+                        if path.try_exists().map_err(|e| e.to_string())? {
+                            *file = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                        }
+                    }
+                }
+            }
             for (n, (name, text)) in files.iter().enumerate() {
-                let changed = elsewhere || self.river_texts.get(n) != rivers.get(n);
-                if changed || !out_dir.join(name).exists() {
+                if self.river_texts.get(n) != rivers.get(n) || !self.dir.join(name).exists() {
                     wce_foundation::files::write_replacing(out_dir.join(name), text)
                         .map_err(|_| format!("could not write {}", out_dir.join(name).display()))?;
                 }
@@ -973,8 +988,11 @@ impl TileProject {
             wrote |= !part.is_empty();
             msg += &part;
         }
+        // A 3K tile's ground is its two DDS (`three_kingdoms_blend_maps`, written by the editor's save): no blend_map.tif, which stage B
+        // would take for Attila's blend.dds.
         if let Some(blend) = &self.blend
             && !combined
+            && !self.three_kingdoms_ground()
             && (self.blend_dirty || elsewhere)
         {
             let target = out_dir.join("blend_map.tif");
@@ -1090,7 +1108,8 @@ impl TileProject {
         ground_file_name(&self.dir)
     }
 
-    /// The ground type map, read from the variation folder the first time.
+    /// The ground type map, read from the variation folder the first time. A Three Kingdoms tile comes without one: an empty one of its
+    /// blend maps' size.
     ///
     /// # Errors
     ///
@@ -1109,22 +1128,51 @@ impl TileProject {
         if self.ground.is_none() {
             let name = self.ground_file_name();
             let path = self.dir.join(&name);
-            if !path.exists() {
+            let field = if path.exists() {
+                GroundTypeField::read(&path)?
+            } else if self.three_kingdoms_ground() {
+                let (w, h) = self.load_blend().map(|b| (b.width(), b.height()))?;
+                crate::variations::materialize::blank_ground(w, h)?
+            } else {
                 return Err("no ground_type_map.png".to_owned());
-            }
-
-            self.ground = Some(GroundTypeField::read(&path)?);
+            };
+            self.ground = Some(field);
             self.ground_file = name;
         }
 
         Ok(self.ground.as_mut().expect("read above"))
     }
 
+    /// Whether the tile's ground is Three Kingdoms' (`decompiled_terrain/blend0.dds`, `blend1.dds` with more than four textures; no
+    /// blend_map.tif).
+    pub fn three_kingdoms_ground(&self) -> bool {
+        !self.dir.join("blend_map.tif").exists() && self.dir.join("decompiled_terrain").join("blend0.dds").is_file()
+    }
+
+    /// A 3K tile's two blend maps from its field as it is now, B G R A bytes (texture t from its `three_kingdoms_slot`; blend0's r g b a
+    /// the first four, blend1's the others): what its `blend0.dds` / `blend1.dds` hold. None without a field.
+    pub fn three_kingdoms_blend_maps(&self) -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
+        let blend = self.blend.as_ref()?;
+        let (w, h) = (blend.width(), blend.height());
+        let (mut b0, mut b1) = (vec![0u8; (w * h * 4) as usize], vec![0u8; (w * h * 4) as usize]);
+        for y in 0..h {
+            for x in 0..w {
+                let px = blend.pixel(x, y);
+                let v = |t: usize| (px[three_kingdoms_slot(t)] / 257) as u8;
+                let at = ((y * w + x) * 4) as usize;
+                b0[at..at + 4].copy_from_slice(&[v(2), v(1), v(0), v(3)]);
+                b1[at..at + 4].copy_from_slice(&[v(6), v(5), v(4), v(7)]);
+            }
+        }
+
+        Some((w, h, b0, b1))
+    }
+
     /// The blend map, read from the variation folder the first time.
     ///
     /// # Errors
     ///
-    /// The tile has no blend_map.tif, or it does not read.
+    /// The tile has no blend maps, or they do not read.
     pub fn load_blend(&mut self) -> Result<&mut BlendField> {
         if self.blend.is_none()
             && let Some(stack) = self.layers.as_ref().and_then(|l| l.blend.as_ref()).filter(|_| self.is_combined())
@@ -1135,10 +1183,21 @@ impl TileProject {
             self.blend = Some(field);
         }
 
+        // A decompiled Three Kingdoms tile: its ground is `decompiled_terrain/blend0.dds` + `blend1.dds` (the weights of its eight
+        // textures), no blend_map.tif. The brush's field from them: each texture in its `three_kingdoms_slot`.
+        if self.blend.is_none()
+            && self.three_kingdoms_ground()
+            && let Some(field) = three_kingdoms_blend(&self.dir)?
+        {
+            self.blend = Some(field);
+        }
+
         if self.blend.is_none() {
             let path = self.dir.join("blend_map.tif");
             if !path.exists() {
-                return Err("no blend_map.tif".to_owned());
+                let one_texture = is_three_kingdoms(&self.dir);
+                let why = if one_texture { "the tile has no blend maps: its ground is one texture" } else { "no blend_map.tif" };
+                return Err(why.to_owned());
             }
 
             self.blend = Some(BlendField::read(&path)?);
@@ -1345,16 +1404,15 @@ impl TileProject {
 
     /// Copies the tile's files that the save does not write (blend map, ground types, the other height maps, ...) into `out_dir`: every
     /// file of the folder but the tile itself, its height map (the save writes it) and the backups, replacing what is there. Returns how many.
+    /// A Three Kingdoms tile's carried folders (its ground, objects and rivers are only there) go with it, in place of
+    /// those of the tile that was there. Nothing to do when `out_dir` is the tile's own folder by another path.
     ///
     /// # Errors
     ///
     /// A file can't be copied.
     fn copy_other_files(&self, out_dir: &Path) -> Result<usize> {
-        let Ok(read) = std::fs::read_dir(&self.dir) else { return Ok(0) };
-        let mut n = 0;
-        for entry in read.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let skip = name == TED_FILE
+        let skip = |name: &str| {
+            name == TED_FILE
                 || name == WCE_FILE
                 || name == crate::terrain_layers::FILE
                 || name == crate::texture_rules::FILE
@@ -1364,8 +1422,52 @@ impl TileProject {
                 || (name == "blend_map.tif" && self.blend.is_some())
                 || (name.eq_ignore_ascii_case("ground_type_map.png") && self.ground.is_some())
                 || name.ends_with(".bak")
-                || !entry.path().is_file();
-            if !skip {
+        };
+        let mut n = 0;
+        if is_three_kingdoms(&self.dir) {
+            // Check both trees before removing anything. A tile can be inside another tile, but never inside its carried files.
+            let source = project_members(&self.dir)?;
+            let target = project_members(out_dir)?;
+            let own = self.dir.canonicalize().map_err(|e| e.to_string())?;
+            let out = out_dir.canonicalize().map_err(|e| e.to_string())?;
+            if own == out {
+                return Ok(n);
+            }
+
+            let inside =
+                |root: &Path, path: &Path| path.strip_prefix(root).ok().and_then(|tail| tail.iter().next()).is_some_and(is_carried_folder);
+            if inside(&own, &out) || inside(&out, &own) {
+                return Err(format!("{} and {} overlap a tile's carried files", self.dir.display(), out_dir.display()));
+            }
+
+            // Copy *all* side files to a separate folder before moving even one of the destination's originals.
+            return crate::project_replace::replace(
+                out_dir,
+                |stage, files| {
+                    let folder = stage.join("new");
+                    std::fs::create_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+                    for path in &source {
+                        let name = path.file_name().and_then(|s| s.to_str()).ok_or("invalid project file name")?;
+                        if path.is_file() && skip(name) {
+                            continue;
+                        }
+                        let staged = folder.join(name);
+                        n += copy_tree(path, &staged)?;
+                        files.new.push((staged, out_dir.join(name)));
+                    }
+                    files.old = target.into_iter().filter(|p| p.is_dir() || files.new.iter().any(|(_, to)| to == p)).collect();
+                    Ok(n)
+                },
+                Ok,
+            );
+        } else if std::fs::canonicalize(out_dir).is_ok_and(|out| std::fs::canonicalize(&self.dir).is_ok_and(|own| own == out)) {
+            return Ok(n);
+        }
+
+        let Ok(read) = std::fs::read_dir(&self.dir) else { return Ok(n) };
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.path().is_file() && !skip(&name) {
                 std::fs::copy(entry.path(), out_dir.join(&name)).map_err(|error| format!("{}: {error}", entry.path().display()))?;
                 n += 1;
             }
@@ -1833,6 +1935,154 @@ impl FinalHeights {
     }
 }
 
+/// The blend maps of a decompiled Three Kingdoms tile's ground (`decompiled_terrain/blend0.dds`, `blend1.dds`), the weights of its eight
+/// textures: r g b a of the first map, then of the second. Without a `blend1.dds` (a tile of four textures) the other four weigh nothing;
+/// without a `blend0.dds` the first texture is everywhere (one pixel). None for another game's tile.
+///
+/// # Errors
+///
+/// The files do not decode, or their sizes differ.
+pub fn three_kingdoms_blend_images(dir: &Path) -> Result<Option<[Rgba8Image; 2]>> {
+    if !is_three_kingdoms(dir) {
+        return Ok(None);
+    }
+
+    let read = |name: &str| -> Result<Option<Rgba8Image>> {
+        let path = dir.join("decompiled_terrain").join(name);
+        if !path.is_file() {
+            return Ok(None);
+        }
+
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        wce_formats::dds_decode::dds_decode_mip(&bytes, 0).map(Some).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let Some(b0) = read("blend0.dds")? else {
+        return Ok(Some([255, 0].map(|first| Rgba8Image { w: 1, h: 1, px: vec![first, 0, 0, 0] })));
+    };
+    let b1 = read("blend1.dds")?.unwrap_or_else(|| Rgba8Image { w: b0.w, h: b0.h, px: vec![0; b0.px.len()] });
+    if (b0.w, b0.h) != (b1.w, b1.h) {
+        return Err(format!("blend0 is {} x {}, blend1 {} x {}", b0.w, b0.h, b1.w, b1.h));
+    }
+
+    Ok(Some([b0, b1]))
+}
+
+/// [`three_kingdoms_blend_images`] as a blend field, each texture in its `three_kingdoms_slot` (see [`TileProject::load_blend`]).
+///
+/// # Errors
+///
+/// As [`three_kingdoms_blend_images`].
+pub fn three_kingdoms_blend(dir: &Path) -> Result<Option<BlendField>> {
+    let Some([b0, b1]) = three_kingdoms_blend_images(dir)? else { return Ok(None) };
+    let mut bytes = wce_formats::image_containers::TiffFile::ted_header(b0.w, b0.h);
+    for i in 0..(b0.w * b0.h) as usize {
+        let mut w = [0u16; 16];
+        for t in 0..8 {
+            let v = if t < 4 { b0.px[i * 4 + t] } else { b1.px[i * 4 + t - 4] };
+            w[three_kingdoms_slot(t)] = u16::from(v) * 257;
+        }
+        bytes.extend(w.iter().flat_map(|s| s.to_le_bytes()));
+    }
+
+    let tif = wce_formats::image_containers::TiffFile::parse(&bytes).map_err(|e| format!("a 3K blend field: {e}"))?;
+    BlendField::from_tiff(tif).map(Some)
+}
+
+/// The folders written by the decompiler. Other folders may hold independent tiles or a user's own files.
+fn is_carried_folder(name: &std::ffi::OsStr) -> bool {
+    ["decompiled_terrain", "decompiled_vegetation", crate::project_files::TK_OBJECTS_DIR, "decompiled_logic"]
+        .iter()
+        .any(|n| name.eq_ignore_ascii_case(n))
+}
+
+/// The paths a replacement owns, including its carried folders as a whole. Other tiles in this folder keep their own files.
+///
+/// # Errors
+///
+/// A member can't be read, is a link or has an ambiguous name, or a carried folder contains a project.
+pub fn project_members(dir: &Path) -> Result<Vec<PathBuf>> {
+    fn collect(dir: &Path, top: bool, members: &mut Vec<PathBuf>) -> Result<()> {
+        let failed = |e: std::io::Error| format!("{}: {e}", dir.display());
+        let mut names = std::collections::HashSet::new();
+        for entry in std::fs::read_dir(dir).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let path = entry.path();
+            let name = entry.file_name();
+            let kind = entry.file_type().map_err(failed)?;
+            if name.to_str().is_none() || !names.insert(name.to_ascii_lowercase()) || !(kind.is_file() || kind.is_dir()) {
+                return Err(format!("{} is a link or an ambiguous project member", path.display()));
+            }
+
+            let scene = name.eq_ignore_ascii_case(WCE_FILE) || name.eq_ignore_ascii_case(TED_FILE);
+            if scene && (!top || kind.is_dir()) {
+                return Err(format!("{} is a project inside a carried folder or an invalid tile file", path.display()));
+            }
+
+            if top && is_carried_folder(&name) && !kind.is_dir() {
+                return Err(format!("{} is not a carried folder", path.display()));
+            }
+            if kind.is_dir() {
+                if top && !is_carried_folder(&name) {
+                    continue;
+                }
+                collect(&path, false, members)?;
+            } else {
+                std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+
+            if top {
+                members.push(path);
+            }
+        }
+        Ok(())
+    }
+
+    if !dir.symlink_metadata().map_err(|e| format!("{}: {e}", dir.display()))?.is_dir() {
+        return Err(format!("{} is not a project folder or is a link", dir.display()));
+    }
+    let mut members = Vec::new();
+    collect(dir, true, &mut members)?;
+    Ok(members)
+}
+
+/// Removes a tile's files and carried folders ([`project_members`]) to make it again. Another tile in its folder stays in place.
+///
+/// # Errors
+///
+/// The folder can't be read, or something in it not removed.
+pub fn remove_project(dir: &Path) -> Result<()> {
+    let failed = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    for path in project_members(dir)? {
+        let removed = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        removed.map_err(|e| failed(&path, e))?;
+    }
+    if std::fs::read_dir(dir).map_err(|e| failed(dir, e))?.next().is_none() {
+        std::fs::remove_dir(dir).map_err(|e| failed(dir, e))?;
+    }
+    Ok(())
+}
+
+/// Copies a file, or a folder with what is in it; how many files.
+///
+/// # Errors
+///
+/// A folder can't be read or made, or a file not copied.
+pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<usize> {
+    if from.is_file() {
+        std::fs::copy(from, to).map_err(|e| format!("{}: {e}", from.display()))?;
+        return Ok(1);
+    }
+
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    let mut n = 0;
+    for f in std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
+        let f = f.map_err(|e| format!("{}: {e}", from.display()))?;
+        n += copy_tree(&f.path(), &to.join(f.file_name()))?;
+    }
+
+    Ok(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::fit_baked_heights;
@@ -1900,6 +2150,231 @@ mod tests {
         let png = wce_formats::png_file::PngFile::parse(&std::fs::read(other.join("height_map_0.png")).unwrap()).unwrap();
         let field = crate::height_field::HeightField::from_png(&png, 10.0, 50.0).unwrap();
         assert!((field.metres(40, 40) - 30.0).abs() < 1e-3 && (field.metres(0, 0) - 10.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_save_elsewhere_takes_a_three_kingdoms_tiles_carried_folders_along() {
+        let tmp = tempfile::tempdir().unwrap();
+        let raw = tmp.path().join("assembly_kit/raw_data");
+        let (mut p, dir, _) = edited_tile(&raw, 30.0);
+        let other = raw.join("terrain/tiles/battle/elsewhere");
+        let put = |file: std::path::PathBuf, text: &str| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        // over another decompiled tile
+        put(other.join("decompiled_terrain/blend0.dds"), "theirs");
+        put(other.join("decompiled_objects/bmd_data.bin"), "theirs");
+        put(other.join("decompiled_backup/child/tile.wce"), "keep");
+        put(dir.join("decompiled_notes/notes.txt"), "private");
+        put(dir.join("decompiled_terrain/index.dds"), "ours");
+
+        // another game's tile: as before, nothing of the folders
+        p.save(&other, false, false).unwrap();
+        assert_eq!(std::fs::read(other.join("decompiled_terrain/blend0.dds")).unwrap(), b"theirs");
+        assert!(!other.join("decompiled_terrain/index.dds").exists());
+
+        put(dir.join("decompiled_terrain/blend0.dds"), "ours");
+        p.save(&other, false, false).unwrap();
+        assert_eq!(std::fs::read(other.join("decompiled_terrain/blend0.dds")).unwrap(), b"ours");
+        assert!(other.join("decompiled_terrain/index.dds").is_file());
+        assert!(!other.join("decompiled_objects").exists(), "the other tile's objects are gone");
+        assert_eq!(std::fs::read(other.join("decompiled_backup/child/tile.wce")).unwrap(), b"keep");
+        assert!(!other.join("decompiled_notes").exists());
+
+        p.save(&dir.join("..").join(dir.file_name().unwrap()), false, false).unwrap();
+        assert_eq!(std::fs::read(dir.join("decompiled_terrain/blend0.dds")).unwrap(), b"ours", "its own folder by another path");
+        assert!(p.save(&dir.join("decompiled_terrain/copy"), false, false).is_err());
+        assert!(!dir.join("decompiled_terrain/copy/tile.wce").exists());
+    }
+
+    #[test]
+    fn a_save_to_a_side_file_collision_restores_the_old_carried_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut p, dir, _) = edited_tile(&tmp.path().join("raw_data"), 30.0);
+        let other = tmp.path().join("other");
+        for (root, value) in [(&dir, "ours"), (&other, "theirs")] {
+            std::fs::create_dir_all(root.join("decompiled_terrain")).unwrap();
+            std::fs::write(root.join("decompiled_terrain/blend0.dds"), value).unwrap();
+            std::fs::write(root.join("side.txt"), value).unwrap();
+        }
+        std::fs::write(dir.join("nested"), "file").unwrap();
+        std::fs::create_dir(other.join("nested")).unwrap();
+        std::fs::write(other.join("nested/tile.wce"), "child").unwrap();
+        std::fs::write(other.join("tile.wce"), "parent").unwrap();
+        assert!(p.save(&other, false, false).unwrap_err().contains("already exists"));
+        assert_eq!(std::fs::read(other.join("nested/tile.wce")).unwrap(), b"child");
+        assert_eq!(std::fs::read(other.join("tile.wce")).unwrap(), b"parent");
+        assert_eq!(std::fs::read(other.join("decompiled_terrain/blend0.dds")).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(other.join("side.txt")).unwrap(), b"theirs");
+        assert_eq!(std::fs::read_dir(other).unwrap().count(), 4);
+    }
+
+    #[test]
+    fn carried_folders_are_checked_before_a_project_is_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut p, dir, _) = edited_tile(&tmp.path().join("raw_data"), 30.0);
+        let other = tmp.path().join("other");
+        for (root, value) in [(&dir, "ours"), (&other, "theirs")] {
+            std::fs::create_dir_all(root.join("decompiled_terrain")).unwrap();
+            std::fs::write(root.join("decompiled_terrain/blend0.dds"), value).unwrap();
+        }
+        let old = other.join("decompiled_terrain/blend0.dds");
+        let saved = std::fs::read(&old).unwrap();
+        std::fs::write(other.join("tile.wce"), "original").unwrap();
+        let nested = other.join("decompiled_objects/child");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("tile.ted"), "another").unwrap();
+        assert!(p.save(&other, false, false).is_err());
+        assert!(super::remove_project(&other).is_err());
+        assert_eq!(std::fs::read(nested.join("tile.ted")).unwrap(), b"another");
+        assert_eq!(std::fs::read(other.join("tile.wce")).unwrap(), b"original");
+        assert_eq!(std::fs::read(&old).unwrap(), saved);
+
+        // A bad source must leave a valid destination alone too.
+        std::fs::rename(other.join("decompiled_objects"), dir.join("decompiled_objects")).unwrap();
+        assert!(p.save(&other, false, false).is_err());
+        assert_eq!(std::fs::read(&old).unwrap(), saved);
+        std::fs::write(other.join("decompiled_logic"), "a file").unwrap();
+        assert!(super::remove_project(&other).is_err());
+        assert_eq!(std::fs::read(&old).unwrap(), saved);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_with_a_link_in_its_carried_files_cannot_be_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("project");
+        let carried = dir.join("decompiled_terrain");
+        std::fs::create_dir_all(&carried).unwrap();
+        std::fs::write(dir.join("tile.wce"), "original").unwrap();
+        std::os::unix::fs::symlink(&dir, carried.join("loop")).unwrap();
+        assert!(super::remove_project(&dir).is_err());
+        assert_eq!(std::fs::read(dir.join("tile.wce")).unwrap(), b"original");
+    }
+
+    #[test]
+    fn a_removed_project_leaves_the_tile_in_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (outer, inner) = (tmp.path().join("4x4_a"), tmp.path().join("4x4_a/forest0"));
+        for dir in [&outer, &inner] {
+            std::fs::create_dir_all(dir.join("decompiled_terrain")).unwrap();
+            std::fs::write(dir.join("tile.wce"), "").unwrap();
+            std::fs::write(dir.join("decompiled_terrain/blend0.dds"), "").unwrap();
+        }
+
+        let backup = outer.join("decompiled_backup");
+        std::fs::create_dir(&backup).unwrap();
+        std::fs::write(backup.join("tile.wce"), "backup").unwrap();
+        let mut owned = super::project_members(&outer).unwrap();
+        owned.sort();
+        assert_eq!(owned, [outer.join("decompiled_terrain"), outer.join("tile.wce")]);
+        super::remove_project(&outer).unwrap();
+        assert!(!super::has_tile(&outer) && !outer.join("decompiled_terrain").exists());
+        assert!(super::has_tile(&inner) && inner.join("decompiled_terrain/blend0.dds").is_file());
+        assert_eq!(std::fs::read(backup.join("tile.wce")).unwrap(), b"backup");
+        super::remove_project(&inner).unwrap();
+        assert!(!inner.exists());
+    }
+
+    #[test]
+    fn a_three_kingdoms_tile_without_blend_maps_is_its_first_texture() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, dir, _) = edited_tile(&tmp.path().join("assembly_kit/raw_data"), 30.0);
+        let _ = std::fs::remove_file(dir.join("blend_map.tif"));
+        let why = || super::TileProject::open(&dir).unwrap().load_blend().err().unwrap();
+        assert!(super::three_kingdoms_blend(&dir).unwrap().is_none(), "another game's tile");
+        assert_eq!(why(), "no blend_map.tif");
+
+        std::fs::create_dir(dir.join("decompiled_terrain")).unwrap();
+        std::fs::write(dir.join("decompiled_terrain/hf_height_map.compressed_map"), "").unwrap();
+        let ground = super::three_kingdoms_blend(&dir).unwrap().unwrap();
+        assert_eq!((ground.width(), ground.height()), (1, 1));
+        assert!(ground.pixel(0, 0).iter().enumerate().all(|(slot, w)| *w == if slot == 0 { 65535 } else { 0 }));
+        assert_eq!(why(), "the tile has no blend maps: its ground is one texture");
+    }
+
+    #[test]
+    fn removing_a_middle_three_kingdoms_river_keeps_the_survivors_files_when_saving_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut p, dir, _) = edited_tile(&tmp.path().join("raw_data"), 30.0);
+        std::fs::create_dir(dir.join(crate::project_files::TK_OBJECTS_DIR)).unwrap();
+        let graph = p.scene.doc().elements().iter().position(|e| e.name == "SCENE_GRAPH").unwrap();
+        for (x, y, width) in [(40, 36, 40), (80, -6, 20), (120, 113, 10), (160, 40, 22)] {
+            let river = format!(
+                r#"<SplineRiverInstance position="vector({x},{y},0)" orientation="euler(0,0,0)"><points>
+<point position="0,0,0" width="{width}"/><point position="0,1,20" width="16"/>
+</points></SplineRiverInstance>"#
+            );
+            p.scene.insert_element_text(graph, river.as_bytes()).unwrap();
+        }
+        p.save(&dir, false, false).unwrap();
+        let file = |n: usize| dir.join(format!("river_spline{n}.xml"));
+        // Keep a harmless formatting difference so that regeneration cannot pass for moving the original file.
+        let before = [0, 1, 2, 3].map(|n| {
+            let text = std::fs::read_to_string(file(n)).unwrap().replace("/>", " />");
+            std::fs::write(file(n), &text).unwrap();
+            text
+        });
+        let mut p = super::TileProject::open(&dir).unwrap();
+        let second = crate::river_files::rivers(&p.scene)[1];
+        p.scene.remove(second).unwrap();
+        p.save(&dir, false, false).unwrap();
+        for (n, old) in [0, 2, 3].into_iter().enumerate() {
+            assert_eq!(std::fs::read_to_string(file(n)).unwrap(), before[old]);
+        }
+        assert_eq!(std::fs::read_to_string(file(3)).unwrap(), "<SEGMENTED_SPLINE/>\r\n");
+    }
+
+    #[test]
+    fn a_save_elsewhere_keeps_the_files_of_the_rivers_that_were_not_edited() {
+        let tmp = tempfile::tempdir().unwrap();
+        let raw = tmp.path().join("assembly_kit/raw_data");
+        let (mut p, dir, _) = edited_tile(&raw, 30.0);
+        let river = |x: u32| {
+            let point = |z: u32| format!("        <point position=\"0,1,{z}\" width=\"40\"/>\n");
+            format!(
+                "<SplineRiverInstance position=\"vector({x},0,0)\" orientation=\"euler(0,0,0)\">\n    <points>\n{}{}    </points>\n\
+                 </SplineRiverInstance>\n",
+                point(0),
+                point(20)
+            )
+        };
+        let graph = p.scene.doc().elements().iter().position(|e| e.name == "SCENE_GRAPH").unwrap();
+        for x in [40, 80, 120] {
+            p.scene.insert_element_text(graph, river(x).as_bytes()).unwrap();
+        }
+
+        p.save(&dir, false, false).unwrap();
+        let file = |dir: &std::path::Path, n: usize| std::fs::read_to_string(dir.join(format!("river_spline{n}.xml"))).unwrap();
+        let made = file(&dir, 0);
+        assert!(made.contains("x=\"20\""), "{made}");
+
+        // Two files that say it in another way than the save would, as TEd's and a decompiled tile's do in their last digits; none of
+        // the third.
+        for n in 0..2 {
+            std::fs::write(dir.join(format!("river_spline{n}.xml")), file(&dir, n).replace("y=\"0.8\"", "y=\"0.80001\"")).unwrap();
+        }
+
+        std::fs::remove_file(dir.join("river_spline2.xml")).unwrap();
+        let mut p = super::TileProject::open(&dir).unwrap();
+        let second = crate::river_files::rivers(&p.scene)[1];
+        p.scene.set_attr(second, "position", "vector(90,0,0)");
+
+        // over another tile with rivers
+        let other = raw.join("terrain/tiles/battle/elsewhere");
+        std::fs::create_dir_all(&other).unwrap();
+        for n in 0..5 {
+            std::fs::write(other.join(format!("river_spline{n}.xml")), "theirs").unwrap();
+        }
+
+        p.save(&other, false, false).unwrap();
+        assert_eq!(file(&other, 0), file(&dir, 0), "not edited: its own file, byte for byte");
+        assert!(file(&other, 1).contains("x=\"45\"") && !file(&other, 1).contains("0.80001"), "edited: written");
+        assert!(file(&other, 2).contains("x=\"60\""), "no file of its own: written");
+        for n in 3..5 {
+            assert_eq!(file(&other, n), "<SEGMENTED_SPLINE/>\r\n", "no river");
+        }
     }
 
     #[test]

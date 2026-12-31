@@ -9,7 +9,7 @@ use wce_tile::resize::{Fill, Resize};
 use wce_tile_editor::tile_document::TileDocument;
 
 use crate::styled;
-use crate::tool::{TileTool, document_id};
+use crate::tool::{TileTool, can_make_tiles, document_id};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ResizeUi {
@@ -60,6 +60,7 @@ impl TileTool {
 
     /// Resizes the open tile and opens it again; what was done.
     pub(crate) fn resize_tile(&mut self, e: &mut Editor, id: DocumentId, r: &Resize) -> Result<String, String> {
+        can_make_tiles(e)?;
         let d = e.docs.find_as_mut::<TileDocument>(id).ok_or("no tile")?;
         let (dir, msg) = d.resize_tile(r)?;
         e.close_document(id);

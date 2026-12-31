@@ -15,6 +15,8 @@
 //!   the factors of the file it has when they are known ones, else today's ([`Factors`]), and a tile's files are written only for rivers that
 //!   were edited (the editor's save), so that saving does not move or widen an old river;
 //! - attributes `width x y foam_amount z alpha_fade flow_speed`, numbers `%g`, CRLF, four-space indentation.
+//!
+//! A Three Kingdoms battle river uses a fixed scale and interpolates the width to the last point (`river_files`).
 
 use wce_formats::c_num::{printf_g, strtod};
 use wce_foundation::math::Double3;
@@ -111,6 +113,12 @@ impl Factors {
     /// Today's TEd.
     pub const TODAY: Self = Self { width: 0.5, height: VERTICAL };
 
+    /// A decompiled Three Kingdoms battle tile keeps the model's heights and halves the points' widths. Comparing the first
+    /// point with an old file would rescale the whole river after editing that point or deleting an earlier river.
+    pub fn three_kingdoms_battle(dir: &std::path::Path) -> Option<Self> {
+        crate::project_files::is_three_kingdoms(dir).then_some(Self { width: 0.5, height: 1.0 })
+    }
+
     /// The factors of a river's existing file (its first point against the river's first point) when they are ones TEd has used (width
     /// 0.5, 1 or 5; height 1.25 or 1), else today's.
     pub fn of(scene: &TedScene, river: usize, existing: Option<&[u8]>) -> Self {
@@ -145,6 +153,10 @@ fn first_point(scene: &TedScene, river: usize) -> Option<(f64, f64)> {
 
 /// The text of one river's file with these factors ([`Factors::of`]).
 pub fn river_file(scene: &TedScene, river: usize, factors: Factors, campaign: bool) -> Vec<u8> {
+    river_file_with_end_width(scene, river, factors, campaign, false)
+}
+
+fn river_file_with_end_width(scene: &TedScene, river: usize, factors: Factors, campaign: bool, end_width: bool) -> Vec<u8> {
     let horizontal = if campaign { HORIZONTAL_CAMPAIGN } else { HORIZONTAL };
     let els = scene.doc().elements();
     let w = world_transform(scene, river);
@@ -196,9 +208,11 @@ pub fn river_file(scene: &TedScene, river: usize, factors: Factors, campaign: bo
         let (a_pos, a_cout, b_cin, b_pos) = (a.pos - lip, a.cout - lip, b.cin, b.pos);
         out.extend_from_slice(b"    <SPLINE>\r\n");
         for (k, (q, alpha)) in [(a_pos, &a.alpha), (a_cout, &a.alpha), (b_cin, &b.alpha), (b_pos, &b.alpha)].into_iter().enumerate() {
+            // Three Kingdoms reads each width from POINT0 of the next segment, except at the very end.
+            let width = if end_width && i + 2 == points.len() && k == 3 { &b.width } else { &a.width };
             out.extend_from_slice(
                 format!(
-                    "        <POINT{k} width=\"{}\" x=\"{}\" y=\"{}\" foam_amount=\"{}\" z=\"{}\" alpha_fade=\"{alpha}\" flow_speed=\"{}\"/>\r\n", a.width,
+                    "        <POINT{k} width=\"{width}\" x=\"{}\" y=\"{}\" foam_amount=\"{}\" z=\"{}\" alpha_fade=\"{alpha}\" flow_speed=\"{}\"/>\r\n",
                     printf_g(q.x / horizontal), printf_g(q.y / factors.height), a.foam, printf_g(q.z / horizontal), a.flow,
                 )
                 .as_bytes(),
@@ -212,15 +226,20 @@ pub fn river_file(scene: &TedScene, river: usize, factors: Factors, campaign: bo
     out
 }
 
-/// Every river's file name and text, each with the factors of its file in `dir` (if there is one).
+/// Every river's file name and text. Three Kingdoms battle tiles use the model's scale, other tiles the factors of their files.
 pub fn river_files(scene: &TedScene, dir: Option<&std::path::Path>, campaign: bool) -> Vec<(String, Vec<u8>)> {
+    let tk = if campaign { None } else { dir.and_then(Factors::three_kingdoms_battle) };
     rivers(scene)
         .into_iter()
         .enumerate()
         .map(|(n, r)| {
             let name = format!("river_spline{n}.xml");
-            let existing = dir.and_then(|d| std::fs::read(d.join(&name)).ok());
-            let text = river_file(scene, r, Factors::of(scene, r, existing.as_deref()), campaign);
+            let text = if let Some(factors) = tk {
+                river_file_with_end_width(scene, r, factors, campaign, true)
+            } else {
+                let existing = dir.and_then(|d| std::fs::read(d.join(&name)).ok());
+                river_file(scene, r, Factors::of(scene, r, existing.as_deref()), campaign)
+            };
             (name, text)
         })
         .collect()
@@ -229,6 +248,81 @@ pub fn river_files(scene: &TedScene, dir: Option<&std::path::Path>, campaign: bo
 #[cfg(test)]
 mod flow_tests {
     use super::*;
+
+    fn battle_rivers(values: &[(i32, i32, i32)]) -> TedScene {
+        let mut text = String::from(r#"<project version="16"><scene>"#);
+        for (height, width, last_width) in values {
+            text.push_str(&format!(
+                r#"<SplineRiverInstance position="vector(0,0,0)" orientation="euler(0,0,0)"><points>
+<point position="0,{height},0" width="{width}"/>
+<point position="20,12,0" width="16"/>
+<point position="40,10,0" width="{last_width}"/>
+</points></SplineRiverInstance>"#
+            ));
+        }
+        text.push_str("</scene></project>");
+        TedScene::parse_any(text.into_bytes()).unwrap()
+    }
+
+    fn values(file: &[u8], attr: &str) -> Vec<f64> {
+        let prefix = format!(" {attr}=\"");
+        std::str::from_utf8(file).unwrap().split(prefix.as_str()).skip(1).map(|v| v.split('"').next().unwrap().parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn editing_the_first_point_keeps_the_three_kingdoms_rivers_scale() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(crate::project_files::TK_OBJECTS_DIR)).unwrap();
+        let files = |v| river_files(&battle_rivers(&[v]), Some(dir.path()), false);
+        let before = files((36, 40, 16));
+        std::fs::write(dir.path().join(&before[0].0), &before[0].1).unwrap();
+        // Halving the first width makes the old file look as if it used a width factor of one.
+        let after = files((20, 20, 16));
+        assert_eq!(values(&after[0].1, "width"), [10.0, 10.0, 10.0, 10.0, 8.0, 8.0, 8.0, 8.0]);
+        assert_eq!(values(&after[0].1, "y"), [20.0, 20.0, 12.0, 12.0, 12.0, 12.0, 10.0, 10.0]);
+    }
+
+    #[test]
+    fn deleting_a_three_kingdoms_river_preserves_every_survivors_scale() {
+        let dir = tempfile::tempdir().unwrap();
+        let terrain = dir.path().join("decompiled_terrain");
+        std::fs::create_dir(&terrain).unwrap();
+        std::fs::write(terrain.join("hf_height_map.compressed_map"), []).unwrap();
+        let original = [(36, 40, 16), (-6, 20, 24), (113, 10, 17), (40, 22, 31)];
+        let before = river_files(&battle_rivers(&original), Some(dir.path()), false);
+        for (name, file) in &before {
+            std::fs::write(dir.path().join(name), file).unwrap();
+        }
+        for removed in 0..original.len() - 1 {
+            let mut survivors = original.to_vec();
+            survivors.remove(removed);
+            let after = river_files(&battle_rivers(&survivors), Some(dir.path()), false);
+            assert_eq!(after.len(), survivors.len());
+            for (i, (name, text)) in after.iter().enumerate() {
+                let old = if i < removed { i } else { i + 1 };
+                assert_eq!(*name, format!("river_spline{i}.xml"));
+                assert_eq!(text, &before[old].1, "removed {removed}, original river {old}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_three_kingdoms_battle_river_uses_the_last_points_width() {
+        let dir = tempfile::tempdir().unwrap();
+        let scene = battle_rivers(&[(20, 20, 30)]);
+        let old = river_file(&scene, rivers(&scene)[0], Factors { width: 1.0, height: 1.25 }, false);
+        std::fs::write(dir.path().join("river_spline0.xml"), &old).unwrap();
+        assert_eq!(river_files(&scene, Some(dir.path()), false)[0].1, old);
+        assert_eq!(values(&old, "y")[0], 16.0);
+        assert_eq!(values(&old, "width"), [20.0, 20.0, 20.0, 20.0, 16.0, 16.0, 16.0, 16.0]);
+
+        std::fs::create_dir(dir.path().join(crate::project_files::TK_OBJECTS_DIR)).unwrap();
+        let campaign = river_files(&scene, Some(dir.path()), true);
+        assert_eq!(values(&campaign[0].1, "width"), values(&old, "width"));
+        assert_eq!(values(&campaign[0].1, "y"), values(&old, "y"));
+        let battle = river_files(&scene, Some(dir.path()), false);
+        assert_eq!(values(&battle[0].1, "width"), [10.0, 10.0, 10.0, 10.0, 8.0, 8.0, 8.0, 15.0]);
+    }
 
     fn river(attrs: &str) -> TedScene {
         TedScene::parse_any(

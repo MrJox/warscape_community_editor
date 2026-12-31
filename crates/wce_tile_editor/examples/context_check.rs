@@ -106,6 +106,8 @@ fn main() {
         spot,
         cells: (project.info.cells_x as i32, project.info.cells_y as i32),
         unit: project.unit_scale,
+        mask: wce_tile_editor::tile_document::context::open_mask(&project),
+        lifts_objects: false,
         near: n(4, 8),
         mid: n(5, 24),
         ground: 0,

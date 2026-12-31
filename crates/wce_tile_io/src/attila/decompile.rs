@@ -9,9 +9,17 @@ use std::io::Cursor;
 use rpfm_lib::files::Decodeable;
 use rpfm_lib::files::cs2_parsed::Cs2Parsed;
 use rpfm_lib::files::tile_database::TileDatabase;
-use wce_tile_model::{Entry, MapKind, Node, OpaqueFile, Raster, Samples, Sym, Tile, TileMap, Value};
+use wce_tile::vegetation::list_xz_to_metres;
+use wce_tile_model::{Document, Entry, MapKind, Node, OpaqueFile, Raster, Samples, Sym, Tile, TileMap, Value};
+
+/// The variant a Three Kingdoms settlement is decompiled in when none is given.
+pub use wce_formats::bmd3k::DEFAULT_VARIANT as TK_DEFAULT_VARIANT;
 
 use crate::TileFormat;
+use crate::bmd3k::{shows as tk_shows, tag_table as tk_tag_table};
+use crate::conventions::Bob;
+use crate::three_kingdoms::carried_objects;
+use crate::three_kingdoms::objects::Ground;
 
 use super::building_list::BattlefieldBuilding;
 use super::compile::{MarkerKey, marker_insertion_order};
@@ -24,8 +32,15 @@ pub type LevelsOf<'a> = &'a (dyn Fn(&str) -> Option<u32> + Sync);
 /// A building key's `battlefield_buildings` `destruct_thresholds`: the starting damage of each level between the first and the last.
 pub type ThresholdsOf<'a> = &'a (dyn Fn(&str) -> Option<Vec<f32>> + Sync);
 
+/// Reads a file of the game's packs (`prefabs/x.bmd`).
+pub type FileReader<'a> = &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync);
+
 /// A building key's `battlefield_buildings` category.
 pub type CategoryOf<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
+
+/// Three Kingdoms: the prefab a building slot's group shows in a variant (`building_levels_campaign_building_slot_groups`: the group and
+/// the variant's `building_level_<n>` -> `prefab_name`), none when no building of that level fills the group.
+pub type SlotPrefabOf<'a> = &'a (dyn Fn(&str, &[String]) -> Option<String> + Sync);
 
 /// What the decompiler can be told besides the tile.
 #[derive(Default)]
@@ -46,6 +61,16 @@ pub struct Context<'a> {
 
     /// The game's conventions: what its files mean at a version.
     pub conventions: crate::conventions::TileConventions,
+
+    /// The game's files, for what a tile references (Three Kingdoms: the prefabs its BMD instances); none: not read.
+    pub read: Option<FileReader<'a>>,
+
+    /// Three Kingdoms: what fills a settlement's building slots ([`SlotPrefabOf`]); none: the slots stay empty.
+    pub slot_prefab: Option<SlotPrefabOf<'a>>,
+
+    /// The variant Three Kingdoms' tagged objects are decompiled in (tag values: `building_level_3`, `wi` ...); none:
+    /// [`TK_DEFAULT_VARIANT`].
+    pub variant: Option<&'a [String]>,
 
     /// The tree list whose trees become the "Decompiled vegetation" layer (default `outfield_tents.tree_list.bin`, then
     /// `default.tree_list.bin`; see docs/formats/tile_decompile.md).
@@ -78,6 +103,19 @@ pub fn entry_file_name(location: &str) -> String {
     format!("{}.xml", parts.get(3..).map(|p| p.join("_")).unwrap_or_default())
 }
 
+/// The entry's file name of a row at `location`: by the location, a Three Kingdoms one with its variation, as that game's database names
+/// them. It has a row a size (`valleys_grass_infield_small` 1x2 ... 4x3) and tiles in another tile's folder: each has an entry of its own.
+pub fn row_file_name(
+    location: &str,
+    row: &rpfm_lib::files::tile_database::tile::Tile,
+    conventions: &crate::conventions::TileConventions,
+) -> String {
+    match row.variations().first().filter(|_| conventions.bob == Bob::ThreeKingdoms) {
+        Some(v) => entry_file_name(&format!(r"{location}\{}", v.location())),
+        None => entry_file_name(location),
+    }
+}
+
 /// The tile of a location in the databases, as (database, index): the first database that has it (list a mod's database before the
 /// game's).
 pub fn find_tile(databases: &[TileDatabase], location: &str) -> Option<(usize, usize)> {
@@ -85,6 +123,24 @@ pub fn find_tile(databases: &[TileDatabase], location: &str) -> Option<(usize, u
         .iter()
         .enumerate()
         .find_map(|(d, db)| db.tiles().iter().position(|t| t.location().eq_ignore_ascii_case(location)).map(|i| (d, i)))
+}
+
+/// The tile of a location that has a variation, as [`find_tile`] (Three Kingdoms' tiles of one folder are rows of their own, one
+/// variation each); else the location's first.
+pub fn find_tile_variation(databases: &[TileDatabase], location: &str, variation: &str) -> Option<(usize, usize)> {
+    databases
+        .iter()
+        .enumerate()
+        .find_map(|(d, db)| {
+            db.tiles()
+                .iter()
+                .position(|t| {
+                    t.location().eq_ignore_ascii_case(location)
+                        && t.variations().iter().any(|v| v.location().eq_ignore_ascii_case(variation))
+                })
+                .map(|i| (d, i))
+        })
+        .or_else(|| find_tile(databases, location))
 }
 
 /// An entry number, as its `%.6f` text reads back.
@@ -211,13 +267,34 @@ pub fn entry_xml(db: &TileDatabase, index: usize) -> Vec<u8> {
     crate::xml::write(&entry_node(db, index), &ted_project::entry_style(), &super::schema::EntrySchema)
 }
 
+/// The heights' document: the CHMF's, else (Three Kingdoms) the `.compressed_map`'s, which has the CHMF's `min`, `max` and `spacing`.
+fn height_document(binary: &Tile) -> Option<&Document> {
+    binary.document("hf_height_map.data").or_else(|| binary.document("hf_height_map.compressed_map"))
+}
+
 /// The TEd height map from the binary's heights: the samples of the CHMF's first region inside a border ring of `border` pixels filled from
-/// the edge. Returns the raster and the entry's min / scale that make its raw values the samples.
-fn height_map(binary: &Tile, cells: (u32, u32), border_cells: u32, losses: &mut Losses) -> Option<(Raster, f32, f32)> {
-    let doc = binary.document("hf_height_map.data")?;
+/// the edge. Returns the raster and the entry's min / scale that make its raw values the samples. The conventions say how the tile's mesh
+/// lies over them.
+fn height_map(
+    binary: &Tile,
+    cells: (u32, u32),
+    border_cells: u32,
+    conventions: &crate::conventions::TileConventions,
+    losses: &mut Losses,
+) -> Option<(Raster, f32, f32)> {
+    let doc = height_document(binary)?;
     let m = binary.map(MapKind::Height, 0)?;
     let Samples::U16(src) = &m.raster.samples else { return None };
-    let (w, h) = (m.raster.width, m.raster.height);
+    let size = (m.raster.width, m.raster.height);
+    // Three Kingdoms': without the samples that fill up the last blocks of the region
+    let own = if conventions.bob == Bob::ThreeKingdoms {
+        let of_map = |k: &str| doc.root.get(k).and_then(Value::as_int).and_then(|v| u32::try_from(v).ok());
+        let of_map = (of_map("width")?, of_map("height")?);
+        crate::three_kingdoms::terrain_edit::cropped(src, size, of_map).map(|px| (of_map, px))
+    } else {
+        None
+    };
+    let ((w, h), src) = own.as_ref().map_or((size, src), |(size, px)| (*size, px));
     let mut min = doc.root.get("min").and_then(Value::as_f64).unwrap_or(0.0) as f32;
     // The samples run from min to max: the variation's scale is the difference.
     let mut max = doc.root.get("max").and_then(Value::as_f64).unwrap_or(1.0) as f32;
@@ -227,7 +304,7 @@ fn height_map(binary: &Tile, cells: (u32, u32), border_cells: u32, losses: &mut 
     // has its mesh's 10 502 triangles), so where the height map is not the mesh's ground it is the mesh's heights: a height map missing
     // blocks, or one whose samples under the mesh are off it by more than `MESH_DISAGREES` on average and left at 0 under it in more than
     // `UNSET_UNDER_MESH` of them (that tile's: its blocks there all there but 0, 2 630 of 423 936 samples set, the mesh a 28 m mountain).
-    let filled = mesh_filled(binary, src, (w, h), spacing, (min, max)).and_then(|(samples, lo, hi, gap)| {
+    let filled = mesh_filled(binary, src, (w, h), spacing, (min, max), conventions.z_from_far_edge).and_then(|(samples, lo, hi, gap)| {
         match missing {
             Some(n) => losses.note(format!(
                 "height map: {n} blocks missing from hf_height_map.data: the heights from mesh.rigid_model_v2, which the game draws"
@@ -293,14 +370,16 @@ struct MeshGap {
     unset: f64,
 }
 
-/// A height map's samples with the tile's mesh where it covers them (`terrain_heights::mesh_heights`, its rows from the far edge), in a range
-/// that holds both; the samples, min and max, and how far the height map is off the mesh where the mesh covers it. None without a mesh.
+/// A height map's samples with the tile's mesh where it covers them (`terrain_heights::mesh_heights`, its z from the far edge when
+/// `flip`), in a range that holds both; the samples, min and max, and how far the height map is off the mesh where the mesh covers it. None
+/// without a mesh.
 fn mesh_filled(
     binary: &Tile,
     src: &[u16],
     (w, h): (u32, u32),
     spacing: f64,
     (min, max): (f32, f32),
+    flip: bool,
 ) -> Option<(Vec<u16>, f32, f32, MeshGap)> {
     let file = binary.files.iter().find(|f| f.path.eq_ignore_ascii_case("mesh.rigid_model_v2"))?;
     let bytes = file.data.bytes().ok()?;
@@ -312,7 +391,7 @@ fn mesh_filled(
         model.lods().first()?.mesh_blocks().first()?.mesh().vertices().iter().map(|v| f64::from(v.position().x)).fold(0.0, f64::max);
     let grid = f64::from(w.saturating_sub(1).max(1)) * spacing;
     let spacing = if (reach / grid - 0.5).abs() < 0.05 { spacing / 2.0 } else { spacing };
-    let mesh = super::terrain_heights::mesh_heights(&model, w, h, spacing, true)?;
+    let mesh = super::terrain_heights::mesh_heights(&model, w, h, spacing, flip)?;
     let metres = |s: u16| min + (max - min) * f32::from(s) / 65535.0;
     // A sample no triangle covers keeps the height map's, but one of a missing block (read as 0, the map's minimum) is none of the
     // tile's ground: the game draws only the mesh, and the plain ground at the LF shows there. Its height over the LF, 0 m (RenderDoc,
@@ -472,6 +551,514 @@ fn instance(class: &str, name: &str, position: [f64; 3], euler: [f64; 3], own: V
     n.set("surface_mode", s("MSM_FREEFORM"));
     n.set("orientation", Value::Euler(euler.map(r32)));
     n
+}
+
+/// A building, prop or tree a Three Kingdoms BMD shows: its key, its transform in the tile's BMD frame, and (props) whether it is a decal.
+struct TkObject {
+    /// Where it is in the tile's own BMD (`wce_bmd_ref`, three_kingdoms::objects): `B<n>` the n-th BUILDING, `P<l>:<i>` prop i of
+    /// PROP_LIST l (depth first, before the variant's filter), `<instance>:<n>` object n, of an inlined prefab.
+    reference: String,
+    building: bool,
+    key: String,
+    matrix: crate::bmd3k::Matrix,
+    decal: bool,
+    /// Whether the game stands it on the ground (`three_kingdoms::objects::on_ground`).
+    on_ground: bool,
+    /// A tree of an inlined prefab's vegetation (`prefabs/<name>.bmd.0.veg`): `key` is [`tree_key`]'s, `matrix` scales by the tree's scale.
+    tree: bool,
+    /// The one of [`TkObjects::prefabs`] it is from.
+    prefab: Option<usize>,
+}
+
+/// A prefab instance whose objects are inlined, those of the prefabs in it too.
+struct TkPrefab {
+    /// `I<k>`: the k-th PREFAB_INSTANCE of the tile's own BMD; `S<k>`: what fills its k-th BUILDING_SLOT.
+    reference: String,
+    name: String,
+    matrix: crate::bmd3k::Matrix,
+    on_ground: bool,
+}
+
+/// Where a BMD's nodes stand from: the tile's origin, or a prefab instance's place and whether the game stands it on the ground.
+#[derive(Clone, Copy)]
+struct TkBase<'a> {
+    at: &'a crate::bmd3k::Matrix,
+    on_ground: bool,
+}
+
+impl TkBase<'_> {
+    const ORIGIN: Self = Self { at: &crate::bmd3k::IDENTITY, on_ground: false };
+}
+
+/// Not a tag: a settlement with its walls (as when the variant names neither).
+pub const TK_WALLED: &str = "walled";
+
+/// Not a tag: a settlement folder's objects without its wall pieces ([`tk_is_wall`]). The game's unfortified battles stand on a folder
+/// that has none (`small`); this leaves them out of a walled one.
+pub const TK_UNFORTIFIED: &str = "unfortified";
+
+/// A wall piece, by its name: the cities' wall prefabs (`3k_main_han_city_wall_straight_01`, `_gate_01`, `_bastion_01`, `_tower_01`) and
+/// the wall buildings (`3k_citywall_*`).
+fn tk_is_wall(key: &str) -> bool {
+    let name = key.rsplit('/').next().unwrap_or(key);
+    name.contains("_city_wall_") || name.starts_with("3k_citywall")
+}
+
+/// What Three Kingdoms BMDs show in a variant ([`tk_shows`]), as it is found.
+struct TkObjects<'a> {
+    /// The game's files, for the prefabs (`prefabs/<key>.bmd`).
+    read: Option<FileReader<'a>>,
+    variant: &'a [String],
+    /// The height of the tile's ground at a place (x, z) of its BMD, none for a prefab on its own.
+    ground: Option<&'a dyn Fn(f32, f32) -> f32>,
+    objects: Vec<TkObject>,
+    prefabs: Vec<TkPrefab>,
+    /// The file of each prefab instance that could not be inlined.
+    missed: Vec<String>,
+    /// The first building met, the tile's or a prefab's: the template of one the compile adds.
+    template: Option<rpfm_lib::files::bmd::table::BmdNode>,
+}
+
+impl<'a> TkObjects<'a> {
+    fn new(read: Option<FileReader<'a>>, variant: &'a [String], ground: Option<&'a dyn Fn(f32, f32) -> f32>) -> Self {
+        Self { read, variant, ground, objects: vec![], prefabs: vec![], missed: vec![], template: None }
+    }
+
+    /// Where a node under `base` stands, and whether that is on the ground: its own height (0) does not say so. With the base on the
+    /// ground, what is at its origin is on it as well.
+    fn place(&self, base: TkBase<'_>, n: &rpfm_lib::files::bmd::table::BmdNode) -> Option<(crate::bmd3k::Matrix, bool)> {
+        let at = crate::bmd3k::mul(base.at, &crate::bmd3k::transform_matrix(n.child("transform")?));
+        if crate::three_kingdoms::objects::on_ground(n) {
+            return Some((self.grounded(at), true));
+        }
+
+        let origin = at.iter().zip(base.at).take(3).all(|(a, b)| (a[3] - b[3]).abs() < 1e-3);
+        Some((at, base.on_ground && origin))
+    }
+
+    /// A place put on the tile's ground.
+    fn grounded(&self, mut at: crate::bmd3k::Matrix) -> crate::bmd3k::Matrix {
+        if let Some(ground) = self.ground {
+            at[1][3] = ground(at[0][3], at[2][3]);
+        }
+
+        at
+    }
+
+    /// An object more: one of a prefab instance goes by the instance's reference and its number among all of them.
+    fn push(&mut self, mut o: TkObject) {
+        if let Some(p) = o.prefab {
+            o.reference = format!("{}:{}", self.prefabs[p].reference, self.objects.len());
+        }
+
+        self.objects.push(o);
+    }
+
+    /// The buildings and props of a BMD tree under `base` that show in the variant, and its prefab instances' (nested up to 8 deep);
+    /// `prefab`: the instance the tree is inlined for.
+    fn add(&mut self, tree: &rpfm_lib::files::bmd::table::BmdNode, base: TkBase<'_>, depth: usize, prefab: Option<usize>) {
+        let table = tk_tag_table(tree);
+        let variant = self.variant;
+        let unfortified = variant.iter().any(|v| v == TK_UNFORTIFIED);
+        let mut found = vec![];
+        tree.descendants("BUILDING", &mut found);
+        for (n, bn) in found.into_iter().enumerate().filter(|(_, n)| tk_shows(n, &table, variant)) {
+            let key = bn.attribute("building_key").and_then(|v| v.as_str());
+            let (Some(key), Some((matrix, on_ground))) = (key, self.place(base, bn)) else { continue };
+            if unfortified && tk_is_wall(key) {
+                continue;
+            }
+
+            if self.template.is_none() {
+                self.template = Some(bn.clone());
+            }
+
+            let (reference, key) = (format!("B{n}"), key.to_owned());
+            self.push(TkObject { reference, building: true, key, matrix, decal: false, on_ground, tree: false, prefab });
+        }
+
+        let mut lists = vec![];
+        tree.descendants("PROP_LIST", &mut lists);
+        for (l, list) in lists.into_iter().enumerate() {
+            let keys: Vec<String> = list
+                .child("KEYS")
+                .map(|k| k.children().iter().map(|c| c.text().as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned()).collect())
+                .unwrap_or_default();
+            for (i, prop) in list.child("PROPS").map(|p| p.children().as_slice()).unwrap_or_default().iter().enumerate() {
+                if !tk_shows(prop, &table, variant) {
+                    continue;
+                }
+
+                let index = prop.attribute("key_index").and_then(|v| v.as_u64()).unwrap_or(u64::MAX) as usize;
+                let (Some(key), Some((matrix, on_ground))) = (keys.get(index), self.place(base, prop)) else { continue };
+                let decal = matches!(prop.attribute("decal"), Some(rpfm_lib::files::bmd::table::BmdValue::Bool(true)));
+                let (reference, key) = (format!("P{l}:{i}"), key.clone());
+                self.push(TkObject { reference, building: false, key, matrix, decal, on_ground, tree: false, prefab });
+            }
+        }
+
+        let mut instances = vec![];
+        tree.descendants("PREFAB_INSTANCE", &mut instances);
+        for (k, p) in instances.into_iter().enumerate().filter(|(_, p)| tk_shows(p, &table, variant)) {
+            let (Some(key), Some(at)) = (p.attribute("key").and_then(|v| v.as_str()), self.place(base, p)) else { continue };
+            let key = key.replace('\\', "/").to_lowercase();
+            if unfortified && tk_is_wall(&key) {
+                continue;
+            }
+
+            let file = if key.ends_with(".bmd") { key } else { format!("prefabs/{key}.bmd") };
+            self.inline(file, at, depth, prefab, format!("I{k}"));
+        }
+    }
+
+    /// The objects of the prefab `file` placed at `at`, its trees too: more of the instance `prefab`, else a new instance's, `reference`.
+    fn inline(
+        &mut self,
+        file: String,
+        (at, on_ground): (crate::bmd3k::Matrix, bool),
+        depth: usize,
+        prefab: Option<usize>,
+        reference: String,
+    ) {
+        let inner = self.read.filter(|_| depth < 8).and_then(|r| r(&file)).and_then(|b| crate::bmd3k::bmd_tree(&b));
+        let Some(inner) = inner else {
+            self.missed.push(file);
+            return;
+        };
+
+        // An instance of the tile has a group, which stands on the ground; what is in it does with it. One in a prefab has none.
+        let grouped = prefab.is_none() && self.ground.is_some();
+        let prefab = prefab.unwrap_or_else(|| {
+            let name = file.trim_start_matches("prefabs/").trim_end_matches(".bmd").to_owned();
+            self.prefabs.push(TkPrefab { reference, name, matrix: at, on_ground });
+            self.prefabs.len() - 1
+        });
+        self.add(&inner, TkBase { at: &at, on_ground: on_ground && !grouped }, depth + 1, Some(prefab));
+        if let Some(veg) = self.read.and_then(|r| r(&format!("{file}.0.veg"))) {
+            self.add_trees(&veg, &at, prefab);
+        }
+    }
+
+    /// The objects of a tree's building slots (`BUILDING_SLOT`: `group_name`, a 4 x 4 `transform`; the settlement's district files) that
+    /// show in the variant: the prefab `slot_prefab` gives the group, at the slot. The game places these at run time from the settlement's
+    /// buildings (the palace of a city tile); the decompile shows one level's, read-only: no file's node answers to their references.
+    fn add_slots(&mut self, tree: &rpfm_lib::files::bmd::table::BmdNode, slot_prefab: SlotPrefabOf<'_>) {
+        let table = tk_tag_table(tree);
+        let mut slots = vec![];
+        tree.descendants("BUILDING_SLOT", &mut slots);
+        for (k, slot) in slots.into_iter().enumerate().filter(|(_, n)| tk_shows(n, &table, self.variant)) {
+            let group = slot.attribute("group_name").and_then(|v| v.as_str());
+            let (Some(group), Some(at)) = (group, self.place(TkBase::ORIGIN, slot)) else { continue };
+            if let Some(prefab) = slot_prefab(group, self.variant) {
+                self.inline(format!("prefabs/{}.bmd", prefab.to_lowercase()), at, 0, None, format!("S{k}"));
+            }
+        }
+    }
+
+    /// The trees of a prefab's vegetation file (`prefabs/<name>.bmd.0.veg`, a FASTBIN tree list in the prefab's own frame, as its
+    /// buildings' transforms: han_a's `gen_streets_tree01` holds nothing else, `wa_villa_s_06`'s ginkgo stands by its planter) placed by
+    /// the prefab instance's matrix `at`, unturned (the game turns a list's trees by a random yaw, `tree_nodes` leaves them unturned too).
+    fn add_trees(&mut self, veg: &[u8], at: &crate::bmd3k::Matrix, prefab: usize) {
+        use rpfm_lib::files::fastbin_lists::TreeListFile;
+        let Ok(file) = TreeListFile::decode(&mut Cursor::new(veg), &None) else { return };
+        for t in file.tree_list().tree_list() {
+            let key = tree_key(t.key());
+            for v in t.value() {
+                let sc = *v.scale();
+                let mut local = crate::bmd3k::IDENTITY;
+                for (c, row) in local.iter_mut().take(3).enumerate() {
+                    row[c] = sc;
+                }
+                local[0][3] = *v.x();
+                local[1][3] = *v.y();
+                local[2][3] = *v.z();
+                let matrix = self.grounded(crate::bmd3k::mul(at, &local));
+                let (reference, key) = (String::new(), key.clone());
+                let prefab = Some(prefab);
+                self.push(TkObject { reference, building: false, key, matrix, decal: false, on_ground: true, tree: true, prefab });
+            }
+        }
+    }
+
+    /// The objects as nodes of the scene (`frame`), those of a prefab instance in an instance group at its place that has the prefab's
+    /// name: it moves and goes as one, which is what the export writes. `trees`: the prefabs' trees too. `tie` gives a node its reference.
+    fn nodes(&self, frame: &crate::three_kingdoms::objects::Frame, trees: bool, tie: &dyn Fn(&mut Node, &str)) -> Vec<Node> {
+        use wce_foundation::math::Double3;
+        use wce_tile::world_transform::{euler_from_matrix, euler_matrix};
+        let mut groups: Vec<_> = self
+            .prefabs
+            .iter()
+            .map(|p| {
+                let (position, euler, _) = frame.place(&p.matrix);
+                // the numbers its node has
+                let (position, euler) = (position.map(r32), euler.map(r32));
+                let mut g = instance("UserInstanceGroup", &p.name, position, euler, vec![]);
+                // what fills a slot is only shown
+                if p.reference.starts_with('I') {
+                    g.set("flags", tk_draggable());
+                }
+
+                if p.on_ground {
+                    g.set(wce_tile::project_files::ON_GROUND_ATTR, s("true"));
+                }
+
+                tie(&mut g, &p.reference);
+                (g, Double3::from(position), euler_matrix(euler.into()).transpose())
+            })
+            .collect();
+        let mut out = vec![];
+        for o in self.objects.iter().filter(|o| trees || !o.tree) {
+            let (position, euler, scale) = frame.place(&o.matrix);
+            let Some((group, from, back)) = o.prefab.map(|p| &mut groups[p]) else {
+                let mut n = tk_instance_node(o, position, euler, scale);
+                n.set("flags", tk_draggable());
+                tie(&mut n, &o.reference);
+                out.push(n);
+                continue;
+            };
+            let turned = if o.tree { Default::default() } else { euler_matrix(euler.into()) };
+            let within = (*back * (Double3::from(position) - *from), euler_from_matrix(&(*back * turned)));
+            let mut n = tk_instance_node(o, within.0.into(), within.1.into(), scale);
+            // a prefab's tree is its prefab's file's
+            if !o.tree {
+                tie(&mut n, &o.reference);
+            }
+
+            group.wrapped_mut("children").push(n);
+        }
+
+        out.extend(groups.into_iter().map(|(g, ..)| g).filter(|g| !g.children.is_empty()));
+        out
+    }
+}
+
+/// The flags of what the mouse moves in the editor: what the export writes.
+fn tk_draggable() -> Value {
+    flags(&["OIF_VISIBLE", "OIF_ACTIVE", "OIF_DRAGGABLE"])
+}
+
+/// The tag values the objects of a tile's `file` ([`layer_of`]) have whatever the battle's variant is, by its `LAYER_INSTANCE` in `main`,
+/// the tile's `bmd_data.bin`; none for a layer without (the game's `override_tags`), as a settlement's districts.
+fn tk_own_tags(main: &rpfm_lib::files::bmd::table::BmdNode, file: &str) -> Vec<String> {
+    use rpfm_lib::files::bmd::table::BmdValue;
+    let mut layers = vec![];
+    main.descendants("LAYER_INSTANCE", &mut layers);
+    let layer = layers.into_iter().find(|l| {
+        let path = l.attribute("path").and_then(BmdValue::as_str).unwrap_or_default();
+        path.rsplit(['/', '\\']).next().is_some_and(|name| name.eq_ignore_ascii_case(file))
+    });
+    let own = layer.filter(|l| matches!(l.attribute("unknown_bool"), Some(BmdValue::Bool(true)))).and_then(|l| l.child("meta_tags"));
+    let flags = own.and_then(|t| t.attribute("flags")).and_then(BmdValue::as_u64).unwrap_or(0);
+    let table = tk_tag_table(main);
+    table.into_iter().take(64).enumerate().filter(|(b, _)| flags >> b & 1 == 1).map(|(_, (_, value))| value).collect()
+}
+
+/// The first few of `names` for a note, each once.
+fn some_names(mut names: Vec<String>) -> String {
+    const SHOWN: usize = 8;
+    names.sort();
+    names.dedup();
+    let more = names.len().saturating_sub(SHOWN);
+    names.truncate(SHOWN);
+    names.join(", ") + &if more > 0 { format!(" and {more} more") } else { String::new() }
+}
+
+/// A 3K object as TEd's instance: a building with default building settings, a prop as a mesh or a projected decal, a prefab's tree as a
+/// vegetation instance. What the game stands on the ground is on the landscape, the rest at its own height.
+fn tk_instance_node(o: &TkObject, pos: [f64; 3], euler: [f64; 3], scale: [f64; 3]) -> Node {
+    let mut n = if o.tree {
+        instance("VEGETATION_INSTANCE", "tree", pos, euler, vec![("key", s(&o.key)), ("scale", Value::Float(r32(scale[0])))])
+    } else if o.building {
+        let mut own = vec![
+            ("opacity", Value::Float(1.0)),
+            ("building_tech_level", s("TL_TECH_LEVEL1")),
+            ("bounds_colour", Value::Colour([1.0, 0.0, 0.0, 1.0])),
+            ("indestructible", b(false)),
+            ("glow_amount", Value::Float(1.0)),
+            ("key", s(&o.key)),
+            ("dirt_level", Value::Float(1.0)),
+            ("destruction_level", i(0)),
+            ("toggleable", b(false)),
+            ("burn", b(false)),
+            ("burn_amount", Value::Float(1.0)),
+        ];
+        // 3K scales buildings (59 % of 1 792 in the extracted tiles are not 1: crates at 2.4); TEd's buildings have none, the editor's
+        // own project keeps it (dropped only for TEd)
+        if scale.iter().any(|s| (s - 1.0).abs() > 1e-4) {
+            own.push(("scale", Value::Vec3(scale.map(r32))));
+        }
+
+        instance("BUILDING_INSTANCE", &o.key, pos, euler, own)
+    } else {
+        let scale = Value::Vec3(scale.map(r32));
+        if o.decal {
+            instance("ProjectedDecalInstance", "Projected Decal", pos, euler, vec![("scale", scale), ("key", s(&o.key))])
+        } else {
+            instance("SIMPLE_MESH_INSTANCE", "Object", pos, euler, vec![("scale", scale), ("key", s(&o.key))])
+        }
+    };
+    if o.on_ground {
+        n.set("surface_mode", s("MSM_LANDSCAPE"));
+    }
+
+    n
+}
+
+/// A Three Kingdoms prefab (`prefabs/<key>.bmd`, BMD 35) as TEd's prefab group (`UserInstanceGroup` named `key`, the Prefab tool's
+/// form, docs/formats/three_kingdoms_tiles.md): its buildings and props in `variant` (none: [`TK_DEFAULT_VARIANT`]), the prefabs it
+/// places inlined through `read`, in its own frame. Returns the group and how many prefab instances in it could not be inlined.
+///
+/// # Errors
+///
+/// The bytes are not a BMD 35.
+pub fn three_kingdoms_prefab_group(
+    bytes: &[u8],
+    key: &str,
+    read: Option<FileReader<'_>>,
+    variant: Option<&[String]>,
+) -> Result<(Node, usize), String> {
+    let tree = crate::bmd3k::bmd_tree(bytes).ok_or_else(|| format!("{key}: not a version 35 BMD"))?;
+    let variant: Vec<String> = match variant {
+        Some(v) => v.to_vec(),
+        None => TK_DEFAULT_VARIANT.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let mut found = TkObjects::new(read, &variant, None);
+    found.add(&tree, TkBase::ORIGIN, 0, None);
+    let mut g = node(
+        "UserInstanceGroup",
+        vec![
+            ("flags", flags(&["OIF_VISIBLE"])),
+            ("position", Value::Vec3([0.0; 3])),
+            ("name", s(key)),
+            ("orientation", Value::Euler([0.0; 3])),
+        ],
+    );
+    // Not the trees of the prefabs it places (`TkObjects::add_trees`): only their own files hold them.
+    for o in found.objects.iter().filter(|o| !o.tree) {
+        let (pos, euler, scale) = crate::three_kingdoms::objects::Frame::PREFAB.place(&o.matrix);
+        g.wrapped_mut("children").push(tk_instance_node(o, pos, euler, scale));
+    }
+
+    Ok((g, found.missed.len()))
+}
+
+/// The layer, and the first building met (the tile's or a prefab's: the template of a building the compile adds).
+type TkLayer = (Node, Option<rpfm_lib::files::bmd::table::BmdNode>);
+
+/// The buildings and props of a Three Kingdoms tile's `bmd_data.bin` (version 35, read as a tree by rpfm_lib) as
+/// a layer of TEd instances, none when the tile has no such BMD; its prefab instances as groups of their objects when the context can read
+/// the game's files. A 3K position (x, y, z) is (x / 2, y, z / 2) metres of the height map (`bmd3k_frame_check`), and so it is in the
+/// scene: 3K's z is not turned round as Attila's lists' is ([`Frame`]). A prefab's BMD is in the same units as the tile's. `ground` is the
+/// tile's: what the game stands on it has no height of its own.
+fn three_kingdoms_objects(
+    binary: &Tile,
+    fr: Frame,
+    ground: &Ground,
+    ctx: &Context,
+    losses: &mut Losses,
+) -> Result<Option<TkLayer>, String> {
+    let read = ctx.read;
+    let variant: Vec<String> = match ctx.variant {
+        Some(v) => v.to_vec(),
+        None => TK_DEFAULT_VARIANT.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let Some(doc) = binary.document("bmd_data.bin").filter(|d| d.root.child("tree").is_some()) else { return Ok(None) };
+    let one = Tile { documents: vec![doc.clone()], source_format: Some(super::tile_binary::ID), ..Default::default() };
+    let (files, _) = super::TileBinary.write(&one).map_err(|e| e.to_string())?;
+    let bytes = files.folder.get("bmd_data.bin").map(|b| b.bytes()).transpose().map_err(|e| e.to_string())?.unwrap_or_default();
+    let Some(tree) = crate::bmd3k::bmd_tree(&bytes) else {
+        losses.note("bmd_data.bin: the version 35 tree did not read back: no objects");
+        return Ok(None);
+    };
+
+    let frame = crate::three_kingdoms::objects::Frame::new(fr.xz);
+    let ground = |x: f32, z: f32| frame.ground(ground, x, z);
+    let mut found = TkObjects::new(read, &variant, Some(&ground));
+    found.add(&tree, TkBase::ORIGIN, 0, None);
+    // A prefab's trees are not in this layer: it is exported, and its vegetation instances would go into the tile's tree list besides the
+    // prefab's own file (the districts layer, not exported, shows them).
+    let prefab_trees = found.objects.iter().filter(|o| o.tree).count();
+    let buildings = found.objects.iter().filter(|o| o.building).count();
+    let props = found.objects.len() - prefab_trees - buildings;
+    let mut l = layer("Decompiled objects", "LayerExportType_Normal");
+    *l.wrapped_mut("children") = found.nodes(&frame, false, &|n, r| n.set(crate::three_kingdoms::objects::REF_ATTR, s(r)));
+
+    let missed = std::mem::take(&mut found.missed);
+    let missed = if missed.is_empty() {
+        String::new()
+    } else {
+        format!("; {} prefab instances not inlined (no game files, or their BMD did not read): {}", missed.len(), some_names(missed))
+    };
+    losses.note(format!(
+        "bmd_data.bin (Three Kingdoms): {buildings} buildings and {props} props decompiled (a prefab instance's in a group; the variant {}) with default building settings{missed}; {prefab_trees} trees of its prefabs not shown",
+        variant.join(", ")
+    ));
+
+    // The tile's other object files in layers that are not exported (TEd's export leaves them out): a settlement's districts
+    // (`bmd_data.settlement_district_*.bin`: its houses, by region and district) in one, a file with tags of its own
+    // (`bmd_data.override.<name>.bin`: a resource tile's temple, the town of a gate battle) in one each. Each object is tied to its file's
+    // node (`DISTRICT_REF_ATTR`): moved and removed objects are written back into that file by the compile
+    // (`three_kingdoms::objects::write_scene`).
+    let mut districts = layer("Settlement districts", "LayerExportType_Off");
+    let mut own_layers = vec![];
+    let (mut files_read, mut shown) = (0, 0);
+    let (mut in_slots, mut slots_missed) = (0, vec![]);
+    let others = binary.documents.iter().filter(|d| d.root.child("tree").is_some());
+    for (d, name) in others.filter_map(|d| Some((d, crate::three_kingdoms::objects::layer_of(&d.name)?))) {
+        let own = tk_own_tags(&tree, &d.name);
+        let one = Tile { documents: vec![d.clone()], source_format: Some(super::tile_binary::ID), ..Default::default() };
+        let Ok((written, _)) = super::TileBinary.write(&one) else { continue };
+        let Some(bytes) = written.folder.get(&d.name).and_then(|b| b.bytes().ok().map(|b| b.to_vec())) else { continue };
+        let Some(tree) = crate::bmd3k::bmd_tree(&bytes) else { continue };
+        let variant = crate::bmd3k::with_own(&variant, &own, &tk_tag_table(&tree));
+        let mut found = TkObjects::new(read, &variant, Some(&ground));
+        found.add(&tree, TkBase::ORIGIN, 0, None);
+        if let Some(slot_prefab) = ctx.slot_prefab {
+            let (placed, missed) = (found.objects.len(), found.missed.len());
+            found.add_slots(&tree, slot_prefab);
+            slots_missed.extend(found.missed.drain(missed..));
+            in_slots += found.objects.len() - placed;
+        }
+
+        let nodes = found.nodes(&frame, true, &|n, r| {
+            n.set(wce_tile::project_files::DISTRICT_REF_ATTR, s(&format!("{}#{r}", d.name)));
+            if n.class == "BUILDING_INSTANCE" && !own.is_empty() {
+                n.set(wce_tile::project_files::OWN_TAGS_ATTR, s(&own.join(" ")));
+            }
+        });
+        if let Some(name) = name.strip_prefix("override.") {
+            let tags = own.join(", ");
+            losses.note(format!(
+                "{} (Three Kingdoms): {} objects shown, with the tags {tags} (moved and removed ones are written back into it)",
+                d.name,
+                found.objects.len()
+            ));
+            let mut l = layer(name, "LayerExportType_Off");
+            *l.wrapped_mut("children") = nodes;
+            own_layers.push(l);
+        } else {
+            files_read += 1;
+            shown += found.objects.len();
+            districts.wrapped_mut("children").extend(nodes);
+        }
+    }
+
+    if files_read > 0 {
+        losses.note(format!("Three Kingdoms settlement districts: {shown} objects of {files_read} district BMDs shown (moved and removed ones are written back into their files)"));
+        if in_slots > 0 {
+            losses.note(format!("Three Kingdoms settlement districts: {in_slots} of them are building slots', which are not written back"));
+        }
+
+        if !slots_missed.is_empty() {
+            let n = slots_missed.len();
+            let names = some_names(slots_missed);
+            losses.note(format!("Three Kingdoms settlement districts: {n} prefabs of the building slots did not read: {names}"));
+        }
+        l.wrapped_mut("children").push(districts);
+    }
+
+    l.wrapped_mut("children").extend(own_layers);
+    Ok(Some((l, found.template)))
 }
 
 /// A TEd layer.
@@ -709,7 +1296,7 @@ fn marker_rotation(a: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
 /// The euler angles of a rotation given by its rows.
 /// Of the two angle sets, the one with the smaller pitch and roll: TEd's own (a turn about y past 90 degrees is (a, 0, 0), not
 /// (pi - a, pi, pi), whose float sines are not 0); a pitch or roll within 1e-9 of 0 is 0.
-fn rows_euler(r: [[f64; 3]; 3]) -> [f64; 3] {
+pub(crate) fn rows_euler(r: [[f64; 3]; 3]) -> [f64; 3] {
     use std::f64::consts::PI;
     // a from atan2, not asin: near a turn of 90 degrees the asin of an f32 element loses most of its digits; gimbal lock by cos a, not
     // by sin a = 1 (an f32 row of a scaled matrix can give exactly 1 at 90.009 degrees).
@@ -1009,10 +1596,11 @@ pub fn tree_key(model: &str) -> String {
 pub use wce_tile::vegetation::static_cover::on_generator_grid;
 
 /// The static trees of a FASTBIN tree list document as TEd's VEGETATION_INSTANCEs (the list's frame: x, z metres with z from the far
-/// edge, y in scene units; scale as the list's), and how many generated objects were left out: those on the generator's grid at
-/// `density` (BOB makes them from the seeds; an outfield_tents list's yurts, a climate's generated trees).
+/// edge, Three Kingdoms' the scene's own; y in scene units; scale as the list's), and how many generated objects were left out: those
+/// on the generator's grid at `density` (BOB makes them from the seeds; an outfield_tents list's yurts, a climate's generated trees).
 fn tree_nodes(doc: &Node, fr: Frame, density: u32) -> ListTrees {
     let mut out = ListTrees::default();
+    let to_m = list_xz_to_metres(doc.get("three_kingdoms").and_then(Value::as_bool).unwrap_or(false), fr.xz);
     for t in doc.children.iter().filter(|c| c.class == "type") {
         let key = tree_key(t.get("key").and_then(Value::as_str).unwrap_or_default());
         let (pos, scale) = (
@@ -1021,6 +1609,7 @@ fn tree_nodes(doc: &Node, fr: Frame, density: u32) -> ListTrees {
         );
         let flags = t.get("flags").and_then(Value::as_ints).unwrap_or_default();
         for (i, p) in pos.as_chunks::<3>().0.iter().enumerate() {
+            let p = [p[0] * to_m, p[1], p[2] * to_m];
             if on_generator_grid(p[0], p[2], density) {
                 out.generated.push((p[0], p[2]));
                 continue;
@@ -1041,8 +1630,8 @@ fn tree_nodes(doc: &Node, fr: Frame, density: u32) -> ListTrees {
     out
 }
 
-/// A tree list's static trees as TEd instances and where they stand, and where its generated objects stand (list metres: x, z from the far
-/// edge).
+/// A tree list's static trees as TEd instances and where they stand, and where its generated objects stand (metres: x, z from the far
+/// edge, or from the near one as the list has it: [`Frame`]).
 #[derive(Default)]
 struct ListTrees {
     nodes: Vec<Node>,
@@ -1086,19 +1675,20 @@ fn old_tree_nodes(doc: &Node, fr: Frame, density: u32) -> ListTrees {
 // ---- logic: polygons, deployment, AI hints, the siege graph
 
 /// Where a tile's binaries put things in TEd's scene: x times the tile database's unit (`xz`: 2 for a battle tile, 0.2 for a campaign one,
-/// as BOB divides them; `wce_tile::tile_project::height_unit`), z the same from the far edge (`z`: the extent), a prop's y times
+/// as BOB divides them; `wce_tile::tile_project::height_unit`), z the same from the far edge (`far`: the extent; none where the game's
+/// binaries count it from the near one, `TileConventions::z_from_far_edge`), a prop's y times
 /// `prop_y` (2 in a battle tile; 1 in a campaign one: BOB keeps a campaign prop's y and y scale, `swamp_01/4x3/aa`'s water plane at TEd's
 /// y -4.90 is at -4.9 in its `prop_marker.markers`, its x 59.85 at 299.2).
 #[derive(Clone, Copy, Debug)]
 struct Frame {
-    z: f64,
+    far: Option<f64>,
     xz: f64,
     prop_y: f64,
 }
 
 impl Frame {
-    fn new(extent_z: f64, unit: f64) -> Self {
-        Self { z: extent_z, xz: unit, prop_y: if unit < 1.0 { 1.0 } else { unit } }
+    fn new(extent_z: f64, unit: f64, z_from_far_edge: bool) -> Self {
+        Self { far: z_from_far_edge.then_some(extent_z), xz: unit, prop_y: if unit < 1.0 { 1.0 } else { unit } }
     }
 
     fn x(self, x: f64) -> f64 {
@@ -1106,11 +1696,11 @@ impl Frame {
     }
 
     fn z(self, z: f64) -> f64 {
-        self.xz * (self.z - z)
+        self.xz * self.far.map_or(z, |far| far - z)
     }
 }
 
-/// The binaries' 2D points (x, z from the far edge, metres) in the scene ([`Frame`]).
+/// The binaries' 2D points (x, z, metres; z from the edge [`Frame`] says) in the scene.
 fn scene_xz(points: &[(f64, f64)], fr: Frame) -> Vec<(f64, f64)> {
     points.iter().map(|&(x, z)| (fr.x(x), fr.z(z))).collect()
 }
@@ -1822,7 +2412,7 @@ fn fallback_database(databases: &[TileDatabase], binary: &Tile, location: &str, 
         .flat_map(|d| d.tiles().iter())
         .find(|t| !t.variations().is_empty())
         .ok_or("no tile database to make an entry from")?;
-    let doc = binary.document("hf_height_map.data").ok_or("no tile database has the tile, and no hf_height_map.data to size it")?;
+    let doc = height_document(binary).ok_or("no tile database has the tile, and no height map to size it")?;
     let m = binary.map(MapKind::Height, 0).ok_or("no heights to size the tile")?;
     let spacing = doc.root.get("spacing").and_then(Value::as_f64).unwrap_or(1.0);
     let cells = |samples: u32| ((f64::from(samples - 1) * spacing / 128.0).round() as u32).max(1);
@@ -1872,18 +2462,32 @@ fn fallback_database(databases: &[TileDatabase], binary: &Tile, location: &str, 
 /// tile), its heights the file's (the factor 1 TEd's older rivers have, which the editor's save keeps: the editor draws a river at its
 /// points' heights).
 fn river_nodes(mesh: &[u8], extent_z: f64, unit: f64) -> (Vec<Node>, Vec<wce_tile_model::RiverSplines>) {
-    use super::river::{fit_splines, read_river_block, river_rows};
+    use super::river::{FIT_TOLERANCE, read_river_block, river_rows};
     let Some(block) = read_river_block(mesh) else { return (vec![], vec![]) };
+    river_nodes_of(&river_rows(&block), Some(extent_z), unit, FIT_TOLERANCE)
+}
+
+/// [`river_nodes`] from the rivers' rows, fitted within `tolerance`; their z counts from the tile's edge at `far`, or is the scene's.
+pub(super) fn river_nodes_of(
+    rivers: &[Vec<super::river::RiverRow>],
+    far: Option<f64>,
+    unit: f64,
+    tolerance: f32,
+) -> (Vec<Node>, Vec<wce_tile_model::RiverSplines>) {
+    use super::river::fit_splines_within;
     let g = |v: f64| crate::xml::values::Num::G.quantise(v);
     let (mut instances, mut files) = (vec![], vec![]);
-    for (n, rows) in river_rows(&block).iter().enumerate() {
-        let segments = fit_splines(rows);
+    for (n, rows) in rivers.iter().enumerate() {
+        let segments = fit_splines_within(rows, tolerance);
         if segments.is_empty() {
             continue;
         }
 
         // The points: each segment's start, then the last one's end; per point its controls, values and the alpha there.
-        let file = |p: [f32; 3]| [f64::from(p[0]), f64::from(p[1]), extent_z - f64::from(p[2])];
+        let file = |p: [f32; 3]| {
+            let [x, y, z] = p.map(f64::from);
+            [x, y, far.map_or(z, |far| far - z)]
+        };
         let scene = |p: [f32; 3]| {
             let f = file(p);
             [unit * f[0], f[1], unit * f[2]]
@@ -1985,8 +2589,11 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         }
     };
 
-    let (d, index) = find_tile(databases, &location).ok_or_else(|| format!("no tile database has {location}"))?;
+    let (d, index) = find_tile_variation(databases, &location, &variation).ok_or_else(|| format!("no tile database has {location}"))?;
     let row = &databases[d].tiles()[index];
+    // Three Kingdoms' objects are a tile's BMD of version 35, typed as a tree; 96 of its battle tiles have none.
+    let three_kingdoms =
+        ctx.conventions.bob == Bob::ThreeKingdoms || binary.document("bmd_data.bin").is_some_and(|d| d.root.child("tree").is_some());
     let mut out = Tile { source_format: None, variation: Some(variation.clone()), ..Default::default() };
     let mut entry = entry_node(&databases[d], index);
     let vi = row.variations().iter().position(|v| v.location().eq_ignore_ascii_case(&variation));
@@ -1995,10 +2602,12 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
     }
 
     let border_cells = vi.map_or(1.0, |v| *row.variations()[v].overlap_border_size()) as u32;
-    if let Some((raster, min, range)) = height_map(binary, (*row.width(), *row.height()), border_cells, &mut losses) {
+    let mut height_range = (0.0, 0.0);
+    if let Some((raster, min, range)) = height_map(binary, (*row.width(), *row.height()), border_cells, &ctx.conventions, &mut losses) {
         // The height map's samples per subtile (the binary's; some shipped tiles are coarser than their entry says).
         let ppc = raster.width / (*row.width() + 2 * border_cells).max(1);
         out.maps.push(TileMap { kind: MapKind::Height, index: 0, raster });
+        height_range = (min, range);
 
         // The variation's numbers become the binary's, so the raw values are its samples.
         if let Some(v) = vi
@@ -2056,12 +2665,15 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
                     .note(format!("ground type map: {painted} pixels painted where ground_types.dds is not the strongest texture group's"));
             }
         }
+        // Its own two are carried with the terrain's files, and painted there.
+        None if three_kingdoms => {}
         None => losses.note("blend map: no blend.dds / index.dds of the same size"),
     }
 
     // The scene.
     let extent = (f64::from(*row.width()) * 128.0, f64::from(*row.height()) * 128.0);
-    let fr = Frame::new(extent.1, wce_tile::tile_project::height_unit(std::path::Path::new(&format!("/{folder}"))));
+    let unit = wce_tile::tile_project::height_unit(std::path::Path::new(&format!("/{folder}")));
+    let fr = Frame::new(extent.1, unit, ctx.conventions.z_from_far_edge);
     let mut p = project(extent);
     losses.note("tile.ted: the camera, the vegetation seeds and the layers' names and structure are not in the binary (made up)");
     let mut bl = BuildingLosses::default();
@@ -2112,6 +2724,15 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         }
 
         graph(&mut p).wrapped_mut("children").push(l);
+    }
+
+    // Three Kingdoms: the objects are in bmd_data.bin's version 35 tree (no building list, no markers).
+    let mut tk_template = None;
+    let heights = out.maps.iter().find(|m| m.kind == MapKind::Height).map(|m| &m.raster);
+    let ground = heights.and_then(|map| Ground::new(map, (*row.width(), *row.height()), height_range, unit)).unwrap_or_default();
+    if let Some((l, template)) = three_kingdoms_objects(binary, fr, &ground, ctx, &mut losses)? {
+        graph(&mut p).wrapped_mut("children").push(l);
+        tk_template = template;
     }
 
     let (zones, wrong) = lite_zones(&lite_of);
@@ -2325,7 +2946,9 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
     // inside one, and generates nothing there); the generated objects are left out (the seeds that made them are not in the binary): the
     // editor's generator and BOB make them again around the polygons. The polygons leave out where any list has a generated object.
     let lists = ctx.tree_list.map_or(vec!["outfield_tents.tree_list.bin", "default.tree_list.bin"], |l| vec![l]);
-    let vegetation = binary.documents.iter().any(|d| super::stage_c::kind_of(&d.name).is_some());
+    // Three of Three Kingdoms' tiles have a procedural BMD and no lists.
+    let vegetation = binary.documents.iter().any(|d| super::stage_c::kind_of(&d.name).is_some())
+        || three_kingdoms && binary.files.iter().any(|f| super::stage_c::kind_of(&f.path).is_some());
     if vegetation {
         // A tile without the FASTBIN lists (Rome 2's) has the older default list.
         let doc = lists
@@ -2337,8 +2960,9 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         let read = |d: &Node| if d.class == "TREE_LIST" { old_tree_nodes(d, fr, density) } else { tree_nodes(d, fr, density) };
         let trees = doc.map(|d| read(&d.root)).unwrap_or_default();
         if let Some(doc) = doc.filter(|_| !trees.nodes.is_empty() || !trees.generated.is_empty()) {
+            let again = if three_kingdoms { "" } else { " (the generation seeds are not in the binary: generated again)" };
             losses.note(format!(
-                "vegetation: {} static trees of {} as explicit instances; its {} generated objects left out (the generation seeds are not in the binary: generated again)",
+                "vegetation: {} static trees of {} as explicit instances; its {} generated objects left out{again}",
                 trees.nodes.len(),
                 doc.name,
                 trees.generated.len()
@@ -2354,10 +2978,12 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
             })
             .flat_map(|d| read(&d.root).generated)
             .collect::<Vec<_>>();
-        let cover = wce_tile::vegetation::static_cover::static_cover(&trees.statics, &generated, extent);
+        // Nothing is generated for a Three Kingdoms tile, so nothing has to be kept from its trees.
+        let statics = if three_kingdoms { &[][..] } else { &trees.statics };
+        let cover = wce_tile::vegetation::static_cover::static_cover(statics, &generated, extent);
         let mut l = layer("Decompiled vegetation", "LayerExportType_Normal");
         for outline in &cover {
-            // The list's z runs from the far edge; the scene's half metres.
+            // From the list's metres to the scene's half metres, z as `Frame` has it.
             let pts = outline.iter().map(|&(x, z)| (fr.x(x), fr.z(z))).collect::<Vec<_>>();
             l.wrapped_mut("children").push(polygon("VegetationExclusionPolygonInstance", "Static trees", &pts, true, vec![], (0.0, 0.0)));
         }
@@ -2384,38 +3010,51 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         ));
     }
 
-    losses.note("buildings: surface_mode (landscape / freeform) is not in the binary: freeform, at the binary's heights");
+    if !three_kingdoms {
+        losses.note("buildings: surface_mode (landscape / freeform) is not in the binary: freeform, at the binary's heights");
+    }
+
     out.scene = Some(p);
-    out.entry = Some(Entry { file_name: entry_file_name(&location), root: entry });
+    out.entry = Some(Entry { file_name: row_file_name(&location, row, &ctx.conventions), root: entry });
 
     // Stage B's files (BOB's terrain: textures, meshes, heights, outlines, the water surface) carried in `decompiled_terrain/` with the
     // fingerprints of what they come from: a decompiled project only approximates BOB's inputs (the heights from the CHMF, the blend map
     // from the DDS, no river splines), so the compile writes them back while their inputs are unchanged (`stage_b::stage_b_files`).
+    let (files, _) = super::TileBinary.write(binary).map_err(|e| e.to_string())?;
     {
         use super::stage_b::{CARRIED_DIR, fingerprints, group_of};
-        let (files, _) = super::TileBinary.write(binary).map_err(|e| e.to_string())?;
-        // The rivers the meshes hold, as splines to edit (the fingerprints include them: the meshes are written back while unchanged).
-        if let Some(mesh) = files.folder.get("mesh.rigid_model_v2").and_then(|b| b.bytes().ok()) {
-            let unit = wce_tile::tile_project::height_unit(std::path::Path::new(&format!("/{folder}")));
-            let (rivers, splines) = river_nodes(&mesh, extent.1, unit);
-            if !rivers.is_empty() {
-                let mut l = layer("Decompiled rivers", "LayerExportType_Normal");
-                l.wrapped_mut("children").extend(rivers);
-                if let Some(p) = out.scene.as_mut() {
-                    graph(p).wrapped_mut("children").push(l);
-                }
-
-                losses.note(format!(
-                    "rivers: {} fitted to the water baked into the terrain mesh as splines (the packs have none)",
-                    splines.len()
-                ));
-                out.rivers = splines;
+        // The rivers as splines to edit (the fingerprints include them: the files are written back while unchanged): the terrain mesh's
+        // block, or a Three Kingdoms battle tile's river model, whose z is the scene's (a campaign tile's: the model is drawn, `baked_river`;
+        // its splines and their export are not known).
+        let place = format!("/{folder}");
+        let place = std::path::Path::new(&place);
+        let unit = wce_tile::tile_project::height_unit(place);
+        let bytes = |name: &str| files.folder.get(name).and_then(|b| b.bytes().ok());
+        let baked = bytes("mesh.rigid_model_v2").map(|mesh| (river_nodes(&mesh, extent.1, unit), "the water baked into the terrain mesh"));
+        let modelled = || {
+            use crate::three_kingdoms::river::{FIT_TOLERANCE, model_rows};
+            let model = bytes("river_mesh.wsmodel.rigid_model_v2").filter(|_| !wce_tile::tile_project::is_campaign_tile(place))?;
+            Some((
+                river_nodes_of(&model_rows(&model, unit as f32)?, None, unit, FIT_TOLERANCE),
+                "the river model (its widths; it has no flow, fade or foam)",
+            ))
+        };
+        if let Some(((rivers, splines), from)) = baked.filter(|((rivers, _), _)| !rivers.is_empty()).or_else(modelled)
+            && !rivers.is_empty()
+        {
+            let mut l = layer("Decompiled rivers", "LayerExportType_Normal");
+            l.wrapped_mut("children").extend(rivers);
+            if let Some(p) = out.scene.as_mut() {
+                graph(p).wrapped_mut("children").push(l);
             }
+
+            losses.note(format!("rivers: {} fitted to {from} as splines (the packs have none)", splines.len()));
+            out.rivers = splines;
         }
 
         let mut any = false;
-        for (name, data) in files.folder.into_iter().filter(|(n, _)| group_of(n).is_some()) {
-            out.files.push(OpaqueFile { path: format!("{CARRIED_DIR}/{name}"), data });
+        for (name, data) in files.folder.iter().filter(|(n, _)| group_of(n).is_some()) {
+            out.files.push(OpaqueFile { path: format!("{CARRIED_DIR}/{name}"), data: data.clone() });
             any = true;
         }
 
@@ -2446,6 +3085,7 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         }
 
         match Fingerprints::of(&out) {
+            _ if three_kingdoms => losses.note("vegetation: the tree and grass lists carried along, written back as they are"),
             Ok(f) => {
                 out.files.push(OpaqueFile {
                     path: format!("{CARRIED_DIR}/{FINGERPRINTS}"),
@@ -2459,6 +3099,20 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         }
     }
 
+    // Three Kingdoms' object files (BMD 35) and those no stage reads, carried.
+    if three_kingdoms {
+        let (objects, others) = carried_objects::carry(&mut out, &files.folder);
+        if objects > 0 {
+            losses.note("objects (Three Kingdoms): the BMD files carried along");
+        }
+
+        if others > 0 {
+            losses.note(format!("{others} files the editor does not read carried along"));
+        }
+
+        crate::three_kingdoms::objects::carry(&mut out, tk_template.as_ref(), ctx.variant.unwrap_or_default());
+    }
+
     // The carried files in the order the project reader gives them (by path).
     out.files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok((out, losses))
@@ -2467,6 +3121,196 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_three_kingdoms_tile_without_objects_keeps_its_no_go_file_and_what_no_stage_reads() {
+        use crate::attila::compile::{CompileContext, compile};
+        let conventions = crate::conventions::TileConventions::THREE_KINGDOMS;
+        let mut row = rpfm_lib::files::tile_database::tile::Tile::default();
+        row.set_location(r"terrain\tiles\battle\set\tile".to_owned());
+        row.set_width(1);
+        row.set_height(1);
+        let mut database = TileDatabase::default();
+        database.tiles_mut().push(row);
+        let carried = ["bmd_nogo_data.bin", "debug_map.png", "default_procedural_bmd_data.bin"].map(|n| (n, n.as_bytes()));
+        let blob = |b: &[u8]| wce_tile_model::Blob::Bytes(b.to_vec().into());
+        let files = crate::TileFiles { folder: carried.map(|(n, b)| (n.to_owned(), blob(b))).into(), ..Default::default() };
+        let (binary, _) = crate::attila::TileBinary.read(&files).expect("read");
+        let ctx = Context { databases: &[database], conventions, ..Default::default() };
+        let (mut project, _) = decompile(&binary, "terrain/tiles/battle/set/tile/aa", &ctx).expect("decompile");
+        let compiled = |project: &Tile| {
+            let (out, notes) = compile(project, &CompileContext { conventions, ..Default::default() }).expect("compile");
+            let (files, _) = crate::attila::TileBinary.write(&out).expect("write");
+            for (name, bytes) in carried {
+                assert_eq!(files.folder[name].bytes().unwrap()[..], *bytes, "{name}");
+            }
+
+            assert!(!files.folder.contains_key("building_list"), "Attila's");
+            notes.notes.join("; ")
+        };
+        assert!(!compiled(&project).contains("NOT"));
+        let at = [("position", Value::Vec3([1.0; 3])), ("orientation", Value::Euler([0.0; 3])), ("key", s("house"))];
+        graph(project.scene.as_mut().unwrap()).wrapped_mut("children").push(node("BUILDING_INSTANCE", at.to_vec()));
+        let notes = compiled(&project);
+        assert!(notes.contains("1 objects added NOT written: the tile has no bmd_data.bin"), "{notes}");
+    }
+
+    #[test]
+    fn what_the_game_stands_on_the_ground_is_placed_on_it() {
+        use crate::three_kingdoms::objects::tests::{el, transform};
+        use rpfm_lib::files::bmd::table::BmdValue::Str;
+        let building = |key: &str, mode: &str, at: [f32; 3]| {
+            el("BUILDING", vec![("building_key", Str(key.into())), ("height_mode", Str(mode.into()))], vec![transform(at)])
+        };
+        let of_prefab = [building("a", "BHM_TERRAIN", [10.0, 0.0, 4.0]), building("b", "BHM_PARENT", [10.0, 3.0, 4.0])];
+        let tree = el("BMD", vec![], of_prefab.to_vec());
+        let ground = |x: f32, z: f32| 50.0 + x + z;
+        let mut base = crate::bmd3k::IDENTITY;
+        (base[0][3], base[1][3]) = (100.0, 7.0);
+        let heights = |ground: Option<&dyn Fn(f32, f32) -> f32>| {
+            let mut found = TkObjects::new(None, &[], ground);
+            found.add(&tree, TkBase { at: &base, on_ground: false }, 0, None);
+            found.objects.iter().map(|o| (o.on_ground, o.matrix[1][3])).collect::<Vec<_>>()
+        };
+        assert_eq!(heights(Some(&ground)), [(true, 164.0), (false, 10.0)]);
+        assert_eq!(heights(None), [(true, 7.0), (false, 10.0)], "a prefab on its own has no ground");
+
+        let of_nested = [building("a", "BHM_PARENT", [0.0; 3]), building("b", "BHM_PARENT", [0.0, 0.0, 2.0])];
+        let mut found = TkObjects::new(None, &[], Some(&ground));
+        found.add(&el("BMD", vec![], of_nested.to_vec()), TkBase { at: &base, on_ground: true }, 1, None);
+        assert_eq!(found.objects.iter().map(|o| o.on_ground).collect::<Vec<_>>(), [true, false], "at the origin of a prefab on the ground");
+    }
+
+    #[test]
+    fn a_prefab_instances_objects_are_in_a_group_where_it_stands() {
+        use crate::three_kingdoms::objects::{Frame, REF_ATTR, placements, tile_reference};
+        // a quarter turn about y
+        let turned = |x: f32, y: f32, z: f32| [[0.0, 0.0, 1.0, x], [0.0, 1.0, 0.0, y], [-1.0, 0.0, 0.0, z], [0.0, 0.0, 0.0, 1.0]];
+        let object = |matrix, on_ground, tree: bool, prefab| {
+            let (reference, key) = ("B0".to_owned(), "house".to_owned());
+            TkObject { reference, building: !tree, key, matrix, decal: false, on_ground, tree, prefab }
+        };
+        let mut found = TkObjects::new(None, &[], None);
+        for (reference, on_ground) in [("I4", true), ("I5", false)] {
+            let matrix = turned(100.0, 7.0, 50.0);
+            found.prefabs.push(TkPrefab { reference: reference.to_owned(), name: "farm".to_owned(), matrix, on_ground });
+        }
+
+        found.push(object(turned(1.0, 2.0, 3.0), false, false, None));
+        found.push(object(turned(104.0, 9.0, 50.0), false, false, Some(0)));
+        found.push(object(crate::bmd3k::IDENTITY, true, false, Some(0)));
+        found.push(object(turned(100.0, 7.0, 50.0), true, true, Some(1)));
+
+        let nodes = |trees: bool| found.nodes(&Frame::new(2.0), trees, &|n, r| n.set(REF_ATTR, s(r)));
+        assert_eq!(nodes(true).len(), 3, "the tree's prefab has its group where trees are shown");
+        let mut scene = Node::new("scene");
+        scene.children = nodes(false);
+        let [house, farm] = &scene.children[..] else { panic!("{:?}", scene.children) };
+        let text = |n: &Node, k: &str| n.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+        assert_eq!((text(farm, "name"), text(farm, wce_tile::project_files::ON_GROUND_ATTR)), ("farm".to_owned(), "true".to_owned()));
+        let pieces = &farm.children[0].children;
+        assert_eq!([house, farm, &pieces[0]].map(|n| n.get("flags") == Some(&tk_draggable())), [true, true, false]);
+        assert_eq!([&pieces[0], &pieces[1]].map(|n| text(n, "surface_mode")), ["MSM_FREEFORM", "MSM_LANDSCAPE"]);
+
+        // each where its matrix puts it
+        let placed = placements(&scene, tile_reference);
+        assert_eq!(placed.keys().collect::<Vec<_>>(), ["B0", "I4", "I4:1", "I4:2"].map(|r| format!("bmd_data.bin#{r}")).each_ref());
+        let matrices = [&found.objects[0].matrix, &found.prefabs[0].matrix, &found.objects[1].matrix, &found.objects[2].matrix];
+        for (p, m) in placed.values().zip(matrices) {
+            let (position, euler, _) = Frame::new(2.0).place(m);
+            let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+            assert!(near(p.position, position) && near(p.euler, euler), "{p:?} for {position:?} {euler:?}");
+        }
+    }
+
+    #[test]
+    fn only_three_kingdoms_counts_z_from_the_near_edge() {
+        let at = |game| {
+            let fr = Frame::new(1024.0, 2.0, crate::conventions::TileConventions::of(game).z_from_far_edge);
+            (fr.x(10.0), fr.z(10.0))
+        };
+        use wce_foundation::game::GameProfile;
+        assert_eq!(
+            [&GameProfile::ATTILA, &GameProfile::ROME_2, &GameProfile::THREE_KINGDOMS].map(at),
+            [(20.0, 2028.0), (20.0, 2028.0), (20.0, 20.0)]
+        );
+    }
+
+    #[test]
+    fn three_kingdoms_wall_pieces_by_name() {
+        for k in ["prefabs/3k_main_han_city_wall_straight_01.bmd", "3k_main_han_city_wall_gate_01", "3k_citywall_straightwall_stairs"] {
+            assert!(tk_is_wall(k), "{k}");
+        }
+
+        for k in ["prefabs/3k_main_han_city_barricade_01.bmd", "settlement_towers_40m_01", "3k_cityprop_bamboo_bridge_wide_3a"] {
+            assert!(!tk_is_wall(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn a_three_kingdoms_layers_own_tags_are_those_it_overrides_the_battles_with() {
+        use rpfm_lib::files::bmd::table::{BmdNode, BmdValue};
+        let el = |tag: &str, attrs: Vec<(&str, BmdValue)>, children: Vec<BmdNode>| {
+            let mut n = BmdNode::default();
+            n.set_tag(tag.to_owned());
+            n.set_attributes(attrs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+            n.set_children(children);
+            n
+        };
+        let value = |v: &&str| {
+            let mut n = el("value", vec![], vec![]);
+            n.set_text(Some(BmdValue::Str((*v).to_owned())));
+            n
+        };
+        let tags = |name: &str, values: &[&str]| {
+            el("meta_data_entry", vec![("name", BmdValue::Str(name.to_owned()))], values.iter().map(value).collect())
+        };
+        let layer = |file: &str, overrides: bool| {
+            let path = BmdValue::Str(format!("terrain/tiles/battle/a/{file}"));
+            let tags = el("meta_tags", vec![("flags", BmdValue::U64(0b110)), ("mask", BmdValue::U64(0b111))], vec![]);
+            el("LAYER_INSTANCE", vec![("path", path), ("unknown_bool", BmdValue::Bool(overrides))], vec![tags])
+        };
+        let levels = tags("building_level", &["building_level_3", "building_level_5"]);
+        let table = el("META_TAG_KEYS", vec![], vec![levels, tags("settlement_district", &["settlement_district_ea"])]);
+        let layers = vec![layer("bmd_data.settlement_district_ea.bin", false), layer("bmd_data.override.buildings.bin", true)];
+        let main = el("BMD", vec![], vec![table, el("LAYER_INSTANCES", vec![], layers)]);
+
+        assert_eq!(tk_own_tags(&main, "bmd_data.override.buildings.bin"), ["building_level_5", "settlement_district_ea"]);
+        assert!(tk_own_tags(&main, "bmd_data.settlement_district_ea.bin").is_empty(), "its tags say which district it is");
+        assert!(tk_own_tags(&main, "bmd_data.override.other.bin").is_empty(), "a file the tile does not name");
+    }
+
+    #[test]
+    fn a_three_kingdoms_tree_list_is_in_scene_units() {
+        // A static tree of settlement_city_han_b/small, a tile of 1024 m (2048 units), its z the scene's.
+        let list = |three_kingdoms: bool| {
+            let mut root = Node::new("TREE_LIST_BIN");
+            if three_kingdoms {
+                root.set("three_kingdoms", Value::Bool(true));
+            }
+            let mut t = Node::new("type");
+            t.set("key", Value::Str("BattleTerrain/vegetation/trees/maple/maple_n.rigid_model_v2".into()));
+            t.set("position", Value::Floats(vec![607.02, 0.82, 765.59]));
+            t.set("scale", Value::Floats(vec![0.7]));
+            t.set("flags", Value::Ints(vec![0]));
+            root.children.push(t);
+            tree_nodes(&root, Frame::new(1024.0, 2.0, !three_kingdoms), 128)
+        };
+        let at = |trees: &ListTrees| match trees.nodes[0].get("position") {
+            Some(Value::Vec3(p)) => p.map(f64::from),
+            other => panic!("no position: {other:?}"),
+        };
+
+        let tk = list(true);
+        let p = at(&tk);
+        assert!((p[0] - 607.02).abs() < 0.01 && (p[2] - 765.59).abs() < 0.01, "{p:?}");
+        assert!((tk.statics[0].0 - 303.51).abs() < 0.01, "the statics are in metres");
+
+        // Attila's lists are metres, twice that in TEd, and z runs from the far edge.
+        let p = at(&list(false));
+        assert!((p[0] - 1214.04).abs() < 0.01 && (p[2] - 2.0 * (1024.0 - 765.59)).abs() < 0.01, "{p:?}");
+        assert_eq!(list_xz_to_metres(true, 0.2), 1.0, "a campaign tile's list is left as it was");
+    }
 
     #[test]
     fn generated_objects_sit_on_the_grid() {
@@ -2521,14 +3365,14 @@ mod tests {
         let a: f64 = 0.4;
         let (c, sn) = (a.cos(), a.sin());
         let m = [c, 0.0, sn, 0.0, 0.0, 1.0, 0.0, 0.0, -sn, 0.0, c, 0.0, 10.0, 0.5, 30.0, 1.0];
-        let n = prop_node(&prop(m, true), "k", Frame::new(100.0, 2.0), true);
+        let n = prop_node(&prop(m, true), "k", Frame::new(100.0, 2.0, true), true);
         assert_eq!(n.get("position").and_then(Value::as_vec3), Some([20.0, 1.0, 140.0]));
         let o = n.get("orientation").and_then(Value::as_vec3).unwrap();
         assert!((o[0] - r32(a)).abs() < 1e-6 && o[1].abs() < 1e-6 && o[2].abs() < 1e-6, "{o:?}");
 
         // A simple mesh of the same turn has its z row negated (f = F).
         let mm = [c, 0.0, sn, 0.0, 0.0, 1.0, 0.0, 0.0, sn, 0.0, -c, 0.0, 10.0, 0.5, 30.0, 1.0];
-        let n = prop_node(&prop(mm, false), "k", Frame::new(100.0, 2.0), true);
+        let n = prop_node(&prop(mm, false), "k", Frame::new(100.0, 2.0, true), true);
         let o = n.get("orientation").and_then(Value::as_vec3).unwrap();
         assert!((o[0] - r32(a)).abs() < 1e-6 && o[1].abs() < 1e-6 && o[2].abs() < 1e-6, "{o:?}");
         assert_eq!(n.get("scale").and_then(Value::as_vec3), Some([2.0, 2.0, 2.0]));
@@ -2623,7 +3467,7 @@ mod tests {
         list.children.push(l);
         let caps = xml_captures(&list);
         assert_eq!(caps.len(), 1);
-        let n = capture_node(&caps[0], "capture_point_1", Frame::new(1024.0, 2.0));
+        let n = capture_node(&caps[0], "capture_point_1", Frame::new(1024.0, 2.0, true));
         // The instance at the circle's centre, the flag at the list's position.
         let p = n.get("position").and_then(Value::as_vec3).unwrap();
         let f = n.get("flag_position").and_then(Value::as_vec3).unwrap();

@@ -163,13 +163,44 @@ impl TileTool {
         folders
     }
 
-    /// The prefab library (`prefab_folders`), scanned on first use and again for another tile.
+    /// Three Kingdoms' prefabs (`prefabs/<key>.bmd` of the packs) as TEd's prefab files, in a folder of the cache made for the mounted packs
+    /// (`prefabs::library`: again when their prefabs change; the default variant, the prefabs they place inlined); none for another game.
+    fn three_kingdoms_prefabs(e: &mut Editor) -> Option<std::path::PathBuf> {
+        use wce_tile_io::three_kingdoms::prefabs as converted;
+
+        if e.game().key != wce_vfs::GameProfile::THREE_KINGDOMS.key {
+            return None;
+        }
+
+        let vfs = e.vfs()?.clone();
+        let read = |p: &str| vfs.read(p).ok();
+        let keys: Vec<&str> = vfs
+            .list("prefabs/", ".bmd")
+            .into_iter()
+            .map(|p| p.trim_start_matches("prefabs/").trim_end_matches(".bmd"))
+            .filter(|k| !k.contains('/'))
+            .collect();
+        let make = |key: &str| -> Result<Vec<u8>, String> {
+            let path = format!("prefabs/{key}.bmd");
+            let bmd = vfs.read(&path).map_err(|err| format!("{path}: {err}"))?;
+            let (group, _) = wce_tile_io::attila::decompile::three_kingdoms_prefab_group(&bmd, key, Some(&read), None)?;
+            Ok(wce_tile_io::xml::write(&group, &wce_tile_io::xml::DocStyle::ted(), &wce_tile_io::attila::schema::TedSchema))
+        };
+        let cache = e.settings_ref().paths().cache_dir().join("prefabs_3k");
+        converted::library(&cache, &converted::stamp(&vfs), &keys, &make)
+            .inspect_err(|err| wce_foundation::log::error(format!("Three Kingdoms prefabs: {err}")))
+            .ok()
+    }
+
+    /// The prefab library (`prefab_folders`, Three Kingdoms' packs), scanned on first use and again for another tile.
     pub fn prefab_library(&mut self, e: &mut Editor) -> Arc<PrefabLibrary> {
         if let Some(lib) = &self.prefabs {
             return lib.clone();
         }
 
-        let folders = self.prefab_folders(e);
+        // Three Kingdoms: the packs' prefabs (BMD), as TEd's prefab files in the cache, last (a kit's or the projects' come first).
+        let mut folders = self.prefab_folders(e);
+        folders.extend(Self::three_kingdoms_prefabs(e));
 
         // The road pieces' placeholders, in the projects' folder of this game where they are missing (docs/plans/procedural_roads.md).
         match wce_tile::road_pieces::write_base(&folders[0]) {
@@ -255,9 +286,9 @@ impl TileTool {
     }
 
     /// A copy whose contents the Scene tree does not list and whose contents a click does not select: every copy but the opened one (and the
-    /// copies inside it).
+    /// copies inside it). An instance of a Three Kingdoms tile's own files is one too (`prefab_refs::of_tile_files`).
     pub(crate) fn closed_prefab(&self, d: &TileDocument, elem: usize) -> bool {
-        if self.prefab_of(d, elem).is_none() {
+        if self.prefab_of(d, elem).is_none() && !wce_tile::prefab_refs::of_tile_files(d.tile().tscene().doc(), elem) {
             return false;
         }
 

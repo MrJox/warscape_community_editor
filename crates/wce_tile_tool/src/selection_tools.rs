@@ -8,7 +8,7 @@ use wce_editor_core::document::Document;
 use wce_scene::render_scene::{DocumentId, SourceRef};
 use wce_tile_editor::tile_document::{TileDocument, item_of};
 
-use crate::tool::{TileTool, document, document_id, primary, selected};
+use crate::tool::{TileTool, document, document_id, on_screen, primary, selected};
 
 /// A selection saved by name: the tile's elements as they were numbered then (an edit of the tile's structure since makes it stale).
 #[derive(Clone, Debug)]
@@ -192,7 +192,7 @@ impl TileTool {
     }
 
     fn select_boxed(&mut self, e: &mut Editor, area: Area) {
-        let inside = Self::instances_where(e, |d, el| e.viewport.project(d.tile().world_position(el)).is_some_and(|at| area.contains(at)));
+        let inside = Self::instances_where(e, |d, el| on_screen(e, d.tile().world_position(el)).is_some_and(|at| area.contains(at)));
         let io = gui::io();
         let now = boxed(selected(e), inside, io.KeyShift, io.KeyCtrl);
         set_selection(e, &now);

@@ -233,7 +233,7 @@ impl Tile {
                 building = Some(t as u16);
             }
 
-            if visible_only && self.display.hidden_types.contains(name) {
+            if visible_only && self.markers_hidden(name) {
                 hidden[t] = true;
             }
 
@@ -287,7 +287,7 @@ impl Tile {
                     continue;
                 }
 
-                let mut c = Float3::new(g.x[i], g.y[i], g.z[i]);
+                let mut c = self.shown_point(Float3::new(g.x[i], g.y[i], g.z[i]));
                 let r = g.r[i];
                 if Some(type_) == building {
                     c.y += r * 0.5;
@@ -337,7 +337,8 @@ impl Tile {
         best
     }
 
-    /// Where a ray meets the terrain: steps of a height map pixel, then a bisection.
+    /// Where a ray meets the terrain as it is drawn ([`Tile::context_lift`]), at the tile's own height there: steps of a height map
+    /// pixel, then a bisection.
     pub fn pick_terrain(&self, o: Float3, d: Float3) -> Option<Float3> {
         if !self.project.has_height() {
             return None;
@@ -346,6 +347,7 @@ impl Tile {
         let b = self.project.border_m();
         let (lo_x, hi_x, lo_z, hi_z) = (-b, self.extent_x() + b, -b, self.extent_z() + b);
         let step = 0.5f32.max(self.project.mpp_x() as f32);
+        let ground = |p: Float3| self.terrain_height(p.x, p.z) + self.context_lift(p.x, p.z);
         let tmax = 20000.0f32;
         let (mut prev_t, mut prev_above) = (0.0f32, true);
         let mut t = 0.0f32;
@@ -358,20 +360,21 @@ impl Tile {
                 continue;
             }
 
-            let above = p.y > self.terrain_height(p.x, p.z);
+            let above = p.y > ground(p);
             if !above && prev_above && t > 0.0 {
                 let (mut a, mut bb) = (prev_t, t);
                 for _ in 0..20 {
                     let mid = (a + bb) * 0.5;
                     let q = o + d * mid;
-                    if q.y > self.terrain_height(q.x, q.z) {
+                    if q.y > ground(q) {
                         a = mid;
                     } else {
                         bb = mid;
                     }
                 }
 
-                return Some(o + d * bb);
+                let hit = o + d * bb;
+                return Some(Float3::new(hit.x, hit.y - self.context_lift(hit.x, hit.z), hit.z));
             }
 
             prev_above = above;

@@ -1002,7 +1002,12 @@ impl ExportRadar {
     /// Writes the radar of `tile` as the project folder `dir` has it (written for the export: its scene, its maps) into `dir` when
     /// it is the editor's `own` (the export carries it: `compile::carried_into_export`), else returns it for the export to add: its rivers and lakes and its cliffs from stage B of the folder. A radar the
     /// editor did not write (a hand-made one, CA's in a decompiled tile) stays. What goes wrong is logged: the export goes on without.
+    /// Not on a Three Kingdoms tile: its game looks for `loading_screen_radar.png` (the exe's string) and none of its tiles has either.
     pub(crate) fn put(&self, tile: &mut wce_tile_editor::tile_document::Tile, dir: &std::path::Path, own: bool) -> Option<Vec<u8>> {
+        if wce_tile_editor::tk_ground::is_three_kingdoms(dir) {
+            return None;
+        }
+
         let path = dir.join(RADAR_FILE);
         if let Ok(old) = std::fs::read(&path)
             && !radar_is_generated(&old)

@@ -23,6 +23,7 @@ depend on it). Reading and writing never touch the disk: formats work on `TileFi
 - `attila/workflow.rs` — open an exported tile for editing / save a project as exported tile or into a pack (`Game`, `open_exported`,
   `save_exported*`, `save_exported_to_pack`).
 - `attila/game_data.rs`, `building_list.rs`, `terrain_heights.rs` — what compile/decompile read from the packs.
+- `three_kingdoms/` — Three Kingdoms' battle tiles: terrain and river files as its BOB makes them, the scene's edits in its BMDs.
 - `rome2/` — Rome 2's tile database (XML in packs) and the kit `_settings.xml` it is written as.
 
 ## Common tasks

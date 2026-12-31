@@ -13,6 +13,7 @@ use wce_tile::tile_project::{TileProject, find_tile_info, has_tile};
 
 use crate::pack_export::{MAP_TYPES, PackExport, PackJob, key_part, map_type};
 use crate::settings::{SETTINGS_ID, TileSettings};
+use crate::share_prompt::GameFiles;
 use crate::tool::{ExportInputs, TileTool, document};
 
 /// The choice of no custom battle map, beside the maps' types.
@@ -178,7 +179,7 @@ impl TileTool {
             PackJob { inputs, export, gone: vec![], map_inputs, uses: vec![], along: None }
         };
 
-        let uses = used_by(e, &job.inputs)?;
+        let uses = used_by(self.game_files(e), &job.inputs)?;
         Ok(Box::new(move |pack, step| {
             let mut job = job;
 
@@ -192,10 +193,9 @@ impl TileTool {
 }
 
 /// Finds what the projects' tiles and prefabs place, on a thread.
-pub(crate) fn uses_of_scenes(e: &mut Editor) -> Option<ProjectUses> {
-    let files = crate::share_prompt::GameFiles(e.files()?);
+pub(crate) fn uses_of_scenes(e: &mut Editor, files: GameFiles) -> ProjectUses {
     let raw = TileTool::workspace_dir(e).join("raw_data");
-    Some(Box::new(move || {
+    Box::new(move || {
         let mut out = vec![];
         let mut folders = vec![raw.join("terrain/tiles"), raw.join("art/prefabs")];
         while let Some(folder) = folders.pop() {
@@ -215,14 +215,14 @@ pub(crate) fn uses_of_scenes(e: &mut Editor) -> Option<ProjectUses> {
         }
 
         out
-    }))
+    })
 }
 
 /// The files of what a tile places.
-pub(crate) fn used_by(e: &Editor, inputs: &ExportInputs) -> Result<Vec<String>, String> {
-    let files = e.files().ok_or("the game's packs are not mounted")?;
+pub(crate) fn used_by(files: Option<GameFiles>, inputs: &ExportInputs) -> Result<Vec<String>, String> {
+    let files = files.ok_or("the game's packs are not mounted")?;
     let refs = inputs.scenes().flat_map(|text| asset_references(text.to_vec())).collect();
-    Ok(asset_files(&refs, &crate::share_prompt::GameFiles(files)))
+    Ok(asset_files(&refs, &files))
 }
 
 /// Sets a map's type, or that there is no map.

@@ -3,7 +3,9 @@
 //!
 //! The zip holds a manifest ([`MANIFEST`]) and, under `raw_data/`, the files as they lie in a kit's `raw_data` (the projects' kit layout).
 //! A tile's:
-//! - the tile's location folder (every variation, and whatever else is in it: rivers, terrain layers), without `.bak` files and dot files;
+//! - the tile's location folder (every variation, and whatever else is in it: rivers, terrain layers), without `.bak` files and dot files.
+//!   In a game whose every tile is one folder (`GameFeatures::tile_variations`: Three Kingdoms) the location shared is that folder, and
+//!   another tile in it stays out;
 //! - its tile database entry (`_tile_database/TILES/<name>.xml`);
 //! - the projects' prefabs (`.wce`, `art/prefabs`) its references use (`project_files::PREFAB_ATTR`), followed into the prefabs they use,
 //!   and the road pieces (`road_pieces::FOLDER/<type>`) of the road types its procedural roads are laid with.
@@ -25,10 +27,12 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use wce_formats::xml_doc::XmlDoc;
+use wce_foundation::game::GameProfile;
 
 use crate::new_instances::ROAD_SPLINE;
 use crate::prefabs::PrefabLibrary;
 use crate::project_files::PREFAB_ATTR;
+use crate::tile_project::has_tile;
 
 /// The manifest's file name in the zip.
 pub const MANIFEST: &str = "wce_share.txt";
@@ -129,6 +133,11 @@ pub trait AssetFiles {
 
     /// The paths starting with `prefix` and ending with `extension`.
     fn list(&self, prefix: &str, extension: &str) -> Vec<String>;
+
+    /// The folder below `rigidmodels/buildings/` of a building's files, by its lower case key: its `model` in the game's table.
+    fn building_folder(&self, key: &str) -> String {
+        key.to_owned()
+    }
 }
 
 /// The files a tile's or a prefab's references ([`asset_references`]) stand for in `files`. One that is not there is the path it would have.
@@ -139,8 +148,9 @@ pub fn asset_files(refs: &BTreeSet<(AssetKind, String)>, files: &dyn AssetFiles)
         let key = key.replace('\\', "/").to_lowercase();
         match kind {
             AssetKind::Building => {
-                let found = files.list(&format!("rigidmodels/buildings/{key}/"), "");
-                let none = found.is_empty().then(|| format!("rigidmodels/buildings/{key}/{key}_tech.cs2.parsed"));
+                let folder = files.building_folder(&key);
+                let found = files.list(&format!("rigidmodels/buildings/{folder}/"), "");
+                let none = found.is_empty().then(|| format!("rigidmodels/buildings/{folder}/{folder}_tech.cs2.parsed"));
                 out.extend(found.into_iter().chain(none));
             }
 
@@ -159,14 +169,15 @@ pub fn asset_files(refs: &BTreeSet<(AssetKind, String)>, files: &dyn AssetFiles)
 }
 
 /// The assets of `refs` that `files` (the game's packs and loose folders) lacks, found as the editor draws them: a building by the models
-/// in its folder, a tree by `battleterrain/vegetation/shrubs` then `trees`, a prop or a decal by its model's path, an effect by its file.
+/// in its folder (or the BMDs of a Three Kingdoms composite), a tree by `battleterrain/vegetation/shrubs` then `trees`, a prop or a decal
+/// by its model's path, an effect by its file.
 #[must_use]
 pub fn lacking_assets(refs: &BTreeSet<(AssetKind, String)>, files: &dyn AssetFiles) -> Vec<(AssetKind, String)> {
     const BUILDINGS: &str = "rigidmodels/buildings/";
     let buildings = if refs.iter().any(|r| r.0 == AssetKind::Building) {
-        files
-            .list(BUILDINGS, ".rigid_model_v2")
-            .into_iter()
+        [".rigid_model_v2", ".bmd"]
+            .iter()
+            .flat_map(|ending| files.list(BUILDINGS, ending))
             .filter_map(|p| Some(p.get(BUILDINGS.len()..p.rfind('/')?)?.to_owned()))
             .collect::<BTreeSet<_>>()
     } else {
@@ -177,7 +188,7 @@ pub fn lacking_assets(refs: &BTreeSet<(AssetKind, String)>, files: &dyn AssetFil
     refs.iter()
         .filter(|(kind, key)| {
             let found = match kind {
-                AssetKind::Building => buildings.contains(&key.to_lowercase()),
+                AssetKind::Building => buildings.contains(&files.building_folder(&key.to_lowercase())),
                 AssetKind::Model | AssetKind::Decal => files.exists(&model(key)),
                 AssetKind::Tree => key.split_once('.').is_some_and(|(species, variant)| {
                     ["shrubs", "trees"].iter().any(|dir| {
@@ -307,6 +318,17 @@ fn relative(path: &Path, root: &Path) -> Option<String> {
 
 /// Every file below `dir` but `.bak` files and what starts with a dot, sorted.
 fn files_below(dir: &Path) -> Vec<PathBuf> {
+    files_in(dir, |_| true)
+}
+
+/// The files of the tile project at `location` ([`files_below`]), without another tile's that lies in it.
+fn tile_files(location: &Path, game: &str) -> Vec<PathBuf> {
+    let variations = GameProfile::by_key(game).is_none_or(|g| g.features.tile_variations);
+    files_in(location, |folder| variations || !has_tile(folder))
+}
+
+/// The files of [`files_below`] in the folders `into` takes.
+fn files_in(dir: &Path, into: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut out = vec![];
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -318,10 +340,10 @@ fn files_below(dir: &Path) -> Vec<PathBuf> {
                 continue;
             }
 
-            if path.is_dir() {
-                stack.push(path);
-            } else {
+            if !path.is_dir() {
                 out.push(path);
+            } else if into(&path) {
+                stack.push(path);
             }
         }
     }
@@ -398,7 +420,7 @@ pub fn collect(
     let mut files = BTreeMap::new();
     files.insert(entry.clone(), entry_file.to_path_buf());
     let mut texts = vec![];
-    for f in files_below(&dir) {
+    for f in tile_files(&dir, game) {
         let rel = relative(&f, raw_root).unwrap_or_default();
         let name = f.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         if name == crate::project_files::WCE_FILE || name == crate::project_files::TED_FILE {
@@ -713,7 +735,7 @@ pub fn plan_import(
     // A tile's folder is replaced whole: what is there that the zip lacks is moved aside. A prefab is one file.
     if plan.manifest.kind == ShareKind::Tile {
         let location = projects_raw.join(&plan.manifest.location);
-        plan.stale = files_below(&location).iter().filter_map(|f| relative(f, projects_raw)).filter(|r| !names.contains(r)).collect();
+        plan.stale = tile_files(&location, game).iter().filter_map(|f| relative(f, projects_raw)).filter(|r| !names.contains(r)).collect();
     }
 
     plan.lacking_prefabs =
@@ -882,6 +904,39 @@ mod tests {
     }
 
     #[test]
+    fn a_tile_in_another_tiles_folder_is_shared_and_replaced_by_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("projects/raw_data");
+        let set = raw.join("terrain/tiles/battle/hills");
+        let entry = raw.join("terrain/tiles/battle/_tile_database/TILES/hills_4x4_a.xml");
+        write(&entry, "<TILE/>");
+        write(&set.join("4x4_a/tile.wce"), "<project/>");
+        write(&set.join("4x4_a/decompiled_terrain/blend0.dds"), "dds");
+        write(&set.join("4x4_a/forest0/tile.wce"), "<project inner='1'/>");
+        let lib = PrefabLibrary::default();
+        let share = collect(&raw, &entry, "terrain/tiles/battle/hills/4x4_a", "", &raw, &lib, "three_kingdoms").unwrap();
+        let names = share.files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                "terrain/tiles/battle/_tile_database/TILES/hills_4x4_a.xml",
+                "terrain/tiles/battle/hills/4x4_a/decompiled_terrain/blend0.dds",
+                "terrain/tiles/battle/hills/4x4_a/tile.wce",
+            ]
+        );
+
+        // The inner tile there stays when the outer one is replaced.
+        let zip = dir.path().join("shared.zip");
+        write_zip(&share, &zip).unwrap();
+        let other = dir.path().join("other/raw_data");
+        write(&other.join("terrain/tiles/battle/hills/4x4_a/old.dds"), "x");
+        write(&other.join("terrain/tiles/battle/hills/4x4_a/forest0/tile.wce"), "<project mine='1'/>");
+        let plan = plan_import(&zip, &other, &lib, None, "three_kingdoms").unwrap();
+        assert_eq!(plan.stale, ["terrain/tiles/battle/hills/4x4_a/old.dds"]);
+        assert_eq!(plan.open_path(), "terrain/tiles/battle/hills/4x4_a");
+    }
+
+    #[test]
     fn a_zip_path_outside_raw_data_is_refused() {
         assert_eq!(raw_path("raw_data/art/prefabs/a.wce").as_deref(), Some("art/prefabs/a.wce"));
         assert_eq!(raw_path("raw_data/../evil"), None);
@@ -943,6 +998,10 @@ mod tests {
         fn list(&self, prefix: &str, extension: &str) -> Vec<String> {
             wce_vfs::files::Files::list(&self.0, prefix, extension)
         }
+
+        fn building_folder(&self, key: &str) -> String {
+            if key == "manor" { "hut" } else { key }.to_owned()
+        }
     }
 
     #[test]
@@ -954,11 +1013,12 @@ mod tests {
         );
         write(
             &loc.join("b/tile.wce"),
-            r#"<project><VEGETATION_INSTANCE key="beech.beech_e"/><VEGETATION_INSTANCE key="oak.oak_a"/><SIMPLE_MESH_INSTANCE key="RigidModels\Props\Barrel.rigid_model_v2"/><ProjectedDecalInstance key="rigidmodels/decals/mud.rigid_model_v2"/><BUILDING_INSTANCE key="tower"/></project>"#,
+            r#"<project><VEGETATION_INSTANCE key="beech.beech_e"/><VEGETATION_INSTANCE key="oak.oak_a"/><SIMPLE_MESH_INSTANCE key="RigidModels\Props\Barrel.rigid_model_v2"/><ProjectedDecalInstance key="rigidmodels/decals/mud.rigid_model_v2"/><BUILDING_INSTANCE key="tower"/><BUILDING_INSTANCE key="Manor"/><BUILDING_INSTANCE key="yard"/></project>"#,
         );
         let game = dir.path().join("game");
         for f in [
             "rigidmodels/buildings/hut/hut_piece01.rigid_model_v2",
+            "rigidmodels/buildings/yard/yard_piece01_destruct01.bmd",
             "vfx/smoke.xml",
             "battleterrain/vegetation/trees/beech/beech_e.rigid_model_v2",
             "rigidmodels/props/barrel.rigid_model_v2",

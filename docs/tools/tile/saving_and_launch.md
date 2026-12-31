@@ -19,7 +19,8 @@ folder and its entry copied, `tile.wce` written) and the document goes on from t
 project. A project's entry lists every variation, but a variation is in the project only once it was saved: one that is not opens from
 the kit's copy (an extracted tile's is extracted from the packs, the entry keeping the other variations' numbers), and its first save
 brings it in, leaving the project's entry as it is (a save changes only its own variation's `min_height` / `scale` in the entry file).
-Save writes only what changed (the edited spans, the kit-exact PNG encoder for the height map, the river files of rivers that changed);
+Save writes only what changed (the edited spans, the kit-exact PNG encoder for the height map, the river files of rivers that changed;
+of a Three Kingdoms tile's painted ground the painted blocks of `blend0.dds` and `blend1.dds`: DXT5 loses a little each time);
 `save_to <folder>` writes the tile elsewhere. **File > Export > For Assembly Kit** (`save_for_kit [raw_data]`) writes a tile TEd reads
 into the kit that has the tile's kind: `tile.ted` (`project_files::to_ted`: the polyfills of the editor's features, then what TEd lacks
 dropped, all in the log), every river file, the height map, the other files and the entry; files with other bytes keep a `.bak`,
@@ -32,6 +33,29 @@ folder replaced; the entry keeps the other variations' numbers) or **Cancel**; `
 extracts over it. **To the Assembly Kit's version** on an extracted tile extracts it again from the game. Projects of older versions
 kept extracted tiles at `<tile>_extracted` folders and locations: the `migrate_extracted` command moves them to their own names and
 marks them, leaving any whose place has a project, or that is open, as it is (listed in the log).
+
+## Three Kingdoms' tiles
+
+A Three Kingdoms tile is extracted from the packs ([formats/three_kingdoms_tiles.md](../../formats/three_kingdoms_tiles.md)), saved as
+`tile.wce` and exported into a mod pack or a folder. The export writes the edits into the files of the game's tile, so a tile can't be
+made new yet: *New tile*, *Save tile as*, *Save as variation*, *Resize tile*, the tile generator and *New tile set* are greyed out and
+their commands refuse (`GameFeatures::new_tiles`). Nor can the editor start its battles yet (`GameFeatures::launch`). Every tile is
+one folder with an entry of its own, also where it lies in another tile's folder: there are no variations to combine.
+
+The game's files hold a settlement's buildings and props once per variant: density, building and tower level, state, siege escalation,
+season, climate. An extracted tile has those of one, chosen in the Tile panel's *Settlement variant* section (`tk_variant_ui.rs`; the
+`tile_tk_variant` command; kept in the settings) with what stands on the building slots and whether the wall pieces are there. It
+applies when a tile is extracted: *Extract again...* extracts the open one anew, asking first (above). The export leaves the other
+variants' objects as they are.
+
+A house, a gate or a camp of the game's tile is an instance of a prefab: a group with the prefab's name. A click in the viewport
+selects it whole, to be moved, turned or removed; a second click selects the object in it, as in a prefab's copy
+([prefabs.md](prefabs.md)). The export writes these instances whole: one edited in part stays as the game has it, and the export's note
+counts them. What stands on the building slots is a group a slot and shown only.
+
+A drawn river is the water and its bed, a drawn road its strip in the ground. The pieces the editor lays by itself in Attila's tiles
+are Attila's (*Tables in files* below), so in this game's a river has no shore, a road no fences and no bridges (it fords the water),
+and lakes, walls and the built-in biomes aren't offered (`GameFeatures::piece_tables`).
 
 ## Several Assembly Kits
 

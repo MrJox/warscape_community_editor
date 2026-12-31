@@ -167,6 +167,16 @@ struct Record {
     serial: u64,
 }
 
+/// Green and alpha of a pixel of a Three Kingdoms tile's `normal.dds` (z and x) as BOB makes them: the Sobel of the heights around it (`at`,
+/// metres, one pixel to either side), normalise(gx / 8, gy / 8, 1 / `strength`), to bytes by truncation.
+pub fn three_kingdoms_normal(at: impl Fn(isize, isize) -> f32, strength: f32) -> [u8; 2] {
+    let z = 1.0 / strength;
+    let gx = (at(-1, -1) - at(1, -1) + 2.0 * (at(-1, 0) - at(1, 0)) + (at(-1, 1) - at(1, 1))) / 8.0;
+    let gy = (at(-1, -1) - at(-1, 1) + 2.0 * (at(0, -1) - at(0, 1)) + (at(1, -1) - at(1, 1))) / 8.0;
+    let inv = 1.0 / (gx * gx + gy * gy + z * z).sqrt();
+    [gy, gx].map(|g| ((g * inv + 1.0) * 127.5) as i32 as u8)
+}
+
 /// TEd's height range of a map that is flat (every sample the same): the range is `[h, h + 50]` (`TerrainIO.cpp`, docs/formats/tile_ted.md).
 pub const FLAT_SCALE: f64 = 50.0;
 
@@ -792,6 +802,14 @@ pub(crate) fn quantize(m: f64, min_height: f64, scale: f64) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_three_kingdoms_normal_leans_away_from_the_slope() {
+        assert_eq!(three_kingdoms_normal(|_, _| 5.0, 2.0), [127, 127]);
+        // a metre up a pixel, at a strength of 1: 45 degrees
+        assert_eq!(three_kingdoms_normal(|x, _| x as f32, 1.0), [127, 37]);
+        assert_eq!(three_kingdoms_normal(|_, y| -y as f32, 1.0), [217, 127]);
+    }
 
     #[test]
     fn the_pinch_brush_narrows_a_ridge_under_its_line_and_creases_it() {

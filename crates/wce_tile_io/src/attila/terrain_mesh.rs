@@ -2,7 +2,10 @@
 //! a vertex per sample of the final heights, a grid of triangles over them, decimated by `TRIANGLE_MERGER` (`FUN_10003140`). The mesh
 //! is `mesh.rigid_model_v2`'s surface, and rasterised it is `hf_height_map.data`. docs/formats/tile_compile.md, "Terrain mesh".
 
+use wce_tile::vegetation::msvc_sort;
+
 use super::bob_tile::calculate_normal;
+use crate::conventions::Bob;
 
 /// A vertex flag (`build_base_mesh`'s per vertex and LOD byte): the merger never moves `LOCKED` vertices (the tile's border, every
 /// 16th sample inside, the protected samples) and moves `FREE` ones anywhere; `EDGE` ones (the fringe's top row) only along the edge.
@@ -329,6 +332,9 @@ struct Merger<'a> {
     cos_angle: f32,
     max_height_step: f32,
     max_edge: f32,
+
+    /// Three Kingdoms' BOB.
+    tk: bool,
 }
 
 impl Merger<'_> {
@@ -392,7 +398,8 @@ impl Merger<'_> {
     }
 
     /// `FUN_10002770`: whether triangle (a, b, c) is too thin: the sine of its angle at `a` (in the ground plane) below 0.1, or an edge
-    /// at `a` of no length. (Triangles standing upright, the fringe's, are measured in their own plane.)
+    /// at `a` of no length. (Triangles standing upright, the fringe's, are measured in their own plane; to Three Kingdoms' BOB all of them
+    /// are too thin.)
     fn thin(&self, a: u32, b: u32, c: u32) -> bool {
         if a == b || a == c || b == c {
             return false;
@@ -401,6 +408,10 @@ impl Merger<'_> {
         let (p, q, r) = (&self.verts[a as usize], &self.verts[b as usize], &self.verts[c as usize]);
         let upright_z = p.z == q.z && q.z == r.z;
         let upright_x = p.x == q.x && q.x == r.x;
+        if self.tk && (upright_z || upright_x) {
+            return true;
+        }
+
         let (ab0, ab1, ac0, ac1) = if upright_z || upright_x {
             if upright_z { (q.x - p.x, q.h - p.h, r.x - p.x, r.h - p.h) } else { (q.z - p.z, q.h - p.h, r.z - p.z, r.h - p.h) }
         } else {
@@ -414,6 +425,10 @@ impl Merger<'_> {
 
         let inv_ac = 1.0f32 / ac.sqrt();
         let inv_ab = 1.0f32 / ab.sqrt();
+        if self.tk {
+            return (inv_ac * ac0 * ab1 * inv_ab - inv_ac * ac1 * ab0 * inv_ab).abs() < 0.1;
+        }
+
         // The cross product of the two unit edges: only its upright component is not 0, and BOB takes its length.
         let cross = ab1 * inv_ab * inv_ac * ac0 - ac1 * inv_ac * inv_ab * ab0;
         let sine = (cross * cross).sqrt();
@@ -439,8 +454,8 @@ impl Merger<'_> {
         true
     }
 
-    /// `FUN_100039f0`: whether `v` may collapse into `u`: the flags agree, and every triangle of `v` remapped neither collapses onto a
-    /// locked vertex nor comes out thin, too long or turned over.
+    /// `FUN_100039f0`: whether `v` may collapse into `u`: the flags agree, and every triangle of `v` remapped (Three Kingdoms': and every one
+    /// of `u`) neither collapses onto a locked vertex nor comes out thin, too long or turned over.
     fn collapsible(&self, v: u32, u: u32) -> bool {
         let fv = self.flags[v as usize];
         if fv == 0 {
@@ -452,7 +467,8 @@ impl Merger<'_> {
             return false;
         }
 
-        for &t in &self.adj[v as usize] {
+        let around = [v, u];
+        for &t in around[..1 + usize::from(self.tk)].iter().flat_map(|&i| &self.adj[i as usize]) {
             let t = self.tris[t as usize];
             if !Self::live(&t) {
                 continue;
@@ -472,7 +488,7 @@ impl Merger<'_> {
     }
 
     /// `FUN_10003cc0`: where `v` goes: of its neighbours it may collapse into (per triangle, in corner order, repeats kept), the first
-    /// that is not free, else the nearest (ties in that order).
+    /// that is not free, else the nearest (ties in that order). Three Kingdoms': the nearest of all, the one its `std::sort` puts first.
     fn target(&self, v: u32) -> Option<u32> {
         let mut cands = vec![];
         for &t in &self.adj[v as usize] {
@@ -492,7 +508,7 @@ impl Merger<'_> {
             return None;
         }
 
-        if let Some(&u) = cands.iter().find(|&&u| self.flags[u as usize] != FREE) {
+        if let Some(&u) = cands.iter().find(|&&u| self.flags[u as usize] != FREE && !self.tk) {
             return Some(u);
         }
 
@@ -502,6 +518,11 @@ impl Merger<'_> {
             let (dx, dz) = (o.x - me.x, o.z - me.z);
             dx * dx + dz * dz
         };
+        if self.tk {
+            msvc_sort::sort(&mut cands, &|a: &u32, b: &u32| dist(*a) < dist(*b));
+            return cands.first().copied();
+        }
+
         // MSVC's insertion sort (fewer than 33 candidates): stable.
         cands.sort_by(|&a, &b| dist(a).partial_cmp(&dist(b)).unwrap_or(std::cmp::Ordering::Equal));
         Some(cands[0])
@@ -535,11 +556,17 @@ impl Merger<'_> {
 /// params' `triangle_decimation_angle_factors0` (degrees), edges up to 120 m, height steps up to 3 m. Passes 1 ..= 50 allow edges of
 /// pass x 2.4 m; each tries every vertex in order; after 4 passes in a row without a change it skips 10. The triangles left, in order.
 pub fn merge(verts: &[Vertex], flags: &[u8], tris: &[[u32; 3]], cos_angle: f32) -> Vec<[u32; 3]> {
+    merge_as(Bob::Attila, verts, flags, tris, cos_angle)
+}
+
+/// [`merge`] as a game's BOB does it.
+pub fn merge_as(bob: Bob, verts: &[Vertex], flags: &[u8], tris: &[[u32; 3]], cos_angle: f32) -> Vec<[u32; 3]> {
     wce_foundation::wce_prof!("stage_b.merge");
     const MAX_EDGE: f32 = 120.0;
     let passes = ((0.166_666_67f32 * MAX_EDGE) as u32).max(50);
     let step = MAX_EDGE / passes as f32;
-    let mut m = Merger { verts, flags, tris: vec![], adj: vec![vec![]; verts.len()], cos_angle, max_height_step: 3.0, max_edge: 0.0 };
+    let adj = vec![vec![]; verts.len()];
+    let mut m = Merger { verts, flags, tris: vec![], adj, cos_angle, max_height_step: 3.0, max_edge: 0.0, tk: bob == Bob::ThreeKingdoms };
     let mut list = tris.to_vec();
     let (mut pass, mut length, mut stale) = (0u32, 1u32, 0);
     while pass < passes {
@@ -854,7 +881,23 @@ pub fn rmv2(
     row: u32,
     river: &super::river::RiverMesh,
 ) -> Vec<u8> {
+    rmv2_as(Bob::Attila, verts, tris, is_surface, size, row, river)
+}
+
+/// [`rmv2`] as a game's BOB writes it. Three Kingdoms' (docs/formats/three_kingdoms_terrain.md): RMV2 version 8, the LOD record 8 bytes
+/// longer (a u32 0, then `00 00 61 00`; the blocks at 0xa8, distance 1 000 000), the blocks' type 0x60 (vertex format 96,
+/// `WeightedTextureBlend`).
+pub fn rmv2_as(
+    bob: Bob,
+    verts: &[Vertex],
+    tris: &[[u32; 3]],
+    is_surface: impl Fn(&[u32; 3]) -> bool,
+    size: (u32, u32),
+    row: u32,
+    river: &super::river::RiverMesh,
+) -> Vec<u8> {
     wce_foundation::wce_prof!("stage_b.rmv2");
+    let tk = bob == Bob::ThreeKingdoms;
     struct Block {
         order: Vec<u32>,
         indices: Vec<u16>,
@@ -872,8 +915,12 @@ pub fn rmv2(
                 number[i as usize] = block.order.len() as u32;
                 block.order.push(i);
             }
+        }
 
-            block.indices.push(number[i as usize] as u16);
+        // Three Kingdoms stores the triangle the other way round (b, a, c), its vertices numbered in (a, b, c)'s order.
+        let order = if tk { [1, 0, 2] } else { [0, 1, 2] };
+        for c in order {
+            block.indices.push(number[t[c] as usize] as u16);
         }
 
         if is_surface(t) {
@@ -911,19 +958,31 @@ pub fn rmv2(
     // and a 1, four halfs (fitted on atlantic_mountains/small_round's outfield mesh; its vertex shader declares the normal but never reads
     // it, docs/re/rome2_renderer.md).
     let rome2 = river.format == super::river::RiverFormat::Rome2;
-    let (block_type, header, stride) = if rome2 { (0x42, 0xa4, 16) } else { (0x61, 0xa8, 8) };
+    let (block_type, header, stride) = if rome2 {
+        (0x42, 0xa4, 16)
+    } else if tk {
+        (0x60, 0xa8, 8)
+    } else {
+        (0x61, 0xa8, 8)
+    };
     let river = super::river::river_block(river);
     let (river_vb, river_ib) = river.as_ref().map_or((0, 0), |r| (r.vertex_bytes, r.index_bytes));
     let vbytes = blocks.iter().map(|b| b.order.len() as u32 * stride).sum::<u32>() + river_vb;
     let ibytes = blocks.iter().map(|b| b.indices.len() as u32 * 2).sum::<u32>() + river_ib;
     let mut o = b"RMV2".to_vec();
     let put = |o: &mut Vec<u8>, v: u32| o.extend_from_slice(&v.to_le_bytes());
-    put(&mut o, 6);
+    put(&mut o, if tk { 8 } else { 6 });
     put(&mut o, 1);
     o.resize(0x8c, 0);
     let count = blocks.len() as u32 + u32::from(river.is_some());
-    for v in [count, vbytes, ibytes, 0xa0, 70.0f32.to_bits()] {
-        put(&mut o, v);
+    if tk {
+        for v in [count, vbytes, ibytes, 0xa8, 1_000_000.0f32.to_bits(), 0, 0x0061_0000] {
+            put(&mut o, v);
+        }
+    } else {
+        for v in [count, vbytes, ibytes, 0xa0, 70.0f32.to_bits()] {
+            put(&mut o, v);
+        }
     }
 
     for (k, b) in blocks.iter().enumerate() {
@@ -942,6 +1001,12 @@ pub fn rmv2(
             o.resize(start + 32, 0);
         };
         name(&mut o, "rigid_default");
+        if tk {
+            // past the name's end the bytes are what was in BOB's buffer: these in every mesh it made of the parity corpus
+            let end = o.len();
+            (o[end - 17], o[end - 8], o[end - 7]) = (0x8d, 0x9e, 0xd4);
+        }
+
         name(&mut o, &format!("TerrainBase{k}"));
         o.resize(o.len() + 32, 0);
         for v in [size.0, size.1, row, 1, 16] {
@@ -952,10 +1017,11 @@ pub fn rmv2(
             put(&mut o, b.surface);
         }
 
+        let half = if tk { crate::three_kingdoms::terrain::half_bits } else { f16_bits };
         for &i in &b.order {
             let v = &verts[i as usize];
             for c in [v.x, v.h, v.z, v.alpha] {
-                o.extend_from_slice(&f16_bits(c).to_le_bytes());
+                o.extend_from_slice(&half(c).to_le_bytes());
             }
 
             if rome2 {
@@ -1183,7 +1249,7 @@ pub fn water_fields(
     let (mut heights, w, h) = final_heights(hs, hm.raster.width as usize, hm.raster.height as usize, &n, links)?;
     super::tile_links::blend_links(raw, roots, &linking, &mut heights, w, h)?;
     let river = super::river::tessellate_marked(
-        &super::river::river_splines(raw, (h - 1) / t),
+        &super::river::river_splines(raw, Some((h - 1) / t)),
         super::river::RiverFormat::Attila,
         &super::river::editor_rivers(raw),
     );
@@ -1246,8 +1312,11 @@ pub fn terrain_files(
     let prot = protection_map(raw);
     let prot = prot.as_ref().map(|(p, pw, ph)| (p.as_slice(), *pw, *ph));
     let cos = cos_degrees(angle);
-    let river =
-        super::river::tessellate_marked(&super::river::river_splines(raw, (h - 1) / t), river_format, &super::river::editor_rivers(raw));
+    let river = super::river::tessellate_marked(
+        &super::river::river_splines(raw, Some((h - 1) / t)),
+        river_format,
+        &super::river::editor_rivers(raw),
+    );
     let g = Grid { w, h, t, mask: links.mask.clone() };
     // The outfield's step: 1 << ((density == 128) + 3).
     let outfield = MeshKind { step: if t == CELL { 16 } else { 8 }, ..OUTFIELD };

@@ -27,7 +27,7 @@ use wce_tile_editor::terrain_bake::TerrainView;
 use wce_tile_editor::tile_document::layers::LayerType;
 use wce_tile_editor::tile_document::{BrushKind, GROUND_ERASE, Placement, TileDocument};
 
-use crate::tool::{HINTS, MODE_NAMES, TileMode, TileTool, document, matches_words, primary, select_elem, selected, with_tile};
+use crate::tool::{HINTS, MODE_NAMES, TileMode, TileTool, document, matches_words, on_screen, primary, select_elem, selected, with_tile};
 
 mod edit;
 mod files;
@@ -325,7 +325,7 @@ fn mouse(e: &mut Editor, args: &[String], message: impl Into<String>) -> Command
 
 /// Clicks the viewport pixel of a world point with the scripted mouse; None when the point is not in view.
 fn click_at(e: &mut Editor, p: Float3, message: impl Into<String>) -> Option<CommandResult> {
-    let (x, y) = e.viewport.project(p)?;
+    let (x, y) = on_screen(e, p)?;
     Some(mouse(e, &["click".to_owned(), format!("{x:.1}"), format!("{y:.1}")], message))
 }
 

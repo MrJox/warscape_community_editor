@@ -7,7 +7,7 @@ use wce_scene::render_scene::DocumentId;
 use wce_tile_editor::tile_document::TileDocument;
 
 use crate::styled;
-use crate::tool::{TileTool, document_id};
+use crate::tool::{TileTool, can_make_tiles, document_id};
 
 /// What the dialog holds: tile set, name, variation, and the last error.
 #[derive(Clone, Debug, Default)]
@@ -42,6 +42,7 @@ impl TileTool {
         name: &str,
         variation: &str,
     ) -> Result<String, String> {
+        can_make_tiles(e)?;
         let kits = self.battle_database_roots(e);
         let d = e.docs.find_as_mut::<TileDocument>(id).ok_or("no tile")?;
         let msg = d.save_tile_as(set, name, variation, &kits)?;
@@ -52,6 +53,7 @@ impl TileTool {
     /// Saves the open tile as a new variation of its entry (Tile > Save as variation, the Generate tile panel): the next free name,
     /// and the document goes on as it.
     pub(crate) fn save_as_variation(&mut self, e: &mut Editor, id: DocumentId) -> Result<String, String> {
+        can_make_tiles(e)?;
         let kits = self.battle_database_roots(e);
         let d = e.docs.find_as_mut::<TileDocument>(id).ok_or("no tile")?;
         let msg = d.save_as_variation(&kits)?;

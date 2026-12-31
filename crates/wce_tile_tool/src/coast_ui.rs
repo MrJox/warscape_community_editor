@@ -15,7 +15,7 @@ impl TileTool {
     /// The Sea coast section (a sea tile only).
     pub(crate) fn draw_coast_section(&mut self, e: &mut Editor, id: DocumentId) {
         let Some(d) = e.docs.find_as_mut::<TileDocument>(id) else { return };
-        if !d.tile().is_sea_tile() {
+        if !d.tile().is_sea_tile() || !d.tile().lays_pieces() {
             return;
         }
 

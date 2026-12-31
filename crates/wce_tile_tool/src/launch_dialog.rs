@@ -46,8 +46,9 @@ impl TileTool {
     ///
     /// # Errors
     ///
-    /// No tile open, or the kept configuration can't be read.
+    /// A game whose battles the editor can't start yet, no tile open, or the kept configuration can't be read.
     pub(crate) fn open_launch_dialog(&mut self, e: &mut Editor, variation: Option<&str>) -> Result<(), String> {
+        crate::tool::can_start_battles(e)?;
         let (path, config, _) = self.launch_config(e, variation)?;
         let d = document(e).ok_or("no tile is open")?;
         let info = d.project().info.clone();
@@ -152,9 +153,14 @@ impl TileTool {
         self.launch_from_dialog(e, dry_run, ask)
     }
 
-    /// Whether a launch can start: a tile open, no launch being prepared or running, the dialog not open.
+    /// Whether a launch can start: a game whose battles the editor starts, a tile open, no launch being prepared or running, the dialog
+    /// not open.
     pub(crate) fn can_launch(&self, e: &mut Editor) -> bool {
-        document(e).is_some() && self.launch.launched.is_none() && self.launch.job.is_none() && self.launch.setup.dialog.is_none()
+        crate::tool::can_start_battles(e).is_ok()
+            && document(e).is_some()
+            && self.launch.launched.is_none()
+            && self.launch.job.is_none()
+            && self.launch.setup.dialog.is_none()
     }
 
     /// Launch in game (Quick) from the menu or its key (`variation`: a combined project's), the outcome in the status bar.

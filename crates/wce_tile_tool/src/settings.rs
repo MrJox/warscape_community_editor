@@ -38,7 +38,8 @@ pub struct TileRef {
     /// A kit's raw_data folder ([`source_of`]), or [`PACKS_SOURCE`].
     pub source: String,
 
-    /// The entry's normalized location (`terrain/tiles/battle/...`).
+    /// The entry's normalized location (`terrain/tiles/battle/...`); the tile's folder where that is the whole tile
+    /// (`GameFeatures::tile_variations`).
     pub key: String,
 
     /// The variation folder opened (recent tiles); empty: the first.
@@ -55,6 +56,10 @@ pub fn source_of(raw_root: &Path) -> String {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TileSettings {
+    /// The variant Three Kingdoms' settlements are extracted in (tag values, one per category; `tk_variant_ui`); empty: the default.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tk_variant: Vec<String>,
+
     /// The sea at 0 m (the tile's plane and the map context's sea).
     pub show_sea: bool,
 
@@ -323,6 +328,7 @@ impl Default for ReferenceImage {
 impl Default for TileSettings {
     fn default() -> Self {
         Self {
+            tk_variant: vec![],
             show_sea: true,
             show_vfx_boxes: true,
             polygon_fill: 0.3,

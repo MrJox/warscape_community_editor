@@ -19,7 +19,7 @@ use wce_tile::battle_map::locations::BattleLocations;
 use wce_tile::battle_map::tile_db::TileDatabase;
 use wce_tile_editor::terrain_bake::TerrainLook;
 use wce_tile_editor::tile_document::TileDocument;
-use wce_tile_editor::tile_document::context::{ContextRequest, Streamer, TileProvider, cache};
+use wce_tile_editor::tile_document::context::{ContextRequest, Streamer, TileProvider, cache, open_mask};
 use wce_vfs::files::Files;
 
 use crate::{styled, units};
@@ -287,7 +287,7 @@ impl ContextUi {
     }
 
     /// The request for the open tile, `None` without a map or a kit.
-    pub fn request(&self, d: &TileDocument) -> Option<ContextRequest> {
+    pub fn request(&self, e: &Editor, d: &TileDocument) -> Option<ContextRequest> {
         let (_, map, _) = self.loaded.as_ref()?;
         let p = d.project();
         let raw = self.raw_of(d)?;
@@ -296,6 +296,8 @@ impl ContextUi {
             spot: self.spot()?,
             cells: (p.info.cells_x.max(1) as i32, p.info.cells_y.max(1) as i32),
             unit: p.unit_scale,
+            mask: open_mask(p),
+            lifts_objects: e.game().map.context_lifts_objects,
             near: self.near,
             mid: self.mid,
             ground: self.ground,
@@ -413,9 +415,10 @@ impl ContextUi {
         self.view.begin(e, id, s, &rings, |frame| frame.open_floor(deepest).into_iter().collect());
 
         // The open tile's height map border would lie over the neighbours; its ground goes on the LF like theirs.
+        let lift_objects = e.game().map.context_lifts_objects;
         if let Some(d) = e.docs.find_as_mut::<TileDocument>(id) {
             d.tile_mut().set_clip_to_tile(&mut e.scene, true);
-            d.tile_mut().set_context_lf(&mut e.scene, lf);
+            d.tile_mut().set_context_lf(&mut e.scene, lf, lift_objects);
             let sea = d.tile().display().show_sea;
             self.show_sea(e, sea);
         }
@@ -503,7 +506,7 @@ impl ContextUi {
 
         self.adopt_climate(e, id);
         let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
-        if let Some(rq) = self.request(d) {
+        if let Some(rq) = self.request(e, d) {
             self.start_build(rq, e.files());
         }
     }
@@ -512,7 +515,7 @@ impl ContextUi {
     pub fn clear(&mut self, e: &mut Editor) {
         if let Some(d) = e.docs.find_as_mut::<TileDocument>(self.view.doc()) {
             d.tile_mut().set_clip_to_tile(&mut e.scene, false);
-            d.tile_mut().set_context_lf(&mut e.scene, None);
+            d.tile_mut().set_context_lf(&mut e.scene, None, false);
         }
 
         self.view.clear(e);

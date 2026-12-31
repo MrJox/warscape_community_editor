@@ -12,7 +12,7 @@ use wce_tile::measure::{Angle, Lengths, Measure, angle, format_length, measure};
 use wce_tile_editor::tile_document::{ANGLE_FINDER, MEASURE_LINE, Tile, TileDocument};
 
 use crate::styled;
-use crate::tool::{TileTool, document_id, primary};
+use crate::tool::{TileTool, document_id, on_screen, primary};
 
 /// The labels' text and background.
 const LABEL_TEXT: u32 = gui::col32(255, 244, 120, 255);
@@ -206,7 +206,7 @@ impl TileTool {
         let Some(d) = document_id(e).and_then(|id| e.docs.find_as::<TileDocument>(id)) else { return };
         let t = d.tile();
         let density = gui::io().DisplayFramebufferScale.x.max(1e-3);
-        let screen = |p: Float3| e.viewport.project(p).map(|(x, y)| gui::v2(origin.x + x / density, origin.y + y / density));
+        let screen = |p: Float3| on_screen(e, p).map(|(x, y)| gui::v2(origin.x + x / density, origin.y + y / density));
         let dl = gui::window_draw_list();
         let label = |at: Float3, text: &str, col: u32| {
             let Some(p) = screen(Float3::new(at.x, at.y + 1.0, at.z)) else { return };

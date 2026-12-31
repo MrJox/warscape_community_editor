@@ -9,7 +9,7 @@ use wce_editor::{gui, icons, theme};
 use wce_editor_core::document::Document;
 use wce_editor_core::inspector::Inspector;
 use wce_scene::render_scene::SourceRef;
-use wce_tile::blend_field::PaintMode;
+use wce_tile::blend_field::{PaintMode, three_kingdoms_slot};
 use wce_tile::ground_types::GROUND_TYPES;
 use wce_tile_editor::tile_document::{GROUND_ERASE, Placement, elem_of};
 use wce_tool_ui::sculpt::{BrushItem, Ranges, SCULPT_NOTE, SculptBrush, brush_chip};
@@ -404,10 +404,17 @@ impl TileTool {
             PaintMode::Blur | PaintMode::Smooth => 4,
         };
 
+        // A Three Kingdoms tile has up to eight single textures: no variations, nor the two modes that mix them.
+        let eight = d.tile().three_kingdoms_textures();
+        let mixes = |mode: usize| matches!(mode, 1 | 3);
+        if eight.is_some() && mixes(m) {
+            m = 0;
+        }
+
         let row = styled::row("Mode", "What a stroke does to the ground's textures (hover a mode for what it does)");
         gui::set_next_item_width(row.width);
         if gui::begin_combo("##paint_mode", NAMES[m]) {
-            for (i, name) in NAMES.iter().enumerate() {
+            for (i, name) in NAMES.iter().enumerate().filter(|&(i, _)| eight.is_none() || !mixes(i)) {
                 if gui::selectable(name, i == m, 0) {
                     m = i;
                 }
@@ -432,10 +439,14 @@ impl TileTool {
             _ => PaintMode::Normal,
         };
 
+        if let Some(names) = eight.as_ref().filter(|_| m != 4) {
+            self.paint_channel = texture_swatches(names, swatches, self.paint_channel);
+        }
+
         // The tile's four texture groups, each with four variations (Auto-Flange picks the variations itself; the blur needs none).
         let groups = d.texture_group_slots();
         let (mut group, mut variation) = (usize::from(self.paint_channel / 4), usize::from(self.paint_channel % 4));
-        if m != 4 {
+        if m != 4 && eight.is_none() {
             let row = styled::row("Texture", "The texture group the brush paints (the tile's four)");
             let size = styled::swatch_size(4, row.width, 64.0);
             for i in 0..4 {
@@ -467,7 +478,7 @@ impl TileTool {
                 self.brushes.brush.paint_mode = PaintMode::Grouped { variation: self.grouped_variation };
             }
 
-            0 | 2 => {
+            0 | 2 if eight.is_none() => {
                 let g = groups.get(group).cloned().unwrap_or_default();
                 let row = styled::row("Variation", "Which of the group's four textures");
                 let size = styled::swatch_size(4, row.width, 64.0);
@@ -845,6 +856,28 @@ fn brush_text(m: TileMode, prefab: bool) -> (&'static str, &'static str, &'stati
 
     let (_, icon, name, tip) = PAINT_BRUSHES.iter().find(|b| b.0 == m).unwrap_or(&PAINT_BRUSHES[0]);
     (icon, name, if prefab && m == TileMode::Ground { FOOTPRINT_TIP } else { tip })
+}
+
+/// A Three Kingdoms tile's ground textures as swatches, four a line: the blend channel of the picked one (`channel`'s, else the first).
+fn texture_swatches(names: &[String; 8], swatches: &HashMap<(String, u8), u64>, channel: u8) -> u8 {
+    let there = (0..8).filter(|&t| !names[t].is_empty()).collect::<Vec<_>>();
+    let mut picked = there.iter().copied().find(|&t| three_kingdoms_slot(t) == usize::from(channel)).or(there.first().copied());
+    let row = styled::row("Texture", "The texture the brush paints, of the tile's own (up to eight)");
+    let size = styled::swatch_size(4, row.width, 64.0);
+    for (i, &t) in there.iter().enumerate() {
+        if i % 4 > 0 {
+            styled::swatch_gap();
+        } else if i > 0 {
+            row.next_line();
+        }
+
+        let (name, image) = (&names[t], swatches.get(&(names[t].clone(), 0)).copied());
+        if styled::swatch(&format!("ptexture{t}"), image, size, picked == Some(t), name, name) {
+            picked = Some(t);
+        }
+    }
+
+    picked.map_or(channel, |t| three_kingdoms_slot(t) as u8)
 }
 
 fn mode_name(m: TileMode) -> &'static str {

@@ -133,7 +133,8 @@ writes them back while the project is unchanged (docs/formats/tile_compile.md, "
   no kit polygon.
 - River splines: the tiles ship the water surface only, baked into the meshes' river block (and `hf_water_map.data`). The decompiler
   fits splines to the block (`river::fit_splines`, see "Rivers" below) so the rivers can be edited; the carried meshes keep the
-  game's block while they are unchanged.
+  game's block while they are unchanged. Three Kingdoms' rivers are a model of their own (docs/formats/three_kingdoms_tiles.md,
+  "Rivers").
 - Civilian shelters: a `CivilianShelter` per record (target and position at y 0, the kit's colours), its capacity as
   `max_shelter_capacity` unless u32::MAX (an attribute the kit's TEd does not know; the compiler reads it). An empty file is carried.
 

@@ -165,6 +165,13 @@ pub fn kit_params_dir(kit: &Path) -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
+/// What a FASTBIN tree or grass list's x and z are multiplied by to be metres. Three Kingdoms' lists (tree lists of its version 3 layout,
+/// grass lists of version 2) hold the tile's scene units as its BMD does, `unit` a metre in a battle tile, and their z is the scene's;
+/// Attila's hold metres, z from the tile's far edge. A campaign tile's (a unit below 1) are taken as they are: not known.
+pub fn list_xz_to_metres(three_kingdoms: bool, unit: f64) -> f64 {
+    if three_kingdoms && unit >= 1.0 { 1.0 / unit } else { 1.0 }
+}
+
 /// The subtiles generation may use: all of them without a mask, else the mask's '1's (row-major, width first), as BOB stores them: (x,
 /// height - 1 - y).
 pub fn cells(width: u32, height: u32, mask: &str) -> HashSet<(i32, i32)> {

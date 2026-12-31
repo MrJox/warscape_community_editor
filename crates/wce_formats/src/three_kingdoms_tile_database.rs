@@ -5,7 +5,7 @@
 //! [`ThreeKingdomsTileDatabase::read`] keeps every file as typed records that write back byte for byte, and gives rpfm's
 //! [`TileDatabase`], the form the decompiler and the editor read. A 3K tile has one variation, the tile's own folder
 //! (`terrain\tiles\battle\desert_dunes_infield\8x8_a\`); in rpfm's form it is a variation (`8x8_a`) of a tile at its parent folder, as
-//! Attila's are, and the tiles of one parent are rows of their own.
+//! Attila's are, and the tiles of one parent are rows of their own (`find_tile_variation` picks the row that has the variation).
 
 use std::collections::BTreeMap;
 

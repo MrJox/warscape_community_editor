@@ -39,12 +39,7 @@ impl TileDocument {
         }
 
         let t = self.tile();
-        let mut out = into_project.clone().unwrap_or_else(|| if elsewhere { target.path.clone() } else { t.project.dir.clone() });
-
-        // "Save as..." hands over a file name: the tile goes into its folder.
-        if into_project.is_none() && elsewhere && out.extension().is_some() {
-            out = out.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        }
+        let out = into_project.clone().unwrap_or_else(|| if elsewhere { target.path.clone() } else { t.project.dir.clone() });
 
         // Or marked by what wrote to the maps outside the history (the roads' terrain, `take_road_terrain`; user 2026-11-08: recomputed
         // here from the history alone, the mark was lost and the height map never saved after the roads were made again).
@@ -64,7 +59,16 @@ impl TileDocument {
             t.saved_diff.saved_height_range = t.project.height.as_ref().map(|h| (h.min_height(), h.scale()));
         }
 
-        let (wrote, msg) = t.project.save(&out, force_scene, false)?;
+        // A 3K tile's painted ground: what was painted, compressed into its two DDS (made before anything is written).
+        let painted = if blend_dirty && t.project.three_kingdoms_ground() { t.painted_blend_maps()? } else { vec![] };
+        let (mut wrote, mut msg) = t.project.save(&out, force_scene, false)?;
+        for (name, dds) in painted {
+            let carried = out.join("decompiled_terrain");
+            std::fs::create_dir_all(&carried).map_err(|e| e.to_string())?;
+            wce_foundation::files::write_replacing(carried.join(name), dds).map_err(|e| format!("{name}: {e}"))?;
+            msg += &format!("{name} saved. ");
+            wrote = true;
+        }
         if let Some(dir) = into_project {
             self.moved_to_project(dir);
             self.tile_mut().restored_to = None;
@@ -196,5 +200,31 @@ impl TileDocument {
         }
 
         Ok(())
+    }
+}
+
+impl Tile {
+    /// Of a Three Kingdoms tile's `blend0.dds` and `blend1.dds` those the painting changes: the name and the file. The pixels go into the
+    /// file the tile was opened with, so that what is painted and undone has its bytes back.
+    fn painted_blend_maps(&mut self) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+        let Some((w, h, b0, b1)) = self.project.three_kingdoms_blend_maps() else { return Ok(vec![]) };
+        let encode = self.blend_encoder.ok_or("the painted ground can't be saved: no DXT5 compressor")?;
+        let mut out = vec![];
+        for (name, bgra) in [("blend0.dds", b0), ("blend1.dds", b1)] {
+            let path = self.project.dir.join("decompiled_terrain").join(name);
+            // A tile of four textures has no second map.
+            if !path.is_file() && bgra.iter().all(|&v| v == 0) {
+                continue;
+            }
+
+            let file = std::fs::read(path).map_err(|e| format!("{name}, the tile's map of the painted texture: {e}"))?;
+            let opened = self.opened_blend_maps.entry(name).or_insert_with(|| file.clone());
+            let dds = encode(opened, &bgra, w as usize, h as usize).unwrap_or_else(|| opened.clone());
+            if dds != file {
+                out.push((name, dds));
+            }
+        }
+
+        Ok(out)
     }
 }

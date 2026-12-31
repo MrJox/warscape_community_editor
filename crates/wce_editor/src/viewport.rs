@@ -135,6 +135,9 @@ pub struct Viewport {
     trace_n: u32,
     pub(crate) gizmo_was_using: bool,
 
+    /// How much higher than its item's place the gizmo shows (`Document::item_lift`), as it was when the drag under way began.
+    gizmo_lift: f32,
+
     /// A Shift + drag's copies: their document and its history's position before them (the copy and the drag are joined at its end).
     pub(crate) gizmo_copied: Option<(wce_scene::render_scene::DocumentId, usize)>,
 
@@ -228,6 +231,7 @@ impl Default for Viewport {
             trace_h: 0,
             trace_n: 0,
             gizmo_was_using: false,
+            gizmo_lift: 0.0,
             gizmo_copied: None,
             gizmo_offset: None,
             wheel_owned: false,
@@ -823,9 +827,10 @@ fn drag_item(e: &mut Editor, origin: gui::Vec2, density: f32, mouse_x: f32, mous
         let Some(lead) = lead else { return };
         let Some(m) = e.docs.find(lead.doc).and_then(|d| d.item_transform(lead)) else { return };
         let at = Float3::new(m.m[0][3], m.m[1][3], m.m[2][3]);
-        let Some(start) = on_plane(e, drag.press, at.y) else { return };
+        let y = at.y + e.docs.find(lead.doc).map_or(0.0, |d| d.item_lift(lead));
+        let Some(start) = on_plane(e, drag.press, y) else { return };
         drag.item = lead;
-        drag.begun = Some((at.y, start, at));
+        drag.begun = Some((y, start, at));
         e.viewport.gesture += 1;
     }
 
@@ -850,6 +855,13 @@ fn drag_item(e: &mut Editor, origin: gui::Vec2, density: f32, mouse_x: f32, mous
     }
 }
 
+/// Where an item is drawn: its transform's place, lifted by `Document::item_lift`.
+pub(crate) fn shown_place(e: &Editor, item: SourceRef) -> Option<Float3> {
+    let d = e.docs.find(item.doc)?;
+    let m = d.item_transform(item)?;
+    Some(Float3::new(m.m[0][3], m.m[1][3] + d.item_lift(item), m.m[2][3]))
+}
+
 pub fn focus_selection(e: &mut Editor) {
     if e.selection.is_empty() {
         return;
@@ -859,13 +871,7 @@ pub fn focus_selection(e: &mut Editor) {
 
     // What draws nothing of its own to measure (an item shown only by its marker) is framed by where its document puts it.
     let bounds = entity_bounds(e, &selected).or_else(|| {
-        let points = e
-            .selection
-            .items()
-            .iter()
-            .filter_map(|&r| e.docs.find(r.doc)?.item_transform(r))
-            .map(|m| Float3::new(m.m[0][3], m.m[1][3], m.m[2][3]))
-            .collect::<Vec<_>>();
+        let points = e.selection.items().iter().filter_map(|&r| shown_place(e, r)).collect::<Vec<_>>();
         let first = *points.first()?;
         Some(points.iter().fold((first, first), |(lo, hi), p| {
             (Float3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)), Float3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)))
@@ -1094,12 +1100,16 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
     let turns = tools && e.with_active_tool(|t, _| t.tool_gizmo_turns()).unwrap_or(true);
     if let Some(frame) = tool_gizmo {
         gizmo_target = Some((SourceRef::default(), frame));
+        e.viewport.gizmo_lift = 0.0;
     } else if e.viewport.gizmo != GizmoMode::Off && !e.viewport.game_view && !claims && !e.selection.is_empty() {
         // An item the mouse must not move (TEd's draggable flag off) keeps its gizmo for rotating and scaling; the Move gizmo is greyed out.
         let primary = e.selection.items()[0];
         if let Some(d) = e.docs.find(primary.doc) {
             gizmo_target = d.item_transform(primary).map(|world| (primary, world));
             greyed = e.viewport.gizmo == GizmoMode::Translate && d.item_locked(primary);
+            if !dragged {
+                e.viewport.gizmo_lift = d.item_lift(primary);
+            }
         }
     }
 
@@ -1113,7 +1123,8 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
     let mut centre_taken = false;
     if let Some((_, world)) = gizmo_target.filter(|_| !tools && !greyed && vp_gizmo == GizmoMode::Translate)
         && e.with_active_tool(|t, e| t.can_centre_drag(e)).unwrap_or(false)
-        && let Some((x, y)) = e.viewport.camera().project(Float3::new(world.m[0][3], world.m[1][3], world.m[2][3]), w as f32 / h as f32)
+        && let centre = Float3::new(world.m[0][3], world.m[1][3] + e.viewport.gizmo_lift, world.m[2][3])
+        && let Some((x, y)) = e.viewport.camera().project(centre, w as f32 / h as f32)
     {
         const CENTRE_GRAB: f32 = 9.0;
         let at = gui::v2(origin.x + (x * 0.5 + 0.5) * size.x, origin.y + (0.5 - y * 0.5) * size.y);
@@ -1158,7 +1169,15 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
             .then(|| e.docs.find(primary.doc).and_then(|d| d.item_parent_transform(primary)))
             .flatten();
         let frame = parent.map_or(world, |pm| axes_at(&pm, &world));
-        let mut m = to_gizmo(&(to_game * frame * to_scene));
+        // Shown where the item is drawn; what it is moved by counts from its own place.
+        let raised = |m: &Float4x4, by: f32| {
+            let mut m = *m;
+            m.m[1][3] += by;
+            m
+        };
+        let lift = vp.gizmo_lift;
+        let shown_frame = raised(&frame, lift);
+        let mut m = to_gizmo(&(to_game * shown_frame * to_scene));
         let mode = if tools || parent.is_some() || vp.gizmo == GizmoMode::Scale && vp.local_coordinates { gz::LOCAL } else { gz::WORLD };
         let gizmo_clip = (2.0 * vp.gizmo_points / size.y.max(1.0)).clamp(0.02, 1.5);
 
@@ -1191,7 +1210,7 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
         let aspect = w as f32 / h as f32;
         let project =
             |p: Float3| cam.project(p, aspect).map(|(x, y)| [origin.x + (x * 0.5 + 0.5) * size.x, origin.y + (0.5 - y * 0.5) * size.y]);
-        let centre = Float3::new(frame.m[0][3], frame.m[1][3], frame.m[2][3]);
+        let centre = Float3::new(shown_frame.m[0][3], shown_frame.m[1][3], shown_frame.m[2][3]);
         let axis = |c: usize| normalize(Float3::new(frame.m[0][c], frame.m[1][c], frame.m[2][c]));
         let local_axes = tools || parent.is_some() || vp.gizmo == GizmoMode::Scale;
         let axes = if local_axes {
@@ -1290,7 +1309,7 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
             }
 
             // The tool's snapping (the Tile tool's grid and points) on a translate; the gizmo's own Snap is the step it already took.
-            let mut moved = to_scene * from_gizmo(&m) * to_game;
+            let mut moved = raised(&(to_scene * from_gizmo(&m) * to_game), -lift);
             if tools {
                 e.with_active_tool(|t, e| t.tool_gizmo_moved(e, &moved));
             } else if vp_gizmo == GizmoMode::Translate {
